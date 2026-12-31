@@ -6,10 +6,10 @@ import { EditorDocument } from '../../model/document'
 import { EditorModel } from '../../model/editorModel'
 import { Text } from '../../text/text'
 import type { BlockContent, BlockHandle } from '../../view/blocks'
-import { part } from '../../view/element'
 import { EditorView, type EditorViewOptions } from '../../view/editorView'
 import { defineColor, defineMark, paintOf } from '../../view/palette'
 import { installStyle } from '../../view/style'
+import { InlinePanel } from '../inlinePanel'
 import { INSERTED, INSERTED_TEXT } from './changeMarkers'
 import { LineChanges, type LineChange } from './lineChanges'
 import { changesBetween } from './lines'
@@ -43,10 +43,9 @@ const CSS_TEXT = `
   color:var(--salp-code-gutter);font:11px/16px system-ui,sans-serif;text-align:left;cursor:pointer
 }
 .salp-code-divider:hover{color:var(--salp-code-name)}
-.salp-code-comment-form{padding:6px 16px 6px 0}
-.salp-code-comment-form textarea{
-  box-sizing:border-box;width:100%;max-width:640px;padding:8px 10px;border:1px solid var(--salp-code-guide-active);border-radius:8px;
-  background:var(--salp-code-background);color:var(--salp-code-name);font:12px/18px system-ui,sans-serif;outline:none;resize:vertical
+.salp-code-comment{
+  display:block;box-sizing:border-box;width:100%;padding:0 10px 8px;border:0;background:none;
+  color:var(--salp-code-name);font:12px/18px system-ui,sans-serif;outline:none;resize:vertical
 }
 `
 
@@ -281,11 +280,13 @@ export class DiffView {
   #openComment(line: number): boolean {
     const { view } = this
     this.#comment?.remove()
-    const form = part('comment-form')
+    const { element, card, header } = new InlinePanel()
+    header.textContent = `Comment on line ${line + 1}`
     const field = document.createElement('textarea')
+    field.className = 'salp-code-comment'
     field.rows = 2
-    field.placeholder = `Comment on line ${line + 1} · Enter adds it to the thread`
-    field.setAttribute('aria-label', `Comment on line ${line + 1}`)
+    field.placeholder = 'Enter adds it to the thread'
+    field.setAttribute('aria-label', header.textContent)
     const close = () => {
       this.#comment?.remove()
       this.#comment = undefined
@@ -304,8 +305,8 @@ export class DiffView {
         close()
       }
     })
-    form.append(field)
-    this.#comment = view.addBlock(line, false, form)
+    card.append(field)
+    this.#comment = view.addBlock(line, false, element)
     view.flush()
     field.focus({ preventScroll: true })
     return true

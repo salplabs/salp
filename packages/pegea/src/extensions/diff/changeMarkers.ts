@@ -1,4 +1,3 @@
-import { part } from '../../view/element'
 import { gitChanges } from '../overviewSources'
 import { register } from '../../features/register'
 import { VisibleMarks } from '../../features/visibleMarks'
@@ -6,7 +5,8 @@ import { MarkBuffer, MarkSet } from '../../marks/markSet'
 import { mainRange, singleSelection } from '../../model/selection'
 import type { BlockHandle } from '../../view/blocks'
 import type { EditorView } from '../../view/editorView'
-import { defineColorMark } from '../../view/palette'
+import { defineColorMark, markStyle } from '../../view/palette'
+import { InlinePanel, panelButton } from '../inlinePanel'
 import type { ChangeKind, LineChange, LineChanges } from './lineChanges'
 import { installDiffStyle, RemovedLines } from './removedLines'
 import { changedWords } from './words'
@@ -24,16 +24,20 @@ const KIND_NAMES: Record<ChangeKind, string> = {
   modified: 'Modified',
   deleted: 'Removed'
 }
+/** The marks are thin, and as wide as this below the pointer. */
+const POINTED_WIDTH = 6
 const MOST_REMOVED_LINES = 200
 /** The words are compared again with every key, so not in longer changes. */
 const LONGEST_COMPARED = 5000
 
+const icon = (path: string) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`
 /** Lucide icons (ISC). */
 const ICONS = {
-  previous: 'm5 12 7-7 7 7M12 19V5',
-  next: 'M12 5v14m7-7-7 7-7-7',
-  revert: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
-  close: 'M18 6 6 18M6 6l12 12'
+  previous: icon('m5 12 7-7 7 7M12 19V5'),
+  next: icon('M12 5v14m7-7-7 7-7-7'),
+  revert: icon('M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11'),
+  close: icon('M18 6 6 18M6 6l12 12')
 }
 
 /** Marks the lines that changed since another version, and shows what a change replaced. */
@@ -42,6 +46,9 @@ export class ChangeMarkers {
   readonly #insertedMarks = new MarkSet()
   readonly #inserted = new MarkBuffer()
   #card: ChangeCard | undefined
+  /** Index of the change whose mark is below the pointer, or -1. */
+  #pointed = -1
+  readonly #listening = new AbortController()
   readonly #cleanups: (() => void)[]
 
   constructor(
@@ -51,11 +58,15 @@ export class ChangeMarkers {
     installDiffStyle()
     gitChanges.set(view, changes)
     this.#stripes = new VisibleMarks(view, (from, to, found) => this.#collect(from, to, found))
+    const { signal } = this.#listening
+    for (const type of ['pointermove', 'pointerleave'] as const)
+      view.canvas.addEventListener(type, event => this.#point(event), { signal })
     this.#cleanups = [
       view.showMarks(this.#insertedMarks),
       changes.subscribe(() => this.#update()),
       register(view.keyHandlers, event => this.#handleKey(event)),
-      register(view.gutterHandlers, (line, part) => part === 'stripe' && this.#toggleAt(line)),
+      register(view.gutterHandlers, (_line, _part, event) => this.#toggle(this.#indexBelow(event))),
+      register(view.boxPainters, () => this.#paintPointed()),
       () => this.#stripes.dispose()
     ]
     this.#update()
@@ -63,6 +74,8 @@ export class ChangeMarkers {
 
   dispose(): void {
     this.show(-1)
+    this.#listening.abort()
+    this.view.canvas.style.cursor = ''
     gitChanges.delete(this.view)
     for (const cleanup of this.#cleanups) cleanup()
   }
@@ -113,11 +126,10 @@ export class ChangeMarkers {
   }
 
   toggle(): boolean {
-    return this.#toggleAt(this.#caretLine)
+    return this.#toggle(this.currentIndex)
   }
 
-  #toggleAt(line: number): boolean {
-    const index = this.changes.indexAt(line)
+  #toggle(index: number): boolean {
     if (index < 0) return false
     this.show(index === this.shownIndex ? -1 : index)
     return true
@@ -128,6 +140,45 @@ export class ChangeMarkers {
     const { model, options } = this.view
     const change = options.readOnly ? null : this.changes.revert(index)
     return !!change && model.edit({ changes: [change] })
+  }
+
+  /** Index of the change whose mark is below the pointer, or -1. */
+  #indexBelow({ clientX, clientY }: MouseEvent): number {
+    const { view, changes } = this
+    const part = view.gutterPartAt(clientX)
+    // The room up to the numbers belongs to the marks as well, unless something else is there.
+    if (part !== 'stripe' && (part !== 'icon' || view.gutterHint)) return -1
+    const indexAt = (y: number) =>
+      changes.indexAt(view.model.text.lineAt(view.positionAt(clientX, y)))
+    const index = indexAt(clientY)
+    if (index >= 0) return index
+    // The mark of removed lines is on the edge between two lines, so half of it is in the upper one.
+    const next = indexAt(clientY + view.lineHeight / 2)
+    return next >= 0 && changes.at(next).kind === 'deleted' ? next : -1
+  }
+
+  #point(event: PointerEvent): void {
+    const index = event.type === 'pointerleave' ? -1 : this.#indexBelow(event)
+    if (index === this.#pointed) return
+    this.#pointed = index
+    this.view.canvas.style.cursor = index < 0 ? '' : 'pointer'
+    this.view.requestRender()
+  }
+
+  #paintPointed(): void {
+    const { view, changes } = this
+    const index = this.#pointed
+    if (index < 0 || index >= changes.length) return
+    const { from, to, kind } = changes.at(index)
+    const { layout, icons, vertical } = view
+    const top = layout.topOf(from)
+    icons.place(
+      markStyle(STRIPES[kind]).paint,
+      0,
+      top - vertical.base,
+      POINTED_WIDTH,
+      layout.topOf(to) - top
+    )
   }
 
   #handleKey(event: KeyboardEvent): boolean {
@@ -169,9 +220,7 @@ export class ChangeMarkers {
 
 /** The lines that a change replaced, above those that are there now. */
 class ChangeCard {
-  readonly #element = part('change')
-  readonly #header = part('change-header')
-  readonly #body = document.createElement('div')
+  readonly #panel = new InlinePanel()
   #block: BlockHandle | undefined
   #isAtEnd = false
   #removed: RemovedLines | undefined
@@ -182,10 +231,7 @@ class ChangeCard {
     private readonly markers: ChangeMarkers,
     change: LineChange
   ) {
-    this.#element.setAttribute('role', 'region')
-    const card = part('change-card')
-    card.append(this.#header, this.#body)
-    this.#element.append(card)
+    this.#panel.element.setAttribute('role', 'region')
     this.#place(change)
   }
 
@@ -207,12 +253,13 @@ class ChangeCard {
       this.#place(change)
     this.#describe(change, index)
     const removed = this.#removed
-    if (oldFrom === oldTo) {
-      if (removed) this.#body.replaceChildren()
+    if (removed?.from !== oldFrom || removed.to !== oldTo) {
+      removed?.element.remove()
       this.#removed = undefined
-    } else if (removed?.from !== oldFrom || removed.to !== oldTo) {
-      this.#removed = new RemovedLines(base, oldFrom, oldTo, language, MOST_REMOVED_LINES)
-      this.#body.replaceChildren(this.#removed.element)
+      if (oldFrom < oldTo) {
+        this.#removed = new RemovedLines(base, oldFrom, oldTo, language, MOST_REMOVED_LINES)
+        this.#panel.card.append(this.#removed.element)
+      }
     }
     if (from === to) return
     const start = text.lineStart(from)
@@ -229,65 +276,52 @@ class ChangeCard {
     const { lines } = this.view.model.text
     this.#block?.remove()
     this.#isAtEnd = from >= lines
-    this.#block = this.view.addBlock(Math.min(from, lines - 1), !this.#isAtEnd, this.#element)
+    this.#block = this.view.addBlock(Math.min(from, lines - 1), !this.#isAtEnd, this.#panel.element)
   }
 
   #describe({ kind, oldFrom, oldTo, from, to }: LineChange, index: number): void {
     const { markers, view } = this
-    const header = this.#header
+    const { element, header, actions } = this.#panel
     const { length } = markers.changes
     const isReadOnly = !!view.options.readOnly
     const described = [kind, index, length, to - from, oldTo - oldFrom, isReadOnly].join()
     if (described === this.#described) return
     this.#described = described
     const position = `${index + 1} of ${length}`
-    this.#element.setAttribute('aria-label', `Change ${position}`)
-    const actions = part('change-actions')
-    const isOnly = length < 2
+    element.setAttribute('aria-label', `Change ${position}`)
+    actions.replaceChildren()
+    if (length > 1)
+      actions.append(
+        panelButton(ICONS.previous, 'Previous change', () => markers.go(-1)),
+        panelButton(ICONS.next, 'Next change', () => markers.go(1))
+      )
+    if (!isReadOnly)
+      actions.append(
+        panelButton(ICONS.revert, 'Revert', () => {
+          markers.revert(markers.shownIndex)
+          view.focus()
+        })
+      )
     actions.append(
-      button('previous', 'Previous change', isOnly, () => markers.go(-1)),
-      button('next', 'Next change', isOnly, () => markers.go(1)),
-      button('revert', 'Revert', isReadOnly, () => {
-        markers.revert(markers.shownIndex)
-        view.focus()
-      }),
-      button('close', 'Close', false, () => {
+      panelButton(ICONS.close, 'Close', () => {
         markers.show(-1)
         view.focus()
       })
     )
     header.replaceChildren(
-      label(KIND_NAMES[kind], `--kind:var(--salp-code-${kind})`, 'salp-code-change-kind'),
+      label(KIND_NAMES[kind], kind, 'salp-code-change-kind'),
       label(position),
-      ...(to > from ? [label(`+${to - from}`, 'color:var(--salp-code-added)')] : []),
-      ...(oldTo > oldFrom ? [label(`−${oldTo - oldFrom}`, 'color:var(--salp-code-deleted)')] : []),
+      ...(to > from ? [label(`+${to - from}`, 'added')] : []),
+      ...(oldTo > oldFrom ? [label(`−${oldTo - oldFrom}`, 'deleted')] : []),
       actions
     )
   }
 }
 
-function label(text: string, style = '', className = ''): HTMLElement {
+function label(text: string, color?: ChangeKind, className = ''): HTMLElement {
   const element = document.createElement('span')
   element.className = className
-  element.style.cssText = style
+  if (color) element.style.color = `var(--salp-code-${color})`
   element.textContent = text
-  return element
-}
-
-function button(
-  icon: keyof typeof ICONS,
-  name: string,
-  isDisabled: boolean,
-  run: () => void
-): HTMLElement {
-  const element = document.createElement('button')
-  element.type = 'button'
-  element.title = name
-  element.setAttribute('aria-label', name)
-  element.disabled = isDisabled
-  element.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[icon]}"/></svg>`
-  // The text keeps the focus and its selection.
-  element.addEventListener('mousedown', event => event.preventDefault())
-  element.addEventListener('click', run)
   return element
 }

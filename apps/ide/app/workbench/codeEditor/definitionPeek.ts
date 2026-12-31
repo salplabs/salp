@@ -1,5 +1,6 @@
 import { isProjectTypesPath } from '@salplabs/ide-runtime/protocol'
 import { mapPosition, Text, type EditorDocument, type Language } from '@salplabs/pegea'
+import { InlinePanel, PANEL_HEIGHT, panelButton } from '@salplabs/pegea/extensions/inlinePanel'
 import { peek, type PeekLease } from '@salplabs/pegea/extensions/peek'
 import { offsetOf, positionOf } from '@salplabs/pegea-lsp'
 import { announce, hintRef, iconSvg } from '@salplabs/ui'
@@ -13,8 +14,6 @@ import { languageFromPath } from './editorLanguage'
 import { codeLanguage } from './languages'
 
 const MOST_LINES = 7
-const HEADER_HEIGHT = 32
-const BORDERS = 2
 
 /** The file of a definition, with the text that the peek shows. */
 interface Source {
@@ -113,7 +112,7 @@ class Places {
 /** The panel around the matches. It stays where it is while they take turns in it. */
 class DefinitionPeek {
   private readonly places: Places
-  private readonly panel = document.createElement('section')
+  private readonly panel = new InlinePanel()
   private readonly label = document.createElement('span')
   private readonly folder = document.createElement('span')
   private readonly file = document.createElement('span')
@@ -151,8 +150,10 @@ class DefinitionPeek {
     for (let tried = 0; !this.shown && tried < this.places.length; tried++)
       await this.show(this.wrap(first + tried), !tried)
     if (!this.shown || this.signal.aborted) return false
-    const height = this.shown.count * view.lineHeight + HEADER_HEIGHT + BORDERS
-    const block = view.addBlocks([{ line, isAbove: false, height, render: () => this.panel }])[0]!
+    const height = this.shown.count * view.lineHeight + PANEL_HEIGHT
+    const block = view.addBlocks([
+      { line, isAbove: false, height, render: () => this.panel.element }
+    ])[0]!
     this.signal.addEventListener('abort', () => block.remove(), { once: true })
     const top = view.layout.topOf(line) - view.scrollTop
     if (top < 0 || top + view.lineHeight + height > view.height)
@@ -166,7 +167,7 @@ class DefinitionPeek {
     this.shown?.preview.close()
     this.places.dispose()
     this.removeHints?.()
-    this.panel.remove()
+    this.panel.element.remove()
   }
 
   private close(): void {
@@ -239,7 +240,7 @@ class DefinitionPeek {
       }
     )
     this.shown = { index, path, isReadonly, count, preview }
-    this.panel.append(preview.element)
+    this.panel.card.append(preview.element)
     if (previous) {
       // The keyboard goes first. Otherwise closing would give it back to the editor.
       if (previous.preview.element.contains(document.activeElement))
@@ -281,48 +282,43 @@ class DefinitionPeek {
   }
 
   private build(): void {
-    const { panel, label, folder, file } = this
-    panel.className = 'border-y border-[var(--salp-accent)] bg-[var(--salp-surface)]'
-    const header = document.createElement('div')
-    header.className =
-      'flex h-8 items-center gap-2 bg-[var(--salp-surface-elevated)] text-[var(--salp-text-highlighted)] px-2 font-sans text-xs'
+    const { label, folder, file } = this
+    const { element, header, actions } = this.panel
     // A path that is too long loses the end of its folder, never the name of the file.
     label.className = 'flex min-w-0 flex-1'
     folder.className = 'truncate'
     file.className = 'max-w-full shrink-0 truncate'
     label.append(folder, file)
-    header.append(label)
-    if (this.hasSeveral) this.addStepper(header)
-    const open = button('Open in tab', () => {
-      const { index, path } = this.shown!
-      this.editor.commands.closeDefinition()
-      void this.client.project.openLocation(path, this.places.positionOf(index), true)
-    })
-    open.classList.add('px-2')
-    header.append(
-      open,
-      iconButton('x', 'Close definition', () => this.close())
+    header.prepend(label)
+    if (this.hasSeveral) this.addStepper()
+    actions.append(
+      panelButton('Open in tab', '', () => {
+        const { index, path } = this.shown!
+        this.editor.commands.closeDefinition()
+        void this.client.project.openLocation(path, this.places.positionOf(index), true)
+      }),
+      panelButton(iconSvg('x')!, 'Close definition', () => this.close())
     )
-    panel.append(header)
-    panel.onkeydown = event => {
+    element.onkeydown = event => {
       event.stopPropagation()
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault()
         this.close()
       }
     }
-    panel.onmousedown = panel.onpointerdown = (event: Event) => event.stopPropagation()
+    element.onmousedown = element.onpointerdown = (event: Event) => event.stopPropagation()
   }
 
   /** Everything whose width changes is left of the buttons, so they stay under the pointer. */
-  private addStepper(header: HTMLElement): void {
+  private addStepper(): void {
     this.counter.className = 'shrink-0 tabular-nums text-[var(--salp-text-muted)]'
-    const previous = iconButton('chevron-left', 'Previous definition', () => this.step(-1))
-    const next = iconButton('chevron-right', 'Next definition', () => this.step(1))
+    // Their hints have the keys as well, so they need no title.
+    const previous = panelButton(iconSvg('chevron-left')!, '', () => this.step(-1))
+    const next = panelButton(iconSvg('chevron-right')!, '', () => this.step(1))
+    previous.setAttribute('aria-label', 'Previous definition')
+    next.setAttribute('aria-label', 'Next definition')
     previous.setAttribute('aria-keyshortcuts', 'Shift+F12')
     next.setAttribute('aria-keyshortcuts', 'F12')
-    // A click leaves the keyboard in the code. Safari would take it away from the whole panel.
-    previous.onmousedown = next.onmousedown = event => event.preventDefault()
     this.removeHints = createRoot(dispose => {
       hintRef({ content: 'Previous definition', shortcuts: ['Shift', 'F12'], described: true })(
         previous
@@ -330,9 +326,11 @@ class DefinitionPeek {
       hintRef({ content: 'Next definition', shortcuts: ['F12'], described: true })(next)
       return dispose
     })
-    header.append(this.counter, previous, next)
+    const { element, header, actions } = this.panel
+    header.insertBefore(this.counter, actions)
+    actions.append(previous, next)
     // The code keeps its keys to itself, so this has to come before it.
-    this.panel.addEventListener(
+    element.addEventListener(
       'keydown',
       event => {
         const { key, shiftKey, altKey, ctrlKey, metaKey, isComposing, repeat } = event
@@ -345,22 +343,6 @@ class DefinitionPeek {
       { capture: true }
     )
   }
-}
-
-function button(content: string, run: () => void): HTMLButtonElement {
-  const element = document.createElement('button')
-  element.type = 'button'
-  element.className =
-    'grid h-6 min-w-6 shrink-0 cursor-pointer place-items-center rounded-md outline-none hover:bg-[var(--salp-state-hover)] focus-visible:bg-[var(--salp-state-focus)] [&>svg]:size-4'
-  element.innerHTML = content
-  element.onclick = run
-  return element
-}
-
-function iconButton(icon: string, name: string, run: () => void): HTMLButtonElement {
-  const element = button(iconSvg(icon)!, run)
-  element.setAttribute('aria-label', name)
-  return element
 }
 
 // Files
