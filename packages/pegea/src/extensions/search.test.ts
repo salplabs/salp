@@ -72,6 +72,17 @@ it('goes around and tells which match is selected', () => {
   expect(editor.model.selection.main).toBe(2)
 })
 
+it.each([1, 300_000])('steps past empty matches even during a scan (%i)', length => {
+  const editor = createEditor('a\nb\n' + 'x'.repeat(length))
+  const search = new Search(editor.view)
+  search.query = { text: '$', isRegex: true }
+  search.go(1)
+  expect(selected(editor)).toEqual([1, 1])
+  search.go(1)
+  expect(selected(editor)).toEqual([3, 3])
+  search.dispose()
+})
+
 it('keeps up with typing', () => {
   const { model, view } = createEditor('one\n'.repeat(1000))
   const search = new Search(view)

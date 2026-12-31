@@ -1,7 +1,7 @@
 import { countBefore, MarkBuffer, MarkSet } from '../marks/markSet'
 import { mapPosition, type Change } from '../model/changes'
 import type { Update } from '../model/document'
-import { createSelection, mainRange, rangeFrom, rangeTo } from '../model/selection'
+import { createSelection, mainRange, rangeFrom, rangeTo, singleSelection } from '../model/selection'
 import type { EditorView } from '../view/editorView'
 import { defineColorMark, OUTLINE } from '../view/palette'
 import { LOOK_AHEAD, Matcher, WINDOW, type SearchQuery } from './matcher'
@@ -134,10 +134,7 @@ export class Search {
   /** Selects the match behind the selection or in front of it, going around at the end. */
   go(direction: -1 | 1): boolean {
     const range = mainRange(this.view.model.selection)
-    const match =
-      direction > 0
-        ? this.#after(rangeTo(range), rangeTo(range) > rangeFrom(range))
-        : this.#before(rangeFrom(range))
+    const match = direction > 0 ? this.#after(rangeTo(range), true) : this.#before(rangeFrom(range))
     if (match) this.#select(match)
     return !!match
   }
@@ -245,7 +242,7 @@ export class Search {
   }
 
   #select({ from, to }: Match): void {
-    this.view.model.select({ ranges: [{ anchor: from, head: to }], main: 0 })
+    this.view.model.select(singleSelection(from, to))
     this.view.reveal()
   }
 
@@ -259,16 +256,16 @@ export class Search {
   /** The first match that starts at a position or behind it, or else the first of all. */
   #after(position: number, skipsEmpty = false): Match | null {
     const { text } = this.view.model
+    const skip = skipsEmpty ? position : -1
     for (const start of position ? [position, 0] : [0]) {
-      let at = start
-      for (let match = this.#matches.nearest(at, 1); match; match = this.#matches.nearest(at, 1)) {
-        if (match.to > match.from || !skipsEmpty || match.from !== position) return match
-        at = match.from + 1
-      }
-      for (at = Math.max(at, this.#knownTo); at <= text.length;) {
+      let match = this.#matches.nearest(start, 1)
+      if (match?.from === skip && match.to === skip) match = this.#matches.nearest(position + 1, 1)
+      if (match) return match
+      for (let at = Math.max(start, this.#knownTo); at <= text.length;) {
         found.clear()
         at = this.#matcher.find(text, at, at + WINDOW, found)
-        if (found.length) return { from: found.from[0]!, to: found.to[0]! }
+        const first = found.from[0] === skip && found.to[0] === skip ? 1 : 0
+        if (first < found.length) return { from: found.from[first]!, to: found.to[first]! }
       }
     }
     return null
