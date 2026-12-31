@@ -107,6 +107,16 @@ it('shows the same after edits as when it is opened then', async () => {
   live.stop()
 })
 
+it('shows new marks in the frame of the editor', async () => {
+  const { view, set, mount } = await open()
+  set([10])
+  const { pixels, stop } = await mount()
+  set([10, 100, 200])
+  view.flush()
+  expect(pixels()).toHaveLength(3)
+  stop()
+})
+
 it('stays when the language changes, which is an update without changes', async () => {
   const { model, set, mount } = await open()
   set([10, 100])

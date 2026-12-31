@@ -1,4 +1,4 @@
-import { expect, it } from 'vite-plus/test'
+import { expect, it, vi } from 'vite-plus/test'
 import { LineLayout } from '../layout/lineLayout'
 import { json } from '../language/json'
 import { EditorDocument } from '../model/document'
@@ -88,6 +88,18 @@ it('bounds tokenization, storage and uploads by the window and the changed rows'
   check(0)
   insert(10, 'true\n')
   check(1)
+  // Most of the window is below the last line. A key there looks up only the row it is in.
+  top = model.text.lines - 5
+  map.render(top, false)
+  insert(model.text.lines - 1, 'x')
+  const lookups = vi.spyOn(layout, 'lineAt')
+  map.render(top, false)
+  expect(lookups).toHaveBeenCalledTimes(1)
+  check(0)
+  insert(model.text.lines - 1, 'true\n')
+  check(2)
+  model.undo()
+  check(2)
   map.stop()
   model.dispose()
 })

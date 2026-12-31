@@ -147,13 +147,7 @@ function mount(view: EditorView, map?: MapModule) {
     }
   }
 
-  let frame = 0,
-    needsReset = false
-  function drawMap() {
-    frame = 0
-    draw!.render(first, needsReset)
-    needsReset = false
-  }
+  // Runs in the frame of the editor. Another frame for the strip would cost more than drawing it.
   const render = () => {
     const { height, lineHeight } = view
     if (!height) return
@@ -192,6 +186,7 @@ function mount(view: EditorView, map?: MapModule) {
       needle = wanted
       scale = height / layout.height
       clearTimeout(timer)
+      timer = undefined
       pixels.fill(0)
       if (!total && !needle && !git?.length) paint()
       else {
@@ -205,15 +200,15 @@ function mount(view: EditorView, map?: MapModule) {
           } while (performance.now() < end)
           timer = setTimeout(step, 0)
         }
-        timer = setTimeout(step, needle ? 120 : 0)
+        if (needle) timer = setTimeout(step, 120)
+        else step()
       }
     }
     const extent = Math.max(0, layout.height - height)
     const ratio = extent ? Math.min(1, view.scrollTop / extent) : 0
     if (draw) {
       first = Math.round(Math.max(0, layout.height / lineHeight - (height >> 1)) * ratio)
-      needsReset ||= reset
-      if (!frame) frame = requestAnimationFrame(drawMap)
+      draw.render(first, reset)
     }
     const size = Math.min(height, Math.max(8, height * (draw ? 2 / lineHeight : scale)))
     if (thumb !== size) slider.style.height = (thumb = size) + 'px'
@@ -266,7 +261,6 @@ function mount(view: EditorView, map?: MapModule) {
   view.requestRender()
   return () => {
     clearTimeout(timer)
-    cancelAnimationFrame(frame)
     draw?.stop()
     forget()
     stop()

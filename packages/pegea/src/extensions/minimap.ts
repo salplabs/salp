@@ -52,8 +52,8 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
         )
           last = layout.moveBy(last, 1)
       }
-      const until =
-        last >= after.lines ? rows : Math.ceil(layout.topOf(last) / view.lineHeight) - first
+      // Rows below the last line are empty and stay so. What moved up from there, `shift` knows.
+      const until = Math.ceil(layout.topOf(last) / view.lineHeight) - first
       if (until > startRow) dirty.fill(1, startRow, until)
     }
   })
