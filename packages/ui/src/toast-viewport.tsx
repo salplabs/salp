@@ -231,6 +231,13 @@ export function ToastViewport<TId extends ToastId>(props: ToastViewportProps<TId
     toastRows(props.items, previous ?? [])
   )
   let region!: HTMLElement
+  let focusedBefore: EventTarget | null = null
+  /** The next key belongs to whoever had the focus before the toast. */
+  const dismiss = (id: TId) => {
+    props.onDismiss(id)
+    if (region.contains(document.activeElement) && focusedBefore instanceof HTMLElement)
+      focusedBefore.focus()
+  }
   let shown = new Set<string>()
   createEffect(rows, rows => {
     const added = rows.filter(row => !shown.has(row.key))
@@ -261,6 +268,10 @@ export function ToastViewport<TId extends ToastId>(props: ToastViewportProps<TId
         'salp-toasts fixed inset-auto end-6 bottom-10 z-150 m-0 w-[min(23rem,calc(100vw-3rem))] overflow-visible border-0 bg-transparent p-0',
         props.class
       )}
+      onFocusIn={event => {
+        const { relatedTarget } = event
+        if (!region.contains(relatedTarget as Node | null)) focusedBefore = relatedTarget
+      }}
     >
       <ol class="m-0 flex list-none flex-col-reverse gap-3 p-0">
         <For each={rows()} keyed={row => row.key}>
@@ -269,7 +280,7 @@ export function ToastViewport<TId extends ToastId>(props: ToastViewportProps<TId
               item={row().item}
               leaving={row().leaving}
               onLeft={() => setRows(rows => rows.filter(({ key }) => key !== row().key))}
-              onDismiss={props.onDismiss}
+              onDismiss={dismiss}
               onAction={props.onAction}
               onPause={props.onPause}
               onResume={props.onResume}

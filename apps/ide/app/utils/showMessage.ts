@@ -5,7 +5,8 @@ type Color = 'info' | 'warning' | 'error'
 
 /**
  * Tells the user what an editor found, did or could not do. Each kind of editor has one
- * notification: what it says next takes the place of what it said before.
+ * notification, and what it says next takes the place of what it said before. An error has its
+ * own, which stays until somebody closes it.
  */
 export function showMessage(
   editor: Editor,
@@ -13,7 +14,14 @@ export function showMessage(
   color: Color = 'info',
   description?: string
 ): void {
-  useToast().add({ id: `${editor}-editor`, title, color, description })
+  const isError = color === 'error'
+  useToast().add({
+    id: `${editor}-${isError ? 'error' : 'editor'}`,
+    title,
+    color,
+    description,
+    duration: isError ? 0 : undefined
+  })
 }
 
 export function showError(editor: Editor, title: string, error: unknown): void {
