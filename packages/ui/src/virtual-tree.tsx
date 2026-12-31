@@ -132,6 +132,9 @@ function readHierarchy<T>(items: readonly T[], levelOf?: (item: T) => number | u
   return hierarchy
 }
 
+const ariaState = (state: boolean | undefined) =>
+  state === undefined ? undefined : state ? 'true' : 'false'
+
 /** How a row looks now, in bits. */
 const SELECTED = 1
 const FOCUSED = 2
@@ -686,8 +689,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     const shown = () => index() >= 0
     // A hidden row keeps what it showed last.
     const item = createMemo<T>(before => (shown() ? items()[index()]! : before!))
-    const key = createMemo<string | undefined>(() => (shown() ? props.itemKey(item()) : undefined))
-    const expanded = createMemo(() => props.rowExpanded?.(item()))
+    const expanded = () => props.rowExpanded?.(item())
     const look = () => looks[row.slot] ?? 0
     const isTabStop = createMemo(() => (look() & TAB_STOP) !== 0)
     const isSelected = createMemo(() => (look() & SELECTED) !== 0)
@@ -708,10 +710,10 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
         aria-level={hierarchy().levels[index()]}
         aria-posinset={hierarchy().positions[index()]}
         aria-setsize={shown() ? hierarchy().counts[hierarchy().parents[index()]! + 1] : undefined}
-        aria-expanded={expanded() === undefined ? undefined : expanded() ? 'true' : 'false'}
+        aria-expanded={ariaState(expanded())}
         aria-selected={selectable(item()) ? (isSelected() ? 'true' : 'false') : undefined}
         aria-disabled={props.rowDisabled?.(item()) ? 'true' : undefined}
-        data-tree-key={key()}
+        data-tree-key={shown() ? props.itemKey(item()) : undefined}
         data-index={index()}
         data-sidebar-row=""
         data-selected={isSelected() ? '' : undefined}

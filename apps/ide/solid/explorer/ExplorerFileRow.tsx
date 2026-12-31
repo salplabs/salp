@@ -94,7 +94,11 @@ export function ExplorerFileRow(props: {
     const { agentChanged, unused, problem, git, dirty } = look()
     return agentChanged || unused !== undefined || !!problem || !!git || dirty
   })
-  const renaming = createMemo(() => props.explorer.input.renaming() === props.row.path)
+  // Without a name being typed, a row that shows another file has nothing to do here.
+  const renaming = () => {
+    const path = props.explorer.input.renaming()
+    return path !== null && path === props.row.path
+  }
   return (
     <TreeRow
       label={props.row.name}
