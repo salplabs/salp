@@ -1,13 +1,15 @@
-import { createContext, omit, Show, useContext } from 'solid-js'
+import { createContext, Show, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { buttonElement, LOOK_PROPS, type ButtonProps } from './primitives'
 import { callEvent } from './events'
 import { hintRef } from './overlays/hint'
-import { ownProps } from './rest'
+import { applyRest, ownProps } from './rest'
 import { tabStyles as t } from './tabs.styles'
 import { classes } from './classes'
 
 export const TabActionContext = createContext<{ disabled: () => boolean } | null>(null)
+
+const TAB_LABEL_PROPS = ownProps('class', 'children', 'preview', 'fade')
 
 export function TabLabel(
   props: JSX.HTMLAttributes<HTMLSpanElement> & {
@@ -15,17 +17,17 @@ export function TabLabel(
     /** Fades its end on hover, below a control that shows then. */ fade?: boolean
   }
 ) {
-  const rest = omit(props, 'class', 'children', 'preview', 'fade')
-  return (
+  const element = (
     <span
-      {...rest}
       data-preview={props.preview || undefined}
       data-fade={props.fade ? '' : undefined}
       class={classes(t.label, props.class)}
     >
       {props.children}
     </span>
-  )
+  ) as HTMLSpanElement
+  applyRest(element, props, TAB_LABEL_PROPS)
+  return element
 }
 
 const TAB_ACTION_PROPS = ownProps(
