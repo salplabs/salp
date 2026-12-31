@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { onCleanup } from '@solidjs/signals'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { EditorDocument } from '@salplabs/pegea'
@@ -7,9 +8,16 @@ import { retainReadonlyResourcePath } from '../resources/resourceAccess'
 import { fileParts } from './fileRow'
 
 const speak = vi.hoisted(() => vi.fn())
+/** The tooltips on the page. */
+const hints = vi.hoisted(() => new Map<Element, object>())
 vi.mock('@salplabs/ui', async original => ({
   ...(await original<typeof import('@salplabs/ui')>()),
-  announce: speak
+  announce: speak,
+  hintRef: (props: object) => {
+    let trigger: Element
+    onCleanup(() => hints.delete(trigger))
+    return (element: Element) => hints.set((trigger = element), props)
+  }
 }))
 afterEach(closeEditors)
 
@@ -386,13 +394,25 @@ describe('definitions and references', () => {
 
     it('names its buttons and their keys', async () => {
       await peekAt(MATCHES, FILES)
-      const hint = () => document.getElementById('salp-hint')
       expect(button('Next definition')!.getAttribute('aria-keyshortcuts')).toBe('F12')
-      button('Previous definition')!.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
-      await vi.waitFor(() => expect(hint()?.textContent).toContain('Previous definition'))
-      expect(hint()!.textContent).toContain('F12')
+      expect(hints.get(button('Next definition')!)).toMatchObject({
+        content: 'Next definition',
+        shortcuts: ['F12']
+      })
+      expect(hints.get(button('Previous definition')!)).toMatchObject({
+        content: 'Previous definition',
+        shortcuts: ['Shift', 'F12']
+      })
       press('Escape')
-      await vi.waitFor(() => expect(hint()).toBeNull())
+      expect(hints.size).toBe(0)
+    })
+
+    it('does not run on while the key that opened it is still down', async () => {
+      const { project } = await peekAt(MATCHES, FILES)
+      expect(press('F12', { repeat: true })).toBe(true)
+      await settle()
+      expect(header()).toContain('1 of 3')
+      expect(project.loadFile).toHaveBeenCalledTimes(1)
     })
 
     it('has nothing to go through with a single match', async () => {
@@ -440,7 +460,7 @@ describe('definitions and references', () => {
     })
 
     it('stays where it is if a match cannot be loaded, and goes past it', async () => {
-      const { project, messages } = await peekAt(MATCHES, FILES)
+      const { project, messages, shown } = await peekAt(MATCHES, FILES)
       const lost = async () => {
         next()
         await vi.waitFor(() => expect(messages()).toHaveLength(1))
@@ -450,6 +470,8 @@ describe('definitions and references', () => {
       project.loadFile.mockResolvedValueOnce(null)
       await lost()
       expect(messages()).toEqual(['Could not load the definition.'])
+      shown.editor.panels.dismissMessage(shown.panels!.messages[0]!.id)
+      expect(preview()!.contains(document.activeElement)).toBe(true)
       previous()
       await vi.waitFor(() => expect(header()).toContain('3 of 3'))
       next()

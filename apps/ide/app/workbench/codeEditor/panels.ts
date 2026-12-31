@@ -436,7 +436,11 @@ export class EditorPanels {
     if (rest.length === this.messages.length) return
     this.messages = rest
     this.show()
-    if (focuses) this.view.focus()
+    if (!focuses) return
+    // An open peek goes on taking the keys.
+    const peek = this.view.dom.querySelector<HTMLElement>('[data-peek]')
+    if (peek) peek.focus({ preventScroll: true })
+    else this.view.focus()
   }
 
   // Go to line

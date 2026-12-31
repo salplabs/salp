@@ -25,12 +25,6 @@ interface Source {
   readonly isReadonly: boolean
 }
 
-/** A definition. Its position follows the edits of its file while the peek is open. */
-interface Place {
-  readonly uri: string
-  position: Position
-}
-
 interface Match {
   readonly index: number
   readonly path: string
@@ -62,10 +56,63 @@ export function showDefinitions(
   return new DefinitionPeek(editor, client, locations, signal).open(own + 1, text.lineAt(position))
 }
 
+/** Where the definitions are. Their positions follow edits, so going on still leads to them. */
+class Places {
+  private readonly positions: Position[]
+  private readonly followed = new Map<EditorDocument, { uri: string; stop(): void }>()
+
+  constructor(
+    private readonly client: IdeLanguageClient,
+    private readonly locations: readonly Location[],
+    private readonly onMoved: () => void
+  ) {
+    this.positions = locations.map(({ range }) => range.start)
+    for (const { uri } of locations) this.follow(uri)
+  }
+
+  get length(): number {
+    return this.locations.length
+  }
+
+  uriOf(index: number): string {
+    return this.locations[index]!.uri
+  }
+
+  positionOf(index: number): Position {
+    return this.positions[index]!
+  }
+
+  /** Follows the edits of a file if it is open. */
+  follow(uri: string, document = documentOf(this.client, uri)): void {
+    if (!document || this.followed.has(document)) return
+    const stop = document.subscribe(({ before, after, changes }) => {
+      this.locations.forEach((location, index) => {
+        if (location.uri !== uri) return
+        const offset = mapPosition(offsetOf(before, this.positions[index]!), changes, 1)
+        this.positions[index] = positionOf(after, offset)
+      })
+      this.onMoved()
+    })
+    this.followed.set(document, { uri, stop })
+  }
+
+  /** Lets go of the documents that closed. */
+  dropClosed(): void {
+    for (const [document, { uri, stop }] of this.followed)
+      if (documentOf(this.client, uri) !== document) {
+        stop()
+        this.followed.delete(document)
+      }
+  }
+
+  dispose(): void {
+    for (const { stop } of this.followed.values()) stop()
+  }
+}
+
 /** The panel around the matches. It stays where it is while they take turns in it. */
 class DefinitionPeek {
-  private readonly places: readonly Place[]
-  private readonly followed = new Map<EditorDocument, () => void>()
+  private readonly places: Places
   private readonly panel = document.createElement('section')
   private readonly label = document.createElement('span')
   private readonly counter = document.createElement('span')
@@ -84,8 +131,7 @@ class DefinitionPeek {
     private readonly signal: AbortSignal
   ) {
     const { view } = editor
-    this.places = locations.map(({ uri, range }) => ({ uri, position: range.start }))
-    for (const { uri } of this.places) this.follow(uri, documentOf(client, uri))
+    this.places = new Places(client, locations, () => this.describe())
     this.mostLines = view.height
       ? Math.max(1, Math.min(MOST_LINES, Math.floor(view.height / view.lineHeight) - 3))
       : MOST_LINES
@@ -116,7 +162,7 @@ class DefinitionPeek {
 
   private readonly dispose = () => {
     this.shown?.preview.close()
-    for (const stop of this.followed.values()) stop()
+    this.places.dispose()
     this.removeHints?.()
     this.panel.remove()
   }
@@ -138,8 +184,12 @@ class DefinitionPeek {
     let next = this.wrap(this.wanted + direction)
     // The one that could not be loaded is not on the screen, so going back means the one before.
     if (next === shown && !this.isLoading) next = this.wrap(next + direction)
-    if (next !== shown) return void this.show(next)
-    this.wanted = next
+    if (next === shown) this.cancelLoading()
+    else void this.show(next)
+  }
+
+  private cancelLoading(): void {
+    this.wanted = this.shown!.index
     this.isLoading = false
     this.request++
   }
@@ -154,7 +204,7 @@ class DefinitionPeek {
     let source: Source | null = null
     let failure: unknown
     try {
-      source = await loadSource(editor, client, this.places[index]!.uri)
+      source = await loadSource(editor, client, this.places.uriOf(index))
     } catch (error) {
       failure = error
     }
@@ -169,9 +219,9 @@ class DefinitionPeek {
   private replace(index: number, source: Source): void {
     const { places, mostLines, shown: previous } = this
     const { uri, path, text, language, isReadonly } = source
-    this.follow(uri, documentOf(this.client, uri))
+    places.follow(uri)
     const count = this.hasSeveral ? mostLines : Math.min(mostLines, text.lines)
-    const target = Math.min(places[index]!.position.line, text.lines - 1)
+    const target = Math.min(places.positionOf(index).line, text.lines - 1)
     const first = Math.max(0, Math.min(target - Math.floor(count / 3), text.lines - count))
     const preview = peek(
       this.editor.view,
@@ -192,6 +242,7 @@ class DefinitionPeek {
       if (previous.preview.element.contains(document.activeElement))
         preview.element.focus({ preventScroll: true })
       previous.preview.close()
+      places.dropClosed()
     }
     this.describe()
     if (this.hasSeveral) announce(`${this.counter.textContent}, ${this.label.textContent}`)
@@ -206,7 +257,7 @@ class DefinitionPeek {
         editor.commands.closeDefinition()
         return null
       }
-      if (lease) this.follow(source.uri, lease.document)
+      if (lease && !signal.aborted) this.places.follow(source.uri, lease.document)
       return lease
     } catch (error) {
       if (!signal.aborted) editor.panels.showError(error, 'Could not edit the definition')
@@ -214,25 +265,12 @@ class DefinitionPeek {
     }
   }
 
-  private follow(uri: string, document: EditorDocument | undefined): void {
-    if (!document || this.followed.has(document)) return
-    const stop = document.subscribe(({ before, after, changes }) => {
-      for (const place of this.places)
-        if (place.uri === uri) {
-          const offset = mapPosition(offsetOf(before, place.position), changes, 1)
-          place.position = positionOf(after, offset)
-        }
-      this.describe()
-    })
-    this.followed.set(document, stop)
-  }
-
   // Header
 
   private describe(): void {
     if (!this.shown) return
     const { index, path, isReadonly } = this.shown
-    const { line, character } = this.places[index]!.position
+    const { line, character } = this.places.positionOf(index)
     this.label.textContent = `${path}:${line + 1}:${character + 1}${isReadonly ? ' · Read only' : ''}`
     this.counter.textContent = `${index + 1} of ${this.places.length}`
   }
@@ -249,7 +287,7 @@ class DefinitionPeek {
     const open = button('Open in tab', () => {
       const { index, path } = this.shown!
       this.editor.commands.closeDefinition()
-      void this.client.project.openLocation(path, this.places[index]!.position, true)
+      void this.client.project.openLocation(path, this.places.positionOf(index), true)
     })
     header.append(
       open,
@@ -287,11 +325,12 @@ class DefinitionPeek {
     this.panel.addEventListener(
       'keydown',
       event => {
-        const { key, shiftKey, altKey, ctrlKey, metaKey, isComposing } = event
+        const { key, shiftKey, altKey, ctrlKey, metaKey, isComposing, repeat } = event
         if (key !== 'F12' || altKey || ctrlKey || metaKey || isComposing) return
         event.preventDefault()
         event.stopPropagation()
-        this.step(shiftKey ? -1 : 1)
+        // The key that opened the peek may still be down.
+        if (!repeat) this.step(shiftKey ? -1 : 1)
       },
       { capture: true }
     )
@@ -368,8 +407,10 @@ async function acquireSource(
   const disk = documentOf(client, uri) ? null : await project.loadFile(path)
   if (signal.aborted || isReadonlyResourcePath(path)) return null
   const document = documentOf(client, uri)
-  const content = document?.text.toString() ?? (disk && unixLines(disk.content))
-  if (content !== text.toString()) return 'changed'
+  if (document?.text !== text) {
+    const content = document?.text.toString() ?? (disk && unixLines(disk.content))
+    if (content !== text.toString()) return 'changed'
+  }
   if (document && !canEdit(editor, document)) return null
   const lease =
     document && (document === editor.document || !project.acquirePeek)
