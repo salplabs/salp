@@ -21,6 +21,7 @@
 
 use std::sync::{LazyLock, OnceLock};
 
+use crate::name_words::WordCounts;
 use crate::pack_spider::LightningStore;
 use crate::{PackRoots, ReferenceGraph, SortedNames};
 
@@ -77,12 +78,12 @@ static IDENTIFIERS: LazyLock<SortedNames> = LazyLock::new(|| {
 
 /// Files of [`CHECKED_KINDS`] among `files` (path and file type) with no
 /// known use. Other kinds are skipped before anything else is read.
-pub fn unused_files<'a>(
+pub(crate) fn unused_files<'a>(
     files: impl IntoIterator<Item = (&'a str, &'a str)>,
     store: &LightningStore,
     graph: &ReferenceGraph,
     roots: &PackRoots,
-    mentions: &SortedNames,
+    mentions: &WordCounts,
     keep: &salp_project_config::keep::KeepList,
 ) -> Vec<UnusedFile> {
     let mut unused = Vec::new();
@@ -131,7 +132,7 @@ pub fn unused_files<'a>(
             .into_iter()
             .flatten()
             .chain(identifiers())
-            .any(|name| mentions.contains(name));
+            .any(|name| mentions.writes(name));
         // The keep list is matched last: globs cost more than lookups.
         if mentioned || keep.keeps_file(path) {
             continue;

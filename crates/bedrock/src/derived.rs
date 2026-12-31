@@ -28,8 +28,8 @@ use std::sync::{Arc, OnceLock};
 pub(crate) enum Effect {
     /// A path was added or removed.
     Files = 1,
-    /// Any file was edited, added, removed or moved.
-    Text = 1 << 1,
+    /// The words in which commands, scripts and JSON UI can name a file.
+    Mentions = 1 << 1,
     /// What the index reads of a file, even if only its place in the text.
     Rows = 1 << 2,
     /// Which entities, items and blocks there are, or which kinds of files a
@@ -158,8 +158,8 @@ derived! {
 
     pub jigsaw: Fact<JigsawPackView>, stale_after: [Files, Jigsaw];
 
-    /// Files that nothing uses. Any text may name one.
-    pub unused_files: Fact<UnusedFilesView>, stale_after: [Text, Settings];
+    /// Files that nothing uses.
+    pub unused_files: Fact<UnusedFilesView>, stale_after: [Files, Rows, Mentions, Settings];
 }
 
 #[cfg(not(test))]

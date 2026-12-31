@@ -362,18 +362,10 @@ pub fn lang_analysis(db: &IndexDatabase, file: SourceFile) -> &Arc<crate::LangDo
     })
 }
 
-/// The names `file`'s text writes, with the `plain` ones if it can name assets
-/// ([`crate::unused_files::mentions_names`]).
-fn name_words(db: &IndexDatabase, file: SourceFile, plain: bool) -> Arc<NameWords> {
-    let text = file_facts::text(db, file);
-    let read = || Arc::new(NameWords::of(text, plain));
-    let words = db.node(file).words.get_or_init(read);
-    if words.has_plain() == plain {
-        Arc::clone(words)
-    } else {
-        // Read for other pack roots, in which the file has another place.
-        read()
-    }
+/// The names `file`'s text writes.
+fn name_words(db: &IndexDatabase, file: SourceFile) -> &Arc<NameWords> {
+    let read = || Arc::new(NameWords::of(file_facts::text(db, file)));
+    db.node(file).words.get_or_init(read)
 }
 
 /// Derive one part of the project index, in dependency order, so threadless
@@ -632,14 +624,6 @@ pub fn pack_unused_files(db: &IndexDatabase, workspace: IndexWorkspace) -> &Unus
             return Arc::new(UnusedFilesView { files: Vec::new() });
         }
         let roots = state.roots();
-        let texts: Vec<_> = state
-            .files()
-            .iter()
-            .filter(|file| {
-                crate::unused_files::mentions_names(&roots.classification_path(file.path(db)))
-            })
-            .map(|file| name_words(db, *file, true))
-            .collect();
         let files = state
             .files()
             .iter()
@@ -649,7 +633,7 @@ pub fn pack_unused_files(db: &IndexDatabase, workspace: IndexWorkspace) -> &Unus
             &state.facts.store,
             pack_reference_graph(db, workspace),
             roots,
-            &crate::SortedNames::new(texts.iter().flat_map(|text| text.words())),
+            state.facts.mentions(&state.pack(db)),
             state.keep(),
         );
         files.sort_by(|a, b| a.path.cmp(&b.path));

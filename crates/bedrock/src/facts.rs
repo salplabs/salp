@@ -16,7 +16,7 @@ use crate::index_queries::{
     SchemaContextView, SourceFile,
 };
 use crate::lightning_cache::{path_has_file_extension, IMAGE_SUFFIXES, TEXTURE_SET_SUFFIX};
-use crate::name_words::{NameWords, WordCounts};
+use crate::name_words::{NameWords, Named, WordCounts};
 use crate::pack_spider::{
     is_resolution_catalog_type, resolves_textures, SharedLightningEntry, TextureCatalogs,
     EVENT_USES, GROUP_USES,
@@ -29,6 +29,7 @@ use crate::project_index::{
 use crate::translation_uses::{
     names_translations, AuthoredKey, ContentIdentifiers, ContentKind, KeyUses,
 };
+use crate::unused_files::mentions_names;
 use crate::{
     BedrockProjectIndex, BedrockProjectSettings, BedrockSchemaContext, LightningFileEntry,
     LightningStore, PackRoots, SortedNames, WorldBlockSources,
@@ -108,8 +109,9 @@ impl SchemaContexts {
     }
 }
 
-/// The words of every text a translation key can be used in.
-#[derive(Clone, Default)]
+/// The words of the texts in which something can be named without a reference
+/// that the index types.
+#[derive(Clone)]
 pub(crate) struct Words {
     pub counts: WordCounts,
     /// The counted texts, by file handle.
@@ -117,8 +119,35 @@ pub(crate) struct Words {
 }
 
 impl Words {
-    /// Count the texts `changes` left instead of those before.
-    fn change(&mut self, pack: &Pack<'_>, changes: &[&Change]) -> bool {
+    fn new(pack: &Pack<'_>, named: Named) -> Self {
+        let mut words = Self {
+            counts: WordCounts::new(named),
+            texts: Paged::default(),
+        };
+        for &file in pack.files {
+            if words.reads(pack, file.path(pack.db)) {
+                words.replace(None, pack.db, Some(file));
+            }
+        }
+        words
+    }
+
+    /// Whether the text at `path` counts.
+    fn reads(&self, pack: &Pack<'_>, path: &str) -> bool {
+        match self.counts.named() {
+            // A languages.json catalog is also text in which a key can appear.
+            Named::Translations => names_translations(path),
+            Named::Files => mentions_names(&pack.roots.classification_path(path)),
+        }
+    }
+
+    /// Count the texts `changes` left instead of those before. Whether that
+    /// made a word appear or disappear.
+    fn change(&mut self, pack: &Pack<'_>, changes: &[Change]) -> bool {
+        let changes: Vec<_> = changes
+            .iter()
+            .filter(|change| self.reads(pack, &change.path))
+            .collect();
         // A file may have moved from one changed path to another, so every
         // previous text is taken before any new one is put in its place.
         let held: Vec<_> = changes
@@ -163,6 +192,8 @@ pub(crate) struct Facts {
     scripts: usize,
     // Only projects with authored translation keys need this relationship.
     pub words: OnceLock<Words>,
+    /// Made when someone asks for unused files.
+    mentions: OnceLock<Words>,
     components: Arc<BTreeMap<String, BTreeSet<String>>>,
     /// What is made of the tables above, with the rules for when it is stale.
     pub derived: Derived,
@@ -316,9 +347,6 @@ impl Facts {
     /// if a snapshot holds them.
     pub fn apply(&mut self, pack: &Pack<'_>, changes: &[Change]) {
         let roots = pack.roots;
-        if !changes.is_empty() {
-            self.derived.forget(Effect::Text);
-        }
         let mut added_or_removed = Vec::new();
         for change in changes {
             let file = pack.file(&change.path);
@@ -355,19 +383,16 @@ impl Facts {
                 self.words.take();
             }
         }
-        if let Some(words) = self.words.get_mut() {
-            // A languages.json catalog is also text in which a key can appear.
-            let texts: Vec<_> = changes
-                .iter()
-                .filter(|change| names_translations(&change.path))
-                .collect();
-            if words.change(pack, &texts) {
-                // Text can mention a translation without emitting a lightning row.
-                self.derived.forget(Effect::Words);
-                if let Some(index) = self.derived.index.take() {
-                    self.derived.reworded_index = Some(index);
-                }
+        let reworded = |words: Option<&mut Words>| words.is_some_and(|w| w.change(pack, changes));
+        if reworded(self.words.get_mut()) {
+            // Text can mention a translation without emitting a lightning row.
+            self.derived.forget(Effect::Words);
+            if let Some(index) = self.derived.index.take() {
+                self.derived.reworded_index = Some(index);
             }
+        }
+        if reworded(self.mentions.get_mut()) {
+            self.derived.forget(Effect::Mentions);
         }
 
         let last = self.edited.take().filter(|_| added_or_removed.is_empty());
@@ -638,6 +663,12 @@ impl Facts {
         )
     }
 
+    /// The words of commands, scripts and JSON UI, which can name files.
+    pub fn mentions(&self, pack: &Pack<'_>) -> &WordCounts {
+        let words = self.mentions.get_or_init(|| Words::new(pack, Named::Files));
+        &words.counts
+    }
+
     /// The project's own translation keys nothing else is known to use; see
     /// [`crate::translation_uses`]. File texts are read only when there are
     /// such keys.
@@ -696,15 +727,9 @@ impl Facts {
         } else {
             ContentIdentifiers::default()
         };
-        let words = self.words.get_or_init(|| {
-            let mut words = Words::default();
-            for &file in pack.files {
-                if names_translations(file.path(pack.db)) {
-                    words.replace(None, pack.db, Some(file));
-                }
-            }
-            words
-        });
+        let words = self
+            .words
+            .get_or_init(|| Words::new(pack, Named::Translations));
         let uses = KeyUses {
             counts: &words.counts,
             outputs: &outputs.words,

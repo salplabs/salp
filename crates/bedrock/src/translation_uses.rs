@@ -212,6 +212,7 @@ impl<'a> AuthoredKey<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::name_words::Named;
 
     /// Whether `key` is used by `text` in a project that defines one entity,
     /// item and block.
@@ -230,9 +231,9 @@ mod tests {
 
     fn used_with(key: &str, text: &str, content: &ContentIdentifiers) -> bool {
         let key = AuthoredKey::new(key, Some("demo")).unwrap_or_else(|| panic!("{key} is checked"));
-        let mut counts = WordCounts::default();
+        let mut counts = WordCounts::new(Named::Translations);
         counts.change(None, Some(&text.into()));
-        let none = WordCounts::default();
+        let none = WordCounts::new(Named::Translations);
         let used = |counts, outputs: &[Arc<NameWords>]| {
             key.used(&KeyUses {
                 counts,
@@ -242,10 +243,7 @@ mod tests {
         };
         // A stale output's words count like those of a project file.
         let by_file = used(&counts, &[]);
-        assert_eq!(
-            by_file,
-            used(&none, &[Arc::new(NameWords::of(text, false))])
-        );
+        assert_eq!(by_file, used(&none, &[Arc::new(NameWords::of(text))]));
         by_file
     }
 

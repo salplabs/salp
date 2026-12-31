@@ -2527,21 +2527,18 @@ fn an_edit_rebuilds_only_what_reads_it() {
     let lang = file("RP/texts/en_US.lang", "demo.quest.a=A");
     let workspace = workspace(db.write(), vec![cow, function, texture, lang]);
 
-    // Any text may name a file, so the list of unused ones is always checked.
-    let text_only = ["unused_files"];
+    // Only commands, scripts and JSON UI name files in their text.
     assert_eq!(
         rebuilt(&mut db, workspace, |db| {
             function.set_revision(db, "say bye".into());
         }),
-        text_only
+        ["unused_files"]
     );
-    assert_eq!(
-        rebuilt(&mut db, workspace, |db| {
-            let text = entity("demo:cow").replace('{', "{ ");
-            cow.set_revision(db, text.as_str().into());
-        }),
-        text_only
-    );
+    assert!(rebuilt(&mut db, workspace, |db| {
+        let text = entity("demo:cow").replace('{', "{ ");
+        cow.set_revision(db, text.as_str().into());
+    })
+    .is_empty());
     // Another name.
     assert_eq!(
         rebuilt(&mut db, workspace, |db| {
@@ -2562,7 +2559,7 @@ fn an_edit_rebuilds_only_what_reads_it() {
         rebuilt(&mut db, workspace, |db| {
             lang.set_revision(db, "demo.quest.a=B".into());
         }),
-        ["unused_keys", "index", "unused_files"]
+        ["unused_keys", "index"]
     );
     // One file less. What names mean is the same, except for paths.
     assert_eq!(
@@ -2635,7 +2632,6 @@ fn words_follow_the_pack_a_file_is_in() {
     ];
     let workspace = workspace(db.write(), files);
     pack_unused_files(&db, workspace);
-    name_words(&db, workspace.files(&db)[0], false);
     workspace.set_resource_pack(db.write(), Some("other".into()));
     assert_matches_fresh(&db, workspace);
 }
@@ -2781,14 +2777,22 @@ fn make_one_edit_of_each_kind() {
     check(&db);
     town_file.set_revision(db.write(), town("demo:street").into());
     check(&db);
-    // Only text, which names a file.
-    hud.set_revision(db.write(), r#"{"a":"textures/items/hat"}"#.into());
-    check(&db);
 
     // Files come and go.
     files.extend([image, ping]);
     workspace.set_files(db.write(), files.clone());
     check(&db);
+    // Only a text uses the new image, then nothing, then another file.
+    workspace.set_keep(db.write(), Vec::new());
+    check(&db);
+    hud.set_revision(db.write(), r#"{"a":"textures/items/hat"}"#.into());
+    check(&db);
+    hud.set_revision(db.write(), "{}".into());
+    check(&db);
+    for texture in ["textures/items/hat", "textures/blocks/gold"] {
+        hat_file.set_revision(db.write(), hat(texture).into());
+        check(&db);
+    }
     gold.set_path(db.write(), "RP/textures/blocks/silver.png".into());
     check(&db);
     gold.set_path(db.write(), "RP/textures/blocks/gold.png".into());
