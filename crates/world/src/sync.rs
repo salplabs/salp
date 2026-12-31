@@ -256,6 +256,20 @@ pub(crate) fn replace_world_directory(
         .canonicalize()
         .map_err(|error| WorldError::from_io(parent, error))?;
     let destination = parent.join(name);
+    let replace = force && destination.symlink_metadata().is_ok();
+    if replace && (!destination.is_dir() || destination.is_symlink()) {
+        return Err(WorldError::PathConfinement { path: destination });
+    }
+    let lock = |world: &Path| {
+        let db = world.join("db");
+        if db.try_exists().map_err(|error| WorldError::from_io(&db, error))? {
+            crate::world_db::WorldLock::acquire(&db).map(Some)
+        } else {
+            Ok(None)
+        }
+    };
+    let _source_lock = lock(source)?;
+    let _destination_lock = lock(&destination)?;
     let work = work_directory(&parent)?;
     let staging = work.path().join("new");
     copy_directory(source, &staging, SymbolicLinks::Follow).map_err(|error| match error {
@@ -268,10 +282,7 @@ pub(crate) fn replace_world_directory(
 
     // Keep recovery data outside the temporary directory. Even a failed
     // restore must never put the only copy under automatic cleanup.
-    let previous = if force && destination.symlink_metadata().is_ok() {
-        if !destination.is_dir() || destination.is_symlink() {
-            return Err(WorldError::PathConfinement { path: destination });
-        }
+    let previous = if replace {
         let work_name = work.path().file_name().unwrap().to_string_lossy();
         let name = name.to_string_lossy();
         let previous = parent.join(if backup {
@@ -557,6 +568,31 @@ mod tests {
             fs::create_dir_all(root.join("one")).unwrap();
             fs::create_dir_all(root.join("two/demo")).unwrap();
             check(root);
+        });
+    }
+
+    #[test]
+    fn confirmed_sync_without_backup_refuses_an_open_world_in_either_direction() {
+        with_project_worlds(|root| {
+            let project = root.join("one/map/db");
+            let installed = select_minecraft_root().unwrap().join("map/db");
+            for (db, data) in [(&project, "project"), (&installed, "installed")] {
+                fs::create_dir_all(db).unwrap();
+                fs::write(db.join("chunk"), data).unwrap();
+            }
+            let lock = crate::world_db::WorldLock::acquire(&installed).unwrap();
+            for direction in [SyncDirection::Push, SyncDirection::Pull] {
+                let plan = plan_sync(root, None, direction, Some("map"), false).unwrap();
+                assert!(plan.destination_exists);
+                let error = execute_sync(root, &plan).unwrap_err();
+                assert!(error.to_string().contains("open in another program"));
+                assert_eq!(fs::read(project.join("chunk")).unwrap(), b"project");
+                assert_eq!(fs::read(installed.join("chunk")).unwrap(), b"installed");
+            }
+            drop(lock);
+            let push = plan_sync(root, None, SyncDirection::Push, Some("map"), false).unwrap();
+            execute_sync(root, &push).unwrap();
+            assert_eq!(fs::read(installed.join("chunk")).unwrap(), b"project");
         });
     }
 
