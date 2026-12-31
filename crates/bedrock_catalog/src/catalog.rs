@@ -3149,10 +3149,7 @@ fn schema_condition_matches<'v, I: JsonRead<'v>>(
             }
         }
         if let Some(values) = condition.get("enum").and_then(Schema::as_array) {
-            if !values
-                .iter()
-                .any(|expected| schema_ir::instance_equals(value, expected))
-            {
+            if !schema_ir::instance_is_one_of(value, values) {
                 return Some(false);
             }
         }

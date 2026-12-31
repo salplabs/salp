@@ -670,10 +670,7 @@ impl BedrockCatalog {
             .and_then(Schema::as_array)
         {
             known = true;
-            if !values
-                .iter()
-                .any(|value| schema_ir::instance_equals(instance, value))
-            {
+            if !schema_ir::instance_is_one_of(instance, values) {
                 return Some(false);
             }
         }

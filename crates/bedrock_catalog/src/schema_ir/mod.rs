@@ -1097,6 +1097,17 @@ pub(crate) fn instance_equals<'v, I: salp_json::JsonRead<'v>>(
     }
 }
 
+/// Whether a JSON instance equals one of the literals of an `enum`.
+pub(crate) fn instance_is_one_of<'v, I: salp_json::JsonRead<'v>>(
+    instance: I,
+    values: Array<'_>,
+) -> bool {
+    match instance.as_str() {
+        Some(text) => values.contains_str(text),
+        None => values.iter().any(|value| instance_equals(instance, value)),
+    }
+}
+
 /// An array node's items.
 #[derive(Clone, Copy)]
 pub(crate) struct Array<'a> {
