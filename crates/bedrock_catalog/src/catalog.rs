@@ -1960,6 +1960,13 @@ impl BedrockCatalog {
             .unwrap_or(kind)
     }
 
+    /// The category a file-definition kind is listed under, when authored.
+    pub fn feature_category(&self, kind: &str) -> Option<&str> {
+        self.feature_presentation
+            .get(kind)
+            .map(|presentation| presentation.view.category.as_str())
+    }
+
     pub fn file_feature_views(&self) -> impl Iterator<Item = (&str, &FileFeatureView)> {
         self.feature_presentation
             .iter()

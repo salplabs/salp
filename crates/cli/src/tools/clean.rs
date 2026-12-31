@@ -17,9 +17,7 @@ pub async fn run(config: &str, cache: bool) -> Result<()> {
             println!("{} {} (already clean)", ui::label("Skipped"), cache_dir);
             return Ok(());
         }
-        let mut entries = fs.read_dir(cache_dir).await.into_diagnostic()?;
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
-        for entry in entries {
+        for entry in fs.read_dir(cache_dir).await.into_diagnostic()? {
             if entry.name == OWNERSHIP_CACHE {
                 println!(
                     "{} {} (records which packs Salp owns)",
