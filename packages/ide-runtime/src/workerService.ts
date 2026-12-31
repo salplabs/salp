@@ -1,4 +1,4 @@
-import { SERVICE_ROUTES, type Request, type Response } from '@salpland/protocol'
+import { SERVICE_ROUTES, type Request, type Response } from '@salplabs/protocol'
 import { acquireBrowserProjectRoot } from './browserProjectRoots'
 import type { WasmServiceModule } from './browserWasmService'
 import { decodeWorldChunkOutcomes, decodeWorldRegionOutcomes } from './worldPreviewBinary'

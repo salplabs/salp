@@ -1,5 +1,5 @@
-import { requestSymbolReferences } from '@salpland/ide-runtime/browser'
-import type { FeatureGroup, LanguageServerConnection } from '@salpland/ide-runtime/protocol'
+import { requestSymbolReferences } from '@salplabs/ide-runtime/browser'
+import type { FeatureGroup, LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { ProjectOperation } from '~/utils/projectOperation'
 import type { AgentInspectionHost, FeatureInspection } from './inspectionTools'
 import { projectPath } from './projectPaths'

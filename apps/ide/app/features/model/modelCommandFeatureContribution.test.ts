@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vite-plus/test'
-import { parseJsonc } from '@salpland/ide-runtime/browser'
+import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import { modelCommandToolkit } from './modelCommandFeatureContribution'
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   parseJsonc: vi.fn(async (source: string) => JSON.parse(source))
 }))
 it('uses canonical runtime parsing and refuses animation curve sidecars before patching', async () => {

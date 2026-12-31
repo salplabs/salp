@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/json-source",
+  "name": "@salplabs/json-source",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,8 +14,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/columns": "workspace:*",
-    "@salpland/pegea": "workspace:*"
+    "@salplabs/columns": "workspace:*",
+    "@salplabs/pegea": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

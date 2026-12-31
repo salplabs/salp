@@ -1,5 +1,5 @@
 import { Match, Show, Switch } from 'solid-js'
-import { Button, IconButton, SidebarNotice, Window, writeClipboardText } from '@salpland/ui'
+import { Button, IconButton, SidebarNotice, Window, writeClipboardText } from '@salplabs/ui'
 import { MinecraftConnection } from '../minecraft/MinecraftConnection'
 import type { DeviceDependencies, SettingsDependencies } from '../runtime/serviceContracts'
 import { RELOAD_SETTING } from './settingsIndex'

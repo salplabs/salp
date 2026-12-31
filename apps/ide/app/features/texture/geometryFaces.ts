@@ -3,8 +3,8 @@ import {
   FACE_NAMES,
   type EditableGeometry,
   type FaceName
-} from '@salpland/editor-model'
-import { faceUvRegion, type FaceUvRegion } from '@salpland/model-viewer/core'
+} from '@salplabs/editor-model'
+import { faceUvRegion, type FaceUvRegion } from '@salplabs/model-viewer/core'
 
 /** One textured face, in the texels its geometry's UVs measure. */
 export type GeometryFace = FaceUvRegion & {

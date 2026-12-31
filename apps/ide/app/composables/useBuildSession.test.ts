@@ -1,10 +1,10 @@
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
 import { createSignal } from '@solidjs/signals'
-import { HostFailure } from '@salpland/ide-runtime/protocol'
+import { HostFailure } from '@salplabs/ide-runtime/protocol'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BuildStats, OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { BuildStats, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { useBuildSession } from './useBuildSession'
 
 const stats = { filesWritten: 1, warnings: [] } as unknown as BuildStats

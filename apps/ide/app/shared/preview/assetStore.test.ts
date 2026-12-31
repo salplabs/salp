@@ -1,8 +1,8 @@
 import * as imageCodec from '~/shared/image/imageCodec'
-import { WorkspaceSources } from '@salpland/ide-core/workspace'
+import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { encodeImage } from '@salpland/image-codec'
-import { AssetChangeBus } from '@salpland/asset-source'
+import { encodeImage } from '@salplabs/image-codec'
+import { AssetChangeBus } from '@salplabs/asset-source'
 import {
   PreviewAssetStore,
   assetPathsMatch,

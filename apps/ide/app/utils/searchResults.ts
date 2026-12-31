@@ -1,4 +1,4 @@
-import type { ProjectSearchMatch } from '@salpland/ide-runtime/protocol'
+import type { ProjectSearchMatch } from '@salplabs/ide-runtime/protocol'
 
 type SearchFileGroup = {
   path: string

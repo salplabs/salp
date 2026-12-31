@@ -1,4 +1,4 @@
-import { assertPhase, createGenerationGate, type GenerationGate } from '@salpland/task-queue'
+import { assertPhase, createGenerationGate, type GenerationGate } from '@salplabs/task-queue'
 
 /** Region streaming lifecycle; frame queue + re-entry live on the same control. */
 type WorldStreamPhase = 'idle' | 'running' | 'disposed'

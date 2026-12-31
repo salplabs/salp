@@ -1,4 +1,4 @@
-import type { TextureOperation } from '@salpland/agent-host/textureContracts'
+import type { TextureOperation } from '@salplabs/agent-host/textureContracts'
 
 /**
  * What the agent's texture tools need from the texture feature: pixel operations from the texture
@@ -25,7 +25,7 @@ export type FaceRegion = {
 
 export type Palette = Map<string, Rgba>
 
-export type { TextureOperation } from '@salpland/agent-host/textureContracts'
+export type { TextureOperation } from '@salplabs/agent-host/textureContracts'
 
 export type EditOutcome = { image: ImageData; changed: number }
 

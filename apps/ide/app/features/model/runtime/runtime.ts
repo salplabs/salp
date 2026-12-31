@@ -1,4 +1,4 @@
-import type { EditorPanelDescriptor, EditorPanelLayoutState } from '@salpland/ui/editor-panel-model'
+import type { EditorPanelDescriptor, EditorPanelLayoutState } from '@salplabs/ui/editor-panel-model'
 import type { BiomeTintPreviewState } from '~/features/biome/model/biomeTintStore'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import type {

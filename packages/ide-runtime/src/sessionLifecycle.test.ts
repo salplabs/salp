@@ -131,7 +131,7 @@ it('lets host.dispose drain commit while close does not cancel publication', asy
 })
 
 it('rejects an in-flight graph snapshot completed after its session is disposed', async () => {
-  let finish!: (graph: import('@salpland/protocol').BuildDependencyGraph) => void
+  let finish!: (graph: import('@salplabs/protocol').BuildDependencyGraph) => void
   const host: ProjectSession = {
     build: vi.fn(),
     lint: vi.fn(),

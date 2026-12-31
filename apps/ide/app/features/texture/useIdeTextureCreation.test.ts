@@ -5,13 +5,13 @@ import { expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { useIdeTextureCreation } from './useIdeTextureCreation'
 
-vi.mock('@salpland/ide-runtime/browser/shell', async importOriginal => ({
+vi.mock('@salplabs/ide-runtime/browser/shell', async importOriginal => ({
   ...(await importOriginal<object>()),
   formatSource: (await import('../../../test/formatSource')).formatSource
 }))
 
-vi.mock('@salpland/ide-runtime/browser', async importOriginal => ({
-  ...(await importOriginal<typeof import('@salpland/ide-runtime/browser')>()),
+vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
   parseJsonc: async (source: string) => JSON.parse(source)
 }))
 

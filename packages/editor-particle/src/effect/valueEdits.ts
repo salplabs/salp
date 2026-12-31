@@ -1,4 +1,4 @@
-import { childPointer, uniqueKey, valueAtPointer } from '@salpland/json-source'
+import { childPointer, uniqueKey, valueAtPointer } from '@salplabs/json-source'
 import type { ParticleEffectEdit } from './effectEdits'
 import type { ParticleField } from './fields'
 import {

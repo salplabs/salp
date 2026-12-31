@@ -4,7 +4,7 @@ import {
   normalizeParticleVariableName,
   particleComponentPointer,
   particleVariableReport
-} from '@salpland/editor-particle'
+} from '@salplabs/editor-particle'
 import {
   SCENARIO_PRESETS,
   loadScenarioFile,

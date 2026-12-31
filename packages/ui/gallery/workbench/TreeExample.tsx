@@ -9,7 +9,7 @@ import {
   TreeRow,
   type SidebarAction,
   type TreeHandle
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { EXAMPLE_TREE, type ExampleTreeItem } from './tree-data'
 
 /** A domain-free tree composition, shared with the focused gallery interaction tests. */

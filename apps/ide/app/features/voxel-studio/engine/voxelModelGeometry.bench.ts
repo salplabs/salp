@@ -1,11 +1,11 @@
 import { afterAll, describe, test } from 'vitest'
-import { compileBedrockGeometry } from '@salpland/model-viewer/core'
+import { compileBedrockGeometry } from '@salplabs/model-viewer/core'
 import {
   packModelInstances,
   writeRectQuad,
   type VoxelGpuMesh,
   type VoxelModelInstance
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { resolveVanillaBlockModel } from './vanillaBlockModels'
 import {
   bakeVoxelModel,

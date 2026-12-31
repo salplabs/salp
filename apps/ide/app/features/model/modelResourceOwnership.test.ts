@@ -11,8 +11,8 @@ import {
   parseGeometryDocument,
   parseAnimationDocument,
   serializeAnimationDocument
-} from '@salpland/editor-model'
-import { animationEditorDataPath, serializeAnimationEditorData } from '@salpland/editor-model'
+} from '@salplabs/editor-model'
+import { animationEditorDataPath, serializeAnimationEditorData } from '@salplabs/editor-model'
 import { modelFileOpeners } from './modelFileOpeners'
 import { resolveAnimationAssets } from './previewAssets'
 import type { FileOpenerHost } from '~/shared/fileOpeners'

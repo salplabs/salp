@@ -8,7 +8,7 @@ import {
   serializeGeometryDocument,
   type EditableCube,
   type EditableGeometry
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 function makeCube(overrides: Partial<EditableCube> = {}): EditableCube {
   return {
@@ -24,7 +24,7 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
     description: { identifier: 'test:geo' },
     bones: [{ name: 'body', cubes: [cube, ...others] }]
   }
-  const document = createCell<import('@salpland/editor-model').GeometryDocument | null>(
+  const document = createCell<import('@salplabs/editor-model').GeometryDocument | null>(
     {
       formatVersion: '1.12.0',
       geometries: [geometry],

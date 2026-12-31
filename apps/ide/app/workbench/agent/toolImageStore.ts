@@ -1,5 +1,5 @@
-import { readToolImages, type ToolResultImage } from '@salpland/agent-host/toolResults'
-import { STORAGE_AREAS } from '@salpland/ide-runtime/protocol'
+import { readToolImages, type ToolResultImage } from '@salplabs/agent-host/toolResults'
+import { STORAGE_AREAS } from '@salplabs/ide-runtime/protocol'
 import { createProjectRecords, recordPrefix } from './projectRecords'
 
 /**

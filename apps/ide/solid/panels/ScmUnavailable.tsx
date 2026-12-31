@@ -1,5 +1,5 @@
 import { Show } from 'solid-js'
-import { Button, Empty } from '@salpland/ui'
+import { Button, Empty } from '@salplabs/ui'
 import { PanelLoading } from './PanelLoading'
 import type { SourceControl } from '../runtime/panels/sourceControl'
 

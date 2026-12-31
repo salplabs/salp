@@ -10,7 +10,7 @@ export type { McStructurePathOptions } from './mcstructurePath'
 export { validateMcstructurePath } from './mcstructurePath'
 
 export type McStructureCreateOptions = Omit<
-  import('@salpland/protocol').StructureCreateRequest,
+  import('@salplabs/protocol').StructureCreateRequest,
   'size' | 'initialBlock'
 > & {
   size: McStructureSize
@@ -34,7 +34,7 @@ export type McStructureSession = {
     min: [number, number, number],
     max: [number, number, number],
     layer?: 'primary' | 'secondary'
-  ) => Promise<import('@salpland/protocol').WorldBlockReadResult>
+  ) => Promise<import('@salplabs/protocol').WorldBlockReadResult>
   undo: () => Promise<McStructurePreview | null>
   redo: () => Promise<McStructurePreview | null>
   resize: (size: McStructureSize) => Promise<McStructurePreview>

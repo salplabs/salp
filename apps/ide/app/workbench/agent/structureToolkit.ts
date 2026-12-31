@@ -1,5 +1,5 @@
-import type { StructureOperation } from '@salpland/agent-host/structureContracts'
-import type { McStructureBlock, McStructureEdit } from '@salpland/ide-runtime/protocol'
+import type { StructureOperation } from '@salplabs/agent-host/structureContracts'
+import type { McStructureBlock, McStructureEdit } from '@salplabs/ide-runtime/protocol'
 
 /**
  * What the agent's structure tools need from the structure feature: the Rust structure engine,
@@ -8,7 +8,7 @@ import type { McStructureBlock, McStructureEdit } from '@salpland/ide-runtime/pr
  * packages itself.
  */
 
-export type { StructureOperation } from '@salpland/agent-host/structureContracts'
+export type { StructureOperation } from '@salplabs/agent-host/structureContracts'
 
 export type StructureSize = [number, number, number]
 
@@ -52,7 +52,7 @@ export type StructureToolkit = {
   /** Block identifiers the project knows: vanilla plus its own blocks. Null when unavailable. */
   knownBlocks(project: {
     /** The layered index's library; without it, the release's alone. */
-    requestWorldBlocks?(): Promise<import('@salpland/ide-runtime/browser').WorldBlocks>
+    requestWorldBlocks?(): Promise<import('@salplabs/ide-runtime/browser').WorldBlocks>
   }): Promise<ReadonlySet<string> | null>
   /** A block, null for structure void, or an error message. */
   parseBlock(spec: string, palette: ReadonlyMap<string, string>): McStructureBlock | null | string

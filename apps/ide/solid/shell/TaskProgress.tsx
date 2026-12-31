@@ -7,7 +7,7 @@ import {
   MorphDockPill,
   Progress,
   type MorphDockTrigger
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { taskProgress, type TaskProgress as Task } from '~/shared/taskProgress'
 import { shellStyles as s } from './shell.styles'
 

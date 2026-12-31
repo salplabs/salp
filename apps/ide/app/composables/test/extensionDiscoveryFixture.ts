@@ -1,6 +1,6 @@
-import { PROTOCOL_VERSION } from '@salpland/ide-runtime/protocol'
-import type { Request } from '@salpland/ide-runtime/desktop'
-import { decodeFrame, encodeFrame } from '@salpland/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/ide-runtime/protocol'
+import type { Request } from '@salplabs/ide-runtime/desktop'
+import { decodeFrame, encodeFrame } from '@salplabs/protocol'
 
 export const GLOBAL_EXTENSION_ROOT = '/extensions'
 

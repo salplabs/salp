@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createStore, onSettled } from '@solidjs/signals'
-import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
+import type { ViewportOrbit } from '@salplabs/model-viewer/orbit'
 import { flushPromises, mountOwner } from '../../../test/owner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -32,8 +32,8 @@ vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const Renderer = mockParticleRenderer(counts, 'rendererDispose')
   return { openParticleViewport: async () => new Renderer() }
 })
-vi.mock('@salpland/model-viewer/orbit', async importOriginal => {
-  const { ViewportOrbit } = await importOriginal<typeof import('@salpland/model-viewer/orbit')>()
+vi.mock('@salplabs/model-viewer/orbit', async importOriginal => {
+  const { ViewportOrbit } = await importOriginal<typeof import('@salplabs/model-viewer/orbit')>()
   return {
     ViewportOrbit: class extends ViewportOrbit {
       constructor(...args: ConstructorParameters<typeof ViewportOrbit>) {
@@ -52,7 +52,7 @@ vi.mock('@salpland/model-viewer/orbit', async importOriginal => {
     }
   }
 })
-vi.mock('@salpland/particle-renderer', async () => {
+vi.mock('@salplabs/particle-renderer', async () => {
   return {
     ParticleRuntime: class {
       diagnostics = []

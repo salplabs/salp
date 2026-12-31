@@ -1,4 +1,4 @@
-import type { ReadonlyResourceHost, ResourcePacksStatus } from '@salpland/ide-extension-api'
+import type { ReadonlyResourceHost, ResourcePacksStatus } from '@salplabs/ide-extension-api'
 import { vanillaPacks, type VanillaPacks } from '~/shared/vanillaPacks'
 import { VanillaPacksNotice } from './VanillaPacksNotice'
 

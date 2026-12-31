@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { TreeContextMenu, type MenuHeader, type MenuItem } from '@salpland/ui'
+import { TreeContextMenu, type MenuHeader, type MenuItem } from '@salplabs/ui'
 import type { EditorGroup } from '../runtime/editor/group'
 
 /** The menu is made for the editor as it is when it opens. Its commands run once focus is back. */

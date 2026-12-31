@@ -1,4 +1,4 @@
-import { grown } from '@salpland/columns'
+import { grown } from '@salplabs/columns'
 import { Ranges, SlotSet } from './slots'
 
 export { grown, SlotSet }

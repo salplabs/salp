@@ -7,7 +7,7 @@ import {
   ToolbarToggleButton,
   ViewportBar,
   ViewportBarDivider
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   entityQueries,
   queryKind,

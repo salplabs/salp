@@ -1,4 +1,4 @@
-import type { ParticleConfig, ParticleExpression } from '@salpland/particle-renderer/core'
+import type { ParticleConfig, ParticleExpression } from '@salplabs/particle-renderer/core'
 
 type Vec3 = [number, number, number]
 

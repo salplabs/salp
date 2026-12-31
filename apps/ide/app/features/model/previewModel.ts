@@ -3,8 +3,8 @@
  * thumbnails, feature visual views and the agent's model renders. Textures
  * come as pixels, so no preview fetches a file of its own.
  */
-import { Model, paintTexture } from '@salpland/model-viewer/scene'
-import type { IGeoSchema } from '@salpland/model-viewer/core'
+import { Model, paintTexture } from '@salplabs/model-viewer/scene'
+import type { IGeoSchema } from '@salplabs/model-viewer/core'
 
 /** The texture key the main texture draws under. */
 export const MAIN_TEXTURE = 'preview:main'

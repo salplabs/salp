@@ -1,6 +1,6 @@
 import type { WorkspaceRecoveryStorage } from '~/workbench/editor/workspaceRecovery'
-import { BLOB_KEY, decodeFrame, encodeFrame } from '@salpland/protocol'
-import * as shell from '@salpland/ide-runtime/desktop/recovery'
+import { BLOB_KEY, decodeFrame, encodeFrame } from '@salplabs/protocol'
+import * as shell from '@salplabs/ide-runtime/desktop/recovery'
 
 type Transport = Pick<
   typeof shell,

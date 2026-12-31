@@ -1,5 +1,5 @@
 import type { PixelRect } from './pixelRegion'
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 
 export type TextureAdjustments = {
   hue: number

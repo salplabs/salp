@@ -1,4 +1,4 @@
-import type { BuildChange, OpenedProject, ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import type { BuildChange, OpenedProject, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { configuredWorldFilter } from './workspaceEvents'
 

@@ -1,6 +1,6 @@
-import { mapConcurrent } from '@salpland/task-queue'
+import { mapConcurrent } from '@salplabs/task-queue'
 import { taskProgress } from '~/shared/taskProgress'
-import { isOperationRetired } from '@salpland/ide-core/workspace'
+import { isOperationRetired } from '@salplabs/ide-core/workspace'
 import { createMemo, createSignal, getOwner, onCleanup } from '@solidjs/signals'
 
 import {
@@ -12,7 +12,7 @@ import {
   purgeProjectTrash,
   purgeExpiredProjectTrash,
   type ProjectTrashEntry
-} from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/ide-runtime/browser/shell'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
 import type { IdeMenuItem, IdeMenuSections } from '~/utils/contextMenu'
 import { displayKeybindParts, type ActionKeybind } from '~/utils/actions'
@@ -37,7 +37,7 @@ import {
 } from '~/utils/explorerClipboard'
 import { hasAltModifier, isMacPlatform, normalizeKeyboardShortcut } from '~/utils/keyboard'
 import { preferenceSnapshot } from '~/utils/idePreferences'
-import { treeRenameKey, writeClipboardText } from '@salpland/ui'
+import { treeRenameKey, writeClipboardText } from '@salplabs/ui'
 import {
   ancestorPaths,
   baseName,

@@ -15,7 +15,7 @@ import { solidIcons } from './solidIcons.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 /** Nothing here runs an engine, so the test also works before they are built. */
-const engines = /^@salpland\/salp-wasm\//
+const engines = /^@salplabs\/salp-wasm\//
 
 test('the production Solid pipeline renders shell and floating agent glyphs without missing placeholders', async () => {
   const { build } = await import('vite')
@@ -28,7 +28,7 @@ test('the production Solid pipeline renders shell and floating agent glyphs with
     `
     import { render } from '@solidjs/web';
     import { onSettled } from 'solid-js';
-    import { ToolbarButton } from '@salpland/ui';
+    import { ToolbarButton } from '@salplabs/ui';
     import { ShellTitlebar } from ${JSON.stringify(join(root, 'solid/shell/ShellTitlebar.tsx'))};
     import { AgentContext } from ${JSON.stringify(join(root, 'solid/agent/AgentContext.tsx'))};
     import { AgentSummonPanel } from ${JSON.stringify(join(root, 'solid/agent/AgentSummonPanel.tsx'))};

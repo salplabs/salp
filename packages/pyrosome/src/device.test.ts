@@ -3,7 +3,7 @@ import { onLoss, perDevice } from './device'
 import { createTarget } from './target'
 
 const gpu = vi.hoisted(() => ({ connection: null as unknown }))
-vi.mock('@salpland/gpu', () => ({ connectGpu: async () => gpu.connection }))
+vi.mock('@salplabs/gpu', () => ({ connectGpu: async () => gpu.connection }))
 afterEach(() => vi.unstubAllGlobals())
 
 function later() {

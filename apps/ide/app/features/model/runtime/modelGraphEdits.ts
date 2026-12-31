@@ -14,7 +14,7 @@ import {
   type AnimationDocument,
   type GraphEditResult,
   type GraphKeyframeEdit
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { ModelAnimationBinding } from './useModelAnimationBinding'
 import type { useModelPreviewPanel } from './useModelPreviewPanel'
 
@@ -110,7 +110,7 @@ export function createModelGraphEdits(bindings: Context) {
   }
 
   function applyGraphEdit(
-    edit: (clip: import('@salpland/editor-model').AnimationClip, bone: string) => GraphEditResult,
+    edit: (clip: import('@salplabs/editor-model').AnimationClip, bone: string) => GraphEditResult,
     time: number
   ) {
     const doc = bindings.animationDocument[0]()

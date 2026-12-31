@@ -4,14 +4,14 @@ import {
   inferredAnimationLength,
   keyframeTimesFromClip,
   type AnimationDocument
-} from '@salpland/editor-model'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+} from '@salplabs/editor-model'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import type {
   AnimationClipOptionsDraft,
   ModelAnimationPreviewViewer
 } from '../modelAnimationBindingTypes'
 import type { AnimationTransportViewer } from './useAnimationTransport'
-import { isMolangExpressionObject } from '@salpland/molang/json'
+import { isMolangExpressionObject } from '@salplabs/molang/json'
 
 type Context = {
   animationDocument: Signal<AnimationDocument | null>

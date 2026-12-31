@@ -1,10 +1,10 @@
 import { Show, untrack } from 'solid-js'
-import { Button, classes, Icon, SegmentedControl } from '@salpland/ui'
+import { Button, classes, Icon, SegmentedControl } from '@salplabs/ui'
 import type {
   FaceDirection,
   JigsawConnectorData,
   JigsawConnectorPatch
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import {
   shortIdentifier,
   templateLabel

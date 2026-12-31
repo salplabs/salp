@@ -1,4 +1,4 @@
-import { HostFailure } from '@salpland/ide-runtime/protocol'
+import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import { describe, expect, it } from 'vitest'
 import {
   beginBuilding,

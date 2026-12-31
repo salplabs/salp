@@ -1,4 +1,4 @@
-import type { WorldChunkOutcome } from '@salpland/ide-runtime/protocol'
+import type { WorldChunkOutcome } from '@salplabs/ide-runtime/protocol'
 
 const WORLD_PREVIEW_CACHE_CAPACITY = 512
 

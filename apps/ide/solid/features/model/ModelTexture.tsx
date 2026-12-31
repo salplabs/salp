@@ -7,7 +7,7 @@ import {
   shiftUvPixels,
   type FaceName,
   type UvPixels
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import {
   Button,
   InspectorSection,
@@ -20,7 +20,7 @@ import {
   VectorField,
   type MenuItem,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { runtimeStyle } from '../../editor/runtimeStyle'
 import { uvTemplatePng } from './ModelSetup'
 import type { ModelController } from './useModelRuntime'

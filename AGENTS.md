@@ -40,7 +40,7 @@
 - Extend or refactor existing shared code for a new use; do not write a second implementation of the same job.
 - Fix slow code with better data structures, shared allocations or fewer allocations. Add a cache only when no structural fix exists, and say why.
 - Keep async code reachable from `salp_service` `Send`. Only the desktop crate catches violations: run `cargo check --locked -p salp_desktop` (in a fresh worktree, first `node apps/desktop/scripts/prepare-resources.mjs`). Keep Tauri dependencies in `apps/desktop`, outside `crates/`.
-- Regenerate `packages/protocol/src/generated/protocol.ts` from `crates/protocol`; do not edit it by hand. Import wire types from `@salpland/protocol`; `@salpland/ide-runtime/protocol` remains the presentation+wire barrel for IDE app code.
+- Regenerate `packages/protocol/src/generated/protocol.ts` from `crates/protocol`; do not edit it by hand. Import wire types from `@salplabs/protocol`; `@salplabs/ide-runtime/protocol` remains the presentation+wire barrel for IDE app code.
 - Keep IDE feature registration in `apps/ide/app/features`; reusable editor packages expose models/UI without registration wrappers.
 - Keep tooltips to 1–3 words naming the action (`Reset`, not `Reset shortcut for Import files`); put context in `label`/`aria-label`, keys in `shortcuts`, and explanations in visible text.
 - Solid 2 is neither Solid 1 nor React. Before your first edit to Solid code (`apps/ide`, `packages/ui`), use the `solid-2.0` skill and read `docs/solid-frontend.md`, which wins where they differ. For a `[CODE]` warning, use the `reactivity-diagnostics` skill and fix the cause. Both skills are links into the installed `solid-js`, so run `pnpm install` first.

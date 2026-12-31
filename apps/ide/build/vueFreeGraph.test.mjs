@@ -62,7 +62,7 @@ test('rejects gallery and prototype modules even when they would be emitted lazi
   const modules = [
     '/repo/packages/ui/gallery/ComponentWorkbench.tsx',
     '/repo/packages/example-ui-extension/src/index.tsx',
-    '@salpland/example-ui-extension',
+    '@salplabs/example-ui-extension',
     '/repo/apps/ide/solid/ComponentWorkbench.tsx',
     '/repo/apps/ide/solid/workbench/PickerExample.tsx'
   ]

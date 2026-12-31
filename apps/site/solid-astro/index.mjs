@@ -22,7 +22,7 @@ export function getContainerRenderer() {
 
 function configEnvironmentPlugin(solidNoExternal) {
   return {
-    name: '@salpland/solid-astro:config-environment',
+    name: '@salplabs/solid-astro:config-environment',
     configEnvironment(environmentName) {
       if (environmentName === 'client') {
         return {
@@ -42,7 +42,7 @@ function configEnvironmentPlugin(solidNoExternal) {
 
 export default function solidAstro(options = {}) {
   return {
-    name: '@salpland/solid-astro',
+    name: '@salplabs/solid-astro',
     hooks: {
       'astro:config:setup': async ({ command, config, addRenderer, updateConfig }) => {
         const solidPackages = await crawlFrameworkPkgs({
@@ -62,7 +62,7 @@ export default function solidAstro(options = {}) {
               }),
               configEnvironmentPlugin([
                 ...solidPackages.ssr.noExternal,
-                '@salpland/ui',
+                '@salplabs/ui',
                 '@ui-sdk/solid',
                 '@ui-sdk/core'
               ])
@@ -75,10 +75,10 @@ export default function solidAstro(options = {}) {
             },
             optimizeDeps: {
               include: ['solid-js', '@solidjs/web', '@solidjs/signals'],
-              exclude: ['@salpland/ui', '@ui-sdk/solid', '@ui-sdk/core']
+              exclude: ['@salplabs/ui', '@ui-sdk/solid', '@ui-sdk/core']
             },
             ssr: {
-              noExternal: ['@salpland/ui', '@ui-sdk/solid', '@ui-sdk/core', 'solid-js', '@solidjs/web', '@solidjs/signals']
+              noExternal: ['@salplabs/ui', '@ui-sdk/solid', '@ui-sdk/core', 'solid-js', '@solidjs/web', '@solidjs/signals']
             }
           }
         })

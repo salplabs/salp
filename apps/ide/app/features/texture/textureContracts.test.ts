@@ -1,6 +1,6 @@
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import { WorkspaceSources } from '@salpland/ide-core/workspace'
+import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTextureHostContext, createTextureTab, reuseTextureTab } from './textureContracts'
 import { EditorGroupStore } from '~/workbench/editor/ideGroups'

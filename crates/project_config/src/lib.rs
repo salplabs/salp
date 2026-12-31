@@ -69,7 +69,7 @@ pub use versions::MinecraftVersions;
 /// Fields shared by editor and language tooling.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct StandardProjectConfig {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "config::deserialize_authors")]
     pub authors: Option<Vec<StandardProjectAuthor>>,
     #[serde(
         default,

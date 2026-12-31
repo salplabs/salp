@@ -1,5 +1,5 @@
-import { OperationRetiredError, type OperationRetirement } from '@salpland/ide-core/workspace'
-import type { OpenedProject, ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import { OperationRetiredError, type OperationRetirement } from '@salplabs/ide-core/workspace'
+import type { OpenedProject, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 
 /** One admitted operation may use only the project activation that admitted it. */

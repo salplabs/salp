@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import { Molang } from '@salpland/molang'
+import { Molang } from '@salplabs/molang'
 import {
   compileExpression,
   compiledExpressionCache,

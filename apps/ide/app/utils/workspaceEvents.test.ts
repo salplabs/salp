@@ -1,8 +1,8 @@
-import { configuredWorldDirectories } from '@salpland/ide-runtime/browser/shell'
+import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
 import { describe, expect, it, vi } from 'vitest'
 import { dispatchWorkspaceMutations, mutationsToBuildChanges } from './workspaceEvents'
 
-vi.mock('@salpland/ide-runtime/browser/shell', () => ({
+vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
   configuredWorldDirectories: vi.fn(async () => ['maps'])
 }))
 const fs = {} as never

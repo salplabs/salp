@@ -11,7 +11,7 @@ import {
   SidebarWindow,
   Switch,
   Window
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 export function WindowExample() {
   const [open, setOpen] = createSignal<'window' | 'sidebar' | null>(null)

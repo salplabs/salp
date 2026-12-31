@@ -1,4 +1,4 @@
-import { NONE } from '@salpland/json-source/tape'
+import { NONE } from '@salplabs/json-source/tape'
 import { fitted, NUMBER, rangeOf, VECTOR } from '../control'
 import type { Place } from '../formDocument'
 import { FIELD } from '../rows'

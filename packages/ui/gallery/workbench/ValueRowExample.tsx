@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { Card, ColorField, NumberField, ValueGroup, ValueRow } from '@salpland/ui'
+import { Card, ColorField, NumberField, ValueGroup, ValueRow } from '@salplabs/ui'
 
 /** Editable values with changed markers, reset, an inline error and per-scope overrides. */
 export function ValueRowExample() {

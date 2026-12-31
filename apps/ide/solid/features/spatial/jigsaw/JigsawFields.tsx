@@ -7,7 +7,7 @@ import {
   PropertyRow,
   Select,
   type SelectOption
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { toIdentifier } from '../../../../app/features/structure/jigsaw/jigsawSetup'
 import { useObservedValue } from '../../../utils/useObservedValue'
 import { poolItems, type InspectorScope } from './inspectorModel'

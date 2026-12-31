@@ -1,5 +1,5 @@
 import { render } from '@solidjs/web'
-import { createIconRegistry, IconProvider } from '@salpland/ui'
+import { createIconRegistry, IconProvider } from '@salplabs/ui'
 import lucide from '@iconify-json/lucide/icons.json'
 import { ComponentWorkbench } from './ComponentWorkbench'
 import './styles.css'

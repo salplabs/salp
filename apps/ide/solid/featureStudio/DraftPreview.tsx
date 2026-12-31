@@ -5,8 +5,8 @@
  * entities whose scale or collision box changes.
  */
 import { createMemo, Loading, Show } from 'solid-js'
-import { MediaThumb, Skeleton, classes } from '@salpland/ui'
-import type { FeatureVisual } from '@salpland/ide-runtime/protocol'
+import { MediaThumb, Skeleton, classes } from '@salplabs/ui'
+import type { FeatureVisual } from '@salplabs/ide-runtime/protocol'
 import type { FeatureInspection, FeaturePlanResult } from '~/shared/featurePlanning'
 import { visualPaths } from '~/shared/preview/featureThumbnails'
 import { FeatureVisualView } from '../featureVisual/FeatureVisualView'

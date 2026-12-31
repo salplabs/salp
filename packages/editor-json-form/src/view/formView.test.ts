@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { NONE } from '@salpland/json-source/tape'
-import { EditorDocument } from '@salpland/pegea/document'
+import { NONE } from '@salplabs/json-source/tape'
+import { EditorDocument } from '@salplabs/pegea/document'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { FormDocument, type FormOptions } from '../formDocument'
 import { emptyFormSchema, type FormSchema } from '../formSchema'

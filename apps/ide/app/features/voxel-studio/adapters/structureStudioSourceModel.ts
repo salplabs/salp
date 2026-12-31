@@ -7,7 +7,7 @@ import type {
   McStructurePreview,
   StructureRegionPreview,
   VoxelCellData
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { StructureResource } from '~/features/structure/structureResource'
 import type { RegionSink, VoxelStudioSource } from '../engine/studioSource'
 import {

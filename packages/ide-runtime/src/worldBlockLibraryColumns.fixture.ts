@@ -1,4 +1,4 @@
-import type { WorldBlockLibrary, WorldBlockLibraryColumns } from '@salpland/protocol'
+import type { WorldBlockLibrary, WorldBlockLibraryColumns } from '@salplabs/protocol'
 
 export function worldBlockLibraryColumnsFromLibrary(
   library: WorldBlockLibrary

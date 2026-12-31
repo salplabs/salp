@@ -1,6 +1,6 @@
 import { FRAME, FRAME_HEADER, type Graph, HEADER, ROW, SLOT_BITS, type Texts } from '../graph'
 import { FONT_SIZE, MOST_DETAIL, TEXT_INSET } from '../scene'
-import { grown } from '@salpland/columns'
+import { grown } from '@salplabs/columns'
 import { Ranges, type SlotSet } from '../slots'
 import { BOLD, type Glyphs } from '../text'
 import { GLYPH, MUTED, PARTS, SMALL, TEXT } from './shader'

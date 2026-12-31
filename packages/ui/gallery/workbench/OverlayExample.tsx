@@ -1,4 +1,4 @@
-import { Button, Card, CommandPalette, ContextMenu, Icon, Kbd, Popover, Switch } from '@salpland/ui'
+import { Button, Card, CommandPalette, ContextMenu, Icon, Kbd, Popover, Switch } from '@salplabs/ui'
 import { WorkbenchMenuExample } from './MenuExample'
 import { useWorkbenchModel } from './model'
 

@@ -1,5 +1,5 @@
-import { SELECTED } from '@salpland/catena/graph'
-import { EditorDocument } from '@salpland/pegea/document'
+import { SELECTED } from '@salplabs/catena/graph'
+import { EditorDocument } from '@salplabs/pegea/document'
 import { expect, it } from 'vite-plus/test'
 import { align } from './alignment'
 import { FlowDocument } from './flowDocument'

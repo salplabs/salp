@@ -1,6 +1,6 @@
 import { createMemo } from 'solid-js'
-import { AnchoredMenu, type MenuItem } from '@salpland/ui'
-import { mainRange } from '@salpland/pegea/document'
+import { AnchoredMenu, type MenuItem } from '@salplabs/ui'
+import { mainRange } from '@salplabs/pegea/document'
 import type {
   EditorActions,
   EditorPanelAction,

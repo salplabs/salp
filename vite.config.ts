@@ -13,8 +13,8 @@ const vueFree = {
 }
 const hostRegistration = {
   group: [
-    '@salpland/ide-core',
-    '@salpland/ide-core/**',
+    '@salplabs/ide-core',
+    '@salplabs/ide-core/**',
     '~/**',
     '@/**',
     '**/apps/**',
@@ -23,9 +23,9 @@ const hostRegistration = {
   message: 'Editor models stay independent of host registration and the IDE application.'
 }
 const runtimeBarrel = {
-  name: '@salpland/ide-runtime',
+  name: '@salplabs/ide-runtime',
   message:
-    'Import wire DTOs from @salpland/protocol and transports from @salpland/ide-runtime/{browser,desktop,protocol,selection}.'
+    'Import wire DTOs from @salplabs/protocol and transports from @salplabs/ide-runtime/{browser,desktop,protocol,selection}.'
 }
 const restrictedImports = (patterns: object[], paths: object[] = []) => [
   'error',
@@ -123,7 +123,7 @@ export default defineConfig({
           'no-restricted-imports': restrictedImports([
             hostRegistration,
             {
-              group: ['@salpland/ide-runtime', '@salpland/ide-runtime/**'],
+              group: ['@salplabs/ide-runtime', '@salplabs/ide-runtime/**'],
               message: hostRegistration.message
             }
           ])

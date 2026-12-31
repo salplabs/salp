@@ -1,4 +1,4 @@
-import { createAgentHost, agentHostLimits, agentHostStatus } from '@salpland/agent-host/host'
+import { createAgentHost, agentHostLimits, agentHostStatus } from '@salplabs/agent-host/host'
 
 const host = createAgentHost()
 export { agentHostLimits, agentHostStatus }

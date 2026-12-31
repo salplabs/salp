@@ -1,4 +1,4 @@
-import type { ExtensionTabHost, TabContribution } from '@salpland/ide-extension-api'
+import type { ExtensionTabHost, TabContribution } from '@salplabs/ide-extension-api'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import { emptyActionAdapter } from '~/workbench/editor/editorActionAdapters'
 import { markGroupsRequiresEditorFocus } from '~/workbench/editor/localActionSources'

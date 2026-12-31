@@ -1,5 +1,5 @@
 import { onCleanup } from '@solidjs/signals'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { useProjectWorkspace } from './useProjectWorkspace'
 import { useInitialWorkspaceRestore } from './useInitialWorkspaceRestore'
 

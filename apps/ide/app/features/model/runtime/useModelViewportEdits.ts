@@ -1,4 +1,4 @@
-import { cloneJson } from '@salpland/json-source'
+import { cloneJson } from '@salplabs/json-source'
 import type { Accessor, Signal } from '@solidjs/signals'
 import {
   animationChannelLanes,
@@ -17,8 +17,8 @@ import {
   type FaceName,
   type ModelElementRef,
   type Vec3
-} from '@salpland/editor-model'
-import type { GeometryChange } from '@salpland/model-viewer/editor'
+} from '@salplabs/editor-model'
+import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import { uniqueBone, type ModelSidePanel, type SelectedCube } from './useModelSelectionState'
 import { cubeCenter } from './useModelElementCommands'
 

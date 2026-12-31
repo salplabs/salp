@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { BLOB_ALIGN, decodeFrame, encodeFrame } from '@salpland/protocol'
+import { BLOB_ALIGN, decodeFrame, encodeFrame } from '@salplabs/protocol'
 import { serviceFrameCall, decodeResponseFrame } from './serviceFrames'
 
 const view = (frame: Uint8Array) => new DataView(frame.buffer, frame.byteOffset, frame.byteLength)

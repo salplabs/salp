@@ -1,7 +1,7 @@
 # WebGPU and the DOM
 
 ```ts
-import { connectGpu, drawWithGpu } from '@salpland/pegea/gpu'
+import { connectGpu, drawWithGpu } from '@salplabs/pegea/gpu'
 
 void connectGpu() // While the application starts. Also loads the font, so the editor's CSS has to be there.
 const view = new EditorView(parent, model)

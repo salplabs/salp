@@ -65,7 +65,7 @@ export function createParticleEditTab(input: ParticleTabInput): IdeParticleEditT
   }
 }
 
-declare module '@salpland/ide-core' {
+declare module '@salplabs/ide-core' {
   interface ContributedFileOpenOptions {
     testEntity?: ParticleOnEntity | null
   }

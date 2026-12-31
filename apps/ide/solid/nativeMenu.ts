@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
-import type { NativeMenuEntry, NativeMenuGroup } from '@salpland/ide-runtime/protocol'
+import type { NativeMenuEntry, NativeMenuGroup } from '@salplabs/ide-runtime/protocol'
 
 import {
   compactKeybind,
@@ -111,7 +111,7 @@ const MENU_INTERVAL_MS = 500
 export function useNativeMenu(page: NativeMenuServices) {
   const sync = createNativeMenuSync({
     async load() {
-      return (await import('@salpland/ide-runtime/desktop')).updateNativeMenu
+      return (await import('@salplabs/ide-runtime/desktop')).updateNativeMenu
     },
     onError(cause) {
       console.error('[salp] Failed to synchronize the native menu.', cause)

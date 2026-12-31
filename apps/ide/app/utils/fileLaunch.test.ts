@@ -8,8 +8,8 @@ const host = vi.hoisted(() => ({
   write: vi.fn(),
   listen: vi.fn()
 }))
-vi.mock('@salpland/ide-runtime/browser/hub', () => ({ detectRuntimeKind: () => host.runtime }))
-vi.mock('@salpland/ide-runtime/desktop', () => ({
+vi.mock('@salplabs/ide-runtime/browser/hub', () => ({ detectRuntimeKind: () => host.runtime }))
+vi.mock('@salplabs/ide-runtime/desktop', () => ({
   pickNativeFiles: host.pick,
   readNativeOpenedFile: host.read,
   writeNativeOpenedFile: host.write,

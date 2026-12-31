@@ -3,7 +3,7 @@ import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
 import { describe, expect, it, vi, onTestFinished } from 'vitest'
 
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useWorkspaceRecovery } from './useWorkspaceRecovery'
 import {

@@ -3,7 +3,7 @@
  * `salp/` holds files the user writes and commits, except `salp/.local/`, which
  * holds everything Salp generates.
  */
-import { STORAGE_AREAS } from '@salpland/protocol'
+import { STORAGE_AREAS } from '@salplabs/protocol'
 
 export const PROJECT_INTERNAL_DIR = 'salp/.local'
 export const PROJECT_CACHE_DIR = STORAGE_AREAS.projectCache.path

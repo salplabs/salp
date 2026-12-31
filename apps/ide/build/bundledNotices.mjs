@@ -107,7 +107,7 @@ export function collectBundledNotices(
     const location = relative(root, directory).split(sep)
     const workspace =
       !location.includes('node_modules') &&
-      (id.startsWith('@salpland/') || location[0] === 'packages')
+      (id.startsWith('@salplabs/') || location[0] === 'packages')
     if (!full && !workspace) {
       if (!discover) {
         missing.add(`${id} (full license text)`)

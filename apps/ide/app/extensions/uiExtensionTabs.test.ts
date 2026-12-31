@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { createUiExtensionHost, useTabs } from '@salpland/ide-extension-api'
+import { createUiExtensionHost, useTabs } from '@salplabs/ide-extension-api'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'

@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js'
-import { IconButton } from '@salpland/ui'
+import { IconButton } from '@salplabs/ui'
 
 /** One line of text to copy, such as an address or a command. */
 export function CopyLine(props: {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { encodeFrame } from '@salpland/protocol'
+import { encodeFrame } from '@salplabs/protocol'
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 
 const revision = 'a'.repeat(32)

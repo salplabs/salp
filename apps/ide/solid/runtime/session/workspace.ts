@@ -6,7 +6,7 @@ import {
   runWithOwner,
   untrack
 } from '@solidjs/signals'
-import { parseJsonc } from '@salpland/ide-runtime/browser/shell'
+import { parseJsonc } from '@salplabs/ide-runtime/browser/shell'
 import {
   useSalpEditorWorkspace,
   type SalpEditorWorkspaceInput,

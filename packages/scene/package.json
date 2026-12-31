@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/scene",
+  "name": "@salplabs/scene",
   "version": "0.1.0",
   "private": true,
   "description": "CPU transforms, picking and editor guide geometry for Salp viewports",
@@ -13,7 +13,7 @@
     "test": "vp test --config ../../vite.config.ts --run"
   },
   "dependencies": {
-    "@salpland/pyrosome": "workspace:*"
+    "@salplabs/pyrosome": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

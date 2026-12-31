@@ -1,4 +1,4 @@
-import type { JsonEditorModel, JsonEditorProperty } from '@salpland/protocol'
+import type { JsonEditorModel, JsonEditorProperty } from '@salplabs/protocol'
 
 type FlowComponentCatalog = {
   properties: JsonEditorProperty[]

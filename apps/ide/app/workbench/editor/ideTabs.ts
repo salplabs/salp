@@ -2,7 +2,7 @@
  * IDE tabs. File tabs are the default; image/audio/model/particle
  * previews and read-only Git diffs reuse the same group/tab infrastructure.
  */
-import type { GitTextureDiff } from '@salpland/ide-runtime/protocol'
+import type { GitTextureDiff } from '@salplabs/ide-runtime/protocol'
 
 /** Features extend this map from their own contract modules. */
 // Module augmentation requires an interface; feature contracts provide its members.

@@ -2,7 +2,7 @@ import type {
   McStructureBlock,
   VoxelCellData,
   VoxelDataTransform
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { createContext, createMemo, createSignal } from '@solidjs/signals'
 
 /** Relative voxel clipboard shared by structure and world editors. */

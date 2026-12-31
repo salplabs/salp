@@ -8,7 +8,7 @@ import {
   OutlineNav,
   ToggleGroup,
   ToolbarToggleButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 type Creature = { id: string; name: string; versions: number; icon: string }
 

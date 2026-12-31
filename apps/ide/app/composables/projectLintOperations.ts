@@ -1,5 +1,5 @@
 import type { Accessor } from '@solidjs/signals'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { captureProjectOperation, StaleProjectOperation } from '~/utils/projectOperation'
 import type { IdeDocuments } from './useIdeDocuments'
 import { createMissingFixTargets } from './useProjectLint'

@@ -1,7 +1,7 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { expect, it } from 'vitest'
-import type { EditableGeometry } from '@salpland/editor-model'
+import type { EditableGeometry } from '@salplabs/editor-model'
 import {
   useModelElementCommands,
   type ModelElementCommandContext

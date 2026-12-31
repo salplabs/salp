@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
-import type { JsonEditorModel } from '@salpland/protocol'
+import type { JsonEditorModel } from '@salplabs/protocol'
 import type { LanguageQueryConnection } from './languageQueries'
 import {
   requestJsonEditorCompletionPage,

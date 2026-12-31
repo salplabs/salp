@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   createFeatureViewResolver,
   type FeatureViewPresentation
-} from '@salpland/ide-runtime/browser/shell'
-import type { FeatureGroup } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/browser/shell'
+import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { testFeatureView } from '../../test/featureView'
 import { buildFeatureGroups } from './featureGroups'
 

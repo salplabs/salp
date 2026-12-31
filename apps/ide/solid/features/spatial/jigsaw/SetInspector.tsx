@@ -1,5 +1,5 @@
 import { For, Show, untrack } from 'solid-js'
-import { TooltipArea, Alert, Select, ToolbarButton } from '@salpland/ui'
+import { TooltipArea, Alert, Select, ToolbarButton } from '@salplabs/ui'
 import { SET_ROOT } from '../../../../app/features/structure/jigsaw/jigsawEdits'
 import { shortIdentifier } from '../../../../app/features/structure/jigsaw/jigsawModel'
 import {

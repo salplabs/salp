@@ -1,6 +1,6 @@
-import { makeImageData } from '@salpland/asset-source/imageData'
-import { writeStripRegion, type StripRegion } from '@salpland/editor-texture/sprite'
-import type { PixelRect } from '@salpland/editor-texture'
+import { makeImageData } from '@salplabs/asset-source/imageData'
+import { writeStripRegion, type StripRegion } from '@salplabs/editor-texture/sprite'
+import type { PixelRect } from '@salplabs/editor-texture'
 
 // A material view can be a frame behind, on another map or on a different
 // branch of history. Only the exact source buffer proves a partial upload safe.

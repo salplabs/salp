@@ -1,7 +1,7 @@
 import type { ProfileSummary } from '~/shared/buildProfiles'
 import { Accessor } from '@solidjs/signals'
 
-import type { LintDiagnostic, SalpDiagnostic } from '@salpland/ide-runtime/protocol'
+import type { LintDiagnostic, SalpDiagnostic } from '@salplabs/ide-runtime/protocol'
 import type { PanelHost } from '~/components/panel/panelHost'
 import type { useBuildSession } from './useBuildSession'
 import type { useLanguageService } from './useLanguageService'

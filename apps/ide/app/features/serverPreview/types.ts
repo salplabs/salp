@@ -1,4 +1,4 @@
-import type { ModelPreviewOverlay } from '@salpland/model-viewer/editor'
+import type { ModelPreviewOverlay } from '@salplabs/model-viewer/editor'
 
 /** Read-only coordinates extracted from a server-side Bedrock definition. */
 export type ServerCoordinateOverlay = ModelPreviewOverlay & {

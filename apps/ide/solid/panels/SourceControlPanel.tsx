@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js'
-import type { GitFileStatus, GitStatus } from '@salpland/ide-runtime/protocol'
+import type { GitFileStatus, GitStatus } from '@salplabs/ide-runtime/protocol'
 import {
   ConfirmationDialog,
   Empty,
@@ -8,7 +8,7 @@ import {
   SidebarView,
   SidebarViewChip,
   type SidebarAction
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
 import { PanelTree } from './PanelTree'
 import { ScmBranchPicker } from './ScmBranchPicker'

@@ -4,7 +4,7 @@ import {
   writeRectQuad,
   type VoxelGpuMesh,
   type WorldBlockLibrary
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { createVoxelRenderer, type RegionUpload, type VoxelRenderer } from './voxelRenderer'
 import type { BlockTextureStore } from './blockTextures'
 import type { TerrainSectionInput } from './voxelTerrain'
@@ -15,7 +15,7 @@ const terrainCalls = vi.hoisted(() => ({
   removed: [] as string[]
 }))
 vi.mock('./voxelTerrain', async () => {
-  const three = await import('@salpland/scene')
+  const three = await import('@salplabs/scene')
   return {
     createVoxelTerrain: () => ({
       begin() {},
@@ -35,9 +35,9 @@ vi.mock('./voxelTerrain', async () => {
 })
 
 const shape = vi.fn(() => ({
-  update: vi.fn<import('@salpland/pyrosome/world').BlockShape['update']>(),
+  update: vi.fn<import('@salplabs/pyrosome/world').BlockShape['update']>(),
   instances: vi.fn((_x: number, _y: number, _z: number, _capacity: number) => ({
-    update: vi.fn<import('@salpland/pyrosome/world').BlockBatch['update']>(),
+    update: vi.fn<import('@salplabs/pyrosome/world').BlockBatch['update']>(),
     draw: vi.fn(),
     dispose: vi.fn()
   })),
@@ -46,8 +46,8 @@ const shape = vi.fn(() => ({
 let loseDevice: () => void
 const duringOpen = vi.fn<() => void>()
 const releasePass = vi.fn()
-vi.mock('@salpland/pyrosome/world', async importOriginal => ({
-  ...(await importOriginal<typeof import('@salpland/pyrosome/world')>()),
+vi.mock('@salplabs/pyrosome/world', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/pyrosome/world')>()),
   openWorld: async (_canvas: HTMLCanvasElement, lost: () => void) => {
     loseDevice = lost
     duringOpen()

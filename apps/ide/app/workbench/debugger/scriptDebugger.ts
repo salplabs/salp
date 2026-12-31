@@ -15,9 +15,9 @@ import {
   createGenerationGate,
   phaseAllows,
   type GenerationGate
-} from '@salpland/task-queue'
+} from '@salplabs/task-queue'
 
-import { MINECRAFT_LINK_PORT } from '@salpland/protocol'
+import { MINECRAFT_LINK_PORT } from '@salplabs/protocol'
 import type {
   DebuggerCommand,
   DebuggerModule,
@@ -26,7 +26,7 @@ import type {
   DebuggerResponse,
   MinecraftLinkState,
   PackReload
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import {
   browserStorage,
   readStored,
@@ -1516,7 +1516,7 @@ export function provideScriptDebugger(
   const session = createScriptDebugger(
     async request => {
       if (!native()) throw new Error('Script debugging requires Salp Desktop')
-      const { tauriServiceRequest } = await import('@salpland/ide-runtime/desktop')
+      const { tauriServiceRequest } = await import('@salplabs/ide-runtime/desktop')
       return tauriServiceRequest({ domain: 'debugger', request })
     },
     openFile,

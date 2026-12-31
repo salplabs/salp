@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { compileBedrockGeometry } from '@salpland/model-viewer/core'
+import { compileBedrockGeometry } from '@salplabs/model-viewer/core'
 import { iconStream, prepareBlockModelIcon } from './blockModelIcons'
 import { renderBlockIcon } from './blockIcons'
 import { resolveBlockModel } from './blockModels'

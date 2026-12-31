@@ -1,7 +1,7 @@
 import { defineHandler, readBody, HTTPError } from 'h3'
 import { requireAgentAccess } from '../../utils/agentAccess'
 import { createHostRunner } from '../../utils/agentHost'
-import { parseTurnRequest } from '@salpland/agent-host/protocol'
+import { parseTurnRequest } from '@salplabs/agent-host/protocol'
 
 export default defineHandler(async event => {
   const origin = requireAgentAccess(event)

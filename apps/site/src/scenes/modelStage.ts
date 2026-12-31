@@ -10,14 +10,14 @@ import {
   type Object3D,
   PerspectiveCamera,
   Vector3
-} from '@salpland/scene'
-import { Model, EntityDrawList, RigidMesh } from '@salpland/model-viewer/scene'
-import { openEntity, type EntityDraw } from '@salpland/pyrosome/entity'
+} from '@salplabs/scene'
+import { Model, EntityDrawList, RigidMesh } from '@salplabs/model-viewer/scene'
+import { openEntity, type EntityDraw } from '@salplabs/pyrosome/entity'
 import {
   BILLBOARD_STRIDE,
   type BillboardDraw,
   type BillboardSurface
-} from '@salpland/pyrosome/billboards'
+} from '@salplabs/pyrosome/billboards'
 import type { StageEffect } from './effect'
 import type { Tracks } from './schema'
 import { valueAt } from './tracks'

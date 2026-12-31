@@ -1,5 +1,5 @@
 import { createMemo, createSignal, Errored, For, Loading, Show } from 'solid-js'
-import { Alert, Button, createCopyFeedback, Dialog, ToolbarButton } from '@salpland/ui'
+import { Alert, Button, createCopyFeedback, Dialog, ToolbarButton } from '@salplabs/ui'
 import { APP_CONTACT, APP_CREATOR, APP_PUBLISHER, WEB_APP_VERSION } from '../../app/utils/appInfo'
 
 const details = [

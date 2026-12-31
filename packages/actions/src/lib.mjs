@@ -3,7 +3,7 @@
 import { appendFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 
-export const RELEASES = 'salpland/salp'
+export const RELEASES = 'salplabs/salp'
 
 /** Release asset names, as `.github/scripts/package-cli.mjs` publishes them. */
 export const PLATFORMS = {

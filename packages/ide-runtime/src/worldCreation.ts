@@ -2,8 +2,8 @@ import type { ProjectFileSystem } from './contracts'
 import { detectRuntimeKind } from './runtimeKind'
 import { joinProjectPath, normalizeProjectPath } from './paths'
 
-import { WORLD_GENERATORS, type WorldGenerator } from '@salpland/protocol'
-export type { WorldGenerator } from '@salpland/protocol'
+import { WORLD_GENERATORS, type WorldGenerator } from '@salplabs/protocol'
+export type { WorldGenerator } from '@salplabs/protocol'
 
 export type WorldLevelDatFactory = (
   levelName: string,

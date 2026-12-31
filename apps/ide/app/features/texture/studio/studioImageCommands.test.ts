@@ -5,7 +5,7 @@ import {
   Selection,
   SpriteDocument,
   TiledImage
-} from '@salpland/editor-texture/sprite'
+} from '@salplabs/editor-texture/sprite'
 import { createStudioImageCommands, NO_ADJUSTMENTS } from './studioImageCommands'
 
 const GREY = packRgba(100, 100, 100)

@@ -1,4 +1,4 @@
-import type { BuildMode, ExportFormat, MinecraftEdition, ProfileSummary } from '@salpland/protocol'
+import type { BuildMode, ExportFormat, MinecraftEdition, ProfileSummary } from '@salplabs/protocol'
 
 export type { ProfileSummary }
 

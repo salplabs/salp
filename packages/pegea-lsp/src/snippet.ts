@@ -17,7 +17,7 @@ import {
   type Selection,
   type SelectionRange,
   type Update
-} from '@salpland/pegea'
+} from '@salplabs/pegea'
 
 /** Places in a text where the user goes on typing, ordered by their tab stop. The last one is `$0`. */
 interface Fields {

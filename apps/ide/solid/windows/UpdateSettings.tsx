@@ -6,14 +6,14 @@ import {
   Input,
   Progress,
   SettingRow
-} from '@salpland/ui'
-import { openDocumentationUrl } from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/ui'
+import { openDocumentationUrl } from '@salplabs/ide-runtime/browser/shell'
 import type { NativeUpdater } from '~/composables/useNativeUpdate'
 import { WEB_APP_VERSION } from '~/utils/appInfo'
-import type { UpdateChannel } from '@salpland/ide-runtime/protocol'
+import type { UpdateChannel } from '@salplabs/ide-runtime/protocol'
 
 const openReleases = () =>
-  void openDocumentationUrl('https://github.com/salpland/salp/releases').catch(cause =>
+  void openDocumentationUrl('https://github.com/salplabs/salp/releases').catch(cause =>
     console.error('[salp] Could not open releases.', cause)
   )
 

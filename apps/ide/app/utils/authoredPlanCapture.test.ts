@@ -1,4 +1,4 @@
-import { AuthoredPlanConflict } from '@salpland/ide-core/workspace'
+import { AuthoredPlanConflict } from '@salplabs/ide-core/workspace'
 import { expect, it, vi } from 'vitest'
 import { executeIdeTool, scopeAgentWorkspace, type AgentWorkspace } from '~/workbench/agent/tools'
 

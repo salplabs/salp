@@ -22,7 +22,7 @@ import { assertProtocol, HostFailure, hostErrorFromUnknown, type HostCapability 
  * Lazy WASM artifact loaders (architecture Step 7 / Phase 2).
  *
  * Each loader imports an artifact-specific package export
- * (`@salpland/salp-wasm/workspace|world`). Combined main-thread loading is
+ * (`@salplabs/salp-wasm/workspace|world`). Combined main-thread loading is
  * banned: these must run inside a Worker (or Node/Vitest test harness).
  *
  * Bedrock catalog bytes are shared across workers via `bedrockDataShare`
@@ -32,8 +32,8 @@ import { assertProtocol, HostFailure, hostErrorFromUnknown, type HostCapability 
  * across page loads when running in the browser IDE.
  */
 
-type WorkspaceModule = typeof import('@salpland/salp-wasm/workspace')
-type WorldModule = typeof import('@salpland/salp-wasm/world')
+type WorkspaceModule = typeof import('@salplabs/salp-wasm/workspace')
+type WorldModule = typeof import('@salplabs/salp-wasm/world')
 type ArtifactKind = 'workspace' | 'world'
 
 /** What each engine must advertise before its worker uses it. */
@@ -71,7 +71,7 @@ export function assertWasmWorkerContext(label: string): void {
 }
 
 async function resolveWasmAssetUrl(kind: ArtifactKind): Promise<string> {
-  const urls = await import('@salpland/salp-wasm/wasm-urls')
+  const urls = await import('@salplabs/salp-wasm/wasm-urls')
   switch (kind) {
     case 'workspace':
       return urls.workspaceWasmUrl
@@ -180,7 +180,7 @@ async function loadArtifact<T extends WasmArtifactModule>(
     throw new HostFailure({
       ...failure,
       message:
-        `Failed to load @salpland/salp-wasm/${kind} artifact (${failure.message}). ` +
+        `Failed to load @salplabs/salp-wasm/${kind} artifact (${failure.message}). ` +
         'Run `pnpm package:wasm` to generate the split artifacts under packages/salp-wasm.'
     })
   }
@@ -210,11 +210,11 @@ function createArtifactLoader<T extends WasmArtifactModule>(
 
 const workspaceLoader = createArtifactLoader<WorkspaceModule>(
   'workspace',
-  () => import('@salpland/salp-wasm/workspace')
+  () => import('@salplabs/salp-wasm/workspace')
 )
 const worldLoader = createArtifactLoader<WorldModule>(
   'world',
-  () => import('@salpland/salp-wasm/world')
+  () => import('@salplabs/salp-wasm/world')
 )
 
 /**

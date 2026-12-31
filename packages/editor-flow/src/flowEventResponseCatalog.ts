@@ -1,4 +1,4 @@
-import type { JsonEditorModel, JsonEditorProperty } from '@salpland/protocol'
+import type { JsonEditorModel, JsonEditorProperty } from '@salplabs/protocol'
 import { propertyStarter } from './flowPropertyEditorModel'
 
 /** A schema-defined node users can place: an event response or a filter test. */

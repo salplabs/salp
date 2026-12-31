@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
-import type { FeatureGroup, LanguageServerConnection } from '@salpland/ide-runtime/protocol'
+import type { FeatureGroup, LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { ProjectOperation } from '~/utils/projectOperation'
 import { createAgentInspectionHost } from './ideAgentInspection'
 

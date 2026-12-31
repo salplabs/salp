@@ -9,7 +9,7 @@ import {
   Spinner,
   ViewportNotice,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { VanillaPacksProgress, VanillaPacksState } from '~/shared/vanillaPacks'
 
 export type VanillaPacksNoticeProps = {

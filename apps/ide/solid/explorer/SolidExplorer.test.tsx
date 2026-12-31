@@ -13,7 +13,7 @@ async function settled() {
 }
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
 import { SolidExplorer } from './SolidExplorer'
-import type { MenuItem } from '@salpland/ui'
+import type { MenuItem } from '@salplabs/ui'
 import type { Explorer, ExplorerEntryRow } from '../runtime/explorer'
 
 import { createHandleFileSystem } from '../../../../packages/ide-runtime/src/handleFs'

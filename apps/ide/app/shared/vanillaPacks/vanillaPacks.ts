@@ -6,7 +6,7 @@ import type {
   VanillaRelease,
   VanillaStatus,
   VanillaVersion
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { VanillaSourceOptions } from '../vanillaSource'
 
 /**

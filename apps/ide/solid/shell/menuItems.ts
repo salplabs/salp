@@ -1,4 +1,4 @@
-import type { MenuItem } from '@salpland/ui'
+import type { MenuItem } from '@salplabs/ui'
 import type { IdeMenuSections } from '~/utils/contextMenu'
 import { actionTone } from '../editor/actionTone'
 

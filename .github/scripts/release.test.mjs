@@ -51,7 +51,7 @@ test('release metadata rejects a mismatched tag and hashes the staged archives',
 test('updater manifest maps signed desktop assets to every updater target', () => {
   const root = temporary('salp-release-')
   assert.throws(
-    () => updaterManifest(root, { version: '1.2.3', repository: 'salpland/salp' }),
+    () => updaterManifest(root, { version: '1.2.3', repository: 'salplabs/salp' }),
     /No signed desktop bundles/
   )
   for (const name of [
@@ -66,7 +66,7 @@ test('updater manifest maps signed desktop assets to every updater target', () =
   writeFileSync(join(root, 'salp-ide-darwin-aarch64.dmg'), 'installer only')
   const manifest = updaterManifest(root, {
     version: '1.2.3',
-    repository: 'salpland/salp',
+    repository: 'salplabs/salp',
     pubDate: new Date('2026-01-02T03:04:05Z')
   })
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'latest.json'), 'utf8')), manifest)
@@ -82,7 +82,7 @@ test('updater manifest maps signed desktop assets to every updater target', () =
   ])
   assert.deepEqual(manifest.platforms['windows-x86_64'], {
     signature: 'sig:salp-ide-windows-x86_64-setup.exe',
-    url: 'https://github.com/salpland/salp/releases/download/v1.2.3/salp-ide-windows-x86_64-setup.exe'
+    url: 'https://github.com/salplabs/salp/releases/download/v1.2.3/salp-ide-windows-x86_64-setup.exe'
   })
 })
 

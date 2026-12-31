@@ -1,5 +1,5 @@
-import { sanitizeToolResult } from '@salpland/agent-host/toolBroker'
-import type { ToolResultData } from '@salpland/agent-host/toolResults'
+import { sanitizeToolResult } from '@salplabs/agent-host/toolBroker'
+import type { ToolResultData } from '@salplabs/agent-host/toolResults'
 import type {
   AgentEvent,
   AgentHostLimits,
@@ -8,9 +8,9 @@ import type {
   AgentProviderId,
   AgentSteerRequest,
   AgentTurnRequest
-} from '@salpland/agent-host/protocol'
-import { detectRuntimeKind } from '@salpland/ide-runtime/browser/hub'
-import { openExternalUri } from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/agent-host/protocol'
+import { detectRuntimeKind } from '@salplabs/ide-runtime/browser/hub'
+import { openExternalUri } from '@salplabs/ide-runtime/browser/shell'
 import { readNdjson } from './ndjson'
 import { LOCAL_HOST_UNAVAILABLE } from './hostAccess'
 
@@ -23,7 +23,7 @@ function clientHeaders() {
 }
 
 export async function fetchAgentStatus(signal?: AbortSignal): Promise<AgentHostStatus> {
-  if (nativeHost()) return (await import('@salpland/ide-runtime/agent')).nativeAgentStatus()
+  if (nativeHost()) return (await import('@salplabs/ide-runtime/agent')).nativeAgentStatus()
   const response = await fetch('/api/agent/status', {
     signal,
     headers: { accept: 'application/json' }
@@ -40,7 +40,7 @@ export async function fetchAgentStatus(signal?: AbortSignal): Promise<AgentHostS
 
 /** Plan usage per provider. It starts the providers, so ask for it beside the user's work. */
 export async function fetchAgentLimits(): Promise<AgentHostLimits> {
-  if (nativeHost()) return (await import('@salpland/ide-runtime/agent')).nativeAgentLimits()
+  if (nativeHost()) return (await import('@salplabs/ide-runtime/agent')).nativeAgentLimits()
   const response = await fetch('/api/agent/limits', { headers: { accept: 'application/json' } })
   if (!response.ok) throw new Error(LOCAL_HOST_UNAVAILABLE)
   return (await response.json()) as AgentHostLimits
@@ -52,7 +52,7 @@ export async function streamAgentTurn(
   signal: AbortSignal
 ): Promise<void> {
   if (nativeHost())
-    return (await import('@salpland/ide-runtime/agent')).streamNativeAgentTurn(
+    return (await import('@salplabs/ide-runtime/agent')).streamNativeAgentTurn(
       request,
       onEvent,
       signal
@@ -95,7 +95,7 @@ export async function streamAgentTurn(
 
 /** Start the provider of a coming turn. Without it the turn starts one itself. */
 export async function warmAgent(request: AgentTurnRequest): Promise<void> {
-  if (nativeHost()) return (await import('@salpland/ide-runtime/agent')).warmNativeAgent(request)
+  if (nativeHost()) return (await import('@salplabs/ide-runtime/agent')).warmNativeAgent(request)
   await fetch('/api/agent/warm', {
     method: 'POST',
     headers: clientHeaders(),
@@ -114,7 +114,7 @@ export async function submitAgentTool(
 ): Promise<void> {
   const result = sanitizeToolResult({ ok, output, images, data })
   if (nativeHost())
-    return (await import('@salpland/ide-runtime/agent')).completeNativeAgentTool(
+    return (await import('@salplabs/ide-runtime/agent')).completeNativeAgentTool(
       requestId,
       result.ok,
       result.output,
@@ -132,7 +132,7 @@ export async function submitAgentTool(
 
 export async function decideAgentPermission(requestId: string, allow: boolean): Promise<void> {
   if (nativeHost())
-    return (await import('@salpland/ide-runtime/agent')).decideNativeAgentPermission(
+    return (await import('@salplabs/ide-runtime/agent')).decideNativeAgentPermission(
       requestId,
       allow
     )
@@ -152,12 +152,12 @@ export async function signInAgent(
 ): Promise<void> {
   if (!nativeHost())
     throw new Error('Sign in with the provider CLI on this server, then check the connection.')
-  return (await import('@salpland/ide-runtime/agent')).signInNativeAgent(provider, onEvent, signal)
+  return (await import('@salplabs/ide-runtime/agent')).signInNativeAgent(provider, onEvent, signal)
 }
 
 export async function submitSignInCode(code: string): Promise<void> {
   if (!nativeHost()) throw new Error('Sign in with the provider CLI on this server.')
-  return (await import('@salpland/ide-runtime/agent')).submitNativeSignInCode(code)
+  return (await import('@salplabs/ide-runtime/agent')).submitNativeSignInCode(code)
 }
 
 /** Opens a provider's sign-in page in the system browser. */
@@ -170,7 +170,7 @@ export async function answerAgentInput(
   answers: AgentInputSubmission
 ): Promise<void> {
   if (nativeHost())
-    return (await import('@salpland/ide-runtime/agent')).answerNativeAgentInput(requestId, answers)
+    return (await import('@salplabs/ide-runtime/agent')).answerNativeAgentInput(requestId, answers)
   const response = await fetch('/api/agent/input', {
     method: 'POST',
     headers: clientHeaders(),
@@ -187,7 +187,7 @@ export async function steerAgentTurn(
 ): Promise<boolean> {
   if (signal.aborted) return false
   if (nativeHost())
-    return (await import('@salpland/ide-runtime/agent')).steerNativeAgentTurn(request, signal)
+    return (await import('@salplabs/ide-runtime/agent')).steerNativeAgentTurn(request, signal)
   const response = await fetch('/api/agent/steer', {
     method: 'POST',
     headers: clientHeaders(),

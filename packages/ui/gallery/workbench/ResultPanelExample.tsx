@@ -7,7 +7,7 @@ import {
   ListItem,
   ResultPanel,
   writeClipboardText
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 /** A finished task: what it made, commands to try it, its files and next steps. */
 export function ResultPanelExample() {

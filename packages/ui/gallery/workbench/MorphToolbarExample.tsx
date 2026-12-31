@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js'
-import { Card, MorphToolbar, Slider, ToolbarButton, ToolbarToggleButton } from '@salpland/ui'
+import { Card, MorphToolbar, Slider, ToolbarButton, ToolbarToggleButton } from '@salplabs/ui'
 
 const TOOLS = [
   { id: 'select', label: 'Select', icon: 'mouse-pointer-2', shortcut: 'v' },

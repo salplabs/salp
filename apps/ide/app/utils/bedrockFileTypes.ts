@@ -1,6 +1,6 @@
 import { createSignal, type Signal } from '@solidjs/signals'
 
-import { classifyBedrockFile } from '@salpland/ide-runtime/browser'
+import { classifyBedrockFile } from '@salplabs/ide-runtime/browser'
 import { normalizeAssetPath } from '~/workbench/editor/documentIdentity'
 
 /** Bedrock file-type cache; each instance keeps its own maps and readers. */

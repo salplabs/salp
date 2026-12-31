@@ -1,5 +1,5 @@
 import { render } from '@solidjs/web'
-import { createIconRegistry, IconProvider } from '@salpland/ui'
+import { createIconRegistry, IconProvider } from '@salplabs/ui'
 import iconCollections from 'virtual:salp-solid-icons'
 import { loadIcon } from 'virtual:salp-solid-icon-loader'
 import '../app/assets/css/main.css'

@@ -7,7 +7,7 @@ import {
   PanelHeading,
   PropertyRow,
   TimelineSurface
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { Match, Show, Switch } from 'solid-js'
 import { useParticle } from './ParticleContext'
 import { EventNames } from './ParticleEvents'

@@ -4,7 +4,7 @@
  * The view model owns the state; these components only show it.
  */
 import { createSignal, Match, onSettled, Switch as SwitchCase, untrack } from 'solid-js'
-import { ConfirmationDialog } from '@salpland/ui'
+import { ConfirmationDialog } from '@salplabs/ui'
 import { BrowseView } from './BrowseView'
 import { ConfigureView } from './ConfigureView'
 import { createFeatureStudio } from './createFeatureStudio'

@@ -1,5 +1,5 @@
 import { For, Show, untrack } from 'solid-js'
-import { Button, Icon, SegmentedControl, Select, ToggleButton } from '@salpland/ui'
+import { Button, Icon, SegmentedControl, Select, ToggleButton } from '@salplabs/ui'
 import {
   createCurveGraph,
   type CurveGraphInput

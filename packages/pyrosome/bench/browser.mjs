@@ -1,6 +1,6 @@
 import { paired, structuralFailures } from './compare.mjs'
 import { fileURLToPath } from 'node:url'
-import { median, openBrowser, servePage } from '@salpland/pegea/bench'
+import { median, openBrowser, servePage } from '@salplabs/pegea/bench'
 const root = fileURLToPath(new URL('browser', import.meta.url))
 const rounds = Number(
   process.argv.find(arg => arg.startsWith('--rounds='))?.slice(9) ??

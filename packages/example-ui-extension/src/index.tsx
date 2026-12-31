@@ -1,6 +1,6 @@
 import { createRoot, createSignal } from 'solid-js'
-import { Button, Field, SidebarView, Textarea } from '@salpland/ui'
-import { own, useCommands, useSidebars, useStorage, useWindows } from '@salpland/ide-extension-api'
+import { Button, Field, SidebarView, Textarea } from '@salplabs/ui'
+import { own, useCommands, useSidebars, useStorage, useWindows } from '@salplabs/ide-extension-api'
 
 export function activate() {
   const commands = useCommands()

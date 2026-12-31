@@ -1,4 +1,4 @@
-import { Button, ToolbarToggleButton, ViewportBar, ViewportBarDivider } from '@salpland/ui'
+import { Button, ToolbarToggleButton, ViewportBar, ViewportBarDivider } from '@salplabs/ui'
 import { createSignal, Show } from 'solid-js'
 import type { ParticleMarker } from '../../../app/features/particle/runtime/particlePicking'
 import { useParticle } from './ParticleContext'

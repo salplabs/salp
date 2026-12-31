@@ -1,4 +1,4 @@
-import { STORAGE_AREAS } from '@salpland/ide-runtime/protocol'
+import { STORAGE_AREAS } from '@salplabs/ide-runtime/protocol'
 
 /** Persisted pack icons, keyed by catalog project id, so the Library can render them without file access. */
 export type CachedPackIcon = {

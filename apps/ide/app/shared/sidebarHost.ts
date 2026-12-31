@@ -9,7 +9,7 @@ import type {
   ProjectSearchMatch,
   ProjectSearchQuery,
   VanillaVersion
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { ExtensionHost } from '~/composables/useIdeExtensions'
 import type { ExplorerMutation } from '~/composables/useIdeFileMutations'
 import type { TextureCreateDraft } from '~/shared/assets/textureCreation'
@@ -111,7 +111,7 @@ export type SidebarVanillaImportSnapshot = {
 }
 
 export type SidebarVanillaImport = {
-  reviewFiles?(version: import('@salpland/protocol').VanillaVersion, paths: string[]): Promise<void>
+  reviewFiles?(version: import('@salplabs/protocol').VanillaVersion, paths: string[]): Promise<void>
   snapshot(): SidebarVanillaImportSnapshot
   open(mode: VanillaImportMode): void
   close(): void

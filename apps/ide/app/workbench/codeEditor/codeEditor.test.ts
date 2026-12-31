@@ -10,7 +10,7 @@ import { commitDocumentTransaction } from '../resources/resourceCollection'
 import { textureCardMarkdown, texturePreview, textureReferenceAt } from './texturePreview'
 
 const drawWithGpu = vi.hoisted(() => vi.fn())
-vi.mock('@salpland/pegea/gpu', () => ({ connectGpu: vi.fn(), drawWithGpu }))
+vi.mock('@salplabs/pegea/gpu', () => ({ connectGpu: vi.fn(), drawWithGpu }))
 
 afterEach(() => {
   closeEditors()

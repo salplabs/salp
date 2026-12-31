@@ -3,10 +3,10 @@ import type {
   ResourceTransactions,
   TransactionResource,
   WorkspaceProjectIdentity
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import type { ReadonlyPort } from '~/runtime/ports'
 import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
-import type { Changes, EditorDocument } from '@salpland/pegea/document'
+import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import type { DocumentHistory } from '../editor/documentHistory'
 import type { HistorySelections, ReversibleHistory } from '../editor/history'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'
@@ -15,7 +15,7 @@ import type {
   JigsawPreviewResult,
   McStructurePreview,
   McStructureSession
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 
 export type EditorResourceKind =
   | 'document'

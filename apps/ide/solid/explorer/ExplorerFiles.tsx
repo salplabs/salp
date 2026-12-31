@@ -14,7 +14,7 @@ import {
   type MenuHeader,
   type MenuItem,
   type TreeHandle
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { MOST_MATCHES, parentPath } from '../../app/utils/fileTree'
 import { isUiInputTarget } from '../../app/utils/keyboard'
 import type { Explorer, ExplorerEntryRow, ExplorerRow } from '../runtime/explorer'

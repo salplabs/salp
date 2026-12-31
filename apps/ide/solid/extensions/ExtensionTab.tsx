@@ -1,7 +1,7 @@
 import { createSignal, Errored, Show, untrack } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
-import { Empty } from '@salpland/ui'
-import type { TabContribution } from '@salpland/ide-extension-api'
+import { Empty } from '@salplabs/ui'
+import type { TabContribution } from '@salplabs/ide-extension-api'
 import type { CanonicalFeatureModel } from '../features/studio/canonicalFeature'
 import { useCanonicalFeature } from '../features/studio/useCanonicalFeature'
 

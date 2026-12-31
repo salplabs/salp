@@ -1,4 +1,4 @@
-import { STORAGE_AREAS } from '@salpland/ide-runtime/protocol'
+import { STORAGE_AREAS } from '@salplabs/ide-runtime/protocol'
 import type { WorkspaceRecoveryStorage } from './workspaceRecovery'
 
 const DATABASE = STORAGE_AREAS.workspaceRecovery.path

@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js'
-import { Button, Popover, Progress } from '@salpland/ui'
-import type { AgentLimitWindow } from '@salpland/agent-host/protocol'
+import { Button, Popover, Progress } from '@salplabs/ui'
+import type { AgentLimitWindow } from '@salplabs/agent-host/protocol'
 import { providerLabel } from '../../app/workbench/agent/models'
 import { formatDeadline } from '../../app/workbench/agent/threadStatus'
 import { useAgent } from './AgentContext'

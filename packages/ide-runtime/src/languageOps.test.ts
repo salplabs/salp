@@ -10,7 +10,7 @@ import {
 import { openWebMcstructureSession } from './browserWeb'
 import { createProjectSearch } from './projectSearch'
 import { searchMatchesFromColumns } from './searchMatchColumns'
-import { decodeFrame, encodeFrame, type Request } from '@salpland/protocol'
+import { decodeFrame, encodeFrame, type Request } from '@salplabs/protocol'
 import { ownedBuffer } from './serviceFrames'
 import type { ServiceWorkerRequest } from './workerServiceTransport'
 

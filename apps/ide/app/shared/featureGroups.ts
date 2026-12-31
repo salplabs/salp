@@ -2,8 +2,8 @@ import {
   resolveFeatureView,
   type FeatureViewPresentation,
   type FeatureViewResolver
-} from '@salpland/ide-runtime/browser/shell'
-import type { FeatureGroup, FeatureGroupMember } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/browser/shell'
+import type { FeatureGroup, FeatureGroupMember } from '@salplabs/ide-runtime/protocol'
 import { baseName } from '~/utils/fileTree'
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })

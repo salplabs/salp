@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import { Bone, Group, Matrix4 } from '@salpland/scene'
+import { Bone, Group, Matrix4 } from '@salplabs/scene'
 import { RigPose } from './rig'
 
 it('packs mirrored, rotated and translated poses at GPU precision without dirtying static frames', () => {

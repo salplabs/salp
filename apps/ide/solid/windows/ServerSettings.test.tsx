@@ -1,7 +1,7 @@
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal, flush, merge } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import type { BdsSettings } from '@salpland/ide-runtime/protocol'
+import type { BdsSettings } from '@salplabs/ide-runtime/protocol'
 import type { ComponentProps } from 'solid-js'
 import { ServerSettings } from './ServerSettings'
 

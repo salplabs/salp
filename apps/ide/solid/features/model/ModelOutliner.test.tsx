@@ -1,7 +1,7 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import type { ModelOutlinerTreeModel, OutlinerElementRef } from '@salpland/editor-model'
+import type { ModelOutlinerTreeModel, OutlinerElementRef } from '@salplabs/editor-model'
 import { ModelOutliner } from './ModelOutliner'
 import type { ModelController } from './useModelRuntime'
 

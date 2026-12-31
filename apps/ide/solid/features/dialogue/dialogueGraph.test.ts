@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { EditorDocument } from '@salpland/pegea/document'
+import { EditorDocument } from '@salplabs/pegea/document'
 import { DialogueSource } from '../../../app/features/dialogue/runtime/dialogueSource'
 import { DialogueGraph } from './dialogueGraph'
 

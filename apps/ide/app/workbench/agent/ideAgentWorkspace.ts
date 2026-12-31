@@ -10,7 +10,7 @@ import { createAgentFeatureHost } from './featureAgentHost'
 import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
 import type { useLanguageService } from '~/composables/useLanguageService'
 import type { SidebarHost } from '~/shared/sidebarHost'
-import type { LanguageServerConnection, OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { ProjectOperation } from '~/utils/projectOperation'
 import {
   listProjectDrafts,
@@ -20,7 +20,7 @@ import {
   requestLightningFind,
   vanillaQueries,
   requestWorldBlocks
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import { layeredFiles, releaseFor } from '~/shared/preview/layeredFiles'
 import type { GeometrySources } from './visualToolkit'
 import { ideContributions } from '~/workbench/editor/ideComposition'

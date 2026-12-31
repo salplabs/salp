@@ -1,4 +1,4 @@
-import { rowBits } from '@salpland/catena/graph'
+import { rowBits } from '@salplabs/catena/graph'
 
 /** What cards are. */
 export const DEFAULTS = 0

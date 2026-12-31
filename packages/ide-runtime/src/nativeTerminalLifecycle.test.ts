@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import type { NativeTerminalEvent } from '@salpland/protocol'
+import type { NativeTerminalEvent } from '@salplabs/protocol'
 
 const ports = vi.hoisted(() => ({
   invoke: vi.fn(),

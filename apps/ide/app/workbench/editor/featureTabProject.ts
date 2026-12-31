@@ -12,8 +12,8 @@ import {
   untrack
 } from '@solidjs/signals'
 
-import type { FeatureViewResolver } from '@salpland/ide-runtime/browser/shell'
-import type { FeatureGroup } from '@salpland/ide-runtime/protocol'
+import type { FeatureViewResolver } from '@salplabs/ide-runtime/browser/shell'
+import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { buildFeatureGroups, type FeatureGroupView } from '~/shared/featureGroups'
 import type { FeatureTabEditorChoice } from './featureTabMenuTypes'
 import type { IdeTab } from './ideTabs'

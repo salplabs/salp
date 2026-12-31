@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import type { GitDiff, Request } from '@salpland/protocol'
+import type { GitDiff, Request } from '@salplabs/protocol'
 const ports = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('./nativeProtocol', () => ({ ensureNativeProtocol: vi.fn() }))
 vi.mock('./nativeInvoke', async () => ({

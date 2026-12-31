@@ -6,7 +6,7 @@ import {
   Select,
   SettingGroup,
   SettingRow
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { Settings } from '../runtime/windows/settings'
 
 const COLOR_MODES = [

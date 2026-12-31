@@ -7,7 +7,7 @@ import {
   runWithOwner,
   until
 } from '@solidjs/signals'
-import type { GitHistoryEntry, ProjectGit } from '@salpland/ide-runtime/protocol'
+import type { GitHistoryEntry, ProjectGit } from '@salplabs/ide-runtime/protocol'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
 
 const HISTORY_PAGE = 50

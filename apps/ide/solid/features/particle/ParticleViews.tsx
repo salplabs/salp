@@ -1,4 +1,4 @@
-import { Alert, Button, IssueList } from '@salpland/ui'
+import { Alert, Button, IssueList } from '@salplabs/ui'
 import { Show } from 'solid-js'
 import { useParticle } from './ParticleContext'
 

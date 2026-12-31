@@ -1,10 +1,10 @@
-import type { ImageFormat } from '@salpland/image-codec'
+import type { ImageFormat } from '@salplabs/image-codec'
 
 const profile = import.meta.env.MODE === 'texture-bench'
 const now = () => performance.timeOrigin + performance.now()
 // Loads while the host still copies the pixels. A static import would await its
 // module before the handler below exists.
-const codec = import('@salpland/image-codec')
+const codec = import('@salplabs/image-codec')
 // The handler reports a failure.
 codec.catch(() => {})
 

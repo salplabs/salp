@@ -1,5 +1,5 @@
 import { For } from 'solid-js'
-import { Checkbox } from '@salpland/ui'
+import { Checkbox } from '@salplabs/ui'
 import type { ExistingTextureSetMapSelection } from '~/shared/assets/textureCreation'
 
 type TextureMaps = ExistingTextureSetMapSelection

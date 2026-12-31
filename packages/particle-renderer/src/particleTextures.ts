@@ -1,5 +1,5 @@
-import { loadImage, waitForTextureImage } from '@salpland/pyrosome/image'
-import type { SpriteImage } from '@salpland/pyrosome/billboards'
+import { loadImage, waitForTextureImage } from '@salplabs/pyrosome/image'
+import type { SpriteImage } from '@salplabs/pyrosome/billboards'
 import type { ParticleTextureStatus, TextureSource } from './types'
 
 export type TextureLoadResult = { texture: SpriteImage; status: ParticleTextureStatus }

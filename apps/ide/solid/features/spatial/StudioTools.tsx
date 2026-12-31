@@ -11,7 +11,7 @@ import {
   ViewportBar,
   ViewportBarDivider,
   ViewportBarLabel
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { isDirectionalBlock } from '../../../app/features/voxel-studio/engine/blockFacing'
 import type { SpatialRuntime } from './useSpatialRuntime'
 

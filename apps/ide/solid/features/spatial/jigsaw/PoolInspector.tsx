@@ -1,5 +1,5 @@
 import { createSignal, For, Show, untrack } from 'solid-js'
-import { Button, Icon, Select, ToolbarButton } from '@salpland/ui'
+import { Button, Icon, Select, ToolbarButton } from '@salplabs/ui'
 import {
   cssColor,
   poolColor,

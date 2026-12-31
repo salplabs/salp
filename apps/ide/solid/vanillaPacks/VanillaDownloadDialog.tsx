@@ -7,8 +7,8 @@ import {
   Icon,
   Select,
   SidebarNotice
-} from '@salpland/ui'
-import type { MinecraftEdition, VanillaRelease } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ui'
+import type { MinecraftEdition, VanillaRelease } from '@salplabs/ide-runtime/protocol'
 import type { VanillaDownloadRequest } from '~/shared/vanillaPacks'
 import { createOnlineStatus } from './VanillaPacksNotice'
 

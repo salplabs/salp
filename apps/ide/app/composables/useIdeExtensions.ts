@@ -8,7 +8,7 @@ import {
   onCleanup,
   untrack
 } from '@solidjs/signals'
-import { createThemeScope, nativeThemeValue, themeRoleReferences } from '@salpland/ui/theme'
+import { createThemeScope, nativeThemeValue, themeRoleReferences } from '@salplabs/ui/theme'
 import { useColorMode } from '~/composables/useColorMode'
 
 import {
@@ -26,7 +26,7 @@ import {
   type ExtensionTheme,
   type OpenedProject,
   type ThemeDocument
-} from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/ide-runtime/browser/shell'
 import { browserStorage, readStored, writeStored } from '~/utils/persistentStorage'
 
 type ThemeMode = 'light' | 'dark'

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, onCleanup } from '@solidjs/signals'
-import type { ExtensionRecord } from '@salpland/ide-runtime/protocol'
-import { writeClipboardText } from '@salpland/ui'
+import type { ExtensionRecord } from '@salplabs/ide-runtime/protocol'
+import { writeClipboardText } from '@salplabs/ui'
 
 import { bundledExtensions } from '../../../app/extensions/bundled'
 import { createPanelDraft } from './draft'

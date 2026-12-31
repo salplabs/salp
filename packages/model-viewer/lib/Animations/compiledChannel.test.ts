@@ -1,6 +1,6 @@
 import { expect, it } from 'vite-plus/test'
-import { Molang } from '@salpland/molang'
-import { normalizeMolangExpressions } from '@salpland/molang/json'
+import { Molang } from '@salplabs/molang'
+import { normalizeMolangExpressions } from '@salplabs/molang/json'
 import { compileBoneModifier, evaluateVec3, sampleCompiledChannel, type Vec3 } from './interpolate'
 
 type Execute = (expr: string, axis?: number) => unknown

@@ -8,7 +8,7 @@ import type { CaptureFileChangeNotifications } from '~/utils/projectOperation'
 import { describe, expect, it, vi } from 'vitest'
 import { batchImageFilter, useIdePreviewServices } from './useIdePreviewServices'
 
-vi.mock('@salpland/ide-runtime/browser/shell', async importOriginal => ({
+vi.mock('@salplabs/ide-runtime/browser/shell', async importOriginal => ({
   ...(await importOriginal<object>()),
   formatSource: (await import('../../test/formatSource')).formatSource
 }))
@@ -23,14 +23,14 @@ const requests = vi.hoisted(() => ({
     async () =>
       [
         { seedPath: 'BP/entities/demo.json', seedIdentifier: 'demo:entity', members: [] }
-      ] as import('@salpland/ide-runtime/protocol').FeatureGroup[]
+      ] as import('@salplabs/ide-runtime/protocol').FeatureGroup[]
   ),
   cache: vi.fn(async (..._args: unknown[]) => ({ identifier: ['geometry.test'] })),
   find: vi.fn(async (..._args: unknown[]) => ['RP/textures/test.png']),
   findMultiple: vi.fn(async () => ['RP/entity/test.json'])
 }))
-vi.mock('@salpland/ide-runtime/browser', async importOriginal => ({
-  ...(await importOriginal<typeof import('@salpland/ide-runtime/browser')>()),
+vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
   requestFeatureGroups: requests.groups,
   requestLightningCacheData: requests.cache,
   requestLightningFind: requests.find,
@@ -129,7 +129,7 @@ describe('useIdePreviewServices', () => {
     languageService.connection[1](() => pending)
     // Never wait on the transport's unresolved seed promise for local loading:
     // until the index is ready the release answers alone, without a session.
-    const { vanillaQueries } = await import('@salpland/ide-runtime/browser')
+    const { vanillaQueries } = await import('@salplabs/ide-runtime/browser')
     await model.requestLightningCacheData(params)
     expect(requests.cache).toHaveBeenLastCalledWith(vanillaQueries, {
       ...params,
@@ -598,7 +598,7 @@ it.each([
 ] as const)('rejects all-groups completion after %s changes', async replacement => {
   const opened = project('same')
   const { workspace, documents, languageService, services } = indexedPreview(opened)
-  let finish!: (groups: import('@salpland/ide-runtime/protocol').FeatureGroup[]) => void
+  let finish!: (groups: import('@salplabs/ide-runtime/protocol').FeatureGroup[]) => void
   requests.groups.mockImplementationOnce(
     () =>
       new Promise(resolve => {
@@ -652,8 +652,8 @@ it('joins only current saved-build imports and updates their availability withou
 })
 
 it('keeps the newest saved-build import status when same-index queries complete in reverse order', async () => {
-  type Groups = import('@salpland/ide-runtime/protocol').FeatureGroup[]
-  type Graph = import('@salpland/ide-runtime/protocol').BuildDependencyGraph
+  type Groups = import('@salplabs/ide-runtime/protocol').FeatureGroup[]
+  type Graph = import('@salplabs/ide-runtime/protocol').BuildDependencyGraph
   let finishOldGroups!: (groups: Groups) => void
   let finishNewGroups!: (groups: Groups) => void
   let finishOldGraph!: (graph: Graph) => void

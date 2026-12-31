@@ -9,7 +9,7 @@ import {
   ViewportBarDivider,
   ViewportSlot,
   ViewportStatus
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { FlowOverlay, FlowPane } from '../../../app/features/flow/flowPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { FlowCardButtons } from './FlowCardButtons'

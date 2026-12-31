@@ -1,5 +1,5 @@
-import type { LanguageServerConnection } from '@salpland/ide-runtime/browser'
-import type { EditorPanelDescriptor, EditorPanelLayoutState } from '@salpland/ui/editor-panel-model'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/browser'
+import type { EditorPanelDescriptor, EditorPanelLayoutState } from '@salplabs/ui/editor-panel-model'
 import type {
   EditorPanelLayoutModel,
   PanelLayoutOptions

@@ -10,7 +10,7 @@ import {
   TreeRow,
   classes,
   whileShown
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { formatRelativeTime } from '~/utils/relativeTime'
 import type { AgentThread } from '~/workbench/agent/threads'
 import type { ThreadNode } from '~/workbench/agent/threadTree'

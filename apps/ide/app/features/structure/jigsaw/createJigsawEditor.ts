@@ -1,4 +1,4 @@
-import { Jsonc } from '@salpland/json-source'
+import { Jsonc } from '@salplabs/json-source'
 import { createSignal, createMemo, createEffect, untrack } from '@solidjs/signals'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
@@ -7,8 +7,8 @@ import type {
   JigsawGraphConnector,
   JigsawPlacedConnector,
   JigsawPlacedPiece
-} from '@salpland/ide-runtime/protocol'
-import type { HistoryDirection } from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-runtime/protocol'
+import type { HistoryDirection } from '@salplabs/ide-core/workspace'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { parseParticleDocument } from '@salpland/particle-renderer/core'
+import { parseParticleDocument } from '@salplabs/particle-renderer/core'
 import { particleEmitterShapeOutline } from './particleEmitterShape'
 
 const literal = (value: string | number) => {

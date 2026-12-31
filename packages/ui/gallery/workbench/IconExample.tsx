@@ -1,5 +1,5 @@
 import { For } from 'solid-js'
-import { Card, Divider, Icon, ToolbarButton } from '@salpland/ui'
+import { Card, Divider, Icon, ToolbarButton } from '@salplabs/ui'
 
 export function IconExample() {
   return (

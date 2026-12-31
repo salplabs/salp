@@ -6,7 +6,7 @@ import {
   ViewportNotice,
   ViewportStatus,
   ViewportToolbar
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { JSX } from '@solidjs/web'
 import { Show } from 'solid-js'
 import type { createParticlePreviewPanel } from '../../../app/features/particle/runtime/createParticlePreviewPanel'

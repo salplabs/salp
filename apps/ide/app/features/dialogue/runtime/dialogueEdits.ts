@@ -1,5 +1,5 @@
-import { ARRAY, NONE, OBJECT, STRING, Edits, type Tape } from '@salpland/json-source/tape'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+import { ARRAY, NONE, OBJECT, STRING, Edits, type Tape } from '@salplabs/json-source/tape'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import type { RowChange } from './dialogueRows'
 
 function children(tape: Tape, list: number, strings = false) {

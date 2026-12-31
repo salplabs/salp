@@ -15,7 +15,7 @@ import {
   Vector3,
   type Intersection,
   type Ray
-} from '@salpland/scene'
+} from '@salplabs/scene'
 import { Animator, type BoneRestPose } from './Animations/Animator'
 import { PoseHistory } from './Animations/poseHistory'
 import {
@@ -937,7 +937,7 @@ export class Model {
     ray: Ray,
     near: number,
     far: number,
-    result?: { distance: number; texel?: import('@salpland/scene').Vector2 }
+    result?: { distance: number; texel?: import('@salplabs/scene').Vector2 }
   ) {
     return this.model.visible ? (this.runtime?.nearestFace(ray, near, far, result) ?? null) : null
   }

@@ -15,7 +15,7 @@ import {
   type SidebarAction,
   type TreeHandle,
   TooltipArea
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   groupProblems,
   problemDetails,

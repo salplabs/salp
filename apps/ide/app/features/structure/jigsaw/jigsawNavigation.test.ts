@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { JigsawGraph, McStructurePreview } from '@salpland/ide-runtime/protocol'
+import type { JigsawGraph, McStructurePreview } from '@salplabs/ide-runtime/protocol'
 import { createEditorDefinitionRegistry } from '../../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'

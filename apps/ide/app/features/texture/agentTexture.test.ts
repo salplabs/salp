@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { makeImageData } from '@salpland/asset-source/imageData'
-import { parseGeometryDocument } from '@salpland/editor-model'
+import { makeImageData } from '@salplabs/asset-source/imageData'
+import { parseGeometryDocument } from '@salplabs/editor-model'
 import type { TextureOperation } from '~/workbench/agent/textureToolkit'
 import {
   describeLayout,

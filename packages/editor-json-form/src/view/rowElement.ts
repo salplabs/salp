@@ -1,4 +1,4 @@
-import { NONE, OBJECT } from '@salpland/json-source/tape'
+import { NONE, OBJECT } from '@salplabs/json-source/tape'
 import {
   CHOICE,
   CODE,

@@ -1,4 +1,4 @@
-import type { DebuggerModule } from '@salpland/ide-runtime/protocol'
+import type { DebuggerModule } from '@salplabs/ide-runtime/protocol'
 
 export const sameUuid = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 

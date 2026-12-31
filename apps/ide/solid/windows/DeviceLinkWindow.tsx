@@ -1,6 +1,6 @@
 import { createMemo, Show } from 'solid-js'
-import { Button, SidebarNotice, Window, writeClipboardText } from '@salpland/ui'
-import type { DeviceQr } from '@salpland/protocol'
+import { Button, SidebarNotice, Window, writeClipboardText } from '@salplabs/ui'
+import type { DeviceQr } from '@salplabs/protocol'
 import type { DeviceDependencies } from '../runtime/serviceContracts'
 import { CopyLine } from './CopyLine'
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import type { StructureOperation } from '@salpland/agent-host/structureContracts'
+import type { StructureOperation } from '@salplabs/agent-host/structureContracts'
 import type { StructureGrid } from '~/workbench/agent/structureToolkit'
 import { applyStructureOperations, parseBlockSpec } from './agentStructureOps'
 import { MAX_OPERATION_CELLS } from '../voxel-studio/engine/shapes'

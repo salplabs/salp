@@ -7,7 +7,7 @@ import {
   VectorField,
   ViewportToolbar,
   type CameraView
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 export function StudioExample() {
   const [view, setView] = createSignal<CameraView>('perspective'),

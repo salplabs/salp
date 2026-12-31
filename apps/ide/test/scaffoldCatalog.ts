@@ -1,4 +1,4 @@
-import type { ScaffoldCatalog } from '@salpland/ide-runtime/protocol'
+import type { ScaffoldCatalog } from '@salplabs/ide-runtime/protocol'
 
 /** A small scaffold catalog shaped like the Rust one, for New project tests. */
 export const testScaffoldCatalog: ScaffoldCatalog = {

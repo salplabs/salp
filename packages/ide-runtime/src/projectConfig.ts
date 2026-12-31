@@ -1,7 +1,7 @@
 import { detectRuntimeKind } from './runtimeKind'
 import { servicePayload } from './serviceClient'
-import type { IdeProjectConfigSnapshot } from '@salpland/protocol'
-export type { IdeProjectConfigSnapshot } from '@salpland/protocol'
+import type { IdeProjectConfigSnapshot } from '@salplabs/protocol'
+export type { IdeProjectConfigSnapshot } from '@salplabs/protocol'
 
 /** Soft config parsing stays authoritative in Rust for both hosts. */
 export async function parseIdeProjectConfig(source: string): Promise<IdeProjectConfigSnapshot> {

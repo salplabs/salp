@@ -1,5 +1,5 @@
 import { createSignal, For, untrack } from 'solid-js'
-import { Button, Input, NumberField } from '@salpland/ui'
+import { Button, Input, NumberField } from '@salplabs/ui'
 import type { InspectorScope } from './inspectorModel'
 
 const AXES = [

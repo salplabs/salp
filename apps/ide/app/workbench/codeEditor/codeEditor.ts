@@ -1,10 +1,10 @@
-import { reserveOverview } from '@salpland/pegea/features'
-import { guides } from '@salpland/pegea/extensions/guides'
-import { selectionMatches } from '@salpland/pegea/extensions/selectionMatches'
-import { showDirectives } from '@salpland/pegea/extensions/directives'
-import { stickyLines } from '@salpland/pegea/extensions/stickyLines'
+import { reserveOverview } from '@salplabs/pegea/features'
+import { guides } from '@salplabs/pegea/extensions/guides'
+import { selectionMatches } from '@salplabs/pegea/extensions/selectionMatches'
+import { showDirectives } from '@salplabs/pegea/extensions/directives'
+import { stickyLines } from '@salplabs/pegea/extensions/stickyLines'
 import { editorLanguages, followEditorLanguages } from '../../extensions/languages'
-import { announce } from '@salpland/ui'
+import { announce } from '@salplabs/ui'
 import {
   changesTo,
   editorCommands,
@@ -16,20 +16,20 @@ import {
   type EditorViewOptions,
   type Selection,
   type Text
-} from '@salpland/pegea'
+} from '@salplabs/pegea'
 import {
   copyToClipboard,
   cutToClipboard,
   hasSelection,
   pasteFromClipboard
-} from '@salpland/pegea/features'
+} from '@salplabs/pegea/features'
 import {
   Hover,
   renderDocumentation,
   sectionHover,
   type LanguageFeatures,
   type OpenDocument
-} from '@salpland/pegea-lsp'
+} from '@salplabs/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
 import {
   preferenceSnapshot,
@@ -192,7 +192,7 @@ export class CodeEditor {
       !input.isField &&
       (!this.view.nativeSelection || matchMedia('(any-pointer: fine)').matches)
     ) {
-      void import('@salpland/pegea/extensions/drag').then(({ drag }) => {
+      void import('@salplabs/pegea/extensions/drag').then(({ drag }) => {
         if (!this.isDisposed) this.cleanups.push(this.view.use(drag))
       })
     }
@@ -398,8 +398,8 @@ export class CodeEditor {
     reserveOverview(host, strip)
     if (!strip) return
     void Promise.all([
-      import('@salpland/pegea/extensions/overview'),
-      strip === 'map' ? import('@salpland/pegea/extensions/minimap') : undefined
+      import('@salplabs/pegea/extensions/overview'),
+      strip === 'map' ? import('@salplabs/pegea/extensions/minimap') : undefined
     ]).then(([{ overview }, map]) => {
       if (!this.isDisposed && this.strip === strip && !this.view.nativeSelection) {
         this.overview?.()

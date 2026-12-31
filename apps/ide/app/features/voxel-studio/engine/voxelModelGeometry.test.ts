@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { Vector3 } from '@salpland/scene'
-import { compileBedrockGeometry } from '@salpland/model-viewer/core'
+import { Vector3 } from '@salplabs/scene'
+import { compileBedrockGeometry } from '@salplabs/model-viewer/core'
 import {
   expandQuadRecords,
   packModelInstances,
   writeRectQuad,
   type VoxelGpuMesh
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { BlockModelDefinition } from './blockModels'
 import {
   bakeVoxelModel,

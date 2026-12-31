@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/image-codec",
+  "name": "@salplabs/image-codec",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "typecheck": "node scripts/build.mjs && tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/asset-source": "workspace:*"
+    "@salplabs/asset-source": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

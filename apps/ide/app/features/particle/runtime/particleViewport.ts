@@ -1,6 +1,6 @@
-import type { Camera, Scene } from '@salpland/scene'
-import { ViewportRenderer } from '@salpland/model-viewer/scene'
-import type { ParticleRuntime } from '@salpland/particle-renderer'
+import type { Camera, Scene } from '@salplabs/scene'
+import { ViewportRenderer } from '@salplabs/model-viewer/scene'
+import type { ParticleRuntime } from '@salplabs/particle-renderer'
 
 export async function openParticleViewport(canvas: HTMLCanvasElement, lost: () => void) {
   const viewport = new ViewportRenderer(canvas, { antialias: true, share: false, lost })

@@ -8,7 +8,7 @@ import {
   TreeRow,
   type MenuItem,
   type TreeHandle
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { Explorer } from '../runtime/explorer'
 import { showRowMenu } from './showRowMenu'
 

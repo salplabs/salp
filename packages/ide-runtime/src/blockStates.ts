@@ -4,7 +4,7 @@
  * oriented state changes when a structure turns or mirrors. Never extend the
  * table here; change the Rust codec and regenerate `generated/blockStates.json`.
  */
-import type { FaceDirection } from '@salpland/protocol'
+import type { FaceDirection } from '@salplabs/protocol'
 import table from './generated/blockStates.json'
 
 /** One transform about Y, seen from above: a clockwise quarter turn or a mirror. */

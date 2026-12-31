@@ -1,5 +1,5 @@
-import type { FileOpenerContribution, FileOpenRequest, FileOpenTarget } from '@salpland/ide-core'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { FileOpenerContribution, FileOpenRequest, FileOpenTarget } from '@salplabs/ide-core'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { IdeAction } from '~/utils/actions'
 import { bedrockFileType } from '~/utils/bedrockFileTypes'
 import type { IdeTab } from '~/workbench/editor/ideTabs'

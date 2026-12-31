@@ -2,8 +2,8 @@
  * Vanilla pack paths (`behavior_pack/…`, `resource_pack/…`) and the project
  * paths they map to, by the rules of `salp_bedrock::PackLayer`.
  */
-import { resolvePackRoots } from '@salpland/ide-runtime/browser/shell'
-import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { resolvePackRoots } from '@salplabs/ide-runtime/browser/shell'
+import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 
 /** Vanilla's packs: the canonical folder and path prefix of each, and the project pack root it maps to. */
 const VANILLA_PACKS = [

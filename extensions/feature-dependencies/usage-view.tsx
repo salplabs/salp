@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
-import type { FileReferences, ProjectFiles, TextPosition } from '@salpland/ide-extension-api'
-import { Empty, Icon, TreeOutline, TreeOutlineItem } from '@salpland/ui'
+import type { FileReferences, ProjectFiles, TextPosition } from '@salplabs/ide-extension-api'
+import { Empty, Icon, TreeOutline, TreeOutlineItem } from '@salplabs/ui'
 import { usageRows, type Direction, type Lookup, type UsageRow } from './usage-model'
 
 const fileName = (path: string) => path.split('/').at(-1) ?? path

@@ -16,7 +16,7 @@ Add this to the CSS of your app:
 
 ```css
 @import 'tailwindcss' theme(static);
-@import '@salpland/ui/tailwind.css';
+@import '@salplabs/ui/tailwind.css';
 ```
 
 Set `jsxImportSource` to `@solidjs/web`.

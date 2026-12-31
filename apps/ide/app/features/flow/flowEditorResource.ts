@@ -6,7 +6,7 @@ import type {
   EditorResourceRegistry
 } from '~/workbench/resources/editorResourceStore'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { FLOW_LAYOUT_FILE } from '@salpland/editor-flow'
+import { FLOW_LAYOUT_FILE } from '@salplabs/editor-flow'
 
 type FlowResourceState = { sourcePath: string; layoutKey: string }
 export type FlowResource = ReturnType<typeof createResourceCollection<FlowResourceState>> & {

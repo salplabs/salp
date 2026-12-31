@@ -1,4 +1,4 @@
-import { sniffRuntimeKind } from '@salpland/ide-runtime/browser/hub'
+import { sniffRuntimeKind } from '@salplabs/ide-runtime/browser/hub'
 import * as desktop from '../desktop/startup'
 import * as web from '../web/startup'
 

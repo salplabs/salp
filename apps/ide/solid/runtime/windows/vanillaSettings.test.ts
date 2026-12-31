@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { VanillaPacksState } from '~/shared/vanillaPacks'
 import { createVanillaSettings, type VanillaSettingsSource } from './vanillaSettings'
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   requestVanillaCatalog: vi.fn(),
   requestVanillaFile: vi.fn(),
   requestStorage: vi.fn(),

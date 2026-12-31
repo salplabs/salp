@@ -3,7 +3,7 @@ import {
   compileBedrockGeometry,
   compiledElements,
   compiledFaces
-} from '@salpland/model-viewer/core'
+} from '@salplabs/model-viewer/core'
 import type { BlockModelDefinition } from './blockModels'
 import type { StudioBlock } from './studioTypes'
 import { resolveVanillaBlockModel } from './vanillaBlockModels'

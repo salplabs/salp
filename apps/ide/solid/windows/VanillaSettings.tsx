@@ -9,7 +9,7 @@ import {
   SidebarNotice,
   Spinner,
   TooltipArea
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { VanillaPacksNotice } from '../vanillaPacks/VanillaPacksNotice'
 import type { VanillaSettings } from '../runtime/windows/vanillaSettings'
 

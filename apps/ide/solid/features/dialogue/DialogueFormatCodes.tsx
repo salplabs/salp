@@ -6,7 +6,7 @@ import {
   ToolbarButton,
   Tooltip,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 const COLORS = MINECRAFT_FORMAT_CODES.filter(entry => entry.kind === 'color')
 const STYLES = MINECRAFT_FORMAT_CODES.filter(entry => entry.kind !== 'color')

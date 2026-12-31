@@ -1,6 +1,6 @@
-import { Strings } from '@salpland/columns'
-import { ARRAY, NONE, OBJECT, Tape } from '@salpland/json-source/tape'
-import type { EditorDocument, Update } from '@salpland/pegea/document'
+import { Strings } from '@salplabs/columns'
+import { ARRAY, NONE, OBJECT, Tape } from '@salplabs/json-source/tape'
+import type { EditorDocument, Update } from '@salplabs/pegea/document'
 import { collectPreviewTranslationKeys } from '~/shared/preview/previewTranslationModel'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import {

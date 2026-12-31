@@ -1,4 +1,4 @@
-import { changesTo, type Change, type Text } from '@salpland/pegea'
+import { changesTo, type Change, type Text } from '@salplabs/pegea'
 import type { Problem } from './diagnostics'
 import type { HoverHost } from './hover'
 const SEVERITIES = ['error', 'warning', 'info', 'hint']

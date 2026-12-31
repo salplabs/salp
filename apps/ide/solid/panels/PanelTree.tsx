@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { Tree, TreeContextMenu, type MenuItem, type TreeHandle, type TreeProps } from '@salpland/ui'
+import { Tree, TreeContextMenu, type MenuItem, type TreeHandle, type TreeProps } from '@salplabs/ui'
 import type { PanelMenu } from './contracts'
 
 export type PanelTreeProps<T> = Pick<

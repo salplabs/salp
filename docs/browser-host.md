@@ -12,9 +12,9 @@ import init, {
   initializeBedrockData,
   registerProjectRoot,
   unregisterProjectRoot
-} from '@salpland/salp-wasm/workspace'
-import { decodeFrame, encodeFrame } from '@salpland/salp-wasm/frame'
-import bedrockDataUrl from '@salpland/salp-wasm/bedrock-data'
+} from '@salplabs/salp-wasm/workspace'
+import { decodeFrame, encodeFrame } from '@salplabs/salp-wasm/frame'
+import bedrockDataUrl from '@salplabs/salp-wasm/bedrock-data'
 
 await init()
 const data = await fetch(bedrockDataUrl)
@@ -45,6 +45,6 @@ A failed request throws an error with a code, a message and paths.
 
 To build again after a change, keep the session open. Send `applyChanges` with the changed paths, then `buildSession`.
 
-The packaged workspace module has a second file, `salp_wasm_workspace_deferred-<hash>.wasm`, so deploy the whole `generated/workspace` folder. The module loads that file with a blocking request when it first needs it. To avoid the wait, compile `deferredWasmUrl` from `@salpland/salp-wasm/wasm-urls` and pass the result to `provideDeferredModule`.
+The packaged workspace module has a second file, `salp_wasm_workspace_deferred-<hash>.wasm`, so deploy the whole `generated/workspace` folder. The module loads that file with a blocking request when it first needs it. To avoid the wait, compile `deferredWasmUrl` from `@salplabs/salp-wasm/wasm-urls` and pass the result to `provideDeferredModule`.
 
-The workspace module also has the editor features. `@salpland/salp-wasm/world` works the same way for worlds. All requests are defined in `crates/protocol`. Inside this repository, use the generated `ServiceClient` instead of writing requests by hand.
+The workspace module also has the editor features. `@salplabs/salp-wasm/world` works the same way for worlds. All requests are defined in `crates/protocol`. Inside this repository, use the generated `ServiceClient` instead of writing requests by hand.

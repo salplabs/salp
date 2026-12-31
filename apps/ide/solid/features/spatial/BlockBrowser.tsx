@@ -9,8 +9,8 @@ import {
   TabsRoot,
   TabTrigger,
   classes
-} from '@salpland/ui'
-import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ui'
+import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import {
   blockKey,
   shortBlockName,
@@ -18,7 +18,7 @@ import {
 } from '../../../app/features/voxel-studio/engine/studioTypes'
 import type { BlockIconCache } from '../../../app/features/voxel-studio/engine/blockIcons'
 import { STARTER_BLOCKS } from '../../../app/features/voxel-studio/engine/studioState'
-import { readableName } from '@salpland/json-source'
+import { readableName } from '@salplabs/json-source'
 
 function fallbackColor(name: string) {
   let hash = 2166136261

@@ -3,14 +3,14 @@ import type {
   GeometryDocument,
   KeyframeClipboard,
   ModelClipboardPayload
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { ModelResourceState } from '../modelEditorResource'
 import { MODEL_PANEL_DESCRIPTORS, type StudioFocus } from '../modelPanels'
 import { sharedModelClipboard } from './clipboard'
 import type { ModelRuntime } from './runtime'
 import type { ModelAnimationBinding } from './useModelAnimationBinding'
 import type { useModelPreviewPanel } from './useModelPreviewPanel'
-import { assertPhase } from '@salpland/task-queue'
+import { assertPhase } from '@salplabs/task-queue'
 import { storedRecord, useModelSelectionState } from './useModelSelectionState'
 import { DEFAULT_UV_PX_PER_TEXEL } from './useModelUvEdit'
 

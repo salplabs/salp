@@ -21,7 +21,7 @@ import {
   replaceJsoncValue,
   lastPointerSegmentOf,
   parentPointerOf
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 
 type ControllerTransition = { target: string; condition: string }
 type ControllerStateAnimation = { name: string; weight: string | null }

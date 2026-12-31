@@ -6,8 +6,8 @@ import {
   parseAnimationDocument,
   toViewerAnimationClips,
   type AnimationDocument
-} from '@salpland/editor-model'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+} from '@salplabs/editor-model'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { collectSoundEffectNames } from '../animationSounds'
 import type {
@@ -147,7 +147,7 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
   type EditTarget = {
     bone: string | null
     time: number | null
-    channel: import('@salpland/editor-model').AnimationTransformChannel
+    channel: import('@salplabs/editor-model').AnimationTransformChannel
   }
   // Command selection is accepted before its native presentation is published.
   let editTarget: EditTarget = {
@@ -1191,7 +1191,7 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
       },
       eventDraftField,
       eventDraftBoolean,
-      setEventDraftTrack: (value: import('@salpland/editor-model').AnimationEventTrackName) => {
+      setEventDraftTrack: (value: import('@salplabs/editor-model').AnimationEventTrackName) => {
         eventDraftTrack[1](value)
       },
       setEventDraftValue: (value: string) => {

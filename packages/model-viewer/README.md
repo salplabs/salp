@@ -1,4 +1,4 @@
-# @salpland/model-viewer
+# @salplabs/model-viewer
 
 Vendored from [bridge-core/model-viewer](https://github.com/bridge-core/model-viewer) (MIT).
 
@@ -14,17 +14,17 @@ Produces separate `core`, `scene`, and `editor` ES modules.
 
 ## API
 
-- `@salpland/model-viewer/core` — DOM- and renderer-independent
+- `@salplabs/model-viewer/core` — DOM- and renderer-independent
   `compileBedrockGeometry`, axis helpers, Molang preview utilities,
   and `getBedrockBoxUvFaceRect`. Runtime animation sampling lives in
   `compileBoneModifier` / `sampleCompiledChannel` (see `lib/Animations/interpolate.ts`).
   Compiled geometry uses Bedrock model space
   (+X east, +Y up, +Z south, 16 units per block) and top-left-origin logical
   texel UVs.
-- `@salpland/model-viewer/scene` — `BedrockModelInstance`, material-bucketed
+- `@salplabs/model-viewer/scene` — `BedrockModelInstance`, material-bucketed
   meshes posed through `RigPose` (one bone per vertex and one visibility byte per bone), picking metadata, and `updateGeometry` dirty hints. It accepts
   either raw geometry or a structured-cloned `CompiledBedrockGeometry` directly.
-- `@salpland/model-viewer/editor` — `ModelEditorViewport`, the Pyrosome-backed IDE canvas runtime.
+- `@salplabs/model-viewer/editor` — `ModelEditorViewport`, the Pyrosome-backed IDE canvas runtime.
 
 ## Breaking migration
 
@@ -35,8 +35,8 @@ adapter. Block definitions, permutations, placement, culling, and material-insta
 policy remain host responsibilities.
 
 ```ts
-import { compileBedrockGeometry } from '@salpland/model-viewer/core'
-import { BedrockModelInstance } from '@salpland/model-viewer/scene'
+import { compileBedrockGeometry } from '@salplabs/model-viewer/core'
+import { BedrockModelInstance } from '@salplabs/model-viewer/scene'
 
 const compiled = compileBedrockGeometry(geometry)
 const instance = new BedrockModelInstance(compiled, resolveMaterial)

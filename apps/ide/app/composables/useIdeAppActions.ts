@@ -23,7 +23,7 @@ import {
   openMinecraftWorld,
   openDocumentationUrl,
   type WorldEntry
-} from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/ide-runtime/browser/shell'
 import type { EditorActionGroup } from '~/workbench/editor/editorActions'
 import type { EditorTabCommand } from '~/workbench/editor/tabCommands'
 import type { HistoryController } from '~/workbench/editor/history'
@@ -53,7 +53,7 @@ import {
 import type { useProjectWorkspace } from './useProjectWorkspace'
 import { featureKinds } from '~/shared/featurePlanning'
 import { GUIDED_TOURS, type GuidedTourId } from '~/shared/guidedTours'
-import type { MinecraftEdition, MinecraftInstall, ProfileSummary } from '@salpland/protocol'
+import type { MinecraftEdition, MinecraftInstall, ProfileSummary } from '@salplabs/protocol'
 import {
   minecraftInstall,
   type MinecraftSyncChoice,

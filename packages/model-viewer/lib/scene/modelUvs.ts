@@ -1,4 +1,4 @@
-import { BufferAttribute } from '@salpland/scene'
+import { BufferAttribute } from '@salplabs/scene'
 import type { CompiledBedrockGeometry } from '../core/types'
 
 // Compiler patches update the corresponding box records in lockstep. A

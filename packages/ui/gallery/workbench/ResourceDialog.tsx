@@ -1,4 +1,4 @@
-import { Button, Checkbox, Combobox, Dialog, Input } from '@salpland/ui'
+import { Button, Checkbox, Combobox, Dialog, Input } from '@salplabs/ui'
 import { useWorkbenchModel } from './model'
 
 export function ResourceDialog() {

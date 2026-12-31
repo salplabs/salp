@@ -6,7 +6,7 @@ import type {
   JsonEditorProperty,
   JsonEditorPropertyNamePattern,
   JsonEditorReference
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 export type FormJsonType = 'string' | 'number' | 'integer' | 'boolean' | 'null' | 'object' | 'array'
 

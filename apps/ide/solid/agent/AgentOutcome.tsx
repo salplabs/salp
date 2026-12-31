@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
-import { AgentToolPath, AgentToolRow, Button, Icon, TooltipArea, classes } from '@salpland/ui'
-import type { ToolResultImage } from '@salpland/agent-host/toolResults'
+import { AgentToolPath, AgentToolRow, Button, Icon, TooltipArea, classes } from '@salplabs/ui'
+import type { ToolResultImage } from '@salplabs/agent-host/toolResults'
 import {
   activityLine,
   changeIcon,

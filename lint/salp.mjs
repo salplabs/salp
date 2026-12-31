@@ -1,7 +1,7 @@
 /** Repository lint rules that built-in Oxlint rules cannot express. */
 import { definePlugin, defineRule } from 'vite-plus/lint/plugins'
 
-const DESKTOP = '@salpland/ide-runtime/desktop'
+const DESKTOP = '@salplabs/ide-runtime/desktop'
 
 const typeOnly = node =>
   node.importKind === 'type' ||
@@ -34,7 +34,7 @@ const noEagerDesktopImport = defineRule({
 // Solid splits a list into its names each time it applies the element's attributes.
 const noClassList = defineRule({
   meta: {
-    messages: { list: 'Join class names with `classes(...)` from @salpland/ui instead of a list.' }
+    messages: { list: 'Join class names with `classes(...)` from @salplabs/ui instead of a list.' }
   },
   create(context) {
     return {

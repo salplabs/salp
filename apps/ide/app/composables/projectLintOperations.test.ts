@@ -1,7 +1,7 @@
 import { createSignal } from '@solidjs/signals'
 
 import { expect, it, vi } from 'vitest'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from './useIdeDocuments'
 import { createProjectLintPlanApplier } from './projectLintOperations'
 

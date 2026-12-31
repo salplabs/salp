@@ -12,7 +12,7 @@
  * `particle_effects` and `sound_effects` a state fires on entry are reported
  * (`takeEnteredStates`) for the host to spawn and play.
  */
-import { Molang, type MolangEnvironment, type MolangProgram } from '@salpland/molang'
+import { Molang, type MolangEnvironment, type MolangProgram } from '@salplabs/molang'
 import { RenderControllerRuntime, type BoneColumns, type RenderFrame } from './renderControllers'
 
 type Json = Record<string, unknown>

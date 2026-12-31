@@ -1,4 +1,4 @@
-import type { TranslationLookupEntry } from '@salpland/ide-runtime/browser'
+import type { TranslationLookupEntry } from '@salplabs/ide-runtime/browser'
 
 export const DEFAULT_PREVIEW_TRANSLATION_LOCALE = 'en_US'
 

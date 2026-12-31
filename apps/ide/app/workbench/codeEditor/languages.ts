@@ -1,4 +1,4 @@
-import { manifestLanguage } from '@salpland/pegea/lexer'
+import { manifestLanguage } from '@salplabs/pegea/lexer'
 import {
   createBlockLanguage,
   javascript,
@@ -8,8 +8,8 @@ import {
   molang,
   plainText,
   type Language
-} from '@salpland/pegea/languages'
-import { renderCode } from '@salpland/pegea/features'
+} from '@salplabs/pegea/languages'
+import { renderCode } from '@salplabs/pegea/features'
 import { contributedLanguage, type ContributedLanguage } from '../../extensions/languages'
 import { languageFromPath } from './editorLanguage'
 

@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
 const preboot = vi.hoisted(() => vi.fn())
-vi.mock('@salpland/ide-runtime/browser/hub', () => ({
+vi.mock('@salplabs/ide-runtime/browser/hub', () => ({
   sniffRuntimeKind: () => ('__TAURI_INTERNALS__' in window ? 'tauri' : 'web'),
   prebootLastWebProject: preboot
 }))

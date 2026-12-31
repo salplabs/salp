@@ -1,5 +1,5 @@
 import { createMemo } from 'solid-js'
-import { Icon } from '@salpland/ui'
+import { Icon } from '@salplabs/ui'
 import { useAgent } from './AgentContext'
 
 export function AgentFileIcon(props: { path: string }) {

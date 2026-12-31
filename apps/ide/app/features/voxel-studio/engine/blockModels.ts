@@ -1,7 +1,7 @@
-import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
-import { Molang, type MolangEnvironment, type MolangValue } from '@salpland/molang'
-import type { BedrockFace, BedrockGeometry, Vec3 } from '@salpland/model-viewer/core'
-import { rotationMat4, type Mat4 } from '@salpland/model-viewer/core'
+import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
+import { Molang, type MolangEnvironment, type MolangValue } from '@salplabs/molang'
+import type { BedrockFace, BedrockGeometry, Vec3 } from '@salplabs/model-viewer/core'
+import { rotationMat4, type Mat4 } from '@salplabs/model-viewer/core'
 import type { StudioBlock } from './studioTypes'
 import { resolveVanillaBlockModel } from './vanillaBlockModels'
 import {
@@ -12,7 +12,7 @@ import {
   geometryEntryFromValue,
   geometryFormatVersion,
   geometryParentLookup
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 export type BlockModelMaterial = {
   texture: string

@@ -11,7 +11,7 @@ import {
   type AnimationEventTrackName,
   type AnimationEventValue,
   type AnimationTransformChannel
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 type Context = {
   animationDocument: Signal<AnimationDocument | null>

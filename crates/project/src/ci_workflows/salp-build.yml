@@ -17,4 +17,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: salpland/actions/build@main
+      - uses: salplabs/actions/build@main

@@ -5,7 +5,7 @@ import {
   PropertyRow,
   SegmentedControl,
   ToggleButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { brushColor } from '../../../app/features/model/modelPaint'
 import type { ModelPreviewController } from './useModelRuntime'
 

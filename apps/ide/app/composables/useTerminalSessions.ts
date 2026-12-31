@@ -3,13 +3,13 @@ import type {
   NativeTerminalEvent,
   NativeTerminalSession,
   OpenedProject
-} from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/ide-runtime/browser/shell'
 import {
   assertPhase,
   createGenerationGate,
   phaseAllows,
   type GenerationGate
-} from '@salpland/task-queue'
+} from '@salplabs/task-queue'
 
 type TerminalSessionState = 'starting' | 'running' | 'exited' | 'error'
 export type TerminalSessionTab = {
@@ -221,7 +221,7 @@ export function useTerminalSessions(options: {
     if (!project || project.origin !== 'native') return null
     return withOpen(project, async isCurrent => {
       try {
-        const { openNativeTerminalSession } = await import('@salpland/ide-runtime/desktop')
+        const { openNativeTerminalSession } = await import('@salplabs/ide-runtime/desktop')
         if (!isCurrent()) return null
         const native = await openNativeTerminalSession(project.locationKey, onEvent)
         if (!isCurrent()) {

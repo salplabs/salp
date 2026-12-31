@@ -1,4 +1,4 @@
-import type { FeatureGroup } from '@salpland/ide-runtime/protocol'
+import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import {
   isVanillaSourcePath,
   vanillaProjectPath,

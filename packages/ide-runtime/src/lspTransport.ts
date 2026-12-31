@@ -1,5 +1,5 @@
-import type { MessageInfo, ServerMessage } from '@salpland/pegea-lsp'
-import { createGenerationGate } from '@salpland/task-queue'
+import type { MessageInfo, ServerMessage } from '@salplabs/pegea-lsp'
+import { createGenerationGate } from '@salplabs/task-queue'
 import { LspSendQueue } from './lspQueue'
 
 export type LspMessageBatch = {

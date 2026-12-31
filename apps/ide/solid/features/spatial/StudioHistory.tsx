@@ -1,5 +1,5 @@
 import { For } from 'solid-js'
-import { Button, InspectorSection } from '@salpland/ui'
+import { Button, InspectorSection } from '@salplabs/ui'
 import type { SpatialRuntime } from './useSpatialRuntime'
 
 export function StudioHistory(props: { runtime: SpatialRuntime }) {

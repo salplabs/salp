@@ -1,4 +1,4 @@
-import type { FileOpenTarget, IdeFeatureSettings } from '@salpland/ide-core'
+import type { FileOpenTarget, IdeFeatureSettings } from '@salplabs/ide-core'
 import type { FileOpenerDefinition } from '~/shared/fileOpeners'
 import type { IdeActionGroup } from '~/utils/actions'
 import type { AgentToolkit as VisualToolkit } from '../agent/visualToolkit'

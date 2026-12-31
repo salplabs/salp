@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Copy `packages/actions` to a checkout of salpland/actions, commit and tag it
+ * Copy `packages/actions` to a checkout of salplabs/actions, commit and tag it
  * with the version of the Salp release, then push. Prereleases and patches for
  * older versions only push their tag, so `main` stays at the latest stable
  * release. That repository is only a copy: whatever else it holds is removed.

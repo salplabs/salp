@@ -1,5 +1,5 @@
 import { afterAll, describe, test } from 'vitest'
-import { VOXEL_QUAD_WORDS, type VoxelGpuMesh } from '@salpland/ide-runtime/protocol'
+import { VOXEL_QUAD_WORDS, type VoxelGpuMesh } from '@salplabs/ide-runtime/protocol'
 import { createRegionUploadQueue } from './regionUploadQueue'
 import { terrainQuads } from './voxelModelGeometry'
 import type { RegionUpload } from './voxelRenderer'

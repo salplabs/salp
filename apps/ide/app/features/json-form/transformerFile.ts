@@ -1,12 +1,12 @@
-import { requestJsonTransformers } from '@salpland/ide-runtime/browser'
-import type { JsonTransformers, LanguageServerConnection } from '@salpland/ide-runtime/protocol'
+import { requestJsonTransformers } from '@salplabs/ide-runtime/browser'
+import type { JsonTransformers, LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import {
   applyStructuredTransformerEdit,
   applyTransformerEdit,
   type FormDocument,
   type TransformerEdit
-} from '@salpland/editor-json-form'
-import { changesTo } from '@salpland/pegea/document'
+} from '@salplabs/editor-json-form'
+import { changesTo } from '@salplabs/pegea/document'
 import { Cell } from '~/utils/cell'
 
 const PAUSE_MS = 120

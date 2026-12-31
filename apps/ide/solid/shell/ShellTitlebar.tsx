@@ -9,7 +9,7 @@ import {
   type MenuItem,
   ToolbarButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { WorkbenchHost, WorkbenchState } from '../runtime/host'
 import { SolidCommandBar } from '../SolidCommandBar'
 import { ProjectIcon } from './ProjectIcon'

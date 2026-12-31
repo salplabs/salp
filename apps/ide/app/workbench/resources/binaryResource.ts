@@ -1,6 +1,6 @@
-import { disposeAll } from '@salpland/ide-core'
+import { disposeAll } from '@salplabs/ide-core'
 import { documentPathSuffix } from '../editor/documentIdentity'
-import { ResourceTransactions, type ResourceTransaction } from '@salpland/ide-core/workspace'
+import { ResourceTransactions, type ResourceTransaction } from '@salplabs/ide-core/workspace'
 import {
   createMemo,
   createSignal,

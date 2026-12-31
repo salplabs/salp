@@ -1,6 +1,6 @@
 import { render, waitFor } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
-import type { DeviceExport, DevicePageState } from '@salpland/protocol'
+import type { DeviceExport, DevicePageState } from '@salplabs/protocol'
 import { connectSidecar, sidecarStatus } from './connection'
 import { ago, Sidecar } from './Sidecar'
 

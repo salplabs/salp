@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
-import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart, classes } from '@salpland/ui'
+import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart, classes } from '@salplabs/ui'
 import { MinecraftCard, RejoinWorld } from './DebuggerConnection'
 import { PasscodeForm } from '../minecraft/MinecraftConnection'
 import type { Output } from '../runtime/output'
