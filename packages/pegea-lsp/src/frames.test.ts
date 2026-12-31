@@ -69,7 +69,7 @@ async function open(text: string, capabilities: ServerCapabilities) {
     await vi.advanceTimersByTimeAsync(100)
     return frames
   }
-  return { model, view, edit, framesOf }
+  return { client, server, model, view, features, edit, framesOf }
 }
 
 it('draws colors again only if the server has others', async () => {
@@ -83,6 +83,80 @@ it('draws colors again only if the server has others', async () => {
   expect(await framesOf(COLORS, { data: [0, 0, 3, 0, 0, 1, 0, 5, 1, 0] })).toBe(0)
   expect(await framesOf(COLORS, { data: [0, 0, 3, 1, 0, 1, 0, 5, 1, 0] })).toBe(1)
   expect(await framesOf(COLORS, { data: [0, 0, 3, 1, 0] })).toBe(1)
+})
+
+it('shows a file again with its colors in the first frame', async () => {
+  // Touch devices have an element for each color.
+  vi.stubGlobal('matchMedia', () => ({
+    matches: true,
+    addEventListener() {},
+    removeEventListener() {}
+  }))
+  const { client, server, model, view, features, framesOf } = await open('one two\nthree', {
+    semanticTokensProvider: { legend: { tokenTypes: ['keyword'], tokenModifiers: [] }, range: true }
+  })
+  const { document } = model
+  const attach = () => client.attach(view, URI, 'plaintext', { openLocations: vi.fn() })
+  const show = (shown: EditorDocument) => {
+    view.open(new EditorModel(shown))
+    return attach()
+  }
+  /** What has the color of keywords on the screen. */
+  const colored = () =>
+    Array.from(view.content.querySelectorAll('.salp-code-keyword'), part => part.textContent)
+  await framesOf(COLORS, { data: [0, 4, 3, 0, 0] })
+  expect(colored()).toEqual(['two'])
+  // The project keeps a file open while it has a tab.
+  const close = client.open(URI, 'plaintext', document)
+  features.dispose()
+  view.open(new EditorModel(new EditorDocument('other', plainText)))
+  view.flush()
+  expect(colored()).toEqual([])
+  document.edit({ changes: [{ from: 0, to: 0, insert: document.text.create('a ') }] })
+  const again = show(document)
+  view.flush()
+  expect(colored()).toEqual(['two'])
+  // The server says the same, which takes no other frame.
+  await vi.advanceTimersByTimeAsync(1000)
+  let frames = 0
+  view.onRendered(() => frames++)
+  server.answer(COLORS, { data: [0, 6, 3, 0, 0] })
+  await vi.advanceTimersByTimeAsync(100)
+  expect(frames).toBe(0)
+  // They are gone with the last one who has the file open.
+  again.dispose()
+  close()
+  const last = show(document)
+  view.flush()
+  expect(colored()).toEqual([])
+  last.dispose()
+})
+
+it('keeps the colors of one view when another one has too many', async () => {
+  const { client, server, model, view } = await open('a\n'.repeat(12_000), {
+    semanticTokensProvider: { legend: { tokenTypes: ['keyword'], tokenModifiers: [] }, range: true }
+  })
+  const { colors } = client.documents.get(URI)!
+  const starts = Int32Array.from({ length: 11_000 }, (_, index) => index * 2)
+  colors.set(
+    starts,
+    starts.map(from => from + 1),
+    starts.map(() => 1)
+  )
+  const other = new EditorView(document.body, new EditorModel(model.document))
+  const features = client.attach(other, URI, 'plaintext', { openLocations: vi.fn() })
+  await vi.advanceTimersByTimeAsync(1000)
+  server.answer(COLORS, { data: [0, 0, 1, 0, 0] })
+  await vi.advanceTimersByTimeAsync(10)
+  expect(colors.length).toBeGreaterThan(10_000)
+  // Alone, it only keeps what is on the screen.
+  features.dispose()
+  other.dispose()
+  view.reveal(20_000)
+  await vi.advanceTimersByTimeAsync(1000)
+  server.answer(COLORS, { data: [0, 0, 1, 0, 0] })
+  await vi.advanceTimersByTimeAsync(10)
+  expect(colors.length).toBe(1)
 })
 
 /** Names in the text, as a server would send them. */

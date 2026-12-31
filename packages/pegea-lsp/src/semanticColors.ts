@@ -1,12 +1,11 @@
 import {
   MarkBuffer,
-  MarkSet,
   TOKEN_ROLES,
   type EditorView,
+  type MarkSet,
   type Text,
   type TokenRole
 } from '@salpland/pegea'
-import type { ChangeRange } from '@salpland/pegea/document'
 import { AfterPause } from './afterPause'
 import { rangeOf } from './positions'
 import type { LspConnection } from './connection'
@@ -35,24 +34,11 @@ const ROLES = new Map<string, TokenRole>([
 ])
 
 /**
- * Letters, digits and the like that are typed at the end of a name belong to it, and get its color
- * before the server says so.
+ * Asks for the colors of what is visible, and keeps those of what was. They belong to the file, so
+ * the next view of it has them in its first frame.
  */
-class NameColors extends MarkSet {
-  override apply(changes: readonly ChangeRange[], after?: Text): void {
-    let shift = 0
-    this.grows = changes.every(({ from, to, insert }) => {
-      const start = from + shift
-      shift += insert.length - (to - from)
-      return /^[\w$\x80-\uffff]+$/.test(after!.slice(Math.max(0, start - 1), start + insert.length))
-    })
-    super.apply(changes)
-  }
-}
-
-/** Asks for the colors of what is visible, and keeps those of what was. */
 export class SemanticColors {
-  readonly colors: MarkSet = new NameColors()
+  readonly colors: MarkSet
   readonly #roles: Uint8Array
   readonly #found = new MarkBuffer()
   readonly #refreshWindow: AfterPause<
@@ -67,6 +53,7 @@ export class SemanticColors {
     types: readonly string[]
   ) {
     this.#roles = Uint8Array.from(types, type => TOKEN_ROLES.indexOf(ROLES.get(type) ?? 'plain'))
+    this.colors = file.colors
     this.#hide = view.showColors(this.colors)
     this.#refreshWindow = new AfterPause(
       file,
@@ -81,8 +68,10 @@ export class SemanticColors {
         const found = this.#found
         found.clear()
         if (answer?.data) this.#decode(text, answer.data, found)
-        // The windows of one request belong together, so only the first makes room.
-        if (first && colors.length + found.length >= MOST_COLORS) colors.clear()
+        // The windows of one request belong together, so only the first makes room. It must not
+        // take the colors away from another view of the file.
+        const isShared = colors.listeners.length > 1
+        if (first && !isShared && colors.length + found.length >= MOST_COLORS) colors.clear()
         colors.replace(from, to + 1, found)
       },
       view

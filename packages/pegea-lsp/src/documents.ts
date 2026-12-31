@@ -8,6 +8,7 @@ import {
 } from '@salpland/pegea/document'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspConnection } from './connection'
+import { NameColors } from './nameColors'
 import { offsetOf, positionOf } from './positions'
 
 /** In longer files, the server is not asked for what it has to read all of the text for. */
@@ -54,7 +55,9 @@ export class OpenDocument {
   #log: Mapping[][] = []
   /** The texts that the server has, and may still say something about by itself. */
   #sent: Snapshot[] = []
-  readonly #unsubscribe: () => void
+  /** What the server says about names. It moves with the text, also while no view shows it. */
+  readonly colors: MarkSet = new NameColors()
+  readonly #cleanups: (() => void)[]
 
   constructor(
     private readonly owner: LspDocuments,
@@ -62,7 +65,7 @@ export class OpenDocument {
     readonly languageId: string,
     readonly document: EditorDocument
   ) {
-    this.#unsubscribe = document.subscribe(this.#updated)
+    this.#cleanups = [document.track(this.colors), document.subscribe(this.#updated)]
   }
 
   /** What a request is about. Take it at the same time as the request is made. */
@@ -137,7 +140,7 @@ export class OpenDocument {
 
   /** @internal */
   dispose(): void {
-    this.#unsubscribe()
+    for (const cleanup of this.#cleanups) cleanup()
     this.#pending = []
     this.#log = []
     this.#sent = []
