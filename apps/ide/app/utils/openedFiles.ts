@@ -26,7 +26,6 @@ export function isOpenedFilePath(path: string): boolean {
 /** Files opened outside a project retain their original host and save destination. */
 export function createOpenedFileStore() {
   const count = createSignal(0)
-  const resourceRevision = createSignal(0)
   const entries = new Map<string, OpenedFile>()
   const paths = new Map<string, string>()
   const vanillaPaths = new Set<string>()
@@ -79,7 +78,6 @@ export function createOpenedFileStore() {
       vanillaReleases.add(`${edition}:${version}:${revision}`)
       for (const file of catalog.files)
         vanillaPaths.add(vanillaResourcePath(catalog.version, file.path))
-      resourceRevision[1](value => value + 1)
     },
     add,
     /** True for registered loose files only; vanilla resources are not registrations. */
@@ -96,7 +94,6 @@ export function createOpenedFileStore() {
       }
     },
     count,
-    resourceRevision: resourceRevision[0],
     has: (path: string) => entries.has(path) || isVanillaResourcePath(path),
     displayPath: (path: string) => entries.get(path)?.path ?? entries.get(path)?.name ?? path,
     owner,
@@ -114,7 +111,6 @@ export function createOpenedFileStore() {
       vanillaPaths.clear()
       vanillaReleases.clear()
       count[1](() => 0)
-      resourceRevision[1](value => value + 1)
     }
   }
 }

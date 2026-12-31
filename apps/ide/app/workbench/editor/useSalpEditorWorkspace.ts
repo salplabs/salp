@@ -161,10 +161,7 @@ export function useSalpEditorWorkspace(
     const authoredProject = captured.projectResourceServices?.authoredProject
     if (authoredProject) controller.bindAuthoredProject(authoredProject)
     const operation = controller.captureOperation(
-      () =>
-        docs === owner &&
-        props.projectResourceServices === captured.projectResourceServices &&
-        (!authoredProject || controller.ownsAuthoredProject(authoredProject))
+      () => docs === owner && (!authoredProject || controller.ownsAuthoredProject(authoredProject))
     )
     const ports = {
       importExternalFile: (path: string) =>
@@ -325,8 +322,8 @@ export function useSalpEditorWorkspace(
       docs = replacement
       setBoundDocuments(replacement)
       if (retainingAuthoredProject) {
-        // Keep the facade captured by retained resources. Each request still
-        // snapshots one binding, so old completions cannot become current again.
+        // Keep the facade captured by retained resources. Newer services of the
+        // open project let running requests finish; a suspension retires them.
         serviceOwner.rebind(
           props.projectResourceServices === null ? null : nextPorts.ports,
           nextPorts.ownsProject

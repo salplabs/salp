@@ -83,7 +83,6 @@ export function useOpenedFileServices(
     }
   })
   const mixedReaders = createMemo(() => {
-    files.resourceRevision()
     const local = readers()
     const resourceContext = project?.resources()
     const modelContext = project?.model()

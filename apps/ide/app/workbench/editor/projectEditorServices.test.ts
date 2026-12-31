@@ -128,6 +128,16 @@ it('rebinds future calls while rejecting old requests, late retained sessions an
   expect(() => binding.rebind({ readText: async () => 'foreign' })).toThrow('closed')
 })
 
+it('lets running requests finish when newer services of the same session take over', async () => {
+  const read = Promise.withResolvers<string>()
+  const binding = bindProjectEditorServices({ readText: () => read.promise }, () => true)
+  const running = binding.services.readText!('a.json')
+  binding.rebind({ readText: async () => 'next' })
+  read.resolve('first')
+  expect(await running).toBe('first')
+  expect(await binding.services.readText!('a.json')).toBe('next')
+})
+
 it('forwards canonical workspace identity only while its authored owner is current', () => {
   const first = { id: 'workspace-one', fs: {} }
   const second = { id: 'workspace-two', fs: {} }

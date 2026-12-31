@@ -34,6 +34,12 @@ it('captures owner/generation and classifies supersession separately from real f
   expect(f.operation.retirement).toBe('superseded')
   await expect(f.operation.run(() => 'obsolete')).rejects.toBeInstanceOf(OperationRetiredError)
 })
+it('takes several failures for a retirement only if none of them is a real one', () => {
+  const retired = new OperationRetiredError('superseded')
+  expect(isOperationRetired(new AggregateError([retired, retired]))).toBe(true)
+  expect(isOperationRetired(new AggregateError([retired, new Error('disk')]))).toBe(false)
+  expect(isOperationRetired(new AggregateError([]))).toBe(false)
+})
 it('aborts a cooperative read and rejects an uncancellable read without publishing a late answer', async () => {
   const f = capture()
   let finish!: (value: string) => void

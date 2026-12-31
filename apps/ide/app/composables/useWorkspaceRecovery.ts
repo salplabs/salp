@@ -37,6 +37,7 @@ import {
 import { storableSource } from '~/workbench/editor/sourceText'
 import { leavePlaces, withLeftPlaces } from '~/workbench/editor/reloadPlaces'
 import { isNotFound } from '~/shared/preview/layeredFiles'
+import { isOperationRetired } from '@salplabs/ide-core/workspace'
 import {
   assertPhase,
   createGenerationGate,
@@ -198,6 +199,13 @@ const isDocument = (resource: AnyEditorResource): resource is DocumentResource<u
 const isBinary = (resource: AnyEditorResource): resource is BinaryResource<unknown> =>
   resource.kind === 'binary' && 'captureDraft' in resource && 'restoreDraft' in resource
 
+/** A replaced session fails the work it had, once. That says nothing about the drafts, so ask again. */
+const repeatRetired = (work: () => Promise<void>) =>
+  work().catch(cause => {
+    if (!isOperationRetired(cause)) throw cause
+    return work()
+  })
+
 /** Durable working copies; project files are only written by normal Save. */
 export function useWorkspaceRecovery(options: RecoveryOptions) {
   const store = options.store ?? createWorkspaceRecoveryStore()
@@ -271,7 +279,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
       timer = null
-      void checkpoint().catch(fail)
+      void repeatRetired(checkpoint).catch(fail)
     }, 200)
   }
 
@@ -850,7 +858,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
                 fail(cause)
               }
             }
-            await options.documents.controller.flush()
+            await repeatRetired(() => options.documents.controller.flush())
             if (!ctx.isCurrent()) return
             for (const draft of draftsToRestore) {
               if (draft.kind !== 'binary' || !validRecoveryPath(draft.path)) continue
@@ -1080,7 +1088,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
 
   const background = () => {
     if (typeof document === 'undefined' || document.visibilityState === 'hidden')
-      void checkpoint().catch(fail)
+      void repeatRetired(checkpoint).catch(fail)
   }
   const leaving = () => {
     if (active && recovery.ownerReady)
