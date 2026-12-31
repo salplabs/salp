@@ -489,6 +489,15 @@ describe('useIdeWorkspace', () => {
     expect(workspace.getResource(opened.active.path)?.dirty.value).toBe(true)
   })
 
+  it('publishes a selection once', () => {
+    const workspace = useIdeWorkspace()
+    const { tab } = workspace.open({ path: 'a.json', content: '{}', preview: false })
+    workspace.open({ path: 'b.json', content: '{}', preview: false })
+    const publications = vi.spyOn(workspace.groupStore.tabGroups, 'snapshot')
+    workspace.setActiveTab(workspace.focusedGroupId(), tab.id)
+    expect(publications).toHaveBeenCalledOnce()
+  })
+
   it('derives a document dirty state from the host resource when one exists', async () => {
     const workspace = useIdeWorkspace()
     workspace.open({ path: 'a.json', content: '{}', preview: false })

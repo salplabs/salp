@@ -323,9 +323,9 @@ export class TabGroups {
   }
 
   didActivate(tabId: string): void {
+    const record = this.groupForTab(tabId)
+    if (!record) return
     try {
-      const record = this.groupForTab(tabId)
-      if (!record) return
       record.recentTabIds = [
         tabId,
         ...record.recentTabIds.filter(id => id !== tabId && record.tabIds.includes(id))

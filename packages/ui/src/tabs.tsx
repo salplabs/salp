@@ -84,7 +84,8 @@ export function TabsRoot(props: TabsRootProps) {
       if (tab) select(tab)
     },
     entry: createKeySet(() => {
-      if (tabs().some(tab => tab.value() === props.value)) return []
+      const { value } = props
+      if (tabs().some(tab => tab.value() === value)) return []
       const entry = tabs().find(tab => !tab.disabled()) ?? tabs()[0]
       return entry ? [entry.value()] : []
     }),
