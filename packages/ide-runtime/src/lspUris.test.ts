@@ -20,6 +20,17 @@ describe('lsp URI helpers', () => {
     expect(createNativeWorkspaceRootUri('C:\\Users\\demo')).toBe('file:///C:/Users/demo')
   })
 
+  it('takes other spellings of a path below the root', () => {
+    const root = 'file:///Users/demo/my%20project'
+    const pathOf = (uri: string) => relativePathFromWorkspaceUri(root, uri)
+    expect(pathOf(`${root}/BP/a.json`)).toBe('BP/a.json')
+    expect(pathOf(`${root}/BP//a.json`)).toBe('BP/a.json')
+    expect(pathOf(`${root}//BP/a.json`)).toBe('BP/a.json')
+    expect(pathOf(`${root}/BP/`)).toBe('BP')
+    expect(pathOf(`${root}/`)).toBe('')
+    expect(pathOf('file:///Users/demo/my project/BP/a%20b.json')).toBe('BP/a b.json')
+  })
+
   it('rejects sibling path prefixes', () => {
     const root = 'file:///Users/demo/project'
     expect(relativePathFromWorkspaceUri(root, 'file:///Users/demo/project-other/a.json')).toBeNull()
