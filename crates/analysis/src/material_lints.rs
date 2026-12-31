@@ -10,12 +10,11 @@
 
 use std::collections::HashSet;
 
-use salp_bedrock::materials::{material_entries, MaterialKey, MaterialLibrary};
+use salp_bedrock::materials::{MaterialKey, MaterialLibrary};
 use salp_bedrock::BedrockProjectIndex;
 use salp_bedrock_catalog::BedrockCatalog;
-use serde_json::Value;
+use salp_json::{JsonKey, JsonNode};
 
-use super::diagnostics::SourcePointers;
 use crate::{Finding, Severity};
 
 /// Whether files of `definition` have material checks.
@@ -30,18 +29,17 @@ fn is_vanilla(names: &HashSet<String>, vanilla: &MaterialLibrary, name: &str) ->
 
 pub(crate) fn material_findings(
     path: &str,
-    root: &Value,
-    pointers: &SourcePointers<'_>,
+    root: JsonNode<'_>,
     catalog: &BedrockCatalog,
     index: Option<&BedrockProjectIndex>,
 ) -> Vec<Finding> {
-    let Some((prefix, entries)) = material_entries(root) else {
+    let Some(entries) = root.get("materials").unwrap_or(root).as_object() else {
         return Vec::new();
     };
     let mut findings = Vec::new();
-    let mut report = |pointer: &str, severity: Severity, rule: &str, message: String| {
+    let mut report = |at: JsonKey<'_>, severity: Severity, rule: &str, message: String| {
         findings.push(Finding {
-            range: pointers.range(pointer),
+            range: at.span().range(),
             severity,
             code: Some(format!("salp.material.{rule}").into()),
             source: Some("salp".into()),
@@ -60,22 +58,24 @@ pub(crate) fn material_findings(
         .chain(["particles_add".to_owned()])
         .collect();
     let materials = match index {
-        Some(index) => MaterialLibrary::for_project(index, Some((path, root))),
+        Some(index) => MaterialLibrary::for_project(index, Some((path, &root.to_value()))),
         None => {
             let mut materials = vanilla.clone();
-            materials.read(root, true);
+            materials.read(&root.to_value(), true);
             materials
         }
     };
-    for key in entries.keys().filter(|key| *key != "version") {
+    for key in entries.members().map(|material| material.key) {
+        if key.as_str() == "version" {
+            continue;
+        }
         // The schema reports a key that is not `name` or `name:parent`.
-        let Some(MaterialKey { name, parent }) = MaterialKey::parse(key) else {
+        let Some(MaterialKey { name, parent }) = MaterialKey::parse(key.as_str()) else {
             continue;
         };
-        let pointer = format!("{prefix}/{}", salp_json::escape_pointer_segment(key));
         if is_vanilla(&names, &vanilla, name) {
             report(
-                &pointer,
+                key,
                 Severity::Hint,
                 "overrides-vanilla",
                 format!(
@@ -92,7 +92,7 @@ pub(crate) fn material_findings(
             && !names.contains(&parent.to_ascii_lowercase())
         {
             report(
-                &pointer,
+                key,
                 Severity::Error,
                 "unknown-parent",
                 format!(
@@ -101,7 +101,7 @@ pub(crate) fn material_findings(
             );
         } else if let Some(cycle) = materials.cycle(name) {
             report(
-                &pointer,
+                key,
                 Severity::Error,
                 "inheritance-cycle",
                 format!("\"{name}\" inherits from itself: {}.", cycle.join(" → ")),
@@ -114,7 +114,6 @@ pub(crate) fn material_findings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diagnostics::SourcePointers;
     use salp_bedrock::{BedrockProjectFile, BedrockProjectIndex};
 
     /// Each finding as `severity rule: text it marks`.
@@ -131,25 +130,18 @@ mod tests {
             .collect();
         let index = BedrockProjectIndex::build(Default::default(), files);
         let document = salp_json::JsonDocument::parse(source);
-        let tokens = salp_json::JsonSourceIndex::scan(source);
         let catalog = BedrockCatalog::bundled().unwrap();
-        material_findings(
-            PATH,
-            &document.root_value().unwrap(),
-            &SourcePointers::new(source, &tokens, &document),
-            &catalog,
-            Some(&index),
-        )
-        .into_iter()
-        .map(|finding| {
-            let rule = finding.rule.trim_start_matches("std/material/").to_owned();
-            format!(
-                "{:?} {rule}: {}",
-                finding.severity,
-                source[finding.range].trim_matches('"')
-            )
-        })
-        .collect()
+        material_findings(PATH, document.root().unwrap(), &catalog, Some(&index))
+            .into_iter()
+            .map(|finding| {
+                let rule = finding.rule.trim_start_matches("std/material/").to_owned();
+                format!(
+                    "{:?} {rule}: {}",
+                    finding.severity,
+                    source[finding.range].trim_matches('"')
+                )
+            })
+            .collect()
     }
 
     #[test]

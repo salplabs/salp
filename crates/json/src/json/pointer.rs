@@ -301,44 +301,42 @@ fn canonical_index(segment: &str) -> Option<usize> {
     segment.parse().ok()
 }
 
-/// The first token of `node`: a container's opening bracket, a scalar's
-/// whole literal.
-fn first_token(node: crate::JsonNode<'_>) -> Range<usize> {
-    let span = node.span();
-    let start = span.start as usize;
-    if node.is_object() || node.is_array() {
-        start..start + 1
-    } else {
-        start..span.end as usize
+impl crate::JsonNode<'_> {
+    /// Where a finding about this value is shown: the quoted name of an object
+    /// member, else the value's first token, which is a container's opening
+    /// bracket or a scalar's whole literal.
+    pub fn place(self) -> Range<usize> {
+        if let Some(name) = self.name() {
+            return name.span().range();
+        }
+        let span = self.span().range();
+        if self.is_object() || self.is_array() {
+            span.start..span.start + 1
+        } else {
+            span
+        }
     }
 }
 
 impl crate::JsonDocument {
     /// The range [`json_pointer_range`] reports for `pointer`, read from the
-    /// parsed nodes instead of rescanning tokens: an object member's quoted
-    /// name, an array item's first token, the root's first token. A
-    /// repeated name resolves to the member whose value the document keeps
-    /// (the last), where the scan stops at the first.
+    /// parsed nodes instead of rescanning tokens. A repeated name resolves to
+    /// the member whose value the document keeps (the last), where the scan
+    /// stops at the first.
     pub fn pointer_range(&self, pointer: &str) -> Option<Range<usize>> {
         let mut node = self.root()?;
-        let mut range = first_token(node);
         if pointer.is_empty() {
-            return Some(range);
+            return Some(node.place());
         }
         for raw in pointer.strip_prefix('/')?.split('/') {
             let segment = canonical_segment(raw)?;
             if let Some(object) = node.as_object() {
                 node = object.get(&segment)?;
-                // Object pairs are adjacent in preorder, including after
-                // duplicate resolution. Use the same search as JsonNode::get.
-                let span = self.node(crate::NodeId(node.id().0 - 1)).span();
-                range = span.start as usize..span.end as usize;
             } else {
                 node = node.as_array()?.get(canonical_index(&segment)?)?;
-                range = first_token(node);
             }
         }
-        Some(range)
+        Some(node.place())
     }
 
     /// Every string value (not object keys) in source order, with its decoded

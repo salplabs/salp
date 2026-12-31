@@ -360,47 +360,36 @@ fn json_findings(
                 embedded_snapshot,
             );
             if crate::geometry_lints::checks(definition) {
-                if let Some(value) = document.root_value() {
-                    diagnostics.extend(crate::geometry_lints::geometry_findings(&value, pointers));
-                    if let Some(index) = project_index {
-                        diagnostics.extend(crate::geometry_lints::owner_findings(
-                            &value, pointers, index,
-                        ));
-                    }
+                diagnostics.extend(crate::geometry_lints::geometry_findings(root));
+                if let Some(index) = project_index {
+                    diagnostics.extend(crate::geometry_lints::owner_findings(root, index));
                 }
             }
             if crate::entity_lints::checks(definition) {
-                if let (Some(root), Some(index)) = (document.root(), project_index) {
+                if let Some(index) = project_index {
+                    let built = built.and_then(JsonDocument::root);
                     diagnostics.extend(crate::entity_lints::entity_findings(
-                        path,
-                        root,
-                        built.and_then(JsonDocument::root),
-                        index,
+                        path, root, built, index,
                     ));
                 }
             }
             if crate::controller_lints::checks(definition) {
-                if let Some(value) = document.root_value() {
-                    diagnostics.extend(crate::controller_lints::controller_findings(
-                        definition, &value, pointers,
+                diagnostics.extend(crate::controller_lints::controller_findings(
+                    definition, root,
+                ));
+                if let Some(index) = project_index {
+                    diagnostics.extend(crate::controller_lints::owner_findings(
+                        definition, root, index,
                     ));
-                    if let Some(index) = project_index {
-                        diagnostics.extend(crate::controller_lints::owner_findings(
-                            definition, &value, pointers, index,
-                        ));
-                    }
                 }
             }
             if crate::material_lints::checks(definition) {
-                if let Some(value) = document.root_value() {
-                    diagnostics.extend(crate::material_lints::material_findings(
-                        path,
-                        &value,
-                        pointers,
-                        catalog,
-                        project_index,
-                    ));
-                }
+                diagnostics.extend(crate::material_lints::material_findings(
+                    path,
+                    root,
+                    catalog,
+                    project_index,
+                ));
             }
             diagnostics.extend(
                 mcfunction
