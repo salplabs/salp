@@ -264,6 +264,37 @@ describe('a form next to its card', () => {
     expect(document.activeElement).toBe(tree)
   })
 
+  it('starts with the list of what can be added for a card, a row or a group', async () => {
+    const { pane, card, json, findByRole, header } = await show()
+    const addTo = async (name: string, node: number, row = NONE) => {
+      pane.select([node], row)
+      pane.capabilities.addInside()
+      flush()
+      const dialog = await findByRole('dialog')
+      const field = await vi.waitFor(() => {
+        const element = document.activeElement as HTMLInputElement
+        expect(element.tagName).toBe('INPUT')
+        return element
+      })
+      expect(dialog.contains(field)).toBe(true)
+      type(field, name)
+      press(field, 'Enter')
+      pane.close()
+      flush()
+    }
+    await addTo('first', card('health'))
+    // The value of the health is no group, so this is next to it.
+    await addTo('second', card('health'), header('health') + 1)
+    expect(json().components['minecraft:health']).toHaveProperty('first')
+    expect(json().components['minecraft:health']).toHaveProperty('second')
+    await addTo('minecraft:scale', card('demo:baby', GROUP))
+    expect(json().component_groups['demo:baby']).toHaveProperty('minecraft:scale')
+
+    pane.setReadonly(true)
+    pane.capabilities.addInside()
+    expect(pane.overlay.now).toBeNull()
+  })
+
   it('goes on to the groups around the component', async () => {
     const { tree, heading, queryByRole, json, entity } = await open()
     press(tree, 'ArrowLeft')

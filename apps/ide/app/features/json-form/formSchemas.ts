@@ -253,12 +253,11 @@ export class FormSchemas {
         if (!this.timer && version !== form.document.version) this.askIn(EDIT_PAUSE_MS)
         return
       }
-    } else {
-      this.hasAnswer = true
-      this.wait(false)
-    }
+    } else this.hasAnswer = true
     this.attempt = 0
     this.take(ids, pointers, answers, version)
+    // Whoever waits can use the answer right away.
+    this.wait(false)
     this.answered = this.server
     // What has changed or come into view in the meantime is next.
     if (!this.timer) this.askIn(version === form.document.version ? 0 : EDIT_PAUSE_MS)

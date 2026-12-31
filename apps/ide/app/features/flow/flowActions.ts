@@ -15,6 +15,7 @@ export function createFlowActionGroups(target?: FlowEditorCapabilities): EditorA
     target?.navigate(direction)
   const align = (alignment: FlowAlignment) => () => target?.align(alignment)
   const cannotEdit = () => target?.canEdit() === false
+  const cannotAddInside = () => target?.canAddInside() === false
   const cannotAlign = () => target?.canAlign() === false
   const cannotDelete = () => target?.canDelete() === false
   const hasNothing = () => target?.hasSelection() === false
@@ -39,6 +40,16 @@ export function createFlowActionGroups(target?: FlowEditorCapabilities): EditorA
         defaultKeybind: FLOW_KEYBINDS.quickAdd,
         requiresEditorFocus: true,
         disabled: cannotEdit,
+        ...canvasOwned
+      },
+      {
+        id: 'flow.addInside',
+        title: 'Add a setting to the selected card…',
+        icon: 'i-lucide-list-plus',
+        run: run('addInside'),
+        defaultKeybind: FLOW_KEYBINDS.addInside,
+        requiresEditorFocus: true,
+        disabled: cannotAddInside,
         ...canvasOwned
       },
       {

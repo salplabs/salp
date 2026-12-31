@@ -74,6 +74,18 @@ describe('FormSchemas', () => {
     expect(asked()).toHaveLength(length)
   })
 
+  it('only says that the answer is there once it can be used', async () => {
+    request.models.mockImplementation(async (_, __, pointers: string[]) =>
+      pointers.map(pointer => model(pointer, ['flying_speed']))
+    )
+    const { form, schemas } = open('{}')
+    const names = () => form.candidates(form.root).map(({ name }) => name)
+    const seen: string[][] = []
+    schemas.onWaiting = () => seen.push(names())
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(seen).toEqual([['flying_speed']])
+  })
+
   it('asks again after a pause in the typing', async () => {
     const { form } = open('{"a":1}')
     await vi.advanceTimersByTimeAsync(1000)

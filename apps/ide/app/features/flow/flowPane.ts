@@ -35,7 +35,7 @@ import {
   type Question,
   type RowValue
 } from '@salplabs/editor-flow'
-import { OBJECT } from '@salplabs/json-source/tape'
+import { ARRAY, OBJECT } from '@salplabs/json-source/tape'
 import { EditorDocument, type Changes } from '@salplabs/pegea/document'
 import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
 import { writeClipboardText } from '@salplabs/ui'
@@ -110,6 +110,8 @@ export type FlowOverlay =
       readonly node: number
       index: number
       readonly pointer: string
+      /** Starts with the list of what can be added. */
+      readonly isAdding?: boolean
       /** It shows more than its row by now, so it can stay without it. */
       isWide?: boolean
     }
@@ -1275,7 +1277,7 @@ export class FlowPane implements Host {
   // Editing on a card
 
   /** Edits a row where it is: its value if it is a simple one, or else everything below it. */
-  edit(row: number, isForm = false): void {
+  edit(row: number, isForm = false, isAdding = false): void {
     const { flow, actions } = this
     const { graph, tape } = flow
     const node = graph.nodeOfRow(row)
@@ -1293,9 +1295,20 @@ export class FlowPane implements Host {
       return
     }
     const entry = flow.entryOfRow(row)
-    if (entry === NONE || (kind === DEFAULTS && !index)) return
+    if (entry === NONE || (kind === DEFAULTS && !index && !isAdding)) return
     const pointer = tape.pointer(entry)
-    this.openOverlay({ kind: 'form', node, index, pointer })
+    this.openOverlay({ kind: 'form', node, index, pointer, isAdding })
+  }
+
+  /** Opens the form of what is selected, and in it the list of what can be added there. */
+  addInside(): void {
+    const { flow, view } = this
+    const nodes = flow.selected()
+    if (nodes.length !== 1 || !this.canEdit) return
+    const { selectedRow } = view.scene
+    // There is nothing inside of a simple value, so what is new goes next to it.
+    const isGroup = selectedRow !== NONE && flow.tape.kind(flow.entryOfRow(selectedRow)) <= ARRAY
+    this.edit(isGroup ? selectedRow : flow.graph.firstRow[nodes[0]!]!, true, true)
   }
 
   /** Adds an event or a group that so far is only mentioned. */
@@ -1694,6 +1707,7 @@ export class FlowPane implements Host {
     showsKeys: () => this.state.value.showsKeys,
     toggleKeys: () => this.toggleKeys(),
     add: () => this.add(),
+    addInside: () => this.addInside(),
     addEvent: () => this.addNamed('events', null, this.view.pointerPlace),
     addGroup: () => this.addNamed('component_groups', null, this.view.pointerPlace),
     align: alignment => this.align(alignment),
@@ -1704,6 +1718,7 @@ export class FlowPane implements Host {
     copy: () => void this.copy(),
     paste: () => void this.paste(),
     canEdit: () => !this.isReadonly.value,
+    canAddInside: () => !this.isReadonly.value && this.selection.value.count === 1,
     canAlign: () => !this.isReadonly.value && this.selection.value.count > 1,
     canDelete: () => this.canDelete,
     hasSelection: () => this.selection.value.count > 0

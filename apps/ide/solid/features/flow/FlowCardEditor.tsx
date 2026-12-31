@@ -98,7 +98,14 @@ export function FlowCardEditor(props: {
         />
         <ToolbarButton size="xs" icon="x" label="Close" onClick={() => pane.close()} />
       </div>
-      <JsonFormSurface json={json} label={title} isFitted takesFocus class="flex-1 py-1" />
+      <JsonFormSurface
+        json={json}
+        label={title}
+        isFitted
+        takesFocus
+        isAdding={overlay.isAdding}
+        class="flex-1 py-1"
+      />
     </FlowOverlay>
   )
 }

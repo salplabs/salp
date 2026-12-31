@@ -3,6 +3,7 @@ import type { ActionKeybind } from '~/utils/actions'
 export const FLOW_KEYBINDS = {
   search: { key: 'f', primary: true },
   quickAdd: { key: 'a', shift: true },
+  addInside: { key: 'enter', primary: true },
   selectAll: { key: 'a', primary: true },
   duplicate: { key: 'd', primary: true },
   copy: { key: 'c', primary: true },
@@ -48,6 +49,11 @@ export const FLOW_SHORTCUT_GROUPS: ReadonlyArray<{
     items: [
       { id: 'flow.quickAddSpace', label: 'Add something here', keys: ['Space'] },
       { id: 'flow.quickAdd', label: 'Add something', keybind: FLOW_KEYBINDS.quickAdd },
+      {
+        id: 'flow.addInside',
+        label: 'Add a setting to the card',
+        keybind: FLOW_KEYBINDS.addInside
+      },
       { id: 'flow.wireDrop', label: 'Connect, or add and connect', keys: ['Drag pin'] },
       { id: 'flow.wireMove', label: 'Move a connection', keys: ['Mod', 'Drag pin'] },
       {

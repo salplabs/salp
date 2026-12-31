@@ -10,6 +10,8 @@ export function JsonFormSurface(props: {
   isFitted?: boolean
   /** Has the keyboard as soon as it is on the page. */
   takesFocus?: boolean
+  /** Starts with the list of what can be added to it. Needs the keyboard. */
+  isAdding?: boolean
   class?: string
 }) {
   const { json } = props
@@ -21,6 +23,7 @@ export function JsonFormSurface(props: {
     if (element.parentElement !== parent) parent.append(element)
     json.view.restoreScroll()
     if (props.takesFocus) json.view.focus()
+    if (props.isAdding) json.addOnceKnown()
   })
   return (
     <ContextMenu

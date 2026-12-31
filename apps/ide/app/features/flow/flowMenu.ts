@@ -178,6 +178,16 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       iconName: 'sliders-horizontal',
       onSelect: () => pane.edit(row, true)
     })
+  // Groups and events have lists of their own for what is new.
+  if (kind === COMPONENT)
+    edit.push({
+      id: 'inside',
+      label: 'Add a setting…',
+      iconName: 'list-plus',
+      shortcuts: ['Mod', 'Enter'],
+      disabled,
+      onSelect: () => pane.addInside()
+    })
   const add: FlowMenuItem[] = []
   const block = actions.blockOf(row)
   if (block !== NONE)

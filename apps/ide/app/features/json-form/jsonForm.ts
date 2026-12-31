@@ -75,6 +75,14 @@ export class JsonForm implements FormHost {
     this.view.refresh()
   }
 
+  /** Opens the list of what fits as soon as that is known, unless the user has moved on by then. */
+  addOnceKnown(): void {
+    const { form, schemas, view } = this
+    schemas.onWaiting = schemas.isWaiting ? () => this.addOnceKnown() : undefined
+    const isUntouched = form.active <= 0 && document.activeElement === view.element
+    if (!schemas.isWaiting && isUntouched) view.add(form.root)
+  }
+
   // What the view asks for
 
   options(entry: number) {
