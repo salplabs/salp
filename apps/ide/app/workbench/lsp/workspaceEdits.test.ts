@@ -61,6 +61,18 @@ describe('text', () => {
     expect(project.openDocument).not.toHaveBeenCalled()
   })
 
+  it('refuses the whole rename if one of the names changed while confirming', async () => {
+    const key = 'tile.demo.name'
+    const { apply, client, documents, textOf } = await openProject({ a: key, b: key })
+    const texts = client.edits.texts()
+    documents.get('b')!.edit({ changes: [{ from: 6, to: 6, insert: Text.of('X') }] })
+    const edits = [replace(0, key.length, 'tile.new.name')]
+    expect(await apply({ changes: { [uriOf('a')]: edits, [uriOf('b')]: edits } }, texts)).toBe(
+      false
+    )
+    expect([textOf('a'), textOf('b')]).toEqual([key, 'tile.dXemo.name'])
+  })
+
   it('moves an edit along with what the user typed since the question', async () => {
     const { apply, textOf, client, documents } = await openProject({ a: 'one two' })
     const texts = client.edits.texts()

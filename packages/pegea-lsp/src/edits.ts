@@ -21,15 +21,21 @@ export function changesFrom(
 ): Changes | null {
   if (!file.canCatchUp(about.version)) return null
   const { text } = file.document
-  return edits
-    .map(({ range, newText }) => {
-      const from = file.offsetAt(about, range.start, 1)
-      // What was typed right behind a range is not a part of it.
-      const isEmpty = offsetOf(about.text, range.start) === offsetOf(about.text, range.end)
-      const to = file.offsetAt(about, range.end, isEmpty ? 1 : -1)
-      return { from, to: Math.max(from, to), insert: text.create(newText) }
-    })
-    .toSorted((a, b) => a.from - b.from || a.to - b.to)
+  const changes = []
+  for (const { range, newText } of edits) {
+    const start = offsetOf(about.text, range.start)
+    const length = offsetOf(about.text, range.end) - start
+    const from = file.offsetAt(about, range.start, 1)
+    // What was typed right behind a range is not a part of it.
+    const to = length === 0 ? from : file.offsetAt(about, range.end, -1)
+    if (
+      to - from !== length ||
+      (text !== about.text && text.common(from, about.text, start, length) !== length)
+    )
+      return null
+    changes.push({ from, to, insert: text.create(newText) })
+  }
+  return changes.sort((a, b) => a.from - b.from || a.to - b.to)
 }
 
 export type FormatOptions = Pick<lsp.FormattingOptions, 'tabSize' | 'insertSpaces'>

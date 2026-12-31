@@ -365,6 +365,14 @@ describe('LspDocuments', () => {
     expect(asked.text.toString()).toBe('abc')
   })
 
+  it('rejects a range replaced by different text of the same length', async () => {
+    const { opened, edit } = await open('abcdef')
+    const asked = opened.snapshot()
+    edit([2, 3, 'X'])
+    const range = { start: { line: 0, character: 1 }, end: { line: 0, character: 4 } }
+    expect(changesFrom(opened, asked, [{ range, newText: 'BCD' }])).toBeNull()
+  })
+
   it('keeps what was typed right behind the range of an edit', async () => {
     const { opened, edit } = await open('abcdef')
     const asked = opened.snapshot()
