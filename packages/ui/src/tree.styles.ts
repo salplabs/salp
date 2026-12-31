@@ -10,8 +10,9 @@ export const treeStyles = {
     'salp-tree-indent h-full shrink-0 [background-image:linear-gradient(to_right,color-mix(in_srgb,var(--salp-divider-color)_25%,transparent)_1px,transparent_1px)] [background-repeat:repeat-x]',
   indicator:
     'salp-tree-indicator group/twistie flex size-4 shrink-0 items-center justify-center text-[var(--salp-text-muted)] data-[state=hidden]:hidden',
+  // `transform`, because the browser can't turn an `<svg>` by `rotate` without the main thread.
   twistie:
-    'hidden size-3.5 shrink-0 transition-transform duration-[var(--salp-motion-normal)] ease-[var(--salp-ease)] motion-reduce:transition-none group-data-[moved]/tree-item:transition-none group-data-[state=closed]/twistie:block group-data-[state=open]/twistie:block group-data-[state=open]/twistie:rotate-90',
+    'hidden size-3.5 shrink-0 transition-transform duration-[var(--salp-motion-normal)] ease-[var(--salp-ease)] motion-reduce:transition-none group-data-[moved]/tree-item:transition-none group-data-[state=closed]/twistie:block group-data-[state=open]/twistie:block group-data-[state=open]/twistie:[transform:rotate(90deg)]',
   icon: 'salp-tree-icon ml-0.5 shrink-0',
   iconTone:
     'text-[var(--salp-text-muted)] group-data-[selected]/tree-row:text-[var(--salp-text-highlighted)] group-focus-visible/tree-item:text-[var(--salp-text-highlighted)]',

@@ -133,7 +133,7 @@
   ):focus-visible {
     outline: 2px solid var(--salp-focus-outline);
     outline-offset: 2px;
-    animation: salp-focus-ring-in var(--salp-motion-fast) var(--salp-ease);
+    animation: var(--salp-focus-ring, salp-focus-ring-in var(--salp-motion-fast) var(--salp-ease));
   }
 }
 @keyframes salp-spin {
@@ -267,6 +267,11 @@
   transition-duration: 0.01ms !important;
 }
 
+/* `outline-none` sets it to none: animating a ring that nobody sees draws a frame each time. */
+@property --salp-focus-ring {
+  syntax: '*';
+  inherits: false;
+}
 /* Only the surface itself reads these, so a morph must not restyle everything inside it. */
 @property --morph-width {
   syntax: '*';
