@@ -325,12 +325,17 @@ export class CodeEditor {
     }
   }
 
-  /** Selects a place, shows it in the middle and continues there. */
-  goTo(from: number, to = from): void {
+  /** Selects a place and shows it in the middle. */
+  show(from: number, to = from): void {
     if (this.isDisposed) return
     this.model.select({ ranges: [{ anchor: from, head: to }], main: 0 })
     this.view.reveal(from)
-    this.view.focus()
+  }
+
+  /** Shows a place and continues there. */
+  goTo(from: number, to = from): void {
+    this.show(from, to)
+    if (!this.isDisposed) this.view.focus()
   }
 
   // Options
@@ -736,7 +741,7 @@ class EditorHost implements CodeEditorHost {
         if (!editor) return
         const { text } = editor.model
         const at = Math.max(0, Math.min(text.lines, line) - 1)
-        editor.goTo(Math.min(text.lineEnd(at), text.lineStart(at) + Math.max(0, column - 1)))
+        editor.show(Math.min(text.lineEnd(at), text.lineStart(at) + Math.max(0, column - 1)))
       }
     }
     return handle

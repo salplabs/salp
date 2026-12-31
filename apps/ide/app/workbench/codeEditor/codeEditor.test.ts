@@ -233,11 +233,15 @@ describe('the place of the user', () => {
   })
 
   it('goes to a line and column within the text', () => {
-    const { host, selection } = openEditor({ modelValue: 'ab\ncd' })
+    const { host, selection, editor } = openEditor({ modelValue: 'ab\ncd' })
     host.handle.revealPosition(2, 2)
     expect(selection()).toEqual([4])
     host.handle.revealPosition(90, 90)
     expect(selection()).toEqual([5])
+    // Whoever opened the file decides about the focus.
+    expect(editor.view.hasFocus).toBe(false)
+    host.handle.focusEditor()
+    expect(editor.view.hasFocus).toBe(true)
   })
 })
 

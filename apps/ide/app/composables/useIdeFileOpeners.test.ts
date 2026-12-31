@@ -1276,6 +1276,24 @@ it.each(['new', 'open'] as const)(
   }
 )
 
+it.each([true, false])(
+  'jumps to a line, and takes the focus if the user stayed: %s',
+  async stays => {
+    const f = routingFixture()
+    user.place = 'problems'
+    try {
+      const jump = f.openers.openFileLocation('a.txt', 4, 2)
+      if (!stays) user.place = 'palette'
+      expect(await jump).toBe(true)
+      expect(f.revealPath).toHaveBeenCalledOnce()
+      expect(f.revealPath.mock.calls[0]!.slice(0, 3)).toEqual(['a.txt', 4, 2])
+      expect(f.focusEditor.mock.calls.length > 0).toBe(stays)
+    } finally {
+      await f.documents.dispose()
+    }
+  }
+)
+
 it('gives the focus only to the newest of two files that open at once', async () => {
   const f = routingFixture()
   try {

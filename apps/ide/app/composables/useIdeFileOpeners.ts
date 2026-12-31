@@ -784,6 +784,9 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       tab && sameDocumentPath(tab.path, path)
         ? documents.groupStore.listGroups().find(group => group.tabIds.includes(tab.id))
         : undefined
+    const mayFocus = claimFocus()
+    const open = (openOptions: ExplorerOpenOptions) =>
+      withFocusPolicy(openOptions, () => openExplorerFileResult(path, openOptions))
     let pending: Promise<string | null>
     if (tab && group) {
       ++activationRequest
@@ -795,7 +798,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       const same = source && sameDocumentPath(source.path, path)
       const groupId = documents.groupStore.getFocusedGroupId()
       const beside = same && documents.canCreateGroupBeside()
-      pending = openExplorerFileResult(path, {
+      pending = open({
         isCurrent,
         preview: false,
         forceText: true,
@@ -805,7 +808,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
             ? documents.groupStore.listGroups().find(group => group.id !== groupId)?.id
             : undefined
       })
-    } else pending = openExplorerFileResult(path, { isCurrent })
+    } else pending = open({ isCurrent })
     const request = activationRequest
     try {
       const id = await pending
@@ -826,6 +829,8 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         () => activation() && request === activationRequest
       )
       if (!isCurrent() || request !== activationRequest) return false
+      // The place can be in the tab that is open already, which nothing has opened now.
+      if (mayFocus()) editor()?.focusEditor?.()
       if (record)
         navigation.record(origin, {
           path: resolvedPath,
