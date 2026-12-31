@@ -183,9 +183,9 @@ impl IndexWarmup {
         &mut self,
         db: &SalpDatabase,
         input: ProjectWorkspaceInput,
-        is_enough: impl Fn() -> bool,
+        is_enough: &dyn Fn() -> bool,
     ) -> bool {
-        if let Some(next) = warm_files(db, input, self.next, &is_enough) {
+        if let Some(next) = warm_files(db, input, self.next, is_enough) {
             self.next = next;
             return true;
         }
@@ -353,13 +353,13 @@ mod tests {
             read.set(read.get() + 1);
             read.get() == 10
         };
-        assert!(warmup.step(&db, input, is_outdated));
+        assert!(warmup.step(&db, input, &is_outdated));
         assert_eq!((warmup.next, warmup.stage), (10, 0));
         // Once there is an index, no build goes through the files again.
         project_index(&db, input);
         let mut later = IndexWarmup::default();
         read.set(0);
-        assert!(!later.step(&db, input, is_outdated));
+        assert!(!later.step(&db, input, &is_outdated));
         assert!(read.get() < 3);
     }
 
@@ -374,13 +374,13 @@ mod tests {
         let mut warmup = IndexWarmup::default();
         // A step that has to stop at once still warms one file, then one fold.
         let mut steps = 0;
-        while warmup.step(&db, input, || true) {
+        while warmup.step(&db, input, &|| true) {
             steps += 1;
         }
         assert_eq!(warmup.next, 64);
         assert_eq!(steps, 64 + 2);
         assert_eq!(*serial, *project_index(&db, input).index);
         // A finished warmup stays finished.
-        assert!(!warmup.step(&db, input, || false));
+        assert!(!warmup.step(&db, input, &|| false));
     }
 }

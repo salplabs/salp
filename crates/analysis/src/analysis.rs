@@ -624,7 +624,7 @@ impl Analysis {
             return;
         };
         let expired = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
-        if !warmup.step(&self.db, project.input, expired) {
+        if !warmup.step(&self.db, project.input, &expired) {
             self.index_warmup = None;
         }
     }

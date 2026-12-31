@@ -634,7 +634,7 @@ pub fn run_index(job: IndexJob) -> IndexResult {
     } = job;
     let is_superseded = || superseded.load(Ordering::Acquire);
     if !is_superseded() {
-        IndexWarmup::default().step(&db, input, is_superseded);
+        IndexWarmup::default().step(&db, input, &is_superseded);
     }
     // Before the result is seen: a snapshot left behind would make the next
     // write copy what it changes.
