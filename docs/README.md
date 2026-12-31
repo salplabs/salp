@@ -15,10 +15,7 @@ For people who work on Salp itself. If you make add-ons, read <https://salp.app/
 | [Solid rules](solid-frontend.md) | State, components and styling |
 | [UI performance plan](ui-performance.md) | Speed targets for the interface, and the steps to get there |
 | [Language server](lsp.md) | Editor features, completion and speed |
-| [CLI and IDE backend performance](backend-performance.md) | Source snapshots, cache lifetimes, measurement and size checks |
-| [Workspace performance](workspace-performance.md) | Native project reads, snapshots and file changes |
-| [Lint performance](uncached-lint.md) | Compare uncached and cached checks |
-| [Language server performance](lsp-performance.md) | Revision storage, cache inventory and local measurements |
+| [CLI and IDE backend performance](backend-performance.md) | Goals, what stays in memory, how to measure speed and size |
 | [Salp Agent](agent.md) | Drafts, tools and testing |
 | [Browser host](browser-host.md) | Run Salp's WebAssembly in another web page |
 

@@ -31,6 +31,12 @@ cargo run --release -p salp_lsp --example typing_latency -- 1500 400
 
 The options are explained in `crates/lsp/examples/typing_latency.rs`.
 
+[CLI and IDE backend performance](backend-performance.md) has the goals and more measurements.
+
+## Binary messages
+
+Edits, colors and completion lists travel between our own apps and the server as small binary messages, which saves writing and reading JSON on every key press. `crates/protocol/src/language.rs` describes them. Every other client gets ordinary JSON.
+
 ## Completion in the editor
 
 - While the menu is open, or about to update, Enter and Tab accept an item. Tab moves to the next snippet field only when no menu is open. Escape closes the menu first and then leaves the snippet.

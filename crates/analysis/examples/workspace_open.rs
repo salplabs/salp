@@ -1,4 +1,4 @@
-//! Reproducible project capture and saved-source lifecycle. See docs/workspace-performance.md.
+//! Reproducible project capture and saved-source lifecycle. See docs/backend-performance.md.
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_analysis::{capture, Analysis, CapturePolicy};
 use salp_fs::{MemFs, NativeFs, PathKey, PathTable, ProjectFs};

@@ -13,19 +13,33 @@ Web app (WASM) ──┘
 `cargo test -p salp_architecture` checks which crates may depend on which. These rules explain why:
 
 - **Tauri stays in `apps/desktop`.** No crate depends on it.
-- **Build and language sessions share source revisions.** Only `salp_source` defines source files. Each session owns its snapshot and the derived state it needs.
+- **Build and language sessions share texts.** Only `salp_source` defines source files. Each session owns its snapshot and what it derives from it.
 - **Reading a config stays cheap.** `salp_project` without its `build` feature must not pull in build machinery, schemas or the project index.
 - **Checks don't need a language server.** `salp_lint` calls `salp_analysis` directly.
 - **The wire format is written in Rust.** Change types in `salp_protocol`, then run `cargo protocol` to update the TypeScript. Never write the same type twice.
 - **Handle errors by their code**, such as `FsError::Unsupported`. Never match the message text.
 
-## Queries
+## From a key press to an answer
 
-A file handle indexes a slot in a paged source snapshot. A worker can keep reading its snapshot while the editor changes a file. Only a shared page needs copying on write. Build and language readers of the same revision can share one JSON tree.
+One thread owns the analysis of a project. It applies edits and hands out work. Everything that takes longer runs as a job on its own snapshot, so an edit never waits for a job, and a job never sees half an edit.
 
-- A query must not read files or have other side effects. Load the content first and pass it in as an input.
-- Only the host publishes changes. Track source and membership changes separately. Check cancellation while working and verify the revision before publishing results.
-- A plugin always runs outside queries, even if it replaces a builtin loader, because it can do anything.
+1. **The edit.** Changing a file writes its new text into the source database (`salp_source`) and stamps it. The text is a list of shared pieces, so a letter in a large file does not copy the file.
+2. **Outdated jobs stop.** Every job got a flag together with its snapshot. A write sets that flag, and jobs check it between steps.
+3. **The next question derives what it needs.** What belongs to a single file, such as its parse or the names it declares, goes away with the old text. What belongs to the project, such as the index, is updated from the list of files that changed since it was last read.
+4. **An outdated answer is dropped** before it reaches the editor.
+
+### Snapshots
+
+- A snapshot is a clone. It costs a few pointers and shares everything until one side writes. The writer then copies only the page of files it changes.
+- Memory follows snapshots: a text and its parse go away with the last snapshot that holds them. Nobody has to clean up.
+- A clone may be edited too. It becomes a branch of its own. Stamps come from one counter for the whole process, so branches never mix up their versions.
+
+### Rules
+
+- Deriving something must not read files or have other side effects. Load the content first and pass it in as an input.
+- Only the host publishes changes. Changes to texts and changes to the list of files are separate.
+- Nothing records who reads what. **Whoever derives something new from several files also has to say what makes it stale.** The rules are in `facts.rs` and `index_queries/workspace.rs` of `salp_bedrock`. The random tests there compare an updated index with a new one, so add your result to that comparison.
+- A plugin runs outside of all this, even if it replaces a builtin loader, because it can do anything.
 
 ## Builds
 

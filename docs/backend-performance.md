@@ -1,56 +1,103 @@
 # CLI and IDE backend performance
 
-At 120 Hz the entire frame takes 8.33 ms. The backend shares that budget with rendering, input and the host. A fast request in an idle process says little about a keystroke during diagnostics.
+How to keep the Rust side fast and small, what it keeps in memory, and how to measure it. [Architecture](architecture.md) explains snapshots. [UI performance](ui-performance.md) covers the interface.
 
-For the Apple Silicon release, aim for a CLI below 45 MB. In the 3,000-file typing probe aim for completion below 250 µs at the median and 750 µs at p95 and peak process RSS below 35 MB. Use decimal MB and time completion separately from applying the change and resolving a suggestion. The release gates prevent backsliding while we work toward these targets.
+## Goals
 
-## What survives an edit
+| | Goal |
+| --- | --- |
+| Completion while typing in a project of 3,000 files | median below 100 µs, p95 below 300 µs |
+| Editing one character | below 5 µs |
+| Peak memory in the same test | below 25 MB |
+| CLI for Apple Silicon | below 35 MB |
 
-Source handles are dense indices. A snapshot shares its directory and pages of 64 files. Writing to a shared page copies the directory and that page. Unchanged files still share text and parses. A source change stamps the file and page. A rename also advances a separate path stamp. Membership belongs to the project, so a deletion can matter even when the file's bytes are unchanged.
+At 120 Hz a frame has 8.3 ms, and the interface needs most of it. MB are decimal. The limits in the release checks are not the goals. They keep us from going backwards.
 
-Each worker reads a snapshot. Check for cancellation between stages and reject obsolete results at publication. Keep the generation used for a change scan with the snapshot it describes. A change scan from an unrelated branch can miss edits.
+## Rules
 
-Large text revisions can borrow the pieces around a change. Reading one key or comparing strings should leave the rest of the file alone. Asking for a contiguous string can still join the pieces. Holding an old revision prevents reusing its backing store. Neither a full parse nor a contiguous export belongs in the cost of the edit itself. Measure the first read too.
+- **The work for one edit depends on the edit,** not on the size of the file or project.
+- **A cache hides a slow design.** Make the work behind it fast first. If you still need the cache, add it to the table below with its limit and what clears it.
+- **Measure the first time, not only the second.** Repeating a question can hide a full scan. Ask for a new word, rename a file, open a fresh menu.
+- **Whoever needs the text in one piece pays for it.** Reading a key or comparing strings leaves the rest of an edited file alone. A contiguous string joins its pieces.
+- **An old snapshot holds memory.** Drop it when its job is done.
 
-## Retained data and caches
+## What stays in memory
 
-| Owner | Lifetime and invalidation | Cost to watch |
+| Owner | What, how long | Can hide |
 | --- | --- | --- |
-| Source database | One JSON tree per active revision, lazy tokens and an optional prior parse for splicing. Closing an unsaved file clears its slot. Snapshots can extend its lifetime. | A structural edit can still require a full parse. Check allocations under a live reader. |
-| Shared artifact store | Weak JSON trees keyed by source identity. Verifies the actual revision and periodically removes dead entries. Generated outputs track the inputs and configuration that produced them. | A hit can hide duplicate parsing in separate build and language sessions. Test cold reads in both orders. |
-| Bedrock | A file owns its extraction. The project owns relationships, translations and views derived from those facts. Settings, membership and changed inputs drive updates. | A warm index can hide a full inventory scan or a copy of an entire affected table under a held snapshot. Include renames, deletions and root switches. |
-| Navigation | The project keeps ranges for the last 64 word and translation searches. Repeat searches scan changed files. Replacing the project clears the searches. Function navigation groups files into pages. | A repeat can hide a full scan on the first search. Measure a new word, a rename and a lookup after a file moves. |
-| Open documents | A document owns its validation context, embedded expression parses and up to 64 editor models. A change to the revision, definition or schema invalidates the models. | Repeating one pointer hides schema traversal. Check a new pointer after each edit and memory after close. |
-| Schema catalog | The shallow property table shares records across menus. A lookup checks the schema node, property name and the inputs the record read. | A warm table can hide the cost of constructing property metadata. Measure a fresh menu as well as narrowing the prefix. |
-| LSP | Each reply owns its suggestions until encoding. Only bounded request handles and negotiated defaults survive for delayed resolution. An edit invalidates documentation lookup. | Measure a repeated request as well as a fresh prefix. Resolve an older menu and compare the actual response. |
-| Build | One successful load per source slot. Script entries own dependency graphs and stage outputs. A changed input, option, route or imported interface can force new work. | No-op builds hide graph discovery and invalidation costs. Switch modes and edit a shared dependency. |
-| TypeScript and lint | The TypeScript program follows its input journal. Persisted lint results depend on file content, rules and project inputs. | Warm runs can hide broad project invalidation. Check cold startup and memory after close. |
-| Vanilla releases | The service keeps a bounded set of immutable layers. Each holds its source text, translations and lookup tables. Eviction or removal releases the service's reference. | Compare the first lookup with a repeated one. A loaded release should not retain an editable session. |
+| Source database | One parse per current text, and an earlier one to continue from. Goes with the last snapshot. | An edit to the structure of a file can need a full parse. |
+| Workspace sources | Saved texts in sorted pages, one set per project. Unsaved texts per editor. File stamps, which watcher events clear. | Adding or removing a page moves the others. |
+| Folder walks | One record per project and kind of walk, on disk. Folder times, config and ignore rules have to match. | A hit still checks every folder. |
+| Project index | What each file declares, and the tables over all files. Updated from what changed. | A full scan, or a copied table while a snapshot holds the old one. Test renames, deletions and other pack roots. |
+| Navigation | The last 64 searches for a word or translation. Goes with the project. | The first search scans everything. |
+| Open documents | Checks, embedded expressions and up to 64 editor models. A change to the text, definition or schema clears them. | A new place in the file walks its schema again. |
+| Schema catalog | Property records shared by menus. Each knows which project facts it used. | Building the details of a menu for the first time. |
+| Language server | What it needs to resolve the last completion lists. An edit clears it. | |
+| Builds | The last result per file and script entry, beside its inputs. | Finding the script graph. Switch modes and change a shared import. |
+| TypeScript | The program of the last check, which follows its inputs. | Starting the checker. |
+| Lint results | On disk, by content, rules, plugins and project. `no_cache` skips reading, writing and hashing. | All work of a run. |
+| Vanilla releases | A few of them, each with texts and lookup tables. | The first lookup. |
 
-## Reproduce
+## Measure
 
-From the repository root, use the pinned toolchain and the same machine for both revisions. Build before timing. Use separate target directories for independent source trees.
+Use the pinned toolchain and the same machine, build first, and let nothing else run. Compare fresh processes in alternating order. Counting allocations changes timings, so do it in runs of its own.
 
 ```sh
 cargo bedrock-data
 export SALP_BEDROCK_DATA="$PWD/target/bedrock-data/salp-bedrock-0.1.0.bin"
+```
+
+**Typing in a large project.** The options are explained in the example. On macOS, `/usr/bin/time -l` adds the peak memory in bytes.
+
+```sh
 cargo build --locked --release -p salp_lsp --example typing_latency --example revision_cost
-cargo run --locked --release -p salp_source --example storage_cost
-target/release/examples/revision_cost
 export ITEM_DEFAULTS=1 OBS=1 RESOLVE=1
 BURST=1 target/release/examples/typing_latency 1500 400
 VALID=1 BURST=1 target/release/examples/typing_latency 1500 400
 WORKSPACE_DIAGNOSTICS=1 /usr/bin/time -l target/release/examples/typing_latency 1500 400
-cargo bench --locked -p salp_workspace --bench snapshot
-cargo bench --locked -p salp_bedrock --bench index
 ```
 
-On macOS, `/usr/bin/time -l` reports peak RSS in bytes. Run fresh processes in alternating order with other builds idle. Keep valid JSON and incomplete input separate. Set `TRACE=1` to capture completion and resolve responses. Expand negotiated default edit ranges and insert formats before comparing with a client that receives individual fields.
+**Texts and snapshots**
 
-## Size checks
+```sh
+target/release/examples/revision_cost
+cargo run --locked --release -p salp_json --example arena_cost
+cargo run --locked --release -p salp_source --example storage_cost
+cargo bench --locked -p salp_workspace --bench snapshot
+```
 
-`node .github/scripts/cli-size.mjs` measures the linked executable and its code section on Apple Silicon. The linker map attributes inlined code to the caller. Check the whole executable as well as each crate. Rust archives include metadata and unused functions, so their file sizes are a poor estimate of shipped code.
+**The index:** the first one, an edit and function names. The project needs `config.json`, `BP` and `RP`, for example from [Mojang's samples](https://github.com/Mojang/bedrock-samples).
 
-`node packages/salp-wasm/scripts/build.mjs build --release` checks the single workspace engine, the world engine and the standalone Molang compiler. Raw WebAssembly and compressed transfer size answer different questions. Keep both visible when evaluating changes to embedded data.
+```sh
+cargo bench --locked -p salp_bedrock --bench index
+cargo build --locked --release -p salp_analysis --example index_edit_probe --example function_index_probe --example cold_index_probe
+target/release/examples/cold_index_probe "$PROJECT"
+target/release/examples/index_edit_probe "$PROJECT" BP/entities/allay.json 41
+target/release/examples/function_index_probe
+```
 
-The [IDE web deployment](web-deployment.md) ships the workspace module as one gzip file. The web build checks the 25 MiB limit against each file on disk. A small transfer can still mask expensive compilation or a large instance, so measure cold startup and peak memory separately.
+**Opening a large workspace:** number of files, then files per folder. The probe creates them in `target/` first. `INDEX=1` adds the index, `MEM=1` uses the file system of the web app.
+
+```sh
+cargo build --locked --profile fast-release -p salp_analysis --example workspace_open
+probe=target/fast-release/examples/workspace_open
+"$probe" 100000 500 seed
+INDEX=1 /usr/bin/time -l "$probe" 100000 500
+MEM=1 "$probe" 8192 128
+```
+
+**Lint without stored results.** Compare the hash of all findings too.
+
+```sh
+cargo build --locked --release -p salp_lint --example lint_memory_probe
+/usr/bin/time -l target/release/examples/lint_memory_probe "$PROJECT" --timing
+target/release/examples/lint_memory_probe "$PROJECT"
+```
+
+Building with `SALP_PERF_ALLOCATIONS=1` counts heap allocations in the analysis probes.
+
+## Size
+
+`node .github/scripts/cli-size.mjs` measures the linked CLI on Apple Silicon, as a whole and per crate. The linker counts inlined code for the caller, so look at the total as well. Rust archives also hold code that never ships, so their size says little.
+
+`node packages/salp-wasm/scripts/build.mjs build --release` does the same for the workspace engine, the world engine and the Molang compiler. Their compressed size decides how long the download takes, their raw size how long the browser compiles. The [web deployment](web-deployment.md) limits each file to 25 MiB.
