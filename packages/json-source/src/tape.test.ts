@@ -434,6 +434,21 @@ it('reads an item again that has lost its start while the text was broken', () =
   expect(dump(tape)).toEqual(dump(new Tape(document.text, new Strings())))
 })
 
+it('refuses as many levels in an edit as in a file that is opened', () => {
+  const { document, tape, edit } = open(`${'['.repeat(500)}1${']'.repeat(500)}`)
+  expect(tape.isBroken).toBe(false)
+  for (const [insert, isBroken] of [
+    ['[1]', false],
+    ['[[1]]', true],
+    ['1', false]
+  ] as const) {
+    edit(500, document.text.length - 500, insert)
+    expect(tape.isBroken, insert).toBe(isBroken)
+    expect(new Tape(document.text, new Strings()).isBroken, insert).toBe(isBroken)
+  }
+  expect(dump(tape)).toEqual(dump(new Tape(document.text, new Strings())))
+})
+
 it('takes the numbers and words that JSON has, and no others', () => {
   const parts = ['0', '1', '10', '01', '-0', '-', '.5', '1.', '1.5', '1.50.', '0.0', '1.5e3', '1e']
   parts.push('1E-2', '1.e1', '0x1', '1a', 'true', 'truer', 'null', 'nul', '-true', '1-1', '+1')
