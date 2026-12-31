@@ -331,6 +331,18 @@ fn random_edits_match_the_database() {
 #[test]
 fn random_edits_inside_documents_equal_full_extraction() {
     let entity = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:bee","animations":{"walk":"animation.bee.walk"},"scripts":{"animate":["walk"]},"properties":{"demo:mode":{"type":"enum","values":["a","b"],"default":"a"},"demo:level":{"type":"int","range":[0,4],"default":0}}},"component_groups":{"g1":{"minecraft:variant":{"value":1}},"g2":{"minecraft:transformation":{"into":"demo:cow<demo:wake>","add":{"component_groups":["g1"]}}}},"components":{"minecraft:type_family":{"family":["bee","mob"]},"minecraft:health":{"value":10,"max":20},"minecraft:timer":{"time":[1,2],"time_down_event":{"event":"demo:wake"}},"minecraft:loot":{"table":"loot_tables/entities/bee.json"}},"events":{"demo:wake":{"add":{"component_groups":["g1"]},"queue_command":{"command":["function demo/start","tag @s add tired"]},"set_property":{"demo:level":"q.variant + 1"}},"demo:sleep":{"sequence":[{"remove":{"component_groups":["g1"]}},{"trigger":"demo:wake"}]}}}}"#;
+    // The same names again and again, as large entities have them.
+    let groups: Vec<_> = (0..12)
+        .map(|at| format!(r#""g{at}":{{"minecraft:variant":{{"value":{at}}},"minecraft:type_family":{{"family":["bee","t{at}"]}},"minecraft:timer":{{"time_down_event":{{"event":"demo:e{}"}}}}}}"#, at % 5))
+        .collect();
+    let events: Vec<_> = (0..5)
+        .map(|at| format!(r#""demo:e{at}":{{"sequence":[{{"randomize":[{{"weight":1,"add":{{"component_groups":["g{at}","g1"]}}}},{{"remove":{{"component_groups":["g{at}","g2"]}}}}]}},{{"trigger":"demo:e{}"}}]}}"#, (at + 1) % 5))
+        .collect();
+    let trader = format!(
+        r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"demo:trader"}},"component_groups":{{{}}},"events":{{{}}}}}}}"#,
+        groups.join(","),
+        events.join(",")
+    );
     let client = r#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:bee","materials":{"default":"entity"},"textures":{"default":"textures/items/hat","angry":"textures/blocks/gold"},"geometry":{"default":"geometry.bee"},"scripts":{"pre_animation":["v.speed = 1;","v.wing = v.speed * 2;"],"animate":["walk",{"fly":"v.speed > 0"}]},"animations":{"walk":"animation.bee.walk","fly":"controller.animation.bee.fly"},"render_controllers":["controller.render.bee"]}}}"#;
     let sounds = r#"{"format_version":"1.20.20","sound_definitions":{"demo.ping":{"category":"ui","sounds":["sounds/ping",{"name":"sounds/pong","volume":1}]},"demo.pong":{"sounds":["sounds/pong"]}}}"#;
     let recipe = r##"{"format_version":"1.20","minecraft:recipe_shaped":{"description":{"identifier":"demo:hat"},"tags":["crafting_table"],"pattern":["#A#"," # "],"key":{"#":{"item":"demo:hat"},"A":{"item":"minecraft:stick"}},"result":{"item":"demo:hat","count":2}}}"##;
@@ -338,6 +350,7 @@ fn random_edits_inside_documents_equal_full_extraction() {
     let ui = r#"{"namespace":"hud","root@common.panel":{"type":"panel","$size|default":[1,2],"controls":[{"a@hud.b":{"texture":"textures/ui/a"}}]},"b":{"type":"label","text":"demo.quest.text"}}"#;
     let documents = [
         ("BP/entities/bee.json", entity),
+        ("BP/entities/trader.json", &trader),
         ("RP/entity/bee.json", client),
         ("RP/sounds/sound_definitions.json", sounds),
         ("BP/recipes/hat.json", recipe),
@@ -372,7 +385,7 @@ fn random_edits_inside_documents_equal_full_extraction() {
             let strings = &quoted[..quoted.len() / 2 * 2];
             let mut edited = text.clone();
 
-            match next(12) {
+            match next(13) {
                 0..=4 if !strings.is_empty() => {
                     let pair = next(strings.len() / 2) * 2;
                     let (start, end) = (strings[pair] + 1, strings[pair + 1]);
@@ -430,6 +443,15 @@ fn random_edits_inside_documents_equal_full_extraction() {
                     if text.is_char_boundary(at) {
                         edited.insert_str(at, ["\n", " ", "/* x */", "}", "\"", ","][next(6)]);
                     }
+                }
+                // The same letter at several cursors.
+                11 if strings.len() > 6 => {
+                    let mut ends: Vec<_> = (0..3)
+                        .map(|_| strings[next(strings.len() / 2) * 2 + 1])
+                        .collect();
+                    ends.sort_unstable();
+                    ends.dedup();
+                    ends.iter().rev().for_each(|at| edited.insert(*at, 'x'));
                 }
                 _ => edited = original.to_owned(),
             }

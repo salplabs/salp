@@ -16,7 +16,7 @@ impl BedrockCatalog {
         definition_id: &str,
         instance: salp_json::JsonNode<'_>,
     ) -> Vec<SchemaIndexValue> {
-        let mut output = self.declared_values(definition_id, instance);
+        let mut output = self.read_index_graphs(|graphs| graphs.values(definition_id, instance));
         output.sort_by(|a, b| {
             (&a.cache_key, &a.path, &a.value).cmp(&(&b.cache_key, &b.path, &b.value))
         });
@@ -24,19 +24,25 @@ impl BedrockCatalog {
         output
     }
 
-    fn declared_values(
+    /// What an edit can change in [`Self::schema_index_values`], before and
+    /// after it; `path` holds both versions of each value around it, from the
+    /// root inwards.
+    pub fn edited_schema_index_values(
         &self,
         definition_id: &str,
-        instance: salp_json::JsonNode<'_>,
-    ) -> Vec<SchemaIndexValue> {
+        path: &[(salp_json::JsonNode<'_>, salp_json::JsonNode<'_>)],
+    ) -> (Vec<SchemaIndexValue>, Vec<SchemaIndexValue>) {
+        self.read_index_graphs(|graphs| graphs.edited_values(definition_id, path))
+    }
+
+    fn read_index_graphs<T>(&self, read: impl FnOnce(&super::IndexGraphs) -> T) -> T {
         // Overrides have graphs of their own.
         #[cfg(test)]
         if !self.schemas.overrides.is_empty() {
             let table = self.compile_index_graphs().unwrap();
-            let graphs = super::IndexGraphs::decode(&table).unwrap();
-            return graphs.values(definition_id, instance);
+            return read(&super::IndexGraphs::decode(&table).unwrap());
         }
-        crate::compiled::index_graphs().values(definition_id, instance)
+        read(crate::compiled::index_graphs())
     }
 
     /// The table [`crate::compiled::INDEX_GRAPHS`] holds.
@@ -338,6 +344,86 @@ fn reference_queries_from(schemas: Vec<(String, Schema<'_>)>) -> Vec<crate::Inde
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Both versions of each value around the edit, from the root inwards.
+    fn path<'d>(
+        old: salp_json::JsonNode<'d>,
+        new: salp_json::JsonNode<'d>,
+        keys: &[&str],
+    ) -> Vec<(salp_json::JsonNode<'d>, salp_json::JsonNode<'d>)> {
+        let mut path = vec![(old, new)];
+        for key in keys {
+            let (old, new) = path[path.len() - 1];
+            path.push((old.get(key).unwrap(), new.get(key).unwrap()));
+        }
+        path
+    }
+
+    #[test]
+    fn an_edit_walks_its_path_and_finds_what_both_documents_differ_in() {
+        let mut catalog = BedrockCatalog::bundled().unwrap();
+        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([("entity/main.json".into(), json!({
+            "properties": {"kind": {"type": "string"}, "groups": {
+                "propertyNames": {"x-salp-index": {"key": "group"}},
+                "additionalProperties": {"properties": {"event": {"x-salp-index": {"key": "event"}}, "size": {"type": "integer"}}}
+            }},
+            "if": {"properties": {"kind": {"const": "named"}}},
+            "then": {"properties": {"name": {"x-salp-index": {"key": "name"}}}}
+        }))]));
+        let mut walked = Vec::new();
+        for count in [4, 400] {
+            let groups = (0..count).map(|at| {
+                (
+                    format!("g{at}"),
+                    json!({"event": format!("e{at}"), "size": at}),
+                )
+            });
+            let mut value =
+                json!({"kind": "plain", "name": "a", "groups": serde_json::Map::from_iter(groups)});
+            let mut old = salp_json::JsonDocument::parse(value.to_string());
+            let mut costs = Vec::new();
+            for (keys, to) in [
+                (&["groups", "g2", "size"][..], json!(77)),
+                (&["groups", "g3", "event"], json!("other")),
+                (&["groups", "g1"], json!({"event": 1})),
+                (&["groups", "g1"], json!({"event": "back", "size": 1})),
+                (&["name"], json!("b")),
+                // The name, which stays, counts from here on.
+                (&["kind"], json!("named")),
+                (&["name"], json!("c")),
+            ] {
+                value[keys[0]] = match keys {
+                    [_] => to,
+                    keys => {
+                        let mut inner = value[keys[0]].take();
+                        *inner
+                            .pointer_mut(&format!("/{}", keys[1..].join("/")))
+                            .unwrap() = to;
+                        inner
+                    }
+                };
+                let new = salp_json::JsonDocument::parse(value.to_string());
+                let [before, after] = [&old, &new].map(|document| {
+                    catalog.schema_index_values("entity", document.root().unwrap())
+                });
+                index_graph::WALKED.take();
+                let path = path(old.root().unwrap(), new.root().unwrap(), keys);
+                let (gone, come) = catalog.edited_schema_index_values("entity", &path);
+                costs.push(index_graph::WALKED.take());
+                let only = |a: &[SchemaIndexValue], b: &[SchemaIndexValue]| {
+                    let mut only: Vec<_> =
+                        a.iter().filter(|row| !b.contains(row)).cloned().collect();
+                    only.sort_by(|a, b| (&a.path, &a.value).cmp(&(&b.path, &b.value)));
+                    only
+                };
+                assert_eq!(only(&gone, &come), only(&before, &after), "{keys:?}");
+                assert_eq!(only(&come, &gone), only(&after, &before), "{keys:?}");
+                old = new;
+            }
+            walked.push(costs);
+        }
+        assert_eq!(walked[0], walked[1]);
+    }
 
     #[test]
     fn symbol_reference_edges_walk_ast_nodes_with_refs_combinators_and_cycles() {

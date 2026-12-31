@@ -1591,6 +1591,22 @@ impl Rules<'_> {
     }
 }
 
+/// Both versions of every value that holds all of `change`, from the roots to
+/// the smallest. Everything beside them is the same in both documents.
+pub(crate) fn edit_path<'a, 'b>(
+    old: JsonNode<'a>,
+    new: JsonNode<'b>,
+    change: salp_syntax::TextChange,
+) -> Vec<(JsonNode<'a>, JsonNode<'b>)> {
+    let mut path = vec![(old, new)];
+    let mut at = (old, new);
+    while let Some((_, old, new)) = changed_child(at.0, at.1, change) {
+        at = (old, new);
+        path.push(at);
+    }
+    path
+}
+
 /// The value in both containers that holds all of `change`. What is around it
 /// parses the same in both: the text before it is the same, and so is the text
 /// after the end it has in both.

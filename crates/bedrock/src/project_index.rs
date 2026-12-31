@@ -1212,9 +1212,7 @@ pub(crate) fn lightning_entry_for_file(
         }
     }
     if let Some(value) = parsed {
-        for declaration in catalog.schema_index_values(file_type, value) {
-            entry.push_distinct(&declaration);
-        }
+        entry.extend_distinct(&catalog.schema_index_values(file_type, value));
         let transformed = match file_type {
             "ui" => salp_bedrock_catalog::is_transformed_ui(source),
             _ => salp_bedrock_catalog::is_transformed(source),
@@ -1255,9 +1253,6 @@ pub(crate) fn edited_lightning_entry(
     };
     let marked = held.data(salp_bedrock_catalog::TRANSFORMED_KEY).is_some();
     let instructions = compiled_lightning(catalog, kind).ok_or(())?;
-    // Declarations can depend on any part of the file. They are few, and their
-    // walk goes nowhere else.
-    let declared = catalog.schema_index_values(kind, root);
     if transformed != marked {
         return Err(());
     }
@@ -1272,18 +1267,15 @@ pub(crate) fn edited_lightning_entry(
     };
     let edited = rules.change(held, old, root, change)?;
     // They come after the rows of rules, unless those have them already.
-    let before = catalog.schema_index_values(kind, old);
+    let path = crate::lightning_cache::edit_path(old, root, change);
+    let (before, declared) = catalog.edited_schema_index_values(kind, &path);
     if declared != before || edited.is_some() {
         let entry = edited.as_ref().unwrap_or(held);
-        let has = |entry: &LightningFileEntry, row: &salp_bedrock_catalog::SchemaIndexValue| {
-            let mut at = entry.rows_for_key(&row.cache_key);
-            at.any(|other| other.to_index_value() == *row)
-        };
         // One that is gone may have had a row of its own.
-        if !declared.iter().all(|row| has(entry, row))
+        if !declared.iter().all(|row| entry.has_row(row))
             || before
                 .iter()
-                .any(|row| !declared.contains(row) && has(entry, row))
+                .any(|row| !declared.contains(row) && entry.has_row(row))
         {
             return Err(());
         }

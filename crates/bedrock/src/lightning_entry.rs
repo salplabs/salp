@@ -515,6 +515,15 @@ impl LightningFileEntry {
         [&rows[exact_start..exact_end], &rows[below_start..below_end]]
     }
 
+    /// Whether this holds exactly `row`.
+    pub(crate) fn has_row(&self, row: &SchemaIndexValue) -> bool {
+        let [at, _] = self.rows_under(&row.cache_key, &row.path);
+        at.iter().any(|&index| {
+            let held = self.row_at(index as usize);
+            held.value == row.value && held.range == row.range
+        })
+    }
+
     /// These rows after a `change` of the file that none of them is about:
     /// `Some(None)` when no position moves, `None` when one is inside.
     pub(crate) fn moved(&self, change: salp_syntax::TextChange) -> Option<Option<Self>> {
@@ -804,20 +813,32 @@ impl EntryBuilder {
             .push(range.map(|range| Span::new(range.start as u32, range.end as u32)));
     }
 
-    /// Add `row` unless an identical row is already present.
-    pub(crate) fn push_distinct(&mut self, row: &SchemaIndexValue) {
-        let range = row
-            .range
-            .as_ref()
-            .map(|range| Span::new(range.start as u32, range.end as u32));
-        let present = (0..self.row_keys.len()).any(|index| {
-            self.row_ranges[index] == range
-                && self.slice(self.keys[self.row_keys[index] as usize]) == row.cache_key
-                && self.slice(self.row_paths[index]) == row.path
-                && self.slice(self.row_values[index]) == row.value
+    /// Add those of the distinct `rows` that are not already present.
+    pub(crate) fn extend_distinct(&mut self, rows: &[SchemaIndexValue]) {
+        let mut held: Vec<u32> = (0..self.row_keys.len() as u32).collect();
+        held.sort_unstable_by(|&a, &b| {
+            self.slice(self.row_paths[a as usize])
+                .cmp(self.slice(self.row_paths[b as usize]))
         });
-        if !present {
-            self.push(&row.cache_key, &row.path, &row.value, row.range.clone());
+        for row in rows {
+            let range = row
+                .range
+                .as_ref()
+                .map(|range| Span::new(range.start as u32, range.end as u32));
+            let first = held
+                .partition_point(|&at| self.slice(self.row_paths[at as usize]) < row.path.as_str());
+            let present = held[first..]
+                .iter()
+                .map(|&at| at as usize)
+                .take_while(|&at| self.slice(self.row_paths[at]) == row.path)
+                .any(|at| {
+                    self.row_ranges[at] == range
+                        && self.slice(self.keys[self.row_keys[at] as usize]) == row.cache_key
+                        && self.slice(self.row_values[at]) == row.value
+                });
+            if !present {
+                self.push(&row.cache_key, &row.path, &row.value, row.range.clone());
+            }
         }
     }
 
@@ -1081,11 +1102,36 @@ mod tests {
     fn distinct_pushes_skip_identical_rows_only() {
         let mut builder = EntryBuilder::default();
         builder.push("identifier", "/id", "demo:a", None);
-        builder.push_distinct(&row("identifier", "/id", "demo:a"));
-        builder.push_distinct(&row("identifier", "/other", "demo:a"));
+        builder.push("texture", "/id", "demo:b", None);
+        builder.extend_distinct(&[
+            row("identifier", "/id", "demo:a"),
+            row("identifier", "/id", "demo:b"),
+            row("identifier", "/other", "demo:a"),
+            row("texture", "/id", "demo:b"),
+        ]);
         let entry = builder.finish("entity", BTreeMap::new());
-        assert_eq!(entry.row_count(), 2);
-        assert_eq!(entry.data("identifier").unwrap().to_vec(), ["demo:a"]);
+        let rows: Vec<_> = entry.rows().map(|row| (row.path, row.value)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("/id", "demo:a"),
+                ("/id", "demo:b"),
+                ("/id", "demo:b"),
+                ("/other", "demo:a")
+            ]
+        );
+        for (row, held) in [
+            (row("identifier", "/id", "demo:b"), true),
+            (row("identifier", "/other", "demo:b"), false),
+            (row("texture", "/other", "demo:a"), false),
+            (row("missing", "/id", "demo:a"), false),
+        ] {
+            assert_eq!(entry.has_row(&row), held, "{row:?}");
+        }
+        assert_eq!(
+            entry.data("identifier").unwrap().to_vec(),
+            ["demo:a", "demo:b"]
+        );
     }
 
     #[test]

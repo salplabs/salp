@@ -15,7 +15,7 @@ use super::*;
 use crate::pattern::{self, Pattern};
 use crate::schema_ir::{Chunk, Word};
 use crate::SchemaIndexValue;
-use salp_json::{JsonNode, JsonObject};
+use salp_json::{JsonNode, JsonObject, Span};
 
 /// Bumped whenever the table's layout changes.
 const VERSION: u16 = 1;
@@ -91,6 +91,12 @@ fn hash_position(hashes: &[u16], hash: u16) -> usize {
         at += 1;
     }
     at
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Nodes this thread's walks went through.
+    pub(super) static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The index graphs of all definitions.
@@ -311,6 +317,35 @@ impl IndexGraphs {
     /// Every declared value in `instance`, a document of `definition`,
     /// unsorted and possibly repeated.
     pub(super) fn values(&self, definition: &str, instance: JsonNode<'_>) -> Vec<SchemaIndexValue> {
+        self.walk_from(definition, instance, None)
+    }
+
+    /// What an edit can change in [`Self::values`], before and after it. `path`
+    /// holds both versions of each value around the edit, from the root to the
+    /// smallest. Everything beside it is the same in both, so only the path is
+    /// walked.
+    pub(super) fn edited_values(
+        &self,
+        definition: &str,
+        path: &[(JsonNode<'_>, JsonNode<'_>)],
+    ) -> (Vec<SchemaIndexValue>, Vec<SchemaIndexValue>) {
+        let Some(&(old_root, new_root)) = path.first() else {
+            return Default::default();
+        };
+        let walk = |root, versions: &[(JsonNode<'_>, JsonNode<'_>)]| {
+            let places = &[versions[versions.len() - 1].0.span()];
+            self.walk_from(definition, root, Some(Edited { versions, places }))
+        };
+        let turned: Vec<_> = path.iter().map(|&(old, new)| (new, old)).collect();
+        (walk(old_root, path), walk(new_root, &turned))
+    }
+
+    fn walk_from(
+        &self,
+        definition: &str,
+        instance: JsonNode<'_>,
+        edit: Option<Edited<'_>>,
+    ) -> Vec<SchemaIndexValue> {
         let definitions = self.words[HEADER..][..3 * self.count(1)].as_chunks().0;
         let found = definitions
             .binary_search_by(|[start, length, _]| self.text(&[*start, *length]).cmp(definition));
@@ -319,6 +354,7 @@ impl IndexGraphs {
         };
         let mut walk = Walk {
             graphs: self,
+            edit,
             pointer: String::new(),
             depth: 1,
             visited: HashSet::default(),
@@ -435,16 +471,45 @@ impl<'v> super::JsonRead<'v> for Instance<'v> {
     }
 }
 
-struct Walk<'g> {
+/// The part of a document that an edit can change.
+#[derive(Clone, Copy)]
+struct Edited<'p> {
+    /// Each value that holds a change, as walked and in the other version.
+    versions: &'p [(JsonNode<'p>, JsonNode<'p>)],
+    /// Where the walked values are that changed themselves, in order.
+    places: &'p [Span],
+}
+
+impl<'p> Edited<'p> {
+    /// Whether `value` is the same in both versions of the document.
+    fn is_beside(self, value: JsonNode<'_>) -> bool {
+        let at = value.span();
+        let next = self.places.partition_point(|place| place.end <= at.start);
+        let place = self.places.get(next);
+        place.is_none_or(|place| at.end <= place.start)
+    }
+
+    fn other_version(self, value: Instance<'_>) -> Option<Instance<'p>> {
+        let value = value.value()?;
+        let mut versions = self.versions.iter();
+        let (_, other) = versions.find(|(walked, _)| walked.id() == value.id())?;
+        Some(Instance::Value(*other))
+    }
+}
+
+struct Walk<'g, 'p> {
     graphs: &'g IndexGraphs,
+    /// Given while only what an edit can change is walked.
+    edit: Option<Edited<'p>>,
     /// The current JSON pointer; segments are appended and truncated in place.
     pointer: String,
     /// Pointer segments plus one, as `pointer.split('/').count()` counts them.
     depth: usize,
-    /// Reference targets entered per instance location, to stop cycles.
+    /// Reference targets entered per instance location, in full or for an edit,
+    /// to stop cycles.
     // These keys are places in the table and addresses in the borrowed value,
     // never authored strings. Equality still resolves hash collisions.
-    visited: salp_syntax::FastSet<(u16, (usize, bool))>,
+    visited: salp_syntax::FastSet<(u16, (usize, bool), bool)>,
     budget: usize,
     output: Vec<SchemaIndexValue>,
     // Nested walks append beyond the parent's range, then truncate it. Reuse
@@ -452,7 +517,7 @@ struct Walk<'g> {
     pattern_children: Vec<u16>,
 }
 
-impl Walk<'_> {
+impl Walk<'_, '_> {
     fn enter(&mut self, segment: impl FnOnce(&mut String)) -> usize {
         let len = self.pointer.len();
         self.pointer.push('/');
@@ -486,7 +551,13 @@ impl Walk<'_> {
         if node == NONE || self.budget == 0 || self.depth > MAX_SCHEMA_PROPERTY_TRAVERSAL_DEPTH {
             return;
         }
+        if matches!((self.edit, value), (Some(edit), Instance::Value(value)) if edit.is_beside(value))
+        {
+            return;
+        }
         self.budget -= 1;
+        #[cfg(test)]
+        WALKED.set(WALKED.get() + 1);
         let graphs = self.graphs;
         let mut parts = Parts {
             graphs,
@@ -506,7 +577,10 @@ impl Walk<'_> {
         }
         if flags & REFERENCE != 0 {
             let target = parts.word();
-            if self.visited.insert((target, value.identity())) {
+            if self
+                .visited
+                .insert((target, value.identity(), self.edit.is_some()))
+            {
                 self.walk(target, value);
             }
         }
@@ -549,12 +623,19 @@ impl Walk<'_> {
             let condition = graphs.condition(usize::from(condition));
             let condition = graphs.conditions.node(condition);
             let matches = schema_condition_matches(condition, Some(value));
+            let edit = self.edit;
+            // With another answer before the edit, all of the branch counts.
+            self.edit = edit.filter(|edit| {
+                edit.other_version(value)
+                    .is_none_or(|other| matches == schema_condition_matches(condition, Some(other)))
+            });
             if matches != Some(false) {
                 self.walk(then, value);
             }
             if matches != Some(true) {
                 self.walk(otherwise, value);
             }
+            self.edit = edit;
         }
     }
 
@@ -573,6 +654,9 @@ impl Walk<'_> {
         let needs_matched = node.additional != NONE;
         for member in object.members() {
             let (name, value) = (member.key.as_str(), member.value);
+            if self.edit.is_some_and(|edit| edit.is_beside(value)) {
+                continue;
+            }
             let hash = short_hash(name);
             let property = (hash_position(node.hashes, hash)..node.hashes.len())
                 .take_while(|at| node.hashes[*at] == hash)
