@@ -44,16 +44,6 @@ impl<'a> MaterialKey<'a> {
     }
 }
 
-/// The JSON pointer prefix and object holding a file's materials: its
-/// `materials` member, or the root itself, as vanilla's `sky.material` has it.
-pub fn material_entries(root: &Value) -> Option<(&'static str, &serde_json::Map<String, Value>)> {
-    let root = root.as_object()?;
-    match root.get("materials") {
-        Some(materials) => Some(("/materials", materials.as_object()?)),
-        None => Some(("", root)),
-    }
-}
-
 /// A define or state, and the look it stands for.
 type Meaning = (&'static str, MaterialLook);
 
@@ -272,7 +262,8 @@ impl MaterialLibrary {
 
     /// Merge a project file's materials over the ones already read.
     pub fn read(&mut self, root: &Value) {
-        let Some((_, entries)) = material_entries(root) else {
+        // Vanilla's `sky.material` has its materials at the root.
+        let Some(entries) = root.get("materials").unwrap_or(root).as_object() else {
             return;
         };
         for (key, value) in entries {
