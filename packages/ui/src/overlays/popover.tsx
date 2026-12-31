@@ -1,4 +1,12 @@
-import { children, createEffect, createSignal, createUniqueId, Show, untrack } from 'solid-js'
+import {
+  children,
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  Show,
+  untrack
+} from 'solid-js'
 import { Portal, type JSX } from '@solidjs/web'
 import { bindLayer } from '../layer'
 import { createExitPresence } from '../motion'
@@ -6,7 +14,7 @@ import { OverlayMountContext } from '../overlay-mount'
 import { overlayStyles as o } from '../overlays.styles'
 import { Button, type Size } from '../primitives'
 import { classes } from '../classes'
-import { firstTabStop, keepTabInside, onTabOut } from './focus'
+import { firstTabStop, onTabOut, trackSurface } from './focus'
 import { openPopup, type PopupAnchor } from './place-popup'
 import { placementSide, usePopupContainer } from './placement'
 import type { OverlayPlacement, OverlayTrigger } from './types'
@@ -47,9 +55,11 @@ export type PopoverProps = {
 export function Popover(props: PopoverProps) {
   const id = `salp-popover-${createUniqueId()}`
   let trigger: HTMLElement | undefined
-  const fading = createExitPresence(() => props.open)
+  // The owner can publish its state again without a change, which must not move the focus.
+  const open = createMemo(() => props.open)
+  const fading = createExitPresence(open)
   // A bare popover's content brings its own exit and closes when that is over.
-  const present = () => (props.variant === 'bare' ? props.open : fading())
+  const present = () => (props.variant === 'bare' ? open() : fading())
   createEffect(present, shown => {
     // Runs once the content is gone, so the action sees the page without it.
     if (shown) return () => queueMicrotask(() => props.onAfterClose?.())
@@ -61,7 +71,7 @@ export function Popover(props: PopoverProps) {
     id: `${id}-trigger`,
     'aria-haspopup': 'dialog',
     get 'aria-expanded'() {
-      return props.open ? 'true' : 'false'
+      return open() ? 'true' : 'false'
     },
     get 'aria-controls'() {
       return present() ? id : undefined
@@ -75,7 +85,7 @@ export function Popover(props: PopoverProps) {
       })
   }
   const container = usePopupContainer()
-  const layer = () => <PopoverLayer popover={props} id={id} trigger={() => trigger} />
+  const layer = () => <PopoverLayer popover={props} open={open} id={id} trigger={() => trigger} />
   return (
     <>
       <Show when={!props.anchor}>
@@ -104,10 +114,11 @@ export function Popover(props: PopoverProps) {
 
 function PopoverLayer(own: {
   popover: PopoverProps
+  open: () => boolean
   id: string
   trigger: () => HTMLElement | undefined
 }) {
-  const { popover: props, id, trigger } = untrack(() => ({ ...own }))
+  const { popover: props, open, id, trigger } = untrack(() => ({ ...own }))
   // Popups opened inside render in place, and portaled surfaces mount here, within the popover.
   const [content, setContent] = createSignal<HTMLElement | undefined>(undefined, {
     ownedWrite: true
@@ -122,35 +133,53 @@ function PopoverLayer(own: {
     if (active && active !== document.body && !element.contains(active)) return
     ;(props.returnFocus?.() ?? trigger())?.focus({ preventScroll: true })
   }
+  /** A press decides itself what it closes, and in Safari it can focus a parent of the trigger. */
+  let pressing = false
+  const press = () => {
+    pressing = true
+    setTimeout(() => {
+      pressing = false
+    })
+  }
+  /** The focus moved on, for example to the command palette that its keys opened. */
+  const closeOnFocus = (event: FocusEvent) => {
+    const target = event.target as Node
+    if (pressing || props.modal || props.preventOutsideClose) return
+    if (!element.contains(target) && !trigger()?.contains(target)) props.onOpenChange(false)
+  }
   // While it fades out it takes no keys or presses any more, and it can open again.
-  createEffect(
-    () => props.open,
-    open => {
-      if (!open) return
-      const close = openPopup(
-        element,
-        () => untrack(() => props.anchor ?? trigger()),
-        () => untrack(() => ({ ...placementSide(props.placement ?? 'bottom-start'), offset: 6 }))
-      )
-      const release = bindLayer(element, {
-        modal: untrack(() => !!props.modal),
-        contains: target => !!trigger()?.contains(target),
-        onDismiss: reason => {
-          if (reason === 'outside-press' ? props.preventOutsideClose : props.preventEscapeClose)
-            return
-          props.onOpenChange(false)
-        }
-      })
-      const focus = untrack(() => props.initialFocus)
-      if (focus !== 'none' && !element.contains(document.activeElement))
-        (focus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
-      return () => {
-        release()
-        close()
-        returnFocus()
+  createEffect(open, isOpen => {
+    if (!isOpen) return
+    const close = openPopup(
+      element,
+      () => untrack(() => props.anchor ?? trigger()),
+      () => untrack(() => ({ ...placementSide(props.placement ?? 'bottom-start'), offset: 6 }))
+    )
+    const modal = untrack(() => !!props.modal)
+    const untrackSurface = trackSurface(element, modal)
+    const release = bindLayer(element, {
+      modal,
+      contains: target => !!trigger()?.contains(target),
+      onDismiss: reason => {
+        if (reason === 'outside-press' ? props.preventOutsideClose : props.preventEscapeClose)
+          return
+        props.onOpenChange(false)
       }
+    })
+    const focus = untrack(() => props.initialFocus)
+    if (focus !== 'none' && !element.contains(document.activeElement))
+      (focus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
+    document.addEventListener('mousedown', press, true)
+    document.addEventListener('focusin', closeOnFocus)
+    return () => {
+      document.removeEventListener('mousedown', press, true)
+      document.removeEventListener('focusin', closeOnFocus)
+      release()
+      untrackSurface()
+      close()
+      returnFocus()
     }
-  )
+  })
   return (
     <OverlayMountContext value={content}>
       <div
@@ -173,19 +202,18 @@ function PopoverLayer(own: {
         )}
         data-slot="popover-content"
         data-size={props.size ?? 'md'}
-        data-closed={props.open ? undefined : ''}
+        data-closed={open() ? undefined : ''}
         data-drop-through={props.dropThrough ? '' : undefined}
         onKeyDown={event => {
-          if (props.modal) keepTabInside(event)
+          if (props.modal) return
           // Tab goes on from where the popover was opened.
-          else
-            onTabOut(event, () => {
-              const from = trigger()
-              if (!from) return
-              from.focus({ preventScroll: true })
-              if (event.shiftKey) event.preventDefault()
-              props.onOpenChange(false)
-            })
+          onTabOut(event, () => {
+            const from = trigger()
+            if (!from) return
+            from.focus({ preventScroll: true })
+            if (event.shiftKey) event.preventDefault()
+            props.onOpenChange(false)
+          })
         }}
       >
         <div class={o.popoverHeader}>

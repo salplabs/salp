@@ -12,6 +12,8 @@ import { createElementTypeahead, typesText } from './typeahead'
 
 /** Where focus starts: keys act on an item at once, a pointer has yet to choose one. */
 export type MenuFocus = 'first' | 'last' | 'menu'
+/** Whether a button that comes up over an item chooses it, although it went down elsewhere. */
+export type MenuRelease = (event: PointerEvent) => boolean
 export type MenuDispatch = (path: readonly string[], item: MenuItem, run: () => void) => void
 
 type MenuContextValue = {
@@ -19,6 +21,7 @@ type MenuContextValue = {
   readonly density: MenuDensity | undefined
   readonly onSelect: ((id: string) => void) | undefined
   readonly dispatch: MenuDispatch | undefined
+  readonly choosesOnRelease: MenuRelease | undefined
   /** Closes the whole menu, submenus included. */
   close(): void
   /** The item whose submenu is open. */
@@ -44,6 +47,8 @@ export type MenuPopupProps = {
   density?: MenuDensity
   onSelect?: (id: string) => void
   dispatch?: MenuDispatch
+  /** Only for a menu that a press opens, which can go on to an item. A context menu has none. */
+  choosesOnRelease?: MenuRelease
   /** Presses here don't count as outside, like the trigger's, which closes the menu itself. */
   owner?: (target: Node) => boolean
   onClose: () => void
@@ -84,7 +89,7 @@ function MenuLayer(props: MenuPopupProps) {
   })
   const [submenu, setSubmenu] = createSignal<ReturnType<MenuContextValue['submenu']>>()
   let menu!: HTMLElement
-  /** A press on the trigger that ends on an item chooses it, like in the system's menus. */
+  /** Such a press ends in a click of its own. */
   let pressedInside = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -101,6 +106,9 @@ function MenuLayer(props: MenuPopupProps) {
     },
     get dispatch() {
       return props.dispatch
+    },
+    get choosesOnRelease() {
+      return props.choosesOnRelease
     },
     close: () => (parent ? parent.close() : props.onClose()),
     submenu,
@@ -219,7 +227,7 @@ function MenuLayer(props: MenuPopupProps) {
           onPointerUp={event => {
             // The menu that a submenu is in has nothing to add.
             event.stopPropagation()
-            if (!pressedInside && event.button === 0 && event.pointerType === 'mouse')
+            if (!pressedInside && event.button === 0 && props.choosesOnRelease?.(event))
               (event.target as Element).closest<HTMLElement>('[role^="menuitem"]')?.click()
           }}
           onKeyDown={keydown}

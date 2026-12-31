@@ -32,6 +32,7 @@ const AppearanceContext = createContext<Appearance>({
   activeSurface: 'neutral'
 })
 type Tab = { element: HTMLElement; value: () => string; disabled: () => boolean }
+type Panel = { value: () => string; mounted: () => boolean }
 type Root = {
   selected: KeySet
   disabled: () => boolean
@@ -42,8 +43,9 @@ type Root = {
   /** The tab that Tab reaches while the value names none of them. */
   entry: KeySet
   addTab: (tab: Tab) => () => void
-  hasPanels: () => boolean
-  addPanel: () => void
+  addPanel: (panel: Panel) => () => void
+  /** The panel of a tab, while it is on the page. */
+  panelId: (value: string) => string | undefined
   id: (part: 'tab' | 'panel', value: string) => string
 }
 const RootContext = createContext<Root>()
@@ -69,7 +71,7 @@ export function TabsRoot(props: TabsRootProps) {
   )
   const id = createUniqueId()
   const [tabs, setTabs] = createSignal<readonly Tab[]>([])
-  const [hasPanels, setHasPanels] = createSignal(false)
+  const [panels, setPanels] = createSignal<readonly Panel[]>([])
   const select: Root['select'] = tab => {
     if (!tab.disabled() && tab.value() !== props.value) props.onValueChange(tab.value())
   }
@@ -93,8 +95,14 @@ export function TabsRoot(props: TabsRootProps) {
       setTabs(tabs => [...tabs, tab])
       return () => setTabs(tabs => tabs.filter(other => other !== tab))
     },
-    hasPanels,
-    addPanel: () => setHasPanels(true),
+    addPanel(panel) {
+      setPanels(panels => [...panels, panel])
+      return () => setPanels(panels => panels.filter(other => other !== panel))
+    },
+    panelId: value =>
+      panels().some(panel => panel.value() === value && panel.mounted())
+        ? root.id('panel', value)
+        : undefined,
     id: (part, value) => `${id}-${part}-${encodeURIComponent(value)}`
   }
   return (
@@ -238,9 +246,7 @@ export function TabTrigger(props: TabTriggerProps) {
         tabindex={selected() || root.entry[props.value] ? 0 : -1}
         aria-selected={selected() ? 'true' : 'false'}
         aria-disabled={disabled() ? 'true' : undefined}
-        aria-controls={
-          props.controlsId ?? (root.hasPanels() ? root.id('panel', props.value) : undefined)
-        }
+        aria-controls={props.controlsId ?? root.panelId(props.value)}
         data-selected={selected() ? '' : undefined}
         data-disabled={disabled() ? '' : undefined}
         data-active-surface={appearance.variant === 'panel' ? appearance.activeSurface : undefined}
@@ -305,9 +311,10 @@ export function TabPanel(props: TabPanelProps) {
   const root = useContext(RootContext)
   const rest = omit(props, 'value', 'keepMounted', 'padded', 'children', 'class')
   const selected = () => !!root.selected[props.value]
-  onSettled(() => void root.addPanel())
+  const mounted = () => props.keepMounted || selected()
+  onSettled(() => root.addPanel({ value: () => props.value, mounted }))
   return (
-    <Show when={props.keepMounted || selected()}>
+    <Show when={mounted()}>
       <div
         {...rest}
         role="tabpanel"
