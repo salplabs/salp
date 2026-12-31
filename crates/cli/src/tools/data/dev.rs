@@ -36,7 +36,7 @@ pub async fn run(folder: &Path) -> Result<()> {
     );
     loop {
         let started = Instant::now();
-        match super::compile(folder, &bundle).await? {
+        match super::compile(folder, &bundle)? {
             Ok(()) => {
                 let changed = served.publish(std::fs::read(&bundle).into_diagnostic()?);
                 let seconds = started.elapsed().as_secs_f32();

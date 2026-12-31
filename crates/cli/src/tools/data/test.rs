@@ -32,10 +32,10 @@ const PROJECT: &str = r#"{
 }
 "#;
 
-pub async fn run(folder: &Path, update: bool) -> Result<()> {
+pub fn run(folder: &Path, update: bool) -> Result<()> {
     let scratch = tempfile::tempdir().into_diagnostic()?;
     let bundle = scratch.path().join("data.bin");
-    if let Err(problems) = super::compile(folder, &bundle).await? {
+    if let Err(problems) = super::compile(folder, &bundle)? {
         eprintln!("{problems}");
         miette::bail!("the data has mistakes");
     }
