@@ -10,6 +10,8 @@ import { median, openBrowser, pause } from '../../../packages/pegea/bench/chromi
 import { openWebKit } from '../../../packages/pegea/bench/webkit.mjs'
 import { countCalls, measureAllocations, measureHeap, traceFrames, traceWork } from './frames.mjs'
 import { createProject } from './project.mjs'
+import { studioEditors, studioFiles } from './studioFiles.mjs'
+import { measureStudios, STUDIO_ACTIONS } from './studios.mjs'
 import { webWasmPreview } from '../build/webWasm.ts'
 
 /**
@@ -19,6 +21,9 @@ import { webWasmPreview } from '../build/webWasm.ts'
  * - `frame`: main thread time of the slowest frame after that, for example in an animation
  * - `work`: all main thread time, with styles, layout, painting and what the app does on its own
  * - `memory`: what scripts allocate
+ *
+ * for a studio also `first`, its slowest frame when its code loads as well, and `kept`, what stays in
+ * memory each time it was open,
  *
  * and, for the whole app, what it downloads to start, what it keeps in memory and the main thread time per second while nobody uses it. Fails when something got slower than `limits.json` allows. Needs `pnpm -C packages/salp-wasm build --release` once. Usage:
  *
@@ -75,7 +80,15 @@ async function startupSize(folder) {
 async function measure(browser, url) {
   const { evaluate, load, mouse } = browser
   await load(`${url}manifest.webmanifest`, 'document.readyState === "complete"')
-  await evaluate(`(${createProject})('Bench', ${fileCount})`)
+  const files = studioFiles().map(([path, content]) =>
+    Buffer.isBuffer(content) ? [path, content.toString('base64'), true] : [path, content]
+  )
+  await evaluate(`(${createProject})('Bench', ${fileCount}, ${JSON.stringify(files)})`)
+  // Studios open as in a new installation, everything else as text.
+  await evaluate(
+    `localStorage.setItem('salp-ide-editor-workflow', 'custom')
+     localStorage.setItem('salp-ide-editor-defaults', '${JSON.stringify(studioEditors)}')`
+  )
   await load(url, 'document.body.innerText.includes("Bench")')
 
   const wait = async (expression, what) => {
@@ -152,23 +165,6 @@ async function measure(browser, url) {
     await click((await evaluate(centers('[data-tab-id]'))).at(-1), 2)
     await pause(400)
   }
-  for (const name of ['thing_0100', 'thing_1502', 'thing_0104', 'thing_0108', 'thing_0102'])
-    await openFile(name)
-  await pause(2000)
-  const tabs = await evaluate(centers('[data-tab-id]'))
-  const sidebarButton = await centerOf('[aria-label="Toggle Primary Sidebar"]')
-  const panelButton = await centerOf('[aria-label="Toggle Bottom Panel"]')
-  const views = [await centerOf('[aria-label="Search"]'), await centerOf('[aria-label="Explorer"]')]
-  const menu = await centerOf('button, [role=menuitem]', 'File')
-  // Only rows that the pointer can reach: a tree keeps some more, which lie behind other sections.
-  const rows = await evaluate(
-    `${centers('[role=treeitem]')}
-      .filter(([x, y]) => document.elementFromPoint(x, y)?.closest('[role=treeitem]'))
-      .sort((left, right) => left[1] - right[1])`
-  )
-  const row = rows[rows.length >> 1]
-  const code = await centerOf('.salp-code')
-
   const fixedWork = () =>
     evaluate(`(() => {
       const start = performance.now()
@@ -187,8 +183,11 @@ async function measure(browser, url) {
 
   const results = {}
   const isWanted = name => !only || only.includes(name)
-  /** `reset` undoes the step beforehand, unmeasured. */
-  const run = async (name, count, gap, step, reset) => {
+  /**
+   * `reset` undoes the step beforehand, unmeasured. With `once`, the very first time counts as well,
+   * when code loads. With `keeps`, so does what stays in memory after each time.
+   */
+  const run = async (name, count, gap, step, reset, { once = false, keeps = false } = {}) => {
     if (!isWanted(name)) return
     const repeat = async (times, measured, wait = gap) => {
       const values = []
@@ -206,7 +205,8 @@ async function measure(browser, url) {
       }
       return values
     }
-    await repeat(4, take => take())
+    const first = once ? (await repeat(1, take => traceFrames(browser, take), 1000))[0] : undefined
+    await repeat(Math.min(count, 4), take => take())
     await pause(1000)
     // An even number of times, so that a step that toggles something ends as it began.
     const few = Math.min(count, quick ? 4 : 10)
@@ -222,15 +222,50 @@ async function measure(browser, url) {
     results[name] = {
       response: median(frames.map(frame => frame.first)) / slowdown,
       frame: median(frames.map(frame => frame.slowest)) / slowdown,
-      work: mean(work ?? frames.map(frame => frame.work)) / slowdown
+      work: mean(work ?? frames.map(frame => frame.work)) / slowdown,
+      first: first && first.slowest / slowdown
     }
     if (isWebKit) {
       results[name].wait = median(frames.map(frame => frame.wait))
       return
     }
     results[name].memory = mean(await repeat(few, take => measureAllocations(browser, take)))
+    if (keeps) {
+      const before = await measureHeap(browser)
+      await repeat(5, take => take())
+      results[name].kept = (((await measureHeap(browser)) - before) * 1024) / 5
+    }
     if (quick) results[name].calls = median(await repeat(4, take => countCalls(browser, take)))
   }
+  // Browsers keep the shortcut without Alt for their own tabs.
+  const closeTab = () => shortcut('w', 'KeyW', 87, true)
+  const studios = () =>
+    measureStudios({
+      ...{ evaluate, insertText: browser.insertText, mouse, click },
+      ...{ run, isWanted, wait, visible, centers, centerOf },
+      ...{ openFile, tabCount, closeTab }
+    })
+  if (only?.every(name => STUDIO_ACTIONS.includes(name))) {
+    await studios()
+    return { heap, idle, results }
+  }
+  for (const name of ['thing_0100', 'thing_1502', 'thing_0104', 'thing_0108', 'thing_0102'])
+    await openFile(name)
+  await pause(2000)
+  const tabs = await evaluate(centers('[data-tab-id]'))
+  const sidebarButton = await centerOf('[aria-label="Toggle Primary Sidebar"]')
+  const panelButton = await centerOf('[aria-label="Toggle Bottom Panel"]')
+  const views = [await centerOf('[aria-label="Search"]'), await centerOf('[aria-label="Explorer"]')]
+  const menu = await centerOf('button, [role=menuitem]', 'File')
+  // Only rows that the pointer can reach: a tree keeps some more, which lie behind other sections.
+  const rows = await evaluate(
+    `${centers('[role=treeitem]')}
+      .filter(([x, y]) => document.elementFromPoint(x, y)?.closest('[role=treeitem]'))
+      .sort((left, right) => left[1] - right[1])`
+  )
+  const row = rows[rows.length >> 1]
+  const code = await centerOf('.salp-code')
+
   await run('switch tab', 20, 350, index => click(tabs[index % 2]))
   await run('switch tab in one folder', 20, 350, index => click(tabs[2 + (index % 2)]))
   await click(tabs[0])
@@ -305,8 +340,6 @@ async function measure(browser, url) {
   await pause(700)
   const split = await centerOf('[aria-label="Split editor right"]')
   const groups = visible('[data-salp-editor-group]')
-  // Browsers keep the shortcut without Alt for their own tabs.
-  const closeTab = () => shortcut('w', 'KeyW', 87, true)
   // A split takes its tab along, so the tab is closed there and opened here again.
   const join = async () => {
     if ((await evaluate(`${groups}.length`)) === 1) return
@@ -334,6 +367,7 @@ async function measure(browser, url) {
     const folder = await centerOf('[role=treeitem][aria-level="2"][aria-expanded=true]')
     await run('open or close a folder', 12, 400, () => click(folder))
   }
+  await studios()
   return { heap, idle, results }
 }
 
@@ -391,7 +425,16 @@ try {
   if (!given) await rm(outDir, { recursive: true, force: true })
 }
 
-const UNITS = { response: 'ms', frame: 'ms', work: 'ms', wait: 'ms', memory: 'KiB', calls: '' }
+const UNITS = {
+  response: 'ms',
+  frame: 'ms',
+  first: 'ms',
+  work: 'ms',
+  wait: 'ms',
+  memory: 'KiB',
+  kept: 'KiB',
+  calls: ''
+}
 const round = value => value.toFixed(value < 100 ? 1 : 0)
 const names = Object.keys(measured[0][0].results)
 const middle = (runs, read) => median(runs.map(read))
