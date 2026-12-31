@@ -19,10 +19,14 @@ type WasmShareMessage = { type: typeof WASM_SHARE_MESSAGE; port: MessagePort }
 
 let compiled: Promise<WebAssembly.Module> | undefined
 let pagePort: MessagePort | undefined
-const offered = Promise.withResolvers<void>()
+let markOffered!: () => void
 
 /** Worker: resolves once the page offered its engine, before any request arrives. */
-export const workspaceModuleOffered = offered.promise
+export const workspaceModuleOffered = new Promise<void>(resolve => {
+  // The page evaluates this before it can show an error, and the browsers the build
+  // targets are older than `Promise.withResolvers`.
+  markOffered = resolve
+})
 
 // The web build ships one gzip file. Feed decompressed chunks straight to
 // the compiler while Cache Storage keeps only the compressed response.
@@ -92,7 +96,7 @@ export function installWasmShareReceiver(scope: EventTarget): void {
     if (data?.type !== WASM_SHARE_MESSAGE) return
     event.stopImmediatePropagation()
     pagePort = data.port
-    offered.resolve()
+    markOffered()
   })
 }
 

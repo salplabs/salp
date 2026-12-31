@@ -11,6 +11,7 @@ const wasmResponse = () =>
 
 beforeEach(() => vi.resetModules())
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -28,6 +29,21 @@ async function spawn(page: typeof import('./wasmModuleShare')) {
   expect(handler).not.toHaveBeenCalled()
   return worker
 }
+
+it('loads in a browser without Promise.withResolvers', async () => {
+  vi.spyOn(Promise, 'withResolvers').mockImplementation(() => {
+    throw new TypeError('Promise.withResolvers is not a function')
+  })
+  const worker = await import('./wasmModuleShare')
+  const scope = new EventTarget()
+  worker.installWasmShareReceiver(scope)
+  const { port1 } = new MessageChannel()
+  scope.dispatchEvent(
+    new MessageEvent('message', { data: { type: 'salp/wasm-share', port: port1 } })
+  )
+  await worker.workspaceModuleOffered
+  port1.close()
+})
 
 it('compiles once, before a worker asks, for workers that start at different times', async () => {
   const fetchMock = vi.fn(async () => wasmResponse())
