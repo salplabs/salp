@@ -25,6 +25,8 @@ export class Snapshot {
   outdate(): void {
     const { tape } = this
     let { container, first, end, isOneValue } = tape.damage
+    // Trivia-only edits (whitespace or comments outside the root) leave every JSON value intact.
+    if (first === end && !tape.damage.grown) return
     if (this.isOutdated) {
       if (this.container === NONE) return
       if (container !== NONE) {
