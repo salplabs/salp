@@ -13,6 +13,21 @@ const problem = (severity: 1 | 2 | 3 | 4, line = 0, more = {}): ProblemDiagnosti
 const IGNORE = { code: 'std/check/unused-ignore' }
 
 describe('ProblemTable', () => {
+  it('adds and clears 300,000 problems in one file', () => {
+    const table = new ProblemTable()
+    const path = 'BP/large.json'
+    const problems = Array<ProblemDiagnostic>(300_000).fill(problem(2))
+    problems[299_999] = problem(1, 299_999)
+    table.set('language', path, problems)
+    expect(table.summary(path)).toEqual({ severity: 1, count: problems.length })
+    expect(table.totals).toEqual({ errors: 1, warnings: 299_999, infos: 0 })
+    table.set('language', path, [])
+    expect(table.size).toBe(0)
+    expect(table.summary('BP')).toBeUndefined()
+    expect(table.totals).toEqual({ errors: 0, warnings: 0, infos: 0 })
+    expect(table.counts.sources.language).toBe(0)
+  })
+
   it('sums up errors and warnings of files and the folders around them', () => {
     const table = new ProblemTable()
     table.set('language', 'BP/entities/zombie.json', [problem(1), problem(2)])

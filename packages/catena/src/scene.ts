@@ -55,11 +55,11 @@ export class Scene {
   }
 }
 
-/** CSS pixels between the dots of the background, shared by both renderers. */
-export function gridStep(scale: number): number {
+/** Device pixels between the dots of the background, shared by both renderers. */
+export function gridStep(scale: number, density: number): number {
   let step = 20 * scale
   while (step > 0 && step < 10) step *= 2
-  return step
+  return step * density
 }
 
 /** Colors that kinds, pin types and wires refer to with a number. */

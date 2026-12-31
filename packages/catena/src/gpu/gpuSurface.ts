@@ -470,7 +470,7 @@ export class GpuSurface implements Surface {
     floats[17] = isStill ? 1 : (scale * FONT_SIZE) / atlas.size
     floats[18] = atlas.baseline
     ints[19] = scene.movedWire
-    floats[20] = gridStep(scene.scale) * density
+    floats[20] = gridStep(scene.scale, density)
     this.#device.queue.writeBuffer(this.#uniform.buffer, 0, this.#settings, 0, SETTINGS * 4)
   }
 

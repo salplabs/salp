@@ -357,9 +357,10 @@ it('matches full node and pin hits across a pending move and a raised card', () 
   check()
 })
 
-it('keeps the same grid across scale thresholds', () => {
+it.each([1, 1.25, 2])('keeps the same grid across scale thresholds at density %s', density => {
   for (const scale of [0.05, 0.0625, 0.1, 0.12499, 0.125, 0.25, 0.499, 0.5, 1, 3]) {
-    expect(gridStep(scale)).toBe(20 * 2 ** Math.max(0, Math.ceil(Math.log2(0.5 / scale))) * scale)
+    const spacing = 20 * 2 ** Math.max(0, Math.ceil(Math.log2(0.5 / scale))) * scale
+    expect(gridStep(scale, density)).toBe(spacing * density)
   }
 })
 

@@ -67,6 +67,18 @@ describe('flipbook texture creation', () => {
     )
   })
 
+  it('changes the tile, index and variant together without losing the other fields', () => {
+    const before = { ...lava, atlas_index: 2, atlas_tile_variant: 1, keep: true }
+    const fields = {
+      flipbook_texture: lava.flipbook_texture,
+      atlas_tile: 'flowing_lava',
+      atlas_index: 0,
+      atlas_tile_variant: 3
+    }
+    const next = setFlipbookTextureSource(JSON.stringify([before]), fields)
+    expect(JSON.parse(next)).toEqual([{ ...before, ...fields }])
+  })
+
   it('adds a missing entry behind the others and keeps their comments', () => {
     const water = { ...lava, flipbook_texture: 'textures/blocks/water', atlas_tile: 'water' }
     const added = setFlipbookTextureSource(source, water)

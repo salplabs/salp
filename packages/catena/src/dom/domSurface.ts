@@ -592,7 +592,7 @@ export class DomSurface implements Surface {
     context.clearRect(0, 0, canvas.width, canvas.height)
     const scale = this.#scale * density
     if (canvas === this.#under) {
-      const step = gridStep(this.#scale) * density
+      const step = gridStep(this.#scale, density)
       const cell = Math.ceil(step)
       if (cell !== this.#dotCell) {
         this.#dotCell = cell
