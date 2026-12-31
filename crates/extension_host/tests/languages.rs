@@ -222,6 +222,30 @@ async fn compiled_guests_are_cached() {
     assert_eq!(compiled, 1);
 }
 
+#[tokio::test]
+async fn damaged_machine_code_is_compiled_again() {
+    let Some(bytes) = guest_bytes() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let cache = CompiledModules::at(root.path());
+    let mut compiled = 0;
+    for expected in [1, 2, 2] {
+        let language = ExtensionModule::load(bytes, &cache, || compiled += 1)
+            .await
+            .unwrap();
+        assert!(language.project(Arc::from("a: 1\n"), None).is_ok());
+        assert_eq!(compiled, expected);
+        if expected == 1 {
+            let engine = std::fs::read_dir(root.path()).unwrap().next().unwrap();
+            let mut entries = std::fs::read_dir(engine.unwrap().path()).unwrap();
+            let entry = entries.next().unwrap().unwrap().path();
+            let mut damaged = std::fs::read(&entry).unwrap();
+            // One bit in the last section, whose content nothing else checks.
+            *damaged.last_mut().unwrap() ^= 1;
+            std::fs::write(&entry, damaged).unwrap();
+        }
+    }
+}
+
 #[test]
 fn invalid_guests_are_rejected() {
     assert!(ExtensionModule::wasm(b"not wasm").is_err());
