@@ -12,11 +12,9 @@ import {
 } from '@salpland/pegea'
 import { linkedEditing } from '@salpland/pegea/extensions/linkedEditing'
 import { pause } from '@salpland/pegea/extensions/pause'
-import type * as lsp from 'vscode-languageserver-protocol'
 import type { LanguageClient, LanguageFeatures } from './client'
-import { AfterPause } from './afterPause'
 import { showDefinitions } from './definitionLinks'
-import { LONGEST_EXAMINED } from './documents'
+import { showFolds } from './folds'
 import { ServerLabels } from './labels'
 import { offsetOf, positionOf, rangeOf } from './positions'
 import type { Call } from './connection'
@@ -44,28 +42,8 @@ export class Local {
     const labels = new ServerLabels(view, file, connection)
     this.#cleanups.push(() => labels.dispose())
     if (caps.definitionProvider) this.#cleanups.push(showDefinitions(editor, client))
-    let folds: Map<number, number> | undefined
-    if (caps.foldingRangeProvider && view.options.folding !== false) {
-      const load = new AfterPause<lsp.FoldingRange[] | null>(
-        file,
-        450,
-        () => connection.request('textDocument/foldingRange', { textDocument }),
-        (text, result) => {
-          folds = new Map()
-          for (const { startLine, endLine } of result ?? [])
-            if (startLine >= 0 && endLine > startLine && endLine < text.lines)
-              folds.set(startLine, endLine - startLine)
-          view.requestRender()
-        },
-        undefined,
-        LONGEST_EXAMINED
-      )
-      view.foldSource = line => folds?.get(line) ?? 0
-      this.#cleanups.push(() => {
-        load.dispose()
-        view.foldSource = undefined
-      })
-    }
+    if (caps.foldingRangeProvider && view.options.folding !== false)
+      this.#cleanups.push(showFolds(view, file, connection))
     if (
       !caps.documentHighlightProvider &&
       !caps.codeActionProvider &&
@@ -205,10 +183,7 @@ export class Local {
       view.showMarks(marks),
       view.showMarks(fixes),
       model.subscribe(({ changes }) => {
-        if (changes.length) {
-          folds = undefined
-          this.#chain.length = 0
-        }
+        if (changes.length) this.#chain.length = 0
         this.#selecting?.cancel()
         if (this.#chain.at(-1) !== model.selection) this.#chain.length = 0
         refresh()
