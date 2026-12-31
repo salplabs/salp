@@ -52,3 +52,25 @@ it('avoids browser preboot in a desktop dev session', async () => {
     { savedId: 'remembered' }
   ])
 })
+
+it('marks only a snapshot the desktop delivered and the app decoded', async () => {
+  const { encodeFrame } = await import('@salplabs/protocol')
+  const marks = await import('~/utils/startupMarks')
+  const mark = vi.spyOn(marks, 'markStartup').mockImplementation(() => {})
+  const invoke = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce([1, 2])
+    .mockResolvedValueOnce(encodeFrame({ catalog: {}, selected: null }))
+  vi.stubGlobal('__TAURI_INTERNALS__', { invoke })
+  vi.stubGlobal('__SALP_STARTUP_PROBE__', true)
+  vi.stubGlobal('__salpReportStartupMark', undefined)
+  const host = await import('./desktop/startup')
+  for (const count of [0, 0, 1]) {
+    host.startHost()
+    await vi.dynamicImportSettled()
+    expect(mark).toHaveBeenCalledTimes(count)
+  }
+  expect(mark).toHaveBeenCalledWith(marks.STARTUP_MARKS.snapshotReceived)
+  mark.mockRestore()
+})

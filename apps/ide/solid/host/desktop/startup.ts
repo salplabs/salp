@@ -19,5 +19,7 @@ export function startHost() {
     if (`salp-startup:${name}` === STARTUP_MARKS.workbenchMounted)
       requestAnimationFrame(() => setTimeout(() => markStartup(STARTUP_MARKS.firstFrame)))
   }
-  void snapshot.then(() => markStartup(STARTUP_MARKS.snapshotReceived))
+  void snapshot.then(received => {
+    if (received) markStartup(STARTUP_MARKS.snapshotReceived)
+  })
 }
