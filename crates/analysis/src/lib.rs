@@ -14,6 +14,7 @@ mod findings;
 mod formatting;
 mod geometry_lints;
 mod handlers;
+mod ignore_completion;
 mod ignore_hover;
 mod index_warmup;
 mod jobs;
@@ -56,7 +57,7 @@ mod workspace;
 pub use crate::queries::JsonEditorModel;
 pub use analysis::{Analysis, DocumentInfo, SweepInputs};
 pub use batch::{LintJobs, ProjectDiagnostics};
-pub use completion::CompletionOrigin;
+pub use completion::{CompletionOrigin, TRIGGER_SUGGEST};
 pub use documents::{file_uri, file_uri_path, DocumentSnapshot, Language};
 pub use editor_models::{JsonEditorModelError, JsonEditorModelJob, JsonEditorModels};
 pub use findings::{

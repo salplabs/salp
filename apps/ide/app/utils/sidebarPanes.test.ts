@@ -25,7 +25,7 @@ describe('sidebarPanes', () => {
     expect(IDE_SIDEBAR_PANES.worlds.icon).toBe('i-lucide-globe-2')
     expect(getSidebarPane('agent').label).toBe('Agent')
     expect(getSidebarPane('agent').icon).toBe('i-lucide-bot')
-    expect(getSidebarPane('agent').keybind).toEqual({ key: 'l', primary: true, shift: true })
+    expect(getSidebarPane('agent').keybind).toBeUndefined()
     expect(getSidebarPane('extensions').icon).toBe('i-lucide-puzzle')
     expect(isSidebarPaneId('worlds')).toBe(true)
     expect(isSidebarPaneId('library')).toBe(false)

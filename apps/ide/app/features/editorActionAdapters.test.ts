@@ -57,12 +57,8 @@ describe('editor action adapters', () => {
 
   it('keeps Visual Editor controls in the shared tab action bar', () => {
     const calls: string[] = []
-    let query = ''
     const capabilities = {
-      query: () => query,
-      setQuery: (value: string) => {
-        query = value
-      },
+      setSearch: (mode: string) => calls.push(mode),
       problemCount: () => 2,
       nextProblem: () => calls.push('problem'),
       showAllOptional: () => false,
@@ -79,18 +75,17 @@ describe('editor action adapters', () => {
       },
       jsonFormActionAdapter.getState({})
     )
-    const search = groups
-      .flatMap(group => group.entries ?? [])
-      .find(entry => 'type' in entry && entry.type === 'search')
-    expect(search).toMatchObject({ id: 'jsonForm.find', label: 'Find a setting' })
-    if (search && 'type' in search && search.type === 'search') search.onInput('health')
-    expect(query).toBe('health')
     const actions = flattenActionGroups(groups)
     const problems = actions.find(action => action.id === 'jsonForm.nextProblem')!
     expect(typeof problems.badge === 'function' ? problems.badge() : problems.badge).toBe(2)
-    for (const id of ['jsonForm.nextProblem', 'jsonForm.showAllOptional', 'jsonForm.openSource'])
+    for (const id of [
+      'jsonForm.find',
+      'jsonForm.nextProblem',
+      'jsonForm.showAllOptional',
+      'jsonForm.openSource'
+    ])
       actions.find(action => action.id === id)!.run?.()
-    expect(calls).toEqual(['problem', 'optional', 'code'])
+    expect(calls).toEqual(['find', 'problem', 'optional', 'code'])
   })
 
   it('round-trips the complete Flow pane state through the action adapter', () => {

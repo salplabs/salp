@@ -88,6 +88,17 @@ describe('history', () => {
 })
 
 describe('the layout file', () => {
+  it.each([1, 2, 3])('keeps unused drafts when moving cards from version %i', async version => {
+    const drafts = [{ id: 'd', label: 'Trigger', name: 'trigger', value: { event: 'x' } }]
+    const entry = version === 3 ? { cards: {}, drafts } : { draftNodes: drafts }
+    const source = JSON.stringify({ version, layouts: { 'entities/cow.json': entry } })
+    const { pane, places, card } = await openFlowPane(ENTITY, source)
+    expect(pane.unplaced).toEqual(drafts)
+    pane.select([card('demo:grown')])
+    pane.nudge(5, 5)
+    expect(JSON.parse(places()).layouts['entities/cow.json'].drafts).toEqual(drafts)
+  })
+
   it('is only written once somebody has put something somewhere', async () => {
     const { pane, places, card, header, json } = await openFlowPane()
     pane.edit(header('health') + 1)
@@ -451,9 +462,9 @@ describe('lists', () => {
   })
 
   describe('what components are called', () => {
-    const rowsOf = ({ flow: { graph } }: FlowPane, node: number) =>
-      Array.from({ length: graph.rowCount[node]! }, (_, index) =>
-        graph.strings.text(graph.label[graph.firstRow[node]! + index]!)
+    const rowsOf = ({ flow }: FlowPane, node: number) =>
+      Array.from({ length: flow.graph.rowCount[node]! }, (_, index) =>
+        flow.label(flow.graph.firstRow[node]! + index)
       )
     const titled = async (viewState = {}) => {
       const opened = await openFlowPane(
@@ -612,10 +623,31 @@ describe('what happens around an edit', () => {
       if (!graph.isWire(wire)) continue
       const from = pane.title(graph.nodeOfRow(graph.wireFrom(wire) >> 1))
       if (from !== 'demo:grown') continue
-      if (graph.strings.text(graph.label[graph.wireTo(wire) >> 1]!) === name) return wire
+      if (pane.flow.label(graph.wireTo(wire) >> 1) === name) return wire
     }
     return NONE
   }
+
+  it('keeps a wire selected while the name of its goal is typed in broken text', async () => {
+    const { pane, entity } = await openFlowPane(TWO)
+    const { document } = entity
+    pane.select([])
+    const wire = wireTo(pane, 'demo:baby')
+    pane.view.scene.selectedWire = wire
+    pane.selected()
+    const edit = (find: string, insert: string) => {
+      const from = document.text.toString().indexOf(find)
+      document.edit({
+        changes: [{ from, to: from + find.length, insert: document.text.create(insert) }]
+      })
+    }
+    edit('"demo:baby": {', '"demo:ba: {')
+    expect(pane.flow.isBroken).toBe(true)
+    expect(pane.view.scene.selectedWire).toBe(wire)
+    edit('"demo:ba: {', '"demo:baby": {')
+    expect(pane.flow.isBroken).toBe(false)
+    expect(pane.view.scene.selectedWire).toBe(wireTo(pane, 'demo:baby'))
+  })
 
   it('keeps the same wire selected when its card is read again', async () => {
     const { pane, entity } = await openFlowPane(TWO)
@@ -794,5 +826,34 @@ describe('saving places', () => {
     pane.dispose()
     await last
     expect(place()).toEqual([100, 200])
+  })
+})
+
+describe('the menu of a group', () => {
+  it('lists only the components that the group does not have yet', async () => {
+    const { pane, card, json } = await openFlowPane()
+    pane.catalogs.catalog.set({
+      ...pane.catalogs.catalog.now,
+      components: ['minecraft:ageable', 'minecraft:scale'].map(name => ({ name, value: {} }))
+    } as typeof pane.catalogs.catalog.now)
+    flush()
+    const node = card('demo:baby', GROUP)
+    pane.select([node])
+    const items = flowMenu(pane, { node, pin: NONE, wire: NONE, ...here }).flat()
+    items.find(({ id }) => id === 'component')!.onSelect!()
+    expect(pane.overlay.now).toMatchObject(here)
+    expect(listed(pane).map(({ id }) => id)).toEqual(['component minecraft:scale'])
+    pick(pane, 'scale')
+    expect(json().component_groups['demo:baby']).toHaveProperty('minecraft:scale')
+  })
+  it('says why a group that is a list cannot have any', async () => {
+    const source = ENTITY.replace(
+      '{\n        "minecraft:ageable": { "duration": 1200 }\n      }',
+      '[]'
+    )
+    const { pane, card, entity } = await openFlowPane(source)
+    pane.addComponent('minecraft:scale', {}, here, card('demo:baby', GROUP))
+    expect(pane.notice.now).toContain('not an object')
+    expect(entity.document.text.toString()).toBe(source)
   })
 })

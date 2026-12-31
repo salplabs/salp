@@ -1,3 +1,4 @@
+import { Jsonc } from '@salpland/json-source'
 import { createSignal, createMemo, createEffect, untrack } from '@solidjs/signals'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
@@ -282,10 +283,13 @@ export function createJigsawEditor(options: {
     }
   }
 
-  function editText(label: string, target: string, update: (source: string) => string) {
+  function editText(label: string, target: string, update: (file: Jsonc) => Jsonc) {
     return enqueue(async () => {
       const { linked, path } = editable(target)
-      return !!(await linked.edit([{ path, update }], label))
+      return !!(await linked.edit(
+        [{ path, update: source => update(new Jsonc(source)).source }],
+        label
+      ))
     })
   }
 
@@ -349,7 +353,10 @@ export function createJigsawEditor(options: {
       set => set.path === path || set.identifier === identifier
     )
     return existing
-      ? { path: existing.path, update: (source: string) => addSetStructure(source, identifier) }
+      ? {
+          path: existing.path,
+          update: (source: string) => addSetStructure(new Jsonc(source), identifier).source
+        }
       : { path, content: defineStructureSet('', identifier, [identifier], rarity) }
   }
 
@@ -504,7 +511,12 @@ export function createJigsawEditor(options: {
       const target = editable(poolPath(pool)).path
       await linked.create(path, await options.blankStructure(size), `new piece ${short}`)
       await linked.edit(
-        [{ path: target, update: source => addPoolElement(source, poolElement(short)) }],
+        [
+          {
+            path: target,
+            update: source => addPoolElement(new Jsonc(source), poolElement(short)).source
+          }
+        ],
         'add piece'
       )
       options.notify(`Created ${short}`)

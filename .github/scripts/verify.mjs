@@ -27,7 +27,7 @@ export function bundlePath(root = ROOT) {
 
 export function commandEnvironment(command, args, env = process.env, root = ROOT) {
   // Package scripts regenerate the embedded Molang compiler; verify what ships.
-  if (command === 'pnpm') return { ...env, SALP_MOLANG_COMPILER_PROFILE: 'release' }
+  if (command === 'pnpm') return { ...env, SALP_STANDALONE_WASM_PROFILE: 'release' }
   if (command !== 'cargo' || !['test', 'bench'].includes(args[0])) return env
   return { ...env, SALP_BEDROCK_DATA: env.SALP_BEDROCK_DATA ?? bundlePath(root) }
 }

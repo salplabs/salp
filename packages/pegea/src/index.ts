@@ -4,7 +4,6 @@ export { TOKEN_ROLES, TokenRuns, type TokenRole } from './language/tokens'
 export { plainText } from './language/language'
 export {
   addInverse,
-  applyChanges,
   changesTo,
   invertChanges,
   mapPosition,

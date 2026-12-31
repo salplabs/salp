@@ -4,6 +4,7 @@ import {
   EditorModel,
   EditorView,
   mainRange,
+  mapPosition,
   MarkBuffer,
   type MarkSet,
   plainText,
@@ -228,6 +229,39 @@ it('asks again when nothing in a list matches any more, and keeps it for deletin
   expect(shown()).toEqual(['blightbound:seal_wound'])
 })
 
+it('goes on through names with more than a word, and closes behind them', async () => {
+  const text = '# salp-ignore '
+  const { type, answer, shown, press, model } = await open(text, { languageId: 'yaml' })
+  const start = { line: 0, character: text.length }
+  const items = (character: number) =>
+    ['std/molang/unknown-query', 'std/lang/bom'].map(label => ({
+      label,
+      textEdit: { range: { start, end: { line: 0, character } }, newText: label }
+    }))
+  type('s')
+  await answer(items(text.length + 1))
+  type('td/molang/unknown-')
+  expect(shown()).toEqual(['std/molang/unknown-query'])
+  press('Escape')
+  type('q')
+  await answer(items(text.length + 20))
+  expect(shown()).toEqual(['std/molang/unknown-query'])
+  type(' ')
+  expect(shown()).toBeNull()
+  type('b')
+  await answer([{ label: 'because' }])
+  press('Enter')
+  expect(model.text.toString()).toBe('# salp-ignore std/molang/unknown-q because')
+})
+
+it('keeps a list for a part of the words of a name', async () => {
+  const { type, answer, shown } = await open('# salp-ignore ', { languageId: 'yaml' })
+  type('s')
+  await answer([{ label: 'std/molang/unknown-query' }, { label: 'std/lang/bom' }])
+  type('td/unk')
+  expect(shown()).toEqual(['std/molang/unknown-query'])
+})
+
 it('closes the menu when the caret goes elsewhere, and at Escape', async () => {
   const { type, answer, shown, press, model, requests } = await open('{ "" }', { caret: 3 })
   type('a')
@@ -434,6 +468,69 @@ it('underlines links while the command key is held, and not without the focus', 
   expect(shown()).toBe(0)
 })
 
+it('underlines a name with a definition under the pointer while the command key is held', async () => {
+  const { server, view, model } = await open('see minecraft:a/b or here', {
+    capabilities: { definitionProvider: true }
+  })
+  await vi.advanceTimersByTimeAsync(1000)
+  let position = 16
+  vi.spyOn(view, 'positionAt').mockImplementation(() => position)
+  vi.spyOn(view, 'gutterPartAt').mockReturnValue(undefined)
+  const method = 'textDocument/definition'
+  const count = () => server.methods().filter(name => name === method).length
+  const held = { ctrlKey: true, metaKey: true, bubbles: true }
+  const move = async (to: number, options = held) => {
+    position = to
+    view.content.dispatchEvent(new MouseEvent('pointermove', options as MouseEventInit))
+    await vi.advanceTimersByTimeAsync(50)
+  }
+  const shown = () => {
+    view.flush()
+    const boxes = view.canvas.querySelectorAll('.salp-code-box[style*="link"]').length
+    return [boxes, view.content.style.cursor]
+  }
+  const at = (from: number, to: number) => ({
+    start: { line: 0, character: from },
+    end: { line: 0, character: to }
+  })
+  await move(16, { ...held, ctrlKey: false, metaKey: false })
+  expect(count()).toBe(0)
+  // The key is pressed while the pointer rests.
+  view.content.dispatchEvent(new KeyboardEvent('keydown', held))
+  await vi.advanceTimersByTimeAsync(50)
+  server.answer(method, [{ uri: 'file:///b.json', range: at(0, 1) }])
+  await vi.advanceTimersByTimeAsync(0)
+  expect(shown()).toEqual([1, 'pointer'])
+  // All of the identifier is one name.
+  await move(5)
+  expect(count()).toBe(1)
+  expect(shown()).toEqual([1, 'pointer'])
+  view.content.dispatchEvent(new KeyboardEvent('keyup'))
+  expect(shown()).toEqual([0, ''])
+
+  // The definition itself, and a name without any.
+  await move(23)
+  server.answer(method, [{ uri: URI, range: at(21, 25) }])
+  await move(24)
+  expect(count()).toBe(2)
+  expect(shown()).toEqual([0, ''])
+
+  // The server knows better how long a name is.
+  await move(5)
+  const link = { targetUri: URI, targetRange: at(21, 25), targetSelectionRange: at(21, 25) }
+  server.answer(method, [{ ...link, originSelectionRange: at(4, 13) }])
+  await move(6)
+  expect(shown()).toEqual([1, 'pointer'])
+  await move(16)
+  expect(count()).toBe(4)
+  expect(shown()).toEqual([0, ''])
+  server.answer(method, [link])
+  await vi.advanceTimersByTimeAsync(0)
+  expect(shown()).toEqual([1, 'pointer'])
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('x') }] })
+  expect(shown()).toEqual([0, ''])
+})
+
 it('knows the links for a click whose key was pressed elsewhere, and asks again after a failure', async () => {
   const { host, server, view } = await open('one', { capabilities: { documentLinkProvider: {} } })
   const method = 'textDocument/documentLink'
@@ -506,6 +603,30 @@ it('changes only the white space that a formatter changed', async () => {
   expect(mainRange(model.selection).head).toBe(model.text.toString().indexOf('b"'))
   model.undo()
   expect(model.text.toString()).toBe('{"a":1,"b":[2]}')
+})
+
+it('keeps carets and marks apart when a formatter changes quotes and semicolons', async () => {
+  const before =
+    "import { a } from 'b'\nfunction f() {\n    a('é', .5)\n    return [a,\n    'x']\n}\n"
+  const after = 'import { a } from "b";\nfunction f() {\n\ta("é", 0.5);\n\treturn [a, "x"];\n}\n'
+  const { features, model, server, view } = await open(before, {
+    languageId: 'typescript',
+    caret: before.indexOf('turn')
+  })
+  const marks = ['function', '    a(', '    return'].map(text => before.indexOf(text))
+  let moved = marks
+  model.document.subscribe(({ changes }) => {
+    moved = marks.map(position => mapPosition(position, changes, 1))
+  })
+  const isDone = features.commands.format(view, false)
+  const range = { start: { line: 0, character: 0 }, end: { line: 6, character: 0 } }
+  server.answer('textDocument/formatting', [{ range, newText: after }])
+  expect(await isDone).toBe(true)
+  expect(model.text.toString()).toBe(after)
+  expect(mainRange(model.selection).head).toBe(after.indexOf('turn'))
+  expect(moved.map(position => model.text.lineAt(position))).toEqual([1, 2, 3])
+  model.undo()
+  expect(model.text.toString()).toBe(before)
 })
 
 it.each(['.', '"', "'", '/', '@'])('opens suggestions behind %s in scripts', async character => {

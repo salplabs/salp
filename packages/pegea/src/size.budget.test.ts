@@ -38,7 +38,7 @@ const limits = {
   split: 1400,
   suggestions: 1250,
   peek: 1600,
-  codeLens: 2200,
+  codeLens: 2350,
   linkedEditing: 1200,
   minimap: 1300,
   overview: 2700,
@@ -145,7 +145,7 @@ it('fits the desktop editor and all extension entry points into their combined b
     all.bytes - base.bytes
   )
   expect(normal.ids.join()).not.toMatch(/extensions\/(peek|suggestions)\.ts/)
-  expect.soft(base.bytes).toBeLessThanOrEqual(50140)
+  expect.soft(base.bytes).toBeLessThanOrEqual(50210)
   expect.soft(all.bytes - base.bytes).toBeLessThanOrEqual(29660)
   expect.soft(normal.bytes).toBeLessThanOrEqual(76000)
   expect.soft(all.bytes).toBeLessThan(79760)

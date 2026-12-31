@@ -95,6 +95,32 @@ fn schema_rule(subcode: &str) -> &'static str {
     }
 }
 
+/// Every id and group that can silence something in a comment for one line or,
+/// with `whole_file`, for the file. `extension_rules` are the ids of the rules
+/// that extensions have.
+pub(crate) fn ignorable_rules<'a>(
+    whole_file: bool,
+    extension_rules: impl Iterator<Item = &'a str>,
+) -> Vec<String> {
+    let std = RULE_DESCRIPTIONS.iter().map(|(id, _)| *id);
+    let mut rules: Vec<String> = Vec::new();
+    let mut groups: Vec<String> = Vec::new();
+    for id in std.chain(extension_rules) {
+        if is_syntax_rule(id) || !whole_file && is_file_rule(id) {
+            continue;
+        }
+        rules.push(id.to_owned());
+        for (slash, _) in id.match_indices('/') {
+            let group = format!("{}/*", &id[..slash]);
+            if !groups.contains(&group) {
+                groups.push(group);
+            }
+        }
+    }
+    rules.append(&mut groups);
+    rules
+}
+
 /// What each of Salp's rules that a comment can name reports.
 const RULE_DESCRIPTIONS: &[(&str, &str)] = &[
     ("std/asset/unreferenced", "A file nothing in the project is known to use."),

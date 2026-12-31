@@ -58,6 +58,13 @@ export function useIdePanelHost(deps: {
       },
       applyLintFix: (diagnostic, title) => void deps.applyLintFix(diagnostic, title),
       contentLog: {
+        get otherPacks() {
+          return deps.contentLog.otherPacks()
+        },
+        get showOther() {
+          return deps.contentLog.showOther()
+        },
+        toggleOther: () => deps.contentLog.toggleOther(),
         get rawText() {
           return deps.contentLog.rawText()
         },

@@ -5,7 +5,7 @@ import type {
   ProfileExportSummary,
   ProfileSummary
 } from '@salpland/protocol'
-import { isJsonObject, setJsoncPath } from '@salpland/json-source'
+import { Jsonc, isJsonObject, setJsoncPath } from '@salpland/json-source'
 import { BUILT_IN_PROFILES, LABEL, PER_PACK_TARGETS } from './buildProfiles'
 
 const NAMED_TARGETS = ['minecraft', 'minecraftPreview', 'server', 'device'] as const
@@ -431,7 +431,7 @@ export function writeProfile(
 ): string {
   const name = draft.name.trim()
   const profiles = profilesOf(config)
-  let next = source
+  let next = new Jsonc(source)
   if (previous !== null && previous !== name && profiles[previous] !== undefined) {
     next = setJsoncPath(next, ['salp', 'profiles', name], profiles[previous])
     next = setJsoncPath(next, ['salp', 'profiles', previous], undefined)
@@ -458,12 +458,12 @@ export function writeProfile(
     ...(draft.serverVersion?.trim() ? { version: draft.serverVersion.trim() } : {})
   }
   set('server', Object.keys(server).length ? server : undefined)
-  return next
+  return next.source
 }
 
 /** Remove `name` from `salp.profiles`; built-in profiles return to their defaults. */
 export function removeProfile(source: string, name: string): string {
-  return setJsoncPath(source, ['salp', 'profiles', name], undefined)
+  return setJsoncPath(new Jsonc(source), ['salp', 'profiles', name], undefined).source
 }
 
 function profilesOf(config: unknown): Record<string, unknown> {

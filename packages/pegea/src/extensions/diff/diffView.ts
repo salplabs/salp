@@ -8,8 +8,9 @@ import { Text } from '../../text/text'
 import type { BlockContent, BlockHandle } from '../../view/blocks'
 import { EditorView, type EditorViewOptions } from '../../view/editorView'
 import { defineColor, defineMark, markValue, paintOf } from '../../view/palette'
+import { installStyle } from '../../view/style'
 import { INSERTED, INSERTED_TEXT } from './changeMarkers'
-import { LineChanges } from './lineChanges'
+import { LineChanges, type LineChange } from './lineChanges'
 import { changesBetween } from './lines'
 import { installDiffStyle, RemovedLines } from './removedLines'
 import { changedWords } from './words'
@@ -32,6 +33,25 @@ export interface DiffViewOptions extends EditorViewOptions {
 
 const found = new MarkBuffer()
 
+const CSS_TEXT = `
+.salp-code-minus .salp-code-removed-line::before{
+  content:'−';position:absolute;left:calc(4px - var(--gutter));color:var(--salp-code-deleted);user-select:none;-webkit-user-select:none
+}
+.salp-code-divider{
+  display:block;width:100%;padding:4px 24px;border:0;border-block:1px solid var(--salp-code-guide);background:var(--salp-code-active-line);
+  color:var(--salp-code-gutter);font:11px/16px system-ui,sans-serif;text-align:left;cursor:pointer
+}
+.salp-code-divider:hover{color:var(--salp-code-name)}
+.salp-code-comment-form{padding:6px 16px 6px 0}
+.salp-code-comment-form textarea{
+  box-sizing:border-box;width:100%;max-width:640px;padding:8px 10px;border:1px solid var(--salp-code-guide-active);border-radius:8px;
+  background:var(--salp-code-background);color:var(--salp-code-name);font:12px/18px system-ui,sans-serif;outline:none;resize:vertical
+}
+`
+
+/** Of longer changes, only the lines are compared. */
+const LONGEST_COMPARED = 20_000
+
 /** Shows two versions of a text in one: the new one, with the lines it lost in between. */
 export class DiffView {
   readonly view: EditorView
@@ -40,11 +60,10 @@ export class DiffView {
   readonly #untrack: () => void
   readonly #shared: boolean
   private readonly changes: LineChanges
-  readonly #plus: VisibleMarks
+  /** Signs next to the lines that were added, and the words in them that differ. */
+  readonly #visible: readonly VisibleMarks[]
   private readonly lines = new MarkBuffer()
-  private readonly parts = new MarkBuffer()
   private readonly marks = new MarkSet()
-  private readonly words = new MarkSet()
   #blocks: BlockHandle[] = []
   #comment: BlockHandle | undefined
   /** Where the user opened unchanged lines, which stay open when the text changes. */
@@ -57,6 +76,7 @@ export class DiffView {
     private readonly options: DiffViewOptions
   ) {
     installDiffStyle()
+    installStyle(CSS_TEXT)
     const document = typeof next === 'string' ? new EditorDocument(next, options.language) : next
     this.#shared = typeof next !== 'string'
     this.view = new EditorView(parent, new EditorModel(document), {
@@ -70,21 +90,21 @@ export class DiffView {
     })
     this.changes = new LineChanges(document)
     this.changes.base = Text.of(baseline, options.language)
-    this.#plus = new VisibleMarks(this.view, (from, to, buffer) => {
-      const { text } = document
-      const first = text.lineAt(from),
-        last = text.lineAt(to)
-      for (let i = this.changes.indexFrom(first); i < this.changes.length; i++) {
-        const change = this.changes.at(i)
-        if (change.from > last) break
+    this.#visible = [
+      this.#mark((change, first, last, text, buffer) => {
         for (let line = Math.max(first, change.from); line < change.to && line <= last; line++) {
           const start = text.lineStart(line)
           buffer.push(start, start, PLUS)
         }
-      }
-    })
+      }),
+      this.#mark((change, _first, _last, text, buffer) => {
+        const { added } = changedWords(change, this.changes.base!, text, LONGEST_COMPARED)
+        const start = added.length && text.lineStart(change.from)
+        for (let at = 0; at < added.length; at += 2)
+          buffer.push(start + added[at]!, start + added[at + 1]!, INSERTED_TEXT)
+      })
+    ]
     this.view.showMarks(this.marks)
-    this.view.showMarks(this.words)
     this.#untrack = document.track(this.#opened)
     if (this.#shared)
       this.changes.subscribe(() => {
@@ -96,6 +116,23 @@ export class DiffView {
       this.view.gutterHandlers.push(line => this.#openComment(line))
     }
     this.#show()
+  }
+
+  /** Marks changes, but only those that are close to the screen. */
+  #mark(
+    mark: (change: LineChange, first: number, last: number, text: Text, into: MarkBuffer) => void
+  ): VisibleMarks {
+    return new VisibleMarks(this.view, (from, to, into) => {
+      const { changes } = this
+      const { text } = this.view.model
+      const first = text.lineAt(from)
+      const last = text.lineAt(to)
+      for (let index = changes.indexFrom(first); index < changes.length; index++) {
+        const change = changes.at(index)
+        if (change.from > last) break
+        mark(change, first, last, text, into)
+      }
+    })
   }
 
   get old() {
@@ -131,7 +168,7 @@ export class DiffView {
   dispose(): void {
     clearTimeout(this.#timer)
     this.#untrack()
-    this.#plus.dispose()
+    for (const marks of this.#visible) marks.dispose()
     this.split?.dispose()
     this.view.model.dispose()
     this.changes.dispose()
@@ -140,13 +177,11 @@ export class DiffView {
 
   #show(): void {
     clearTimeout(this.#timer)
-    const { view, changes, marks, words, split } = this
+    const { view, changes, marks, lines, split } = this
     split?.reset()
     const { text, language } = view.model
     const base = changes.base!
-    const { lines, parts } = this
     lines.clear()
-    parts.clear()
     const blocks: BlockContent[] = []
     view.unfoldAll()
     view.removeBlocks(this.#blocks)
@@ -167,32 +202,16 @@ export class DiffView {
         split?.hide(block.line + offset, last - block.line - 1, block)
       }
       if (!change) break
-      const { oldFrom, oldTo, from, to, kind } = change
+      const { oldFrom, oldTo, from, to } = change
       unchangedFrom = to
       offset = oldTo - to
       split?.change(oldFrom, oldTo, from, to, blocks)
-      let removedParts: number[] = []
       // A deleted file still has one empty line.
-      if (from < to && text.length) {
-        const start = text.lineStart(from)
-        const end = text.lineEnd(to - 1)
-        lines.push(start, end, INSERTED)
-        // A new file is one change, not a line that was edited.
-        if (
-          kind === 'modified' &&
-          base.length &&
-          end - start <= 20000 &&
-          base.lineEnd(oldTo - 1) - base.lineStart(oldFrom) <= 20000
-        ) {
-          const oldText = base.slice(base.lineStart(oldFrom), base.lineEnd(oldTo - 1))
-          const { removed, added } = changedWords(oldText, text.slice(start, end))
-          removedParts = removed
-          for (let at = 0; at < added.length; at += 2)
-            parts.push(start + added[at]!, start + added[at + 1]!, INSERTED_TEXT)
-        }
-      }
+      if (from < to && text.length) lines.push(text.lineStart(from), text.lineEnd(to - 1), INSERTED)
       if (split || !base.length) continue
       const isAtEnd = from >= text.lines
+      // Found once the first of the blocks is on the screen.
+      let removedWords: readonly number[] | undefined
       for (let line = oldFrom; line < oldTo; line += LINES_PER_BLOCK) {
         const end = Math.min(oldTo, line + LINES_PER_BLOCK)
         blocks.push({
@@ -203,7 +222,12 @@ export class DiffView {
             const removed = new RemovedLines(base, line, end, language)
             const skipped = base.lineStart(line) - base.lineStart(oldFrom)
             const length = base.lineEnd(end - 1) - base.lineStart(line)
-            const own = removedParts.map(position => position - skipped)
+            const own = (removedWords ??= changedWords(
+              change,
+              base,
+              text,
+              LONGEST_COMPARED
+            ).removed).map(position => position - skipped)
             let from = 0
             while (own[from + 1]! <= 0) from += 2
             let to = from
@@ -216,9 +240,8 @@ export class DiffView {
         })
       }
     }
-    this.#plus.refresh()
+    for (const visible of this.#visible) visible.refresh()
     marks.replace(0, Infinity, lines)
-    words.replace(0, Infinity, parts)
     split?.finish()
     this.#blocks = view.addBlocks(blocks)
     view.requestRender()

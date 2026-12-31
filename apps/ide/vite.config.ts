@@ -155,9 +155,10 @@ export default defineConfig(({ mode, command }) => ({
         ? [...defaultClientConditions, desktopBuild ? 'salp-desktop' : 'salp-web']
         : undefined,
     alias: {
-      // A module dependency makes the compiler ready before the first
-      // synchronous expression, including in ES workers.
+      // A module dependency makes these ready before the first synchronous
+      // call, including in ES workers.
       './previewCompilerModule': join(packages, 'molang/src/streamCompiler.ts'),
+      './codecModule': join(packages, 'image-codec/src/streamModule.ts'),
       '~': join(root, 'app'),
       '@': join(root, 'app')
     },
@@ -195,9 +196,10 @@ export default defineConfig(({ mode, command }) => ({
                     priority: 10
                   },
                   {
-                    // Share small rendering helpers without pulling in the editor view.
+                    // style reads TOKEN_CSS from painter, which calls palette at module load.
+                    // Keep all three together so the language client can load first.
                     name: 'pegeaPaint',
-                    test: /\/packages\/pegea\/src\/(view\/(element|labels|palette|style)|marks\/markSet)\.ts$/,
+                    test: /\/packages\/pegea\/src\/(view\/(element|labels|painter|palette|style)|marks\/markSet)\.ts$/,
                     includeDependenciesRecursively: false
                   },
                   {
@@ -251,7 +253,6 @@ export default defineConfig(({ mode, command }) => ({
     noDiscovery: true,
     exclude: ['@tauri-apps/plugin-opener', '@ui-sdk/core', ...workspacePackages],
     include: [
-      '@lunapaint/tga-codec',
       '@salpland/pegea-lsp > marked',
       'vscode-languageserver-protocol',
       '@tauri-apps/api/core',

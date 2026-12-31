@@ -371,15 +371,18 @@ pub async fn capture(
     }
     // Binary files the index reads keep their bytes; one that cannot be
     // read stays a path stub, as every other asset is.
-    let mut binaries = std::collections::BTreeMap::new();
-    let mut reads = stream::iter(binary_paths.iter())
-        .map(|path| async move { (path, sources.read_shared(fs, path).await) })
-        .buffered(SNAPSHOT_READ_CONCURRENCY);
-    while let Some((path, result)) = reads.next().await {
-        if let Ok(content) = result {
-            binaries.insert(path.to_string(), content.shared_bytes());
+    let read_binaries = async {
+        let mut binaries = std::collections::BTreeMap::new();
+        let mut reads = stream::iter(binary_paths.iter())
+            .map(|path| async move { (path, sources.read_shared(fs, path).await) })
+            .buffered(SNAPSHOT_READ_CONCURRENCY);
+        while let Some((path, result)) = reads.next().await {
+            if let Ok(content) = result {
+                binaries.insert(path.to_string(), content.shared_bytes());
+            }
         }
-    }
+        binaries
+    };
     // Captured config text governs both pack and dependency exclusions, even
     // when a native project uses a nonstandard config filename.
     let scripts = salp_typescript::load_sources_with_captured(
@@ -388,8 +391,8 @@ pub async fn capture(
         Some(&config_source),
         best_effort,
         &files,
-    )
-    .await;
+    );
+    let (mut binaries, scripts) = future::join(read_binaries, scripts).await;
     let mut scripts = match scripts {
         Ok(scripts) => scripts,
         Err(_) if best_effort => salp_typescript::Sources {
@@ -446,28 +449,34 @@ pub fn relative_path_from_workspace_uri(root_uri: &str, file_uri: &str) -> Optio
 /// compares without ASCII case (a case-insensitive filesystem), and the
 /// path keeps the URI's spelling.
 pub(crate) fn relative_path_in(root_uri: &str, file_uri: &str, fold_case: bool) -> Option<String> {
-    let root = normalize_root_uri(root_uri);
-    let file = file_uri.to_owned();
-    if file == root || (fold_case && file.eq_ignore_ascii_case(&root)) {
-        return Some("".into());
+    let root = root_uri.trim_end_matches('/');
+    if file_uri == root || (fold_case && file_uri.eq_ignore_ascii_case(root)) {
+        return Some(String::new());
     }
 
-    let (root_unc, root_segs) = uri_path_segments(&root);
-    let (file_unc, file_segs) = uri_path_segments(&file);
-    if root_unc != file_unc || file_segs.len() < root_segs.len() {
+    // Compare one decoded segment at a time. Ordinary editor URIs borrow
+    // every segment and allocate only the final project-relative path.
+    let (root_unc, root_segments) = uri_path_segments(root);
+    let (file_unc, mut file_segments) = uri_path_segments(file_uri);
+    if root_unc != file_unc {
         return None;
     }
-    if root_segs
-        .iter()
-        .zip(file_segs.iter())
-        .enumerate()
-        .any(|(index, (a, b))| {
-            !(same_segment(index, a, b) || fold_case && a.eq_ignore_ascii_case(b))
-        })
-    {
-        return None;
+    for (index, expected) in root_segments.enumerate() {
+        let actual = file_segments.next()?;
+        if !(same_segment(index, &expected, &actual)
+            || fold_case && expected.eq_ignore_ascii_case(&actual))
+        {
+            return None;
+        }
     }
-    Some(file_segs[root_segs.len()..].join("/"))
+    let mut relative = String::with_capacity(file_uri.len().saturating_sub(root.len()));
+    for segment in file_segments {
+        if !relative.is_empty() {
+            relative.push('/');
+        }
+        relative.push_str(&segment);
+    }
+    Some(relative)
 }
 
 /// Editors spell a Windows drive letter in either case (`C:` and `c%3A`), so
@@ -487,18 +496,19 @@ pub(crate) fn normalize_root_uri(root_uri: &str) -> String {
     root_uri.trim_end_matches('/').to_owned()
 }
 
-fn uri_path_segments(uri: &str) -> (bool, Vec<String>) {
+fn uri_path_segments(uri: &str) -> (bool, impl Iterator<Item = std::borrow::Cow<'_, str>>) {
     let (unc, path) = match uri.strip_prefix("file://") {
         Some(path) => crate::documents::file_uri_components(path),
         None => (false, uri.strip_prefix("file:").unwrap_or(uri)),
     };
-    (
-        unc,
-        path.split('/')
-            .filter(|part| !part.is_empty())
-            .map(crate::documents::percent_decode)
-            .collect(),
-    )
+    let segments = path.split('/').filter(|part| !part.is_empty()).map(|part| {
+        if part.contains('%') {
+            std::borrow::Cow::Owned(crate::documents::percent_decode(part))
+        } else {
+            std::borrow::Cow::Borrowed(part)
+        }
+    });
+    (unc, segments)
 }
 
 fn encode_path_segment(value: &str) -> String {
@@ -808,6 +818,24 @@ mod tests {
             relative_path_from_workspace_uri(root, &uri).as_deref(),
             Some("BP/weird?name.json")
         );
+    }
+
+    #[test]
+    fn relative_segments_preserve_decoded_slashes_and_the_editors_spelling() {
+        assert_eq!(
+            relative_path_in(
+                "file:///C:/Test%20Pack//",
+                "file://localhost/c%3A/test pack//BP/%61%2Fb%3F.json",
+                true
+            )
+            .as_deref(),
+            Some("BP/a/b?.json")
+        );
+        assert_eq!(
+            relative_path_in("file:///a/b", "file:///a%2Fb/c", false),
+            None
+        );
+        assert_eq!(relative_path_in("file:///a/b", "file:///a", false), None);
     }
 
     #[test]

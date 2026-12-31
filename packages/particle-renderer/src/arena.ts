@@ -408,6 +408,11 @@ export class ParticleArena {
     this._poolMisses = 0
   }
 
+  /** The handle of a slot that was in use before. */
+  stateAt(slot: number): ParticleState {
+    return this.states[slot]!
+  }
+
   acquire(): ParticleState | undefined {
     if (this.freeCount === 0) {
       if (this._capacity >= this.maxCapacity) return undefined

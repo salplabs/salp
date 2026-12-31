@@ -1,6 +1,7 @@
 //! The extension languages one analysis knows: the bundled ones and those
 //! the project's extensions contribute.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use salp_extension_host::{CompiledModules, ExtensionModule, LanguageDefinition};
@@ -19,6 +20,8 @@ pub struct Languages {
     /// The ids of every installed extension, with or without a language.
     /// `None` until a project's extensions were listed.
     installed: Option<Arc<[String]>>,
+    /// The check rules of extensions; see [`Languages::rules`].
+    rules: Arc<[(String, Option<String>)]>,
 }
 
 impl Default for Languages {
@@ -40,10 +43,10 @@ impl std::fmt::Debug for Languages {
 }
 
 /// Two registries are equal when they hold the same languages and know the
-/// same installed extensions, even when loaded again.
+/// same installed extensions and rules, even when loaded again.
 impl PartialEq for Languages {
     fn eq(&self, other: &Self) -> bool {
-        self.same_languages(other) && self.installed == other.installed
+        self.same_languages(other) && self.installed == other.installed && self.rules == other.rules
     }
 }
 
@@ -66,6 +69,22 @@ impl Languages {
         self.installed.as_ref()
     }
 
+    /// The check rules that extensions have, sorted by their ids such as
+    /// `todo/no-todo`, with their descriptions.
+    pub(crate) fn rules(&self) -> &[(String, Option<String>)] {
+        &self.rules
+    }
+
+    /// What `rule`, a rule id or a group, reports, if it is known.
+    pub(crate) fn rule_description(&self, rule: &str) -> Option<Cow<'_, str>> {
+        let index = self.rules.binary_search_by(|(id, _)| id.as_str().cmp(rule));
+        let own = index.ok().and_then(|index| self.rules[index].1.as_deref());
+        match own.filter(|description| !description.trim().is_empty()) {
+            Some(description) => Some(description.into()),
+            None => crate::rules::rule_description(rule, self.installed.as_deref()),
+        }
+    }
+
     pub fn bundled() -> Self {
         Self {
             entries: salp_bundled_extensions::languages()
@@ -75,6 +94,7 @@ impl Languages {
             errors: Arc::from([]),
             fingerprint: 0,
             installed: None,
+            rules: Arc::from([]),
         }
     }
 
@@ -153,6 +173,7 @@ impl Languages {
             errors: errors.into(),
             fingerprint,
             installed: manifests.installed().map(Into::into),
+            rules: manifests.rules().into(),
         }
     }
 

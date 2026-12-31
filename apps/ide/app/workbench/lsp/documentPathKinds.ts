@@ -25,10 +25,10 @@ export function isMcfunctionDocumentPath(uri: string): boolean {
   return value.toLowerCase().endsWith('.mcfunction')
 }
 
+export function isScriptDocumentPath(uri: string): boolean {
+  return /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(uri)
+}
+
 export function isFormattableDocumentPath(uri: string): boolean {
-  return (
-    isJsonDocumentPath(uri) ||
-    isMcfunctionDocumentPath(uri) ||
-    /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(uri)
-  )
+  return isJsonDocumentPath(uri) || isMcfunctionDocumentPath(uri) || isScriptDocumentPath(uri)
 }

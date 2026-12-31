@@ -85,6 +85,8 @@ export interface Theme {
 
 export const FONT_SIZE = 12
 export const TEXT_INSET = 14
+/** How much of a row what is at its right can have. */
+export const MOST_DETAIL = 0.55
 /** Below these scales, rows and then all texts but those of frames are too small to read. */
 export const ROWS_SCALE = 0.42
 export const HEADERS_SCALE = 0.22
@@ -97,7 +99,10 @@ export interface Surface {
   readFont?(): void
   /** CSS pixels and device pixels per CSS pixel. */
   resize(width: number, height: number, density: number): void
-  /** Returns whether it needs another frame, for example because glyphs are missing. */
-  draw(scene: Scene): boolean
+  /**
+   * `isRepeat` if nothing changed since the last frame. Returns whether it needs another one, for
+   * example because glyphs are missing.
+   */
+  draw(scene: Scene, isRepeat: boolean): boolean
   dispose(): void
 }

@@ -19,9 +19,6 @@ const CSS_TEXT = `
 }
 .salp-code-removed-marks{position:absolute;inset:0;z-index:-1;color:transparent;user-select:none;-webkit-user-select:none}
 .salp-code-removed-marks mark{color:inherit;border-radius:2px;background:var(--salp-code-removed-text)}
-.salp-code-minus .salp-code-removed-line::before{
-  content:'−';position:absolute;left:calc(4px - var(--gutter));color:var(--salp-code-deleted);user-select:none;-webkit-user-select:none
-}
 .salp-code-removed-more{padding:4px 0;font-family:system-ui,sans-serif;color:var(--salp-code-gutter)}
 .salp-code-change{padding:6px 8px 0 0}
 .salp-code-change-card{overflow:hidden;border:1px solid var(--salp-code-guide-active);border-radius:8px;background:var(--salp-code-background)}
@@ -37,16 +34,6 @@ const CSS_TEXT = `
 .salp-code-change-actions button:hover:not(:disabled){background:var(--salp-code-same-text)}
 .salp-code-change-actions button:focus-visible{outline:2px solid var(--salp-code-link);outline-offset:-2px}
 .salp-code-change-actions button:disabled{opacity:.55;cursor:default}
-.salp-code-divider{
-  display:block;width:100%;padding:4px 24px;border:0;border-block:1px solid var(--salp-code-guide);background:var(--salp-code-active-line);
-  color:var(--salp-code-gutter);font:11px/16px system-ui,sans-serif;text-align:left;cursor:pointer
-}
-.salp-code-divider:hover{color:var(--salp-code-name)}
-.salp-code-comment-form{padding:6px 16px 6px 0}
-.salp-code-comment-form textarea{
-  box-sizing:border-box;width:100%;max-width:640px;padding:8px 10px;border:1px solid var(--salp-code-guide-active);border-radius:8px;
-  background:var(--salp-code-background);color:var(--salp-code-name);font:12px/18px system-ui,sans-serif;outline:none;resize:vertical
-}
 @media (pointer:coarse){.salp-code-change-actions button{width:36px;height:36px}}
 `
 

@@ -16,6 +16,7 @@ export type {
   ModelViewerSnap,
   ModelViewerTransform,
   ModelViewerTransformSpace,
+  ModelViewerViewport,
   AnimationEventCallbacks,
   AnimationSoundPlayer
 } from '../main'

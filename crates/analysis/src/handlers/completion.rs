@@ -22,6 +22,9 @@ impl Analysis {
         include_documentation: bool,
     ) -> Option<(Vec<CompletionItem>, bool)> {
         let document = self.document(uri)?;
+        if let Some(items) = crate::ignore_completion::ignore_completion(self, document, position) {
+            return Some((items, false));
+        }
         let (items, is_incomplete) = features(document.language).completion(
             self,
             &CompletionRequest {
@@ -44,8 +47,11 @@ impl Analysis {
         position: Position,
         context: Option<&CompletionContext>,
         include_documentation: bool,
-    ) -> Option<(Arc<[CompletionItem]>, bool)> {
+    ) -> Option<(Arc<Vec<CompletionItem>>, bool)> {
         let document = self.document(uri)?;
+        if let Some(items) = crate::ignore_completion::ignore_completion(self, document, position) {
+            return Some((Arc::new(items), false));
+        }
         let request = CompletionRequest {
             uri,
             document,
@@ -58,7 +64,7 @@ impl Analysis {
             return Some((items, is_incomplete));
         }
         let (items, is_incomplete) = features(document.language).completion(self, &request);
-        Some((Arc::from(items), is_incomplete))
+        Some((Arc::new(items), is_incomplete))
     }
 
     /// Recover one completion item from the request that produced it, with

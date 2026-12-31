@@ -37,7 +37,7 @@ export function advanceFlipbookPlayback(
  */
 export function validateTextureSetFlipbookLayers(
   resolved: ResolvedFlipbook,
-  layers: Readonly<Record<string, ImageData | null>>
+  layers: Readonly<Record<string, Pick<ImageData, 'width' | 'height'> | null>>
 ): TextureSetFlipbookValidation {
   if (flipbookLayoutIsReadOnly(resolved.warnings)) {
     return {

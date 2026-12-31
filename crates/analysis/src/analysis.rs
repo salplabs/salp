@@ -216,11 +216,15 @@ impl Analysis {
         content: Arc<str>,
         base: Option<salp_source::ParseBase>,
         due: Instant,
+        opening: bool,
     ) -> DocumentInput {
         self.revoke_lint_leases();
         if let Some(project) = self.project.as_mut() {
             if let Some(path) = project.editor_path(uri).filter(|path| !path.is_empty()) {
                 self.detached.remove(uri);
+                if opening {
+                    project.open_editor(&path, uri, &self.documents);
+                }
                 return DocumentInput {
                     file: project
                         .set_overlay(&mut self.db, path, content, base, due)
@@ -317,7 +321,8 @@ impl Analysis {
             .iter()
             .filter_map(|uri| {
                 let path = relative_path_in(&root_uri, uri, self.case_insensitive_paths)?;
-                (!path.is_empty()).then(|| (path, Arc::clone(&self.documents[uri].text)))
+                (!path.is_empty())
+                    .then(|| (path, uri.as_str(), Arc::clone(&self.documents[uri].text)))
             })
             .collect::<Vec<_>>();
         let project = Project::new(
@@ -334,7 +339,7 @@ impl Analysis {
         let now = Instant::now();
         for uri in uris {
             let text = Arc::clone(&self.documents[&uri].text);
-            let input = self.write_document_input(&uri, text, None, now);
+            let input = self.write_document_input(&uri, text, None, now, false);
             if let Some(document) = self.documents.get_mut(&uri) {
                 document.input = Some(input);
             }
@@ -504,20 +509,36 @@ impl Analysis {
         }
     }
 
-    /// Drop a closed buffer's overlay so the file reverts to its disk text.
+    /// Keep a surviving editor's overlay until the last view closes.
     /// Returns whether project inputs changed.
     pub(crate) fn remove_document_overlay(&mut self, document: &Document) -> bool {
         let Some(input) = document.input.filter(|input| input.workspace.is_some()) else {
             return false;
         };
+        let path = input.file.path(&self.db);
+        let surviving = self
+            .project
+            .as_mut()
+            .expect("checked above")
+            .close_editor(path, &document.uri);
         // Another editor of the same file wrote it last and keeps its text.
-        if input.file.content(&self.db) != &document.text {
+        if !document.matches_content(input.file.content(&self.db)) {
             return false;
         }
-        let path = input.file.path(&self.db).clone();
+        let path = path.clone();
         self.revoke_lint_leases();
         let project = self.project.as_mut().expect("checked above");
-        project.remove_overlay(&mut self.db, &path);
+        if let Some(other) = surviving.and_then(|uri| self.documents.get(&uri)) {
+            project.set_overlay(
+                &mut self.db,
+                path,
+                Arc::clone(&other.text),
+                None,
+                Instant::now(),
+            );
+        } else {
+            project.remove_overlay(&mut self.db, path);
+        }
         self.commit_project(None)
     }
 
@@ -1076,23 +1097,12 @@ impl Analysis {
             return Box::default();
         };
         crate::semantic_tokens::document_tokens(
-            &self.token_sources(uri),
+            Some(&self.db),
+            self.services(uri),
+            &self.bedrock,
             document,
             range.map(crate::lsp_range),
         )
-    }
-
-    pub(crate) fn token_sources(&self, uri: &str) -> crate::semantic_tokens::TokenSources<'_> {
-        let services = self.services(uri);
-        crate::semantic_tokens::TokenSources {
-            db: &self.db,
-            file: self.source_file(uri),
-            requires: services.requires,
-            catalog: Some(services.catalog),
-            bedrock: &self.bedrock,
-            molang: &services.molang,
-            mcfunction: &services.mcfunction,
-        }
     }
 
     /// The project's files in the folder `directory`, at any depth.
@@ -1100,14 +1110,7 @@ impl Analysis {
         let Some(project) = &self.project else {
             return Vec::new();
         };
-        project
-            .files()
-            .filter(|(path, _)| {
-                path.strip_prefix(directory)
-                    .is_some_and(|rest| rest.starts_with('/'))
-            })
-            .map(|(path, _)| path.to_owned())
-            .collect()
+        project.files_under(directory)
     }
 
     /// Apply a host file change to the project; deleting a folder deletes the
@@ -1162,7 +1165,7 @@ impl Analysis {
                     })
                 });
                 if respelled {
-                    project.remove_overlay(&mut self.db, &relative);
+                    project.retire_editors(&mut self.db, &relative);
                 }
             }
         }
@@ -1338,6 +1341,7 @@ impl Analysis {
             rules: &self.rules,
             installed: self.languages.installed().map(AsRef::as_ref),
             reuse_validation_result: true,
+            keep_ignored: false,
             built: None,
         }
     }
@@ -1352,36 +1356,55 @@ impl Analysis {
         if expected_version.is_some_and(|version| version != document.version) {
             return None;
         }
+        let scripts = || self.script_snapshot(Some(uri));
+        let checked = match document.language {
+            Language::Script => scripts().and_then(|scripts| scripts.findings(uri, &document.text)),
+            Language::Json => scripts().map_or(Some(Vec::new()), |scripts| {
+                scripts.findings(uri, &document.text)
+            }),
+            _ => Some(Vec::new()),
+        };
+        Some((
+            document.version,
+            crate::FileFindings {
+                path: uri.to_owned(),
+                source: Arc::clone(&document.text),
+                findings: self.findings_of(document, checked, false),
+            },
+        ))
+    }
+
+    /// The findings of a document, with those the script engine has about it
+    /// as `checked`, or `None` if it could not check the document.
+    /// `keep_ignored` leaves `salp-ignore` comments out of account.
+    pub(crate) fn findings_of(
+        &self,
+        document: &Document,
+        checked: Option<Vec<crate::Finding>>,
+        keep_ignored: bool,
+    ) -> Vec<crate::Finding> {
+        let uri = document.uri.as_str();
         if document.language == Language::Script {
-            let checked = self
-                .script_snapshot(Some(uri))
-                .and_then(|scripts| scripts.findings(uri, &document.text));
-            let findings = crate::diagnostics::script_findings(
+            return crate::diagnostics::script_findings(
                 crate::diagnostics::ScriptContext {
                     mcfunction: &self.services(uri).mcfunction,
                     catalog: self.bedrock.as_ref(),
                     project_index: self.project_index_handle(uri),
                     rules: &self.rules,
                     installed: self.languages.installed().map(AsRef::as_ref),
+                    keep_ignored,
                 },
                 uri,
                 &document.text,
                 checked,
                 document.effective_snapshot().embedded_mcfunction(),
             );
-            return Some((
-                document.version,
-                crate::FileFindings {
-                    path: uri.to_owned(),
-                    source: Arc::clone(&document.text),
-                    findings,
-                },
-            ));
         }
         let snapshot =
             document.ensure_analysis_with_db(&self.bedrock, Some(&self.db), self.source_file(uri));
         let project_index = self.project_index_handle(uri);
         let mut context = self.diagnostics_context(uri, project_index.as_ref());
+        context.keep_ignored = keep_ignored;
         if document.language == Language::Json {
             context.validation =
                 self.completion_validation_context(uri, &document.text, document.version, snapshot);
@@ -1391,21 +1414,7 @@ impl Analysis {
                 self.source_file(uri),
             );
         }
-        let configuration = (document.language == Language::Json)
-            .then(|| self.script_snapshot(Some(uri)))
-            .flatten()
-            .map_or(Some(Vec::new()), |scripts| {
-                scripts.findings(uri, &document.text)
-            });
-        let findings = document_findings(&context, uri, document.language, snapshot, configuration);
-        Some((
-            document.version,
-            crate::FileFindings {
-                path: uri.to_owned(),
-                source: Arc::clone(&document.text),
-                findings,
-            },
-        ))
+        document_findings(&context, uri, document.language, snapshot, checked)
     }
 }
 

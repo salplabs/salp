@@ -27,6 +27,7 @@ const viewers: Array<{
   setTexture: ReturnType<typeof vi.fn>
   setModel: ReturnType<typeof vi.fn>
   dispose: ReturnType<typeof vi.fn>
+  viewport: string
 }> = []
 vi.mock('./loadModelViewer', () => ({
   loadModelViewer: async () => ({
@@ -42,16 +43,27 @@ vi.mock('./loadModelViewer', () => ({
       })
       constructor(
         _canvas: unknown,
-        _geometry: unknown,
+        geometry: { description: { identifier: string } },
         public texture: string,
         public options: {
           onLost: () => void
           materialContext?: { defaultTintMethod?: string; textures?: Record<string, string> }
         }
       ) {
+        this.framed = `framed ${geometry.description.identifier}`
         viewers.push(this)
       }
-      positionCamera() {}
+      framed: string
+      viewport = ''
+      positionCamera() {
+        this.viewport = this.framed
+      }
+      getViewport() {
+        return this.viewport
+      }
+      setViewport(viewport: string) {
+        this.viewport = viewport
+      }
       requestRendering() {}
       setSize() {}
       setEditing() {}
@@ -126,6 +138,8 @@ function fixture(
     textureOverride?: string
     files?: ModelPreviewPanelInput['files']
     context?: Partial<ModelPreviewPanelInput['context']>
+    allowEmptyModel?: boolean
+    viewState?: Record<string, unknown>
   } = {}
 ) {
   const geometry = {
@@ -164,12 +178,13 @@ function fixture(
       ...options.context
     } as ModelPreviewPanelInput['context'],
     textureOverride: options.textureOverride ?? null,
+    allowEmptyModel: options.allowEmptyModel,
     geometryOverride: grouped ? undefined : (geometry as ModelPreviewPanelInput['geometryOverride'])
   })
   let api!: ReturnType<typeof useModelPreviewPanel>
   const emit = vi.fn()
   const wrapper = mountOwner(() => {
-    api = useModelPreviewPanel(props, emit, modelStateRuntime())
+    api = useModelPreviewPanel(props, emit, modelStateRuntime(options.viewState))
   })
   api.canvasHostRef[1](document.createElement('div'))
   cleanups.push(() => {
@@ -329,6 +344,33 @@ describe('model texture lifecycle', () => {
       ])
     )
     expect(instance.dispose).not.toHaveBeenCalled()
+  })
+
+  it('frames a model that is found after its overlays, and keeps its camera from then on', async () => {
+    const found = {
+      geometries: [
+        { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [] }
+      ]
+    } as never
+    const options = { allowEmptyModel: true, viewState: {} }
+    const f = fixture(true, options)
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    expect(viewers.at(-1)!.viewport).toBe('framed geometry.server-entity-overlay')
+    viewers.at(-1)!.viewport = 'overlays'
+
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce(found)
+    await f.api.exposed.reload()
+    expect(viewers.at(-1)!.viewport).toBe('framed geometry.test')
+    viewers.at(-1)!.viewport = 'left here'
+    f.wrapper.unmount()
+
+    // The next pane also has to wait for the index.
+    const next = fixture(true, options)
+    await vi.waitFor(() => expect(next.api.exposed.isReady()).toBe(true))
+    expect(viewers.at(-1)!.viewport).toBe('framed geometry.server-entity-overlay')
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce(found)
+    await next.api.exposed.reload()
+    expect(viewers.at(-1)!.viewport).toBe('left here')
   })
 
   it('retires the stale viewer when a refresh no longer finds geometry', async () => {

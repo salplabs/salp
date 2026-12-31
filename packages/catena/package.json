@@ -6,7 +6,8 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
-    "./graph": "./src/graph.ts"
+    "./graph": "./src/graph.ts",
+    "./scene": "./src/scene.ts"
   },
   "scripts": {
     "bench:browser": "node bench/browser.mjs",

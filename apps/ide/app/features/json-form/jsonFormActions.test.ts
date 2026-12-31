@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { resolveActionValue, flattenActionGroups } from '~/utils/actions'
 import { ideActionMetadata } from '~/workbench/editor/ideComposition'
+import { JSON_FORM_COMMANDS } from './jsonFormContracts'
 import { createJsonFormActionGroups } from './jsonFormActions'
 
 describe('Visual Editor local actions', () => {
@@ -9,15 +10,17 @@ describe('Visual Editor local actions', () => {
       action => action.category === 'Visual Editor'
     )
     const commands = actions.filter(action => action.defaultKeybind)
-    expect(commands).toHaveLength(15)
+    expect(commands).toHaveLength(JSON_FORM_COMMANDS.length)
     expect(commands.map(action => action.id)).toEqual(
       expect.arrayContaining([
         'jsonForm.nextRow',
         'jsonForm.expand',
         'jsonForm.add',
         'jsonForm.rename',
+        'jsonForm.goToDefinition',
         'jsonForm.moveDown',
         'jsonForm.duplicate',
+        'jsonForm.toggleComment',
         'jsonForm.deleteBackward'
       ])
     )

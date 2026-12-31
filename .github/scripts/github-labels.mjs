@@ -43,7 +43,7 @@ const AREA_PATHS = [
   ],
   [
     'editors',
-    /^(?:apps\/ide\/app\/features\/(?:model|texture|particle|flow|dialogue|biome|json-form|world|structure)\/|packages\/(?:editor-[^/]+|model-viewer|particle-renderer|texture-renderer)\/)/
+    /^(?:apps\/ide\/app\/features\/(?:model|texture|particle|flow|dialogue|biome|json-form|world|structure)\/|crates\/image_codec(?:_wasm)?\/|packages\/(?:editor-[^/]+|image-codec|model-viewer|particle-renderer|texture-renderer)\/)/
   ],
   ['desktop', /^apps\/desktop\//],
   ['cli', /^(?:crates\/cli\/|scripts\/(?:install\.(?:sh|ps1)|package_cli[^/]*))/],

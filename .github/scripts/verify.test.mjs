@@ -128,7 +128,7 @@ test('runtime verification pins the checkout bundle and honors explicit bundle o
   // Package test, typecheck and build scripts regenerate the shipped Molang compiler.
   assert.deepEqual(commandEnvironment('pnpm', ['exec', 'vp', 'run', 'test'], env), {
     LANG: 'C',
-    SALP_MOLANG_COMPILER_PROFILE: 'release'
+    SALP_STANDALONE_WASM_PROFILE: 'release'
   })
   assert.equal(commandEnvironment('node', ['.github/scripts/smoke-cli.mjs'], env), env)
 })

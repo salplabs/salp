@@ -721,6 +721,7 @@ export function useIdeIndexPage() {
     // Later refreshes (menu open, focus) keep the last result instead of flickering to searching.
     if (worldDiscoveryScope?.project !== opened || worldDiscoveryScope.runtime !== runtime) {
       worldDiscoveryScope = { project: opened, runtime }
+      discoveredWorlds[1](() => [])
       templateWorlds[1](() => [])
       worldDiscovery[1](() => 'searching')
     }

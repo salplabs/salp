@@ -15,9 +15,9 @@ import type { OpenDocument } from './documents'
 import { LONGEST_EXAMINED } from './labels'
 import { offsetOf } from './positions'
 
-const LINK = defineMark({ paint: paintOf(defineColor('link')), place: 'under' })
+export const LINK = defineMark({ paint: paintOf(defineColor('link')), place: 'under' })
 const isMac = /Mac|iP(hone|ad|od)/.test(globalThis.navigator?.platform)
-const isHeld = (event: MouseEvent | KeyboardEvent) => (isMac ? event.metaKey : event.ctrlKey)
+export const isHeld = (event: MouseEvent | KeyboardEvent) => (isMac ? event.metaKey : event.ctrlKey)
 
 /** Opens links and definitions with a click while the command key is held. */
 export function attachLinks(
@@ -52,6 +52,11 @@ export function attachLinks(
 
   return {
     openDefinition,
+    marks,
+    /** Settles once the marks are there, if they were asked for. */
+    get ready() {
+      return asked
+    },
     cancelFollow() {
       gesture++
     },

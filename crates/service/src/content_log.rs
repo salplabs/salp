@@ -2,8 +2,11 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
-use crate::{Host, Service};
+use crate::{Host, HostFs, ProjectAdmit, Service};
 use salp_protocol::{ContentLogRequest, ContentLogResponse, ErrorCode, HostError};
+
+#[path = "content_log_packs.rs"]
+mod packs;
 
 const MAX_BYTES: u64 = 512 * 1024;
 
@@ -121,9 +124,16 @@ fn snapshot(
     let mut text = String::new();
     let mut start = 0;
     let mut end = 0;
+    let mut modified_ms = None;
     if let Some(path) = &path {
         let mut file = std::fs::File::open(path).map_err(io_error)?;
-        end = file.metadata().map_err(io_error)?.len();
+        let metadata = file.metadata().map_err(io_error)?;
+        end = metadata.len();
+        modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs_f64() * 1000.0);
         start = end.saturating_sub(MAX_BYTES);
         file.seek(SeekFrom::Start(start)).map_err(io_error)?;
         let mut bytes = Vec::new();
@@ -155,6 +165,7 @@ fn snapshot(
         text,
         start_offset: start.to_string(),
         end_offset: end.to_string(),
+        modified_ms,
         truncated: start > 0,
     })
 }
@@ -199,7 +210,26 @@ pub(crate) async fn handle<H: Host>(
     service: &Service<H>,
     request: ContentLogRequest,
 ) -> Result<ContentLogResponse, HostError> {
-    let ContentLogRequest::Read { path } = request;
+    let path = match request {
+        ContentLogRequest::Read { path } => path,
+        ContentLogRequest::Identify {
+            project_path,
+            folders,
+        } => {
+            service.host.admit_project(&project_path)?;
+            let resolver = service.host.target_resolver(&project_path);
+            let ledger = service.host.export_ledger_path().ok();
+            return service
+                .host
+                .spawn_blocking(move || {
+                    let channels = crate::pack_identity::channels(ledger, &*resolver);
+                    Ok(ContentLogResponse::Packs {
+                        sources: packs::identify(&project_path, folders, resolver, &channels),
+                    })
+                })
+                .await;
+        }
+    };
     service
         .host
         .spawn_blocking(move || snapshot(discover(log_roots()), path))
@@ -218,7 +248,9 @@ mod tests {
         let paths = discover(vec![dir.path().to_owned()]);
         assert_eq!(paths.len(), 1);
         assert!(snapshot(paths.clone(), Some("/etc/passwd".into())).is_err());
-        let ContentLogResponse::Snapshot { text, .. } = snapshot(paths, None).unwrap();
+        let ContentLogResponse::Snapshot { text, .. } = snapshot(paths, None).unwrap() else {
+            panic!()
+        };
         assert_eq!(text, "[Json][error]-bad\n");
     }
     #[cfg(unix)]
@@ -252,7 +284,10 @@ mod tests {
         .unwrap();
         let ContentLogResponse::Snapshot {
             text, truncated, ..
-        } = snapshot(vec![path], None).unwrap();
+        } = snapshot(vec![path], None).unwrap()
+        else {
+            panic!()
+        };
         assert!(truncated);
         assert_eq!(text, "[Json][warning]-complete\n");
     }

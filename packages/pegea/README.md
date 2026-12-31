@@ -1,6 +1,6 @@
 <p>
   <a href="#try-it">
-    <img src="images/hero.webp" width="100%" alt="Pegea: Where the typing happens. A glowing chain of salps rises from a sea of code that reaches to the horizon.">
+    <img src="images/hero.webp" width="100%" alt="Pegea: Just a fancy text box, really. A glowing chain of salps rises from a sea of code that reaches to the horizon.">
   </a>
 </p>
 
@@ -24,21 +24,26 @@ _This is one file of 1 GB. The status line shows how long Pegea takes to draw: 0
 
 ## Faster than the editors you know
 
-A 120 Hz screen gives an editor 8.3 ms for a frame. **Pegea types a letter in 0.62 ms.** That's about a quarter of what Monaco needs, the editor in VS Code, and a tenth of CodeMirror. Even without WebGPU, Pegea types three times as fast as both.
+A 120 Hz screen gives an editor 8.3 ms for a frame. **Pegea types a letter in 0.66 ms.** Monaco, the editor in VS Code, needs almost three times as long, and CodeMirror more than four times. Even without WebGPU, Pegea types about twice as fast as Monaco.
 
-| Milliseconds, lower is better | **Pegea WebGPU** | Pegea DOM | Monaco WebGPU | Monaco DOM | CodeMirror 6 |
-| ----------------------------- | ---------------: | --------: | ------------: | ---------: | -----------: |
-| Type a letter                 |         **0.62** |      0.84 |          4.39 |       2.62 |         6.02 |
-| Type in a 19 MB file          |         **0.73** |      0.81 |       no text |       2.38 |        11.05 |
-| Scroll by a line              |             0.45 |  **0.33** |          3.43 |       1.78 |         0.57 |
-| Jump three pages              |         **0.55** |      1.26 |          4.14 |       5.76 |        12.10 |
-| Open the first 1 MB file      |            **8** |        13 |            56 |         57 |           26 |
-| Open another 1 MB file        |            **2** |     **2** |            36 |         30 |           11 |
-| Open a 19 MB file             |            **7** |     **7** |            79 |         74 |           18 |
+| Milliseconds, lower is better | **Pegea WebGPU** | Pegea DOM | Monaco | CodeMirror 6 |
+| ----------------------------- | ---------------: | --------: | -----: | -----------: |
+| Type a letter                 |         **0.66** |      1.00 |   1.91 |         2.83 |
+| Type in a 10 MB file          |         **0.74** |      1.06 |   1.39 |         3.45 |
+| Scroll by a line              |             0.52 |  **0.31** |   1.27 |         0.56 |
+| Jump three pages              |         **0.63** |      1.60 |   3.56 |         4.64 |
+| Open another 1 MB file        |          **1.8** |       2.7 |     26 |           10 |
+| Open another 10 MB file       |          **6.8** |       7.2 |     79 |           26 |
+| Load the page with 1 MB       |              116 |    **58** |    230 |          100 |
 
-And there's hardly anything to download: **45 KB** with WebGPU and 38 KB without. CodeMirror takes 112 KB, and Monaco 812 KB with all of its languages.
+It's also small, and takes little more memory than the file itself:
 
-We measured this on an M1 Mac in Edge. Monaco's WebGPU mode is experimental: far down in the large file, it showed line numbers but no text. Scrolling is too close to CodeMirror to call, as its slow frames are just as rare, though they take much longer. [All the numbers](docs/speed.md) have the details.
+|                                     | **Pegea WebGPU** | Pegea DOM | Monaco | CodeMirror 6 |
+| ----------------------------------- | ---------------: | --------: | -----: | -----------: |
+| Download                            |            50 KB | **43 KB** | 609 KB |       101 KB |
+| JavaScript memory with a 10 MB file |        **13 MB** | **13 MB** |  77 MB |        31 MB |
+
+All editors had the same features turned on: JSON colors, folding, search, bracket matching, indent guides, several carets and more. We measured on an M1 Mac in Edge. Scrolling with WebGPU is too close to CodeMirror to call. [All the numbers](docs/speed.md) have the details, and the results with only the basics.
 
 ## It only works on what you see
 
@@ -173,10 +178,10 @@ Go to Problem and Previous/Next Change without the map.
 
 ### Editing commands
 
-On desktop use Mod+Alt+Left/Right to move by a part of an identifier, adding
-Shift to select. Mod+Alt+Backspace/Delete removes one part. Mod is Command on
-Mac and Control elsewhere. For a rectangle, press Mod+K then Shift and an arrow.
-Mod+K followed by J joins lines, A/R sorts ascending/descending, T trims trailing
+On desktop press Mod+K then Left/Right to move by a part of an identifier, or use
+Mod+Alt+Shift+Left/Right to select one. Mod+Alt+Backspace/Delete removes one part.
+Mod is Command on Mac and Control elsewhere. For a rectangle, press Mod+K then
+Shift and an arrow. Mod+K followed by J joins lines, A/R sorts ascending/descending, T trims trailing
 spaces and tabs, and U/L changes case. The IDE also offers these transformations
 in the editor menu. Rebind shortcuts in Settings.
 

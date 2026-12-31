@@ -50,9 +50,8 @@ export function createStudioBiomeTint(options: {
 
   let discovered: string | null = null
   /** Discover the project's biome palettes once the tint panel is opened for a texture. */
-  async function refresh(discover = false) {
+  async function refresh(discover = false, path = options.path()) {
     const context = options.context()
-    const path = options.path()
     if (discover && discovered === path) return
     if (discover) discovered = path
     await preview.refreshBiomeTints(

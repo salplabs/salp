@@ -10,6 +10,7 @@ import {
   LineSegments,
   Scene,
   OrthographicCamera,
+  PerspectiveCamera,
   Raycaster,
   Vector3,
   type Mesh
@@ -421,6 +422,7 @@ it('shows the model as an item and returns to the camera it left', () => {
     groundGrid: new Group(),
     displayOptions: { grid: true, wireframe: false },
     itemDisplay: null,
+    hoverOverlayMaterial: new LineBasicMaterial(),
     captureViewport: () => 'model camera',
     restoreViewport: (value: unknown) => restored.push(value),
     setProjection: () => undefined,
@@ -441,6 +443,12 @@ it('shows the model as an item and returns to the camera it left', () => {
   const light = frame.material.color.getHex()
   viewport.setColorMode('dark')
   expect(frame.material.color.getHex()).not.toBe(light)
+  // White on a white background would show nothing.
+  const { color } = (viewport as unknown as { hoverOverlayMaterial: LineBasicMaterial })
+    .hoverOverlayMaterial
+  expect(color.getHex()).toBe(0xffffff)
+  viewport.setColorMode('light')
+  expect(color.getHex()).toBe(0x1b1b1b)
   const onion = { animationId: 'walk', layers: [{ time: 0 }] }
   const setOnionSkin = vi.fn()
   Object.assign(viewport, { onionSkin: onion, setOnionSkin })
@@ -459,3 +467,53 @@ it('shows the model as an item and returns to the camera it left', () => {
   expect(viewport.groundGrid.visible).toBe(true)
   expect(viewport.scene.getObjectByName('#item-display-frame')).toBeUndefined()
 })
+
+it.each(['perspective', 'orthographic'] as const)(
+  'looks from where another %s viewport of the model was left',
+  projection => {
+    const open = () => {
+      const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport & {
+        camera: PerspectiveCamera | OrthographicCamera
+        controls: { target: Vector3; object: unknown; update(): void }
+      }
+      const perspectiveCamera = new PerspectiveCamera(70, 1, 0.1, 1000)
+      perspectiveCamera.position.set(40, 30, 40)
+      const controls = {
+        target: new Vector3(0, 8, 0),
+        object: perspectiveCamera as unknown,
+        update: () => viewport.camera.lookAt(controls.target)
+      }
+      Object.assign(viewport, {
+        projection: 'perspective',
+        perspectiveCamera,
+        orthographicCamera: new OrthographicCamera(-1, 1, 1, -1, -5000, 5000),
+        camera: perspectiveCamera,
+        controls,
+        transformControls: {},
+        cameraListeners: new Set(),
+        cameraTween: null,
+        updateCameraAspect() {},
+        requestRendering() {}
+      })
+      controls.update()
+      return viewport
+    }
+    const seen = ({ camera }: ReturnType<typeof open>) => {
+      camera.updateMatrixWorld()
+      camera.updateProjectionMatrix()
+      return new Vector3(5, 3, -4).project(camera).toArray().slice(0, 2)
+    }
+    const left = open()
+    left.setProjection(projection)
+    left.camera.position.set(-20, 60, 10)
+    left.controls.target.set(3, 4, 5)
+    if (projection === 'orthographic') left.camera.zoom = 0.02
+    left.controls.update()
+
+    const opened = open()
+    opened.setViewport(left.getViewport())
+    expect(opened.controls.object).toBe(opened.camera)
+    expect(opened.controls.target.toArray()).toEqual([3, 4, 5])
+    seen(opened).forEach((value, index) => expect(value).toBeCloseTo(seen(left)[index]!, 6))
+  }
+)

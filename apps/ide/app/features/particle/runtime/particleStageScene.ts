@@ -44,7 +44,7 @@ export function particleStageScenario(settings: ParticlePreviewSettings, now: ()
   return scenarioFor(stageValues(settings), now, settings.tracks)
 }
 
-/** Stand `object` where the entity is at `seconds`, facing where it goes. */
+/** Stand `object` where the entity is at `seconds`, facing where it goes. Its matrices follow when read. */
 export function placeParticleActor(
   settings: ParticlePreviewSettings,
   seconds: number,
@@ -56,7 +56,6 @@ export function placeParticleActor(
   object.position.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
   // Entities face −Z.
   object.rotation.y = speed ? Math.PI - angle : 0
-  object.updateMatrixWorld(true)
 }
 
 /** Where a locator is on an entity over time, the same whenever it is asked. */
@@ -119,20 +118,27 @@ export function createParticleStageRun(
       const start = fired?.start ?? 0
       const speed = particleMovementSpeed(settings.movement)
       const velocity: Vec3 = [0, 0, 0]
+      const followed = settings.parentMode === 'locator' ? locator : null
+      const stands = !speed && !followed
+      let placed = false
       // Everything is a function of time, so seeks and replays repeat it exactly.
       const beforeStep = (seconds: number) => {
         const elapsed = seconds + start
         now = elapsed
+        // A replay runs this for hundreds of steps in one frame.
+        if (stands && placed) return
+        placed = true
         anchor.scale.set(1, 1, 1)
         placeParticleActor(settings, elapsed, anchor)
         if (settings.parentMode === 'locator') {
-          if (locator)
+          if (followed) {
+            anchor.updateMatrix()
             anchor.matrix
-              .multiply(locator.poseAt(elapsed))
+              .multiply(followed.poseAt(elapsed))
               .decompose(anchor.position, anchor.quaternion, anchor.scale)
+          }
           // Without an entity, a locator stands in at chest height.
           else anchor.position.y = BEDROCK_MODEL_UNITS_PER_BLOCK
-          anchor.updateMatrixWorld(true)
         }
         if (speed) {
           const angle = (elapsed * speed) / MOVEMENT_RADIUS

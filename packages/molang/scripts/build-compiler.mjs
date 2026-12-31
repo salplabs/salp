@@ -1,17 +1,20 @@
 #!/usr/bin/env node
-/** Build the small import-free Rust preview compiler used by synchronous JS callers. */
+/** Build small import-free Rust modules used by synchronous JS callers. */
 import { gzipSync } from 'node:zlib'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const PACKAGE = fileURLToPath(new URL('..', import.meta.url))
 const cargo = (args, stdio = 'inherit') =>
-  execFileSync('cargo', args, { cwd: PACKAGE, stdio, encoding: 'utf8' })
+  execFileSync('cargo', args, {
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    stdio,
+    encoding: 'utf8'
+  })
 
-/** Set by `pnpm verify` so every regeneration there embeds the compiler that ships. */
-export const PROFILE_VARIABLE = 'SALP_MOLANG_COMPILER_PROFILE'
+/** Set by `pnpm verify` so every regeneration there embeds the module that ships. */
+export const PROFILE_VARIABLE = 'SALP_STANDALONE_WASM_PROFILE'
 
 /**
  * Release builds ship. Development shares the WASM engines' incremental
@@ -25,7 +28,7 @@ export function compilerProfile({ release = false, env = process.env } = {}) {
 }
 
 /**
- * Drop custom sections (names, producers, DWARF). The compiler needs none of
+ * Drop custom sections (names, producers, DWARF). The modules need none of
  * them, and `fast-release` line tables would otherwise grow it past 10 MB.
  */
 export function stripCustomSections(bytes) {
@@ -47,17 +50,28 @@ export function stripCustomSections(bytes) {
   return Buffer.concat(kept)
 }
 
-export function build({ offline = false, release = false } = {}) {
+/**
+ * Build `crate` into `<directory>/<name>.wasm`, and into `<name>.ts` for hosts
+ * that embed it. `limit` is the most bytes a release may have after gzip.
+ */
+export function buildModule(
+  { crate, directory, name, exports, limit, optLevel },
+  { offline = false, release = false } = {}
+) {
   const flags = ['--locked', ...(offline ? ['--offline'] : [])]
   const profile = compilerProfile({ release })
   cargo([
     'build',
-    // Only the standalone preview compiler gets size-oriented codegen.
     ...(profile === 'release'
-      ? ['--config', 'profile.release.opt-level="s"', '--config', 'profile.release.lto="fat"']
+      ? [
+          '--config',
+          `profile.release.opt-level=${JSON.stringify(optLevel)}`,
+          '--config',
+          'profile.release.lto="fat"'
+        ]
       : []),
     '-p',
-    'salp_molang_compiler',
+    crate,
     '--target',
     'wasm32-unknown-unknown',
     '--profile',
@@ -72,52 +86,55 @@ export function build({ offline = false, release = false } = {}) {
   )
   const bytes = stripCustomSections(
     readFileSync(
-      join(
-        metadata.target_directory,
-        'wasm32-unknown-unknown',
-        profile,
-        'salp_molang_compiler.wasm'
-      )
+      join(metadata.target_directory, 'wasm32-unknown-unknown', profile, `${crate}.wasm`)
     )
   )
   const module = new WebAssembly.Module(bytes)
-  if (WebAssembly.Module.imports(module).length)
-    throw new Error('Molang compiler must have no host imports')
-  if (profile === 'release') {
-    const compressed = gzipSync(bytes, { level: 9 }).length
-    if (compressed > 28 * 1024)
-      throw new Error(`Release Molang compiler exceeds 28 KiB gzip: ${compressed}`)
+  if (WebAssembly.Module.imports(module).length) throw new Error(`${crate} has host imports`)
+  const compressed = gzipSync(bytes, { level: 9 }).length
+  if (profile === 'release' && compressed > limit)
+    throw new Error(`Release ${crate} exceeds ${limit} bytes gzip: ${compressed}`)
+  if (bytes.length > 512 * 1024) throw new Error(`${crate} exceeds 512 KiB: ${bytes.length}`)
+  const names = new Set(WebAssembly.Module.exports(module).map(item => item.name))
+  for (const name of ['memory', ...exports]) {
+    if (!names.has(name)) throw new Error(`${crate} does not export ${name}`)
   }
-  if (bytes.length > 512 * 1024) throw new Error(`Molang compiler exceeds 512 KiB: ${bytes.length}`)
-  const exports = new Set(WebAssembly.Module.exports(module).map(item => item.name))
-  for (const name of ['memory', 'allocate', 'release', 'compile']) {
-    if (!exports.has(name)) throw new Error(`Missing Molang compiler export: ${name}`)
-  }
-  const directory = join(PACKAGE, 'src/generated')
   mkdirSync(directory, { recursive: true })
-  const binary = join(directory, 'compiler.wasm')
-  let previousBytes
-  try {
-    previousBytes = readFileSync(binary)
-  } catch {
-    /* first build */
+  const write = (file, contents) => {
+    const path = join(directory, file)
+    // An unchanged file keeps its time, so that watchers stay quiet.
+    if (!existsSync(path) || !readFileSync(path).equals(contents)) writeFileSync(path, contents)
   }
-  if (!previousBytes?.equals(bytes)) writeFileSync(binary, bytes)
-  const output = join(directory, 'compiler.ts')
-  const source = `// Generated by packages/molang/scripts/build-compiler.mjs (${profile} profile).\nexport const compilerBytes = '${bytes.toString('base64')}';\n`
-  let previous
-  try {
-    previous = readFileSync(output, 'utf8')
-  } catch {
-    /* first build */
-  }
-  if (previous !== source) writeFileSync(output, source)
-  console.log(`Molang compiler (${profile}): ${bytes.length} bytes, no host imports`)
+  write(`${name}.wasm`, bytes)
+  write(
+    `${name}.ts`,
+    Buffer.from(
+      `// Generated from ${crate} (${profile} profile).\nexport const ${name}Bytes = '${bytes.toString('base64')}';\n`
+    )
+  )
+  console.log(`${crate} (${profile}): ${bytes.length} bytes, ${compressed} gzip, no host imports`)
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+export const build = options =>
+  buildModule(
+    {
+      crate: 'salp_molang_compiler',
+      directory: fileURLToPath(new URL('../src/generated', import.meta.url)),
+      name: 'compiler',
+      exports: ['allocate', 'release', 'compile'],
+      limit: 28 * 1024,
+      optLevel: 's'
+    },
+    options
+  )
+
+/** Run `build` with the arguments of the script at `url`, if that was started. */
+export function main(url, build) {
+  if (!process.argv[1] || url !== pathToFileURL(resolve(process.argv[1])).href) return
   const args = process.argv.slice(2)
   if (args.some(arg => !['--offline', '--release'].includes(arg)))
-    throw new Error('Usage: node scripts/build-compiler.mjs [--offline] [--release]')
+    throw new Error(`Usage: node ${process.argv[1]} [--offline] [--release]`)
   build({ offline: args.includes('--offline'), release: args.includes('--release') })
 }
+
+main(import.meta.url, build)

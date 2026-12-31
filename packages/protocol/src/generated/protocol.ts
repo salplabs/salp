@@ -417,9 +417,9 @@ export type ClassifyFilesRequest = { files: Array<FileToClassify>, };
 
 export type CommitPermit = { session: string, revision: number, };
 
-export type ContentLogRequest = { "type": "read", path: string | null, };
+export type ContentLogRequest = { "type": "read", path: string | null, } | { "type": "identify", projectPath: string, folders: Array<string>, };
 
-export type ContentLogResponse = { "type": "snapshot", paths: Array<string>, path: string | null, text: string, startOffset: string, endOffset: string, truncated: boolean, };
+export type ContentLogResponse = { "type": "packs", sources: { [key in string]: string | null }, } | { "type": "snapshot", paths: Array<string>, path: string | null, text: string, startOffset: string, endOffset: string, modifiedMs: number | null, truncated: boolean, };
 
 export type DebuggerCommand = "setBreakpoints" | "stackTrace" | "scopes" | "variables" | "evaluate" | "continue" | "pause" | "next" | "stepIn" | "stepOut" | "resume";
 
@@ -2374,6 +2374,10 @@ name: string, path: string,
  */
 displayName?: string,
 /**
+ * Set for installed worlds when a project is open.
+ */
+belongsToProject?: boolean,
+/**
  * The Minecraft it is installed in.
  */
 edition?: MinecraftEdition, };
@@ -2438,7 +2442,11 @@ export type WorldSyncExecuteRequest = { projectPath: string,
  */
 plan: SyncPlan, };
 
-export type WorldSyncPlanRequest = { projectPath: string, direction: SyncDirection, worldName?: string | null, backup: boolean, };
+export type WorldSyncPlanRequest = { projectPath: string, direction: SyncDirection, worldName?: string | null,
+/**
+ * Exact installed source selected in the desktop app for a pull.
+ */
+installedPath?: string, backup: boolean, };
 
 export type WorldsList = {
 /**
@@ -2647,6 +2655,7 @@ export const SERVICE_ROUTES = {
     detach: ['empty'],
   },
   contentLog: {
+    identify: ['packs'],
     read: ['snapshot'],
   },
   lint: {

@@ -2,7 +2,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  onCleanup,
   type Accessor,
   type Signal
 } from '@solidjs/signals'
@@ -13,25 +12,19 @@ export function useBiomeTintPreviewState(
   context: Accessor<object | null | undefined>,
   path: Accessor<string>
 ) {
-  let store = biomeTintPreviewStore(context(), path())
-  const [read, setState] = createSignal(store.get())
-  let stop = store.subscribe(() => setState(store.get()))
-  createEffect(
-    () => [context(), path()] as const,
-    ([owner, file]) => {
-      stop()
-      store = biomeTintPreviewStore(owner, file)
-      setState(store.get())
-      stop = store.subscribe(() => setState(store.get()))
-    },
-    { defer: true }
-  )
-  onCleanup(() => stop())
+  const current = createMemo(() => biomeTintPreviewStore(context(), path()))
+  const [read, setState] = createSignal(() => current().get())
+  createEffect(current, store => {
+    // A sibling can edit the shared preferences before this effect settles.
+    setState(store.get())
+    return store.subscribe(() => setState(store.get()))
+  })
   const field = <K extends keyof BiomeTintPreviewState>(
     key: K
   ): Signal<BiomeTintPreviewState[K]> => [
     createMemo(() => read()[key]),
     (value => {
+      const store = current()
       const next: BiomeTintPreviewState[K] =
         typeof value === 'function' ? value(store.get()[key]) : (value as BiomeTintPreviewState[K])
       store.set(key, next)

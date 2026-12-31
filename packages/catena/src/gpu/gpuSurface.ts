@@ -6,7 +6,7 @@ import {
   type Gpu,
   type Screen
 } from '@salpland/gpu'
-import { type Changes, FRAME, type Graph, NONE } from '../graph'
+import { type Changes, FRAME, type Graph, NONE, PIN_MASK, type Texts } from '../graph'
 import { FONT_SIZE, HEADERS_SCALE, type Scene, type Surface, type Theme } from '../scene'
 import type { SlotSet } from '../slots'
 import { Glyphs } from '../text'
@@ -30,6 +30,8 @@ const DEPTH_FORMAT = 'depth32float'
 const MOST_ATLASES = 4
 /** Glyphs that are out of sight cost the GPU less than another call to draw. */
 const LARGEST_GAP = 3000
+/** The same for pins, which are worth less: a card far from all others must not cost much. */
+const LARGEST_PIN_GAP = 256
 /** With more changed places than this, one large upload is cheaper than many small ones. */
 const MOST_UPLOADS = 64
 
@@ -48,13 +50,13 @@ type Programs = Awaited<ReturnType<typeof compile>>
 const programs = new WeakMap<GPUDevice, Promise<Programs>>()
 
 /** A surface that the GPU draws, or null where that is not possible. */
-export async function createGpuSurface(graph: Graph): Promise<GpuSurface | null> {
+export async function createGpuSurface(graph: Graph, texts: Texts): Promise<GpuSurface | null> {
   const gpu = await connectGpu()
   if (!gpu) return null
   let ready = programs.get(gpu.device)
   if (!ready) programs.set(gpu.device, (ready = compile(gpu)))
   const compiled = await ready
-  return connected === gpu ? new GpuSurface(gpu, compiled, graph) : null
+  return connected === gpu ? new GpuSurface(gpu, compiled, graph, texts) : null
 }
 
 async function compile({ device, format }: Gpu) {
@@ -246,7 +248,8 @@ export class GpuSurface implements Surface {
   constructor(
     private readonly gpu: Gpu,
     private readonly programs: Programs,
-    private readonly graph: Graph
+    private readonly graph: Graph,
+    texts: Texts
   ) {
     const { device } = gpu
     this.#device = device
@@ -260,7 +263,7 @@ export class GpuSurface implements Surface {
     })
     this.#tables = [0, 1, 2, 3].map(() => new Mirror(device, STORAGE))
     this.#visible = new Mirror(device, VERTEX)
-    this.#texts = new Letters(graph)
+    this.#texts = new Letters(graph, texts)
     this.#letters = new Mirror(device, VERTEX)
   }
 
@@ -335,7 +338,7 @@ export class GpuSurface implements Surface {
     canvas.style.height = `${canvas.height / this.#density}px`
   }
 
-  draw(scene: Scene): boolean {
+  draw(scene: Scene, isRepeat: boolean): boolean {
     const { pipelines } = this.programs
     const screen = this.#screen
     const glyphs = this.#glyphs
@@ -351,6 +354,7 @@ export class GpuSurface implements Surface {
     this.#writeSettings(scene, isSharp)
 
     const encoder = device.createCommandEncoder()
+    if (!isRepeat) screen.outdate()
     const texture = screen.nextTexture()
     this.#attachment.view = texture.createView()
     this.#depthAttachment.view = this.#depthView!
@@ -396,7 +400,9 @@ export class GpuSurface implements Surface {
       this.#lastScreen = undefined
       screen.show()
     }
-    return !screen.isFilled || !this.#atlas!.isComplete || !(isSharp || scene.isMoving)
+    if (this.#atlas!.isComplete && (isSharp || scene.isMoving)) return !screen.isCurrent
+    screen.outdate()
+    return true
   }
 
   dispose(): void {
@@ -412,6 +418,8 @@ export class GpuSurface implements Surface {
   }
 
   #shownFrames = 0
+  /** Enough for every row that a pin can belong to. */
+  readonly #bands = new Int32Array((PIN_MASK + 1) >> 11)
 
   #cull(scene: Scene): number {
     const { graph } = this
@@ -426,27 +434,39 @@ export class GpuSurface implements Surface {
     return list.count
   }
 
-  /** One bit per band of row slots. Emit disjoint runs in pin order, even after raises. */
+  /** One bit per 32 row slots. Emit disjoint runs in pin order, even after raises. */
   #drawPins(pass: GPURenderPassEncoder, shown: Int32Array, count: number): void {
     const { graph } = this
     const { firstRow, rowCount, rowEnd } = graph
-    const span = Math.ceil(rowEnd / 32)
-    let bands = 0
+    const bands = this.#bands
     for (let at = 0; at < count; at++) {
       const node = shown[at]!
       const first = firstRow[node]!
       const end = first + rowCount[node]!
-      for (let band = Math.floor(first / span); band * span < end; band++) bands |= 1 << band
+      for (let band = first >> 5; band << 5 < end; band++) bands[band >> 5]! |= 1 << band
     }
-    while (bands) {
-      const start = 31 - Math.clz32(bands & -bands)
-      let end = start
-      do {
-        bands &= bands - 1
-        end++
-      } while (end < 32 && bands & (1 << end))
-      pass.draw(4, (Math.min(end * span, rowEnd) - start * span) * 2, 0, start * span * 2)
+    for (let word = 0; word << 10 < rowEnd; word++) {
+      for (let bits = bands[word]!; bits; bits &= bits - 1) {
+        const first = (word * 32 + 31 - Math.clz32(bits & -bits)) << 6
+        this.#extend(pass, first, Math.min(first + 64, rowEnd * 2), LARGEST_PIN_GAP)
+      }
+      bands[word] = 0
     }
+    this.#extend(pass)
+  }
+
+  #start = 0
+  #stop = 0
+
+  /** Draws everything up to a range that is far away, which the next call goes on from. */
+  #extend(pass: GPURenderPassEncoder, first = NONE, stop = 0, gap = 0): void {
+    if (this.#stop && first >= this.#start && first - this.#stop < gap) {
+      this.#stop = Math.max(this.#stop, stop)
+      return
+    }
+    if (this.#stop) pass.draw(4, this.#stop - this.#start, 0, this.#start)
+    this.#start = first
+    this.#stop = stop
   }
 
   #upload(): void {
@@ -559,21 +579,13 @@ export class GpuSurface implements Surface {
   #drawLetters(pass: GPURenderPassEncoder, shown: Int32Array, end: number): void {
     const { first: firstLetter, count: letterCount } = this.#texts
     // Nodes that were added together are next to each other, so sorting is not worth it.
-    let start = 0
-    let stop = 0
     for (let at = 0; at < end; at++) {
       const node = shown[at]!
       const size = letterCount[node]!
-      if (!size) continue
       const first = firstLetter[node]!
-      if (stop && first >= start && first - stop < LARGEST_GAP) stop = Math.max(stop, first + size)
-      else {
-        if (stop) pass.draw(4, stop - start, 0, start)
-        start = first
-        stop = first + size
-      }
+      if (size) this.#extend(pass, first, first + size, LARGEST_GAP)
     }
-    if (stop) pass.draw(4, stop - start, 0, start)
+    this.#extend(pass)
   }
 }
 

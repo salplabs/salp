@@ -1,5 +1,5 @@
 import { normalizeMolangExpressions } from '@salpland/molang/json'
-import { jsoncNodeValue, parentPointerOf } from '@salpland/json-source'
+import { Jsonc, jsoncNodeValue, parentPointerOf } from '@salpland/json-source'
 import { applyParticleEffectEdit, type ParticleEffectEdit } from './effectEdits'
 import { isParticleAxis, particleField, particleKindRefusal } from './fields'
 import {
@@ -26,7 +26,7 @@ export function editParticleSource(
   source: string,
   commands: readonly ParticleSourceCommand[]
 ): string {
-  let result = source
+  let result = new Jsonc(source)
   for (const [index, command] of commands.entries()) {
     try {
       const next = applyParticleEffectEdit(result, plan(result, command))
@@ -40,10 +40,10 @@ export function editParticleSource(
       )
     }
   }
-  return result
+  return result.source
 }
 
-function plan(source: string, command: ParticleSourceCommand): ParticleEffectEdit {
+function plan(source: Jsonc, command: ParticleSourceCommand): ParticleEffectEdit {
   switch (command.op) {
     case 'set':
       if (isParticleAxis(command.pointer)) requireList(source, command.pointer)
@@ -96,7 +96,7 @@ function plan(source: string, command: ParticleSourceCommand): ParticleEffectEdi
 }
 
 /** Writing one axis without a list would add the key `0` to an object, such as a gradient. */
-function requireList(source: string, pointer: string) {
+function requireList(source: Jsonc, pointer: string) {
   const vector = parentPointerOf(pointer)
   const list = jsoncNodeValue(source, vector)
   if (list === undefined || (isParticleAxis(pointer) && !Array.isArray(list)))
@@ -104,7 +104,7 @@ function requireList(source: string, pointer: string) {
 }
 
 function value(
-  source: string,
+  source: Jsonc,
   pointer: string,
   build: (slot: ReturnType<typeof particleRandomSlot>['slot']) => ParticleValue
 ): ParticleEffectEdit {

@@ -1,3 +1,4 @@
+import { Jsonc } from '@salpland/json-source'
 import {
   DEFAULT_PARTICLE_PREVIEW_SETTINGS,
   applyParticleEffectEdit,
@@ -49,8 +50,8 @@ type Example = {
 
 /** What applying the template would put into a new file. */
 function templateSource(template: ParticleStudioTemplate): Record<string, unknown> {
-  const text = applyParticleEffectEdit(
-    '{"particle_effect":{"description":{"identifier":"example:example"}}}',
+  const effect = applyParticleEffectEdit(
+    new Jsonc('{"particle_effect":{"description":{"identifier":"example:example"}}}'),
     {
       kind: 'template',
       template,
@@ -59,7 +60,7 @@ function templateSource(template: ParticleStudioTemplate): Record<string, unknow
       layout: PARTICLE_SPRITE_LAYOUT
     }
   )
-  return JSON.parse(text!) as Record<string, unknown>
+  return JSON.parse(effect!.source) as Record<string, unknown>
 }
 
 /**
@@ -101,7 +102,8 @@ export function createParticleGallery(options: { still: boolean }) {
         import('~/shared/preview/scenePrimitives'),
         import('@salpland/particle-renderer')
       ])
-      if (disposed || !examples.has(example)) return
+      const isCurrent = () => !disposed && examples.has(example)
+      if (!isCurrent()) return
       const { template } = example
       const document = { path: template.value, source: templateSource(template) }
       const config = parseParticleDocument(document)
@@ -114,9 +116,11 @@ export function createParticleGallery(options: { still: boolean }) {
           run: createParticleStageRun(settings),
           anchor: new three.Group(),
           fired: null,
-          duration: Math.min(6, inferParticleDuration(config) + 1)
+          duration: Math.min(6, inferParticleDuration(config) + 1),
+          isCurrent
         })
       )
+      if (!isCurrent()) return
       const ends = Math.max(0, ...trace.lives.map(life => life.diedAt ?? 0))
       const run = createParticleStageRun(settings)
       runtime = new particles.ParticleRuntime({

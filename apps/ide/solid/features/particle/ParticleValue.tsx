@@ -10,6 +10,7 @@ import {
   type ParticleValue,
   type ParticleValueKind
 } from '@salpland/editor-particle'
+import { jsonEquals } from '@salpland/json-source/jsonEquals'
 import { Button, NumberScrubField, PropertyRow, ValueKindField } from '@salpland/ui'
 import type { JSX } from '@solidjs/web'
 import { createMemo, createSignal, For, Match, Show, Switch as Branch } from 'solid-js'
@@ -79,8 +80,10 @@ export function ParticleValueField(props: ParticleValueFieldProps) {
       : ((index === null ? undefined : props.fallback?.[index]) ?? field().fallback)
   const pointerAt = (index: number | null) =>
     index === null ? props.pointer : `${props.pointer}/${index}`
-  const parts = createMemo<ParticleReadValue[]>(() =>
-    indexes().map(index => document.read(pointerAt(index), fallbackAt(index)))
+  // Every edit makes a new document; a field only follows its own value.
+  const parts = createMemo<ParticleReadValue[]>(
+    () => indexes().map(index => document.read(pointerAt(index), fallbackAt(index))),
+    { equals: jsonEquals }
   )
   const authored = () => document.value(props.pointer) !== undefined
 

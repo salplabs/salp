@@ -1,3 +1,5 @@
+import type { PixelRect } from '@salpland/editor-texture'
+import { StudioDelta, textureEdit, type EditedImage } from './texturePixels'
 import { openMaterial, type MaterialPass, type Pixels } from '@salpland/pyrosome/material'
 import { frameLoop, orbit } from '@salpland/pyrosome/orbit'
 import { parseBedrockHexColorOrDefault } from '@salpland/particle-renderer/core'
@@ -8,7 +10,7 @@ export type TextureUniform =
   | string
 
 type TextureLayer = {
-  imageData?: Pixels | null
+  imageData?: Pixels | StudioDelta | null
   uniform?: TextureUniform | null
 }
 
@@ -26,7 +28,12 @@ export type TextureSetInput = {
   mers?: TextureLayer | null
 }
 
+/** Where the camera orbits: the point it looks at, its angles and its distance. */
+export type MaterialOrbit = ReturnType<typeof orbit>['state']
+
 type TextureSetRendererOptions = {
+  /** Look from here instead of fitting the material. */
+  orbit?: MaterialOrbit
   onError?: (error: unknown) => void
   maxSegments?: number
   maxPixelRatio?: number
@@ -38,6 +45,7 @@ type TextureSetRendererOptions = {
 }
 
 export type TextureSetRenderer = {
+  readonly orbit: MaterialOrbit
   update(input: TextureSetInput): void
   setFrame(index: number): void
   setLighting(intensity: number): void
@@ -119,7 +127,7 @@ export function createTextureSetRenderer(
 ): TextureSetRenderer {
   const params = new Float32Array(52)
   const layers: (TextureLayer | null | undefined)[] = Array(7)
-  const uploaded: (Pixels | null)[] = Array(7).fill(null)
+  const uploaded: (Pixels | StudioDelta | null)[] = Array(7).fill(null)
   const maxSegments = options.maxSegments ?? 128
   const maxRatio = options.maxPixelRatio ?? 2
   params[15] = options.lightIntensity ?? 1.35
@@ -165,7 +173,8 @@ export function createTextureSetRenderer(
       h = slot >= 0 ? w : (image?.height ?? 1)
     params[16] = w / h
     if (!fitted) {
-      controls.fit(w / h)
+      if (options.orbit) controls.follow({ state: options.orbit })
+      else controls.fit(w / h)
       fitted = true
     }
     // Flat surfaces need only a single quad even for a 4K albedo.
@@ -196,24 +205,51 @@ export function createTextureSetRenderer(
   function render() {
     if (pass && fitted) frames.now()
   }
+  function patch(index: number, image: Pixels, rect: PixelRect) {
+    // Damage is in strip coordinates, but the GPU holds one square slot.
+    const start = slot < 0 ? 0 : slot * image.width
+    const top = Math.max(0, rect.y - start)
+    const bottom = Math.min(slot < 0 ? image.height : image.width, rect.y + rect.height - start)
+    if (bottom > top)
+      pass!.upload(index, image, slot, { left: rect.x, top, right: rect.x + rect.width, bottom })
+  }
   function draw(seconds: number) {
     if (!pass) return false
     for (let i = 0; i < 7; i++) {
       const image = layers[i]?.imageData ?? null,
         old = uploaded[i]
-      if (
-        (image === null && old === null) ||
-        (slot === uploadedSlot &&
-          (image === old ||
-            (old &&
-              image &&
-              old.data === image.data &&
-              old.width === image.width &&
-              old.height === image.height)))
-      )
-        continue
-      if (slot < 0) pass.upload(i, image)
-      else pass.upload(i, image, slot)
+      const sameSlot = slot === uploadedSlot
+      if (image === old && (!image || sameSlot)) continue
+      const pixels = image instanceof StudioDelta ? image.readPixels() : image
+      if (sameSlot && old && image && old.width === image.width && old.height === image.height) {
+        if (image instanceof StudioDelta) {
+          // A frame can consume several queued gestures. Prove the ancestry
+          // before uploading, then read all rectangles from the final cursor.
+          let base: Pixels | StudioDelta = image
+          while (base instanceof StudioDelta && base !== old && base.previous) {
+            base = base.previous instanceof StudioDelta ? base.previous : base.previous.imageData
+          }
+          if (base === old) {
+            let step: StudioDelta | undefined = image
+            while (step && step !== old) {
+              for (const { rect } of step.regions) patch(i, pixels!, rect)
+              step = step.previous instanceof StudioDelta ? step.previous : undefined
+            }
+            uploaded[i] = image
+            continue
+          }
+        } else if (!(old instanceof StudioDelta)) {
+          if (old.data === image.data) continue
+          const edit = (image as EditedImage)[textureEdit]
+          if (edit?.base.deref() === old.data) {
+            if (edit.rect) patch(i, image, edit.rect)
+            uploaded[i] = image
+            continue
+          }
+        }
+      }
+      if (slot < 0) pass.upload(i, pixels)
+      else pass.upload(i, pixels, slot)
       uploaded[i] = image
     }
     uploadedSlot = slot
@@ -251,5 +287,5 @@ export function createTextureSetRenderer(
     pass = next
     invalidate()
   }, fail)
-  return { update, setFrame, setLighting, render, resize, dispose }
+  return { orbit: controls.state, update, setFrame, setLighting, render, resize, dispose }
 }

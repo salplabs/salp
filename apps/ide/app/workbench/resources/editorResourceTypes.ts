@@ -172,6 +172,8 @@ export type DocumentResource<T> = Omit<
       readonly revision: number
       readonly source: string
       readonly text: EditorDocument['text']
+      /** The version of the document, which `base` is one of as well. */
+      readonly version: number
       readonly sourceEdit?: { base: number; from: number; to: number; added: number }
     }
     subscribeEdits?(listener: () => void): () => void
@@ -408,6 +410,8 @@ export type BinaryResourceOptions<T> = {
   revert?: () => Promise<Uint8Array | undefined>
   /** Retained documents can defer full encoding until the save boundary. */
   encodeOnCommit?: boolean
+  /** Coalesce expensive overlays while retaining each edit in history. */
+  overlayDelay?(value: T): number
 }
 
 export type ProjectBinaryResourceOptions<T> = Omit<
