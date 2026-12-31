@@ -345,7 +345,7 @@ pub(crate) async fn load_world_chunks(
     let parsed_dimension = Dimension::from_raw(dimension_raw);
     let store = &state.previews;
     let (generation, request_generation) =
-        take_generation(&store, &session_id, request.generation)?;
+        take_generation(store, &session_id, request.generation)?;
     ensure_load_current(&generation, request_generation)?;
     let lease = store.session(&session_id)?;
     let session = lease.borrow();
@@ -447,7 +447,7 @@ pub(crate) async fn load_world_regions(
     let parsed_dimension = Dimension::from_raw(dimension_raw);
     let store = &state.previews;
     let (generation, request_generation) =
-        take_generation(&store, &session_id, request.generation)?;
+        take_generation(store, &session_id, request.generation)?;
     ensure_load_current(&generation, request_generation)?;
     let lease = store.session(&session_id)?;
     let mut session = lease.borrow_mut();

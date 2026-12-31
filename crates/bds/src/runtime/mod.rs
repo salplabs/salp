@@ -126,6 +126,8 @@ fn process_opened(_: u32, _: u16) -> bool {
     false
 }
 
+/// Only the virtual machine on macOS needs more than `instance` and `output`.
+#[cfg_attr(not(target_os = "macos"), expect(dead_code))]
 pub(crate) struct Launch<'a> {
     pub data_root: &'a Path,
     pub instance: &'a Instance,

@@ -7,6 +7,9 @@
 //! callers can invoke the same operations directly without linking unrelated
 //! domains or carrying the largest request future through every call.
 
+// The browser runs one thread and shares the same types as the other hosts.
+#![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
+
 #[cfg(all(feature = "bds", not(target_arch = "wasm32")))]
 mod bds;
 #[cfg(all(

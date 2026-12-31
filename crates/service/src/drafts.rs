@@ -356,7 +356,7 @@ struct Slot {
 
 #[cfg(not(all(feature = "language", feature = "lint")))]
 #[derive(Default)]
-pub(crate) struct DraftAnalyses;
+pub(crate) struct DraftAnalyses {}
 
 /// How long the project's files count as unchanged between edits of an agent.
 #[cfg(all(feature = "language", feature = "lint"))]

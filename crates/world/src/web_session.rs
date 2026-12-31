@@ -335,7 +335,7 @@ pub async fn open_world_db_snapshot(
             continue;
         }
         let bytes = read_source_file(fs, &path).await?;
-        seed_file(&*env, &virtual_dir.join(&relative), &bytes)?;
+        seed_file(&env, &virtual_dir.join(&relative), &bytes)?;
         originals.insert(relative, hash_file(&bytes));
     }
     let mut snapshot = WebWorldSnapshot {

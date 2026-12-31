@@ -220,10 +220,9 @@ fn read_file(bytes: &[u8]) -> Option<SavedFile> {
 /// Wait for other processes that save the ownership of this project. Their
 /// saves take milliseconds; one that hangs does not stop this one.
 async fn lock(fs: &dyn ProjectFs, path: &Utf8Path) -> Option<salp_fs::WriteLock> {
+    #[cfg(feature = "native")]
     for _ in 0..200 {
         match fs.lock_file(path).await {
-            Ok(lock) => return Some(lock),
-            #[cfg(feature = "native")]
             Err(salp_fs::FsError::Io {
                 kind: std::io::ErrorKind::WouldBlock,
                 ..
@@ -231,10 +230,11 @@ async fn lock(fs: &dyn ProjectFs, path: &Utf8Path) -> Option<salp_fs::WriteLock>
                 let pause = || std::thread::sleep(std::time::Duration::from_millis(5));
                 let _ = tokio::task::spawn_blocking(pause).await;
             }
-            Err(_) => return None,
+            lock => return lock.ok(),
         }
     }
-    None
+    // A browser has no other process to wait for.
+    fs.lock_file(path).await.ok()
 }
 
 impl BuildCache {
