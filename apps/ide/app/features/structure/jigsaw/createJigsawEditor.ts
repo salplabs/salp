@@ -24,6 +24,8 @@ import {
   emptyPoolElement,
   isNamespacedIdentifier,
   newPoolSource,
+  placeOfPiece,
+  placeOfSetEntry,
   poolElement,
   poolPathFor,
   removePoolElement,
@@ -31,7 +33,8 @@ import {
   setElementField,
   setPoolFallback,
   setSetField,
-  setStructureField
+  setStructureField,
+  shownPiece
 } from './jigsawEdits'
 import {
   defineStructureChanges,
@@ -352,8 +355,26 @@ export function createJigsawEditor(options: {
     return editText('add structure to set', path, draft => addSetStructure(draft, identifier))
   }
 
+  /** Changes the entry that the graph shows at `index`, wherever it is in the file by then. */
+  function editSetEntry(
+    label: string,
+    path: string,
+    index: number,
+    write: (draft: JigsawDraft, place: number) => void
+  ) {
+    const set = model()?.graph.structureSets.find(set => set.path === path)
+    const shown = (set?.structures ?? []).map(({ identifier: name, weight }) => ({ name, weight }))
+    return editText(label, path, draft => write(draft, placeOfSetEntry(draft, shown, shown[index])))
+  }
+
+  function setEntryWeight(path: string, index: number, weight: number) {
+    return editSetEntry('structure weight', path, index, (draft, place) =>
+      setSetField(draft, ['structures', place, 'weight'], weight)
+    )
+  }
+
   function removeSetEntry(path: string, index: number) {
-    return editText('remove structure from set', path, draft => removeSetStructure(draft, index))
+    return editSetEntry('remove structure from set', path, index, removeSetStructure)
   }
 
   // --- Setup ---------------------------------------------------------------
@@ -487,6 +508,20 @@ export function createJigsawEditor(options: {
     return pool.path
   }
 
+  /** Changes the piece that the graph shows at `index`, wherever it is in the file by then. */
+  function editPiece(
+    label: string,
+    pool: string,
+    index: number,
+    write: (draft: JigsawDraft, place: number) => void
+  ) {
+    const elements = model()?.pools.get(pool)?.elements ?? []
+    const root = model()?.behaviorPackRoot ?? 'BP'
+    const shown = elements.map(element => shownPiece(element, root))
+    const meant = shown[elements.findIndex(element => element.index === index)]
+    return editText(label, poolPath(pool), draft => write(draft, placeOfPiece(draft, shown, meant)))
+  }
+
   function updateElement(
     pool: string,
     index: number,
@@ -494,7 +529,9 @@ export function createJigsawEditor(options: {
     value: unknown,
     label = 'piece setting'
   ) {
-    return editText(label, poolPath(pool), draft => setElementField(draft, index, field, value))
+    return editPiece(label, pool, index, (draft, place) =>
+      setElementField(draft, place, field, value)
+    )
   }
 
   function addTemplateToPool(pool: string, templatePath: string, weight = 1) {
@@ -542,7 +579,7 @@ export function createJigsawEditor(options: {
     if (selected?.kind === 'element' && selected.pool === pool && selected.index === index) {
       selection[1]({ kind: 'pool', identifier: pool })
     }
-    return editText('remove piece', poolPath(pool), draft => removePoolElement(draft, index))
+    return editPiece('remove piece', pool, index, removePoolElement)
   }
 
   function setFallback(pool: string, fallback: string | null) {
@@ -662,10 +699,13 @@ export function createJigsawEditor(options: {
     connectorMatches,
     findConnector,
     readJson,
+    /** Changes with every edit of a linked file, before the graph follows. */
+    fileRevision: () => options.files()?.linkedRevision() ?? 0,
     updateStructure,
     updateStructureFields,
     updateSet,
     addSetEntry,
+    setEntryWeight,
     removeSetEntry,
     setUpStructure,
     setUpSet,

@@ -1,7 +1,9 @@
 import { isNamespacedIdentifier as isIdentifier } from '@salplabs/ide-runtime/browser/shell'
 import { isJsonObject, pathPointer, setAtPointer, valueAtPointer } from '@salplabs/json-source'
 import { Edits, SharedTape } from '@salplabs/json-source/tape'
+import type { JigsawGraphElement } from '@salplabs/ide-runtime/protocol'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
+import { structureLocation } from './jigsawModel'
 
 /** Format version written into files the jigsaw editor creates. */
 export const JIGSAW_FORMAT_VERSION = '1.21.100'
@@ -47,22 +49,84 @@ export function setStructureField(draft: JigsawDraft, field: Path, value: unknow
   setField(draft, [STRUCTURE_ROOT, ...field], value)
 }
 
-/** Where the graph's entry is in the file: the graph leaves out entries that name no structure. */
-function setStructureIndex(draft: JigsawDraft, index: number): number {
-  const named = [...listAt(draft, [SET_ROOT, 'structures']).entries()].filter(
-    ([, entry]) => isJsonObject(entry) && 'structure' in entry
-  )
-  if (!named[index]) throw new Error('This structure is no longer in the set.')
-  return named[index][0]
+/** An entry of a pool or a set as the graph shows it. */
+export type ShownEntry = { name: string; weight: number }
+
+/**
+ * Where in the file the entry is that somebody clicked. The graph follows the file with a delay, so
+ * its places may be old, and the entry is found by what it is. Among equal ones the order counts,
+ * but only if none of them came or went.
+ */
+function placeOf(
+  live: readonly ShownEntry[],
+  shown: readonly ShownEntry[],
+  meant: ShownEntry | undefined
+): number {
+  if (meant) {
+    const isNamesake = (entry: ShownEntry) => entry.name === meant.name
+    const isTwin = (entry: ShownEntry) => isNamesake(entry) && entry.weight === meant.weight
+    for (const isLike of [isNamesake, isTwin]) {
+      const places = live.flatMap((entry, at) => (isLike(entry) ? [at] : []))
+      const before = shown.filter(isLike)
+      if (places.length === before.length) return places[before.indexOf(meant)]!
+    }
+  }
+  throw new Error('The list changed in the meantime, so nothing was done. Please try again.')
+}
+
+const objectOf = (value: unknown) => (isJsonObject(value) ? value : {})
+const weightOf = (entry: Record<string, unknown>) =>
+  typeof entry.weight === 'number' ? entry.weight : 1
+
+const SINGLE = 'minecraft:single_pool_element'
+const FEATURE = 'minecraft:feature_pool_element'
+const EMPTY = 'minecraft:empty_pool_element'
+
+/** A piece's name is what it places, written as in a `location`. */
+export function shownPiece(element: JigsawGraphElement, behaviorPackRoot: string): ShownEntry {
+  const { kind, structurePath, feature, weight } = element
+  const place =
+    kind === 'single' ? structureLocation(structurePath ?? '', behaviorPackRoot) : feature
+  return { name: `${kind} ${place ?? ''}`, weight }
+}
+
+function livePiece(value: unknown): ShownEntry {
+  const entry = objectOf(value)
+  const { element_type: type = SINGLE, location, feature } = objectOf(entry.element)
+  const weight = weightOf(entry)
+  if (type === FEATURE) return { name: `feature ${feature ?? ''}`, weight }
+  if (type === EMPTY) return { name: 'empty ', weight }
+  if (type !== SINGLE) return { name: 'unsupported ', weight }
+  // As the graph reads it: `demo:hall` and `demo/hall` are the same file.
+  const place = `${location ?? ''}`
+    .trim()
+    .replaceAll(':', '/')
+    .replace(/\.mcstructure$/i, '')
+  return { name: `single ${place}`, weight }
+}
+
+export function placeOfPiece(
+  draft: JigsawDraft,
+  shown: readonly ShownEntry[],
+  meant: ShownEntry | undefined
+): number {
+  return placeOf(listAt(draft, [POOL_ROOT, 'elements']).map(livePiece), shown, meant)
+}
+
+export function placeOfSetEntry(
+  draft: JigsawDraft,
+  shown: readonly ShownEntry[],
+  meant: ShownEntry | undefined
+): number {
+  const live = listAt(draft, [SET_ROOT, 'structures']).map(value => {
+    const entry = objectOf(value)
+    return { name: `${entry.structure ?? ''}`, weight: weightOf(entry) }
+  })
+  return placeOf(live, shown, meant)
 }
 
 export function setSetField(draft: JigsawDraft, field: Path, value: unknown): void {
-  const [name, index, ...rest] = field
-  const path =
-    name === 'structures' && typeof index === 'number'
-      ? [name, setStructureIndex(draft, index), ...rest]
-      : field
-  setField(draft, [SET_ROOT, ...path], value)
+  setField(draft, [SET_ROOT, ...field], value)
 }
 
 export function setElementField(
@@ -107,7 +171,7 @@ export function addSetStructure(draft: JigsawDraft, identifier: string): void {
 }
 
 export function removeSetStructure(draft: JigsawDraft, index: number): void {
-  listAt(draft, [SET_ROOT, 'structures']).splice(setStructureIndex(draft, index), 1)
+  listAt(draft, [SET_ROOT, 'structures']).splice(index, 1)
 }
 
 export function newPoolSource(
