@@ -22,6 +22,8 @@ pub struct Request {
     pub method: Method,
     /// With the query.
     pub path: String,
+    /// The site a browser asks for, if it isn't this server's own page.
+    pub origin: Option<String>,
     cookies: Option<String>,
 }
 
@@ -90,14 +92,18 @@ async fn parse_request(stream: &mut TcpStream) -> Option<Request> {
         _ => return None,
     };
     let path = start.next()?.to_owned();
-    let cookies = lines
-        .filter_map(|line| line.split_once(':'))
-        .find(|(name, _)| name.trim().eq_ignore_ascii_case("cookie"))
-        .map(|(_, value)| value.trim().to_owned());
+    let headers: Vec<_> = lines.filter_map(|line| line.split_once(':')).collect();
+    let header = |wanted: &str| {
+        headers
+            .iter()
+            .find(|(name, _)| name.trim().eq_ignore_ascii_case(wanted))
+            .map(|(_, value)| value.trim().to_owned())
+    };
     Some(Request {
         method,
         path,
-        cookies,
+        origin: header("origin"),
+        cookies: header("cookie"),
     })
 }
 

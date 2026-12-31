@@ -143,16 +143,40 @@ async fn serve(listener: TcpListener, served: Arc<Served>) {
     }
 }
 
+/// The web app, and one that runs on this computer at any port.
+fn may_read(origin: &str) -> bool {
+    let host = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"));
+    origin == WEB_APP
+        || ["localhost", "127.0.0.1", "[::1]"].iter().any(|local| {
+            host.and_then(|host| host.strip_prefix(local))
+                .is_some_and(|port| {
+                    port.is_empty()
+                        || port
+                            .strip_prefix(':')
+                            .is_some_and(|port| port.parse::<u16>().is_ok())
+                })
+        })
+}
+
 async fn handle(mut stream: TcpStream, served: &Served) -> std::io::Result<()> {
     let Some(request) = read_request(&mut stream).await else {
         return Ok(());
     };
-    // Any page may read the data, which is public. Browsers ask first before a
-    // page of the internet reaches this computer.
+    // Only browsers send an origin; other programs on this computer may read
+    // the folder anyway.
+    let origin = request.origin.as_deref().unwrap_or(WEB_APP);
+    if !may_read(origin) {
+        let body = b"Only Salp's web app may read this data";
+        let vary = [("Vary", "Origin")];
+        return respond(&mut stream, "403 Forbidden", "text/plain", body, &vary).await;
+    }
+    // Browsers ask first before a page of the internet reaches this computer.
     let shared = [
-        ("Access-Control-Allow-Origin", "*"),
+        ("Access-Control-Allow-Origin", origin),
         ("Access-Control-Allow-Private-Network", "true"),
-        ("Cross-Origin-Resource-Policy", "cross-origin"),
+        ("Vary", "Origin"),
     ];
     if request.method == Method::Options {
         return respond(&mut stream, "204 No Content", "text/plain", b"", &shared).await;
@@ -181,5 +205,34 @@ async fn handle(mut stream: TcpStream, served: &Served) -> std::io::Result<()> {
             respond(&mut stream, "200 OK", media, revision.as_bytes(), &shared).await
         }
         _ => respond(&mut stream, "404 Not Found", "text/plain", b"", &shared).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_salp_and_this_computer_may_read_the_data() {
+        for origin in [
+            WEB_APP,
+            "http://localhost:3000",
+            "https://localhost",
+            "http://127.0.0.1:5173",
+            "http://[::1]:3000",
+        ] {
+            assert!(may_read(origin), "{origin}");
+        }
+        for origin in [
+            "null",
+            "https://example.com",
+            "http://edit.salp.app",
+            "https://edit.salp.app.example.com",
+            "http://localhost.example.com",
+            "http://localhost:3000.example.com",
+            "http://127.0.0.10",
+        ] {
+            assert!(!may_read(origin), "{origin}");
+        }
     }
 }

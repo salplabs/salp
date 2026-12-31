@@ -49,6 +49,13 @@ pub async fn run(folder: &Path, update: bool) -> Result<()> {
     for owner in [SHARED, TARGET] {
         collect(folder, owner, &mut examples)?;
     }
+    if examples.is_empty() {
+        miette::bail!(
+            help = "Add files to <folder>/tests/<file type>/valid or invalid.",
+            "No examples to test in {}",
+            folder.display()
+        );
+    }
     let mut problems = Vec::new();
     let mut updated = 0;
     for example in &examples {

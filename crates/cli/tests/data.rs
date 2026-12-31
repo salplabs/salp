@@ -78,6 +78,21 @@ fn the_data_passes_its_own_tests_and_update_writes_what_is_expected() {
     assert!(!output.status.success(), "a valid example has no problems");
 }
 
+#[test]
+fn data_without_examples_fails() {
+    let data = data();
+    for folder in ["salp", "bedrock"] {
+        let tests = data.path().join(folder).join("tests");
+        if tests.exists() {
+            fs::remove_dir_all(tests).unwrap();
+        }
+    }
+    let output = test_data(data.path(), &[]);
+    assert!(!output.status.success());
+    let problem = text(&output.stderr);
+    assert!(problem.contains("No examples to test"), "{problem}");
+}
+
 struct Running(Child);
 
 impl Drop for Running {
@@ -87,20 +102,32 @@ impl Drop for Running {
     }
 }
 
-fn get(port: u16, path: &str) -> Vec<u8> {
+/// The headers and the body that `port` answers with.
+fn ask(port: u16, method: &str, path: &str, origin: Option<&str>) -> (String, Vec<u8>) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
-    write!(stream, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+    let origin = origin.map_or(String::new(), |origin| format!("Origin: {origin}\r\n"));
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{origin}\r\n"
+    )
+    .unwrap();
     let mut answer = Vec::new();
     stream.read_to_end(&mut answer).unwrap();
     let end = answer
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
         .unwrap();
-    assert!(answer.starts_with(b"HTTP/1.1 200"));
-    answer.split_off(end + 4)
+    let body = answer.split_off(end + 4);
+    (text(&answer), body)
+}
+
+fn get(port: u16, path: &str) -> Vec<u8> {
+    let (head, body) = ask(port, "GET", path, None);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    body
 }
 
 #[test]
@@ -136,6 +163,17 @@ fn dev_serves_each_good_save_and_keeps_it_through_a_bad_one() {
     let first = get(port, "/data.bin");
     assert!(first == fs::read(&bundle).unwrap());
     let revision = text(&get(port, "/revision"));
+    for origin in ["https://edit.salp.app", "http://localhost:3000"] {
+        let allowed = format!("Access-Control-Allow-Origin: {origin}\r\n");
+        for (method, status) in [("OPTIONS", "204"), ("GET", "200")] {
+            let (head, _) = ask(port, method, "/data.bin", Some(origin));
+            assert!(head.starts_with(&format!("HTTP/1.1 {status}")), "{head}");
+            assert!(head.contains(&allowed), "{head}");
+        }
+    }
+    let (head, _) = ask(port, "GET", "/data.bin", Some("https://example.com"));
+    assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+    assert!(!head.contains("Access-Control"), "{head}");
 
     let file = data.path().join("bedrock/minecraftVersions.json");
     let versions = fs::read_to_string(&file).unwrap();
