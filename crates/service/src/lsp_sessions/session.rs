@@ -466,7 +466,8 @@ impl LspSessionState {
     /// Single skip-sweep decision point: suppresses the initial full workspace
     /// sweep ONLY after both `initialize` and `install_seed` have completed,
     /// the seed journal was empty, and the verified-fresh snapshot file list
-    /// matches the captured workspace membership exactly.
+    /// matches the captured workspace membership exactly. Unsaved text can
+    /// change the findings of closed files, so that needs the sweep too.
     fn maybe_skip_initial_sweep(&mut self) {
         if !self.server.workspace_diagnostics_enabled() || self.seed.is_collecting() {
             return;
@@ -479,6 +480,7 @@ impl LspSessionState {
                 .seed_clean_paths
                 .as_deref()
                 .is_some_and(|captured| captured == cached_paths.as_slice())
+            && !self.has_dirty_overlays()
         {
             let _ = self
                 .server
@@ -1586,7 +1588,7 @@ mod startup_tests {
         test_snapshot("file:///salp/test", &[("BP/a.json", "{}")])
     }
 
-    fn seeded() -> LspSessionState {
+    fn seeding() -> LspSessionState {
         let mut state = LspSessionState::new(
             Dispatcher::with_workspace(snapshot()).unwrap(),
             snapshot().root_uri,
@@ -1605,6 +1607,10 @@ mod startup_tests {
             ]),
         );
         state
+    }
+
+    fn install(state: &mut LspSessionState) {
+        state
             .install_seed(
                 snapshot(),
                 salp_lsp::Languages::bundled(),
@@ -1612,7 +1618,27 @@ mod startup_tests {
                 1,
             )
             .unwrap();
+    }
+
+    fn seeded() -> LspSessionState {
+        let mut state = seeding();
+        install(&mut state);
         state
+    }
+
+    fn initialize() -> Value {
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"workspaceDiagnostics":true}}})
+    }
+
+    #[test]
+    fn unsaved_text_during_the_seed_keeps_the_first_diagnostics_sweep() {
+        for (text, skipped) in [("{}", true), ("{", false)] {
+            let mut state = seeding();
+            let open = serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///salp/test/BP/a.json","languageId":"json","version":1,"text":text}}});
+            state.send_batch(vec![initialize(), open]).unwrap();
+            install(&mut state);
+            assert_eq!(state.snapshot_persisted, skipped, "{text}");
+        }
     }
 
     #[test]
@@ -1625,7 +1651,7 @@ mod startup_tests {
                 revision: None,
             })
             .unwrap();
-        state.send_batch(vec![serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"workspaceDiagnostics":true}}})]).unwrap();
+        state.send_batch(vec![initialize()]).unwrap();
         assert!(state.server.workspace_diagnostics_enabled());
         assert!(!state.snapshot_persisted, "dirty files skipped diagnostics");
     }
