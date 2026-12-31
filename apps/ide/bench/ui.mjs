@@ -84,9 +84,9 @@ async function measure(browser, url) {
     Buffer.isBuffer(content) ? [path, content.toString('base64'), true] : [path, content]
   )
   await evaluate(`(${createProject})('Bench', ${fileCount}, ${JSON.stringify(files)})`)
-  // Studios open as in a new installation, everything else as text.
+  // Studios open as in a new installation, everything else as text. WebKit takes one expression only.
   await evaluate(
-    `localStorage.setItem('salp-ide-editor-workflow', 'custom')
+    `localStorage.setItem('salp-ide-editor-workflow', 'custom'),
      localStorage.setItem('salp-ide-editor-defaults', '${JSON.stringify(studioEditors)}')`
   )
   await load(url, 'document.body.innerText.includes("Bench")')
