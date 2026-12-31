@@ -4,7 +4,7 @@ import {
   WorkspaceController,
   hasUnsavedResourceChanges,
   type WorkspaceProjectIdentity
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import {
   createProjectDocumentResource,
   type DocumentResource,
@@ -21,7 +21,7 @@ import { isSourceDocumentTab, type IdeTab, type IdeSourceDocumentTab } from './i
 import type { TabStateStore } from './tabState'
 import { documentPathSuffix, normalizeDocumentPath, sameDocumentPath } from './documentIdentity'
 import { languageFromPath } from '../codeEditor/editorLanguage'
-import { valueOf } from '@salpland/json-source/tape'
+import { valueOf } from '@salplabs/json-source/tape'
 import { isJsonDocumentPath } from '../lsp/documentPathKinds'
 import { TabHost } from './tabHost'
 import {
@@ -29,7 +29,7 @@ import {
   hasPendingResourceWork,
   hasTrackedResourceWork
 } from '../resources/resourcePendingWork'
-import { createGenerationGate } from '@salpland/task-queue'
+import { createGenerationGate } from '@salplabs/task-queue'
 
 export type IdeWorkspaceOptions = {
   tabState?: TabStateStore
@@ -354,7 +354,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     patch: string
     original?: string | null
     modified?: string | null
-    texture?: import('@salpland/ide-runtime/protocol').GitTextureDiff | null
+    texture?: import('@salplabs/ide-runtime/protocol').GitTextureDiff | null
     staged: boolean
     title?: string
   }) {

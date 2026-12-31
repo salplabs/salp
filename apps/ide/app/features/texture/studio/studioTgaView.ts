@@ -5,8 +5,8 @@ import {
   isTgaViewMode,
   tgaPaintAlphaRange,
   type TgaViewMode
-} from '@salpland/editor-texture'
-import type { DisplayFilter, PackedColor } from '@salpland/editor-texture/sprite'
+} from '@salplabs/editor-texture'
+import type { DisplayFilter, PackedColor } from '@salplabs/editor-texture/sprite'
 import { isTgaPath } from '~/shared/image/imageCodec'
 
 /**

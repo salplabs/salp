@@ -7,7 +7,7 @@
  * `useSidebarHost()`; the shell, activity rail, View menu, command palette
  * and keybinding pick the pane up automatically.
  */
-import type { ShellRegionId, ShellViewDescriptor } from '@salpland/ide-core/layout'
+import type { ShellRegionId, ShellViewDescriptor } from '@salplabs/ide-core/layout'
 import type { ActionKeybind } from './actions'
 
 type BuiltinSidebarPaneId =

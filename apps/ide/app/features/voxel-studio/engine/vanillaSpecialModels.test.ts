@@ -3,8 +3,8 @@ import {
   compileBedrockGeometry,
   compiledFaces,
   type BedrockGeometry
-} from '@salpland/model-viewer/core'
-import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/model-viewer/core'
+import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import { resolveVanillaBlockModel } from './vanillaBlockModels'
 import { bakeVoxelModel } from './voxelModelGeometry'
 import type { StudioBlock } from './studioTypes'

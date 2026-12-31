@@ -1,9 +1,9 @@
-import { guides } from '@salpland/pegea/extensions/guides'
-import { selectionMatches } from '@salpland/pegea/extensions/selectionMatches'
-import { showDirectives } from '@salpland/pegea/extensions/directives'
-import { stickyLines } from '@salpland/pegea/extensions/stickyLines'
+import { guides } from '@salplabs/pegea/extensions/guides'
+import { selectionMatches } from '@salplabs/pegea/extensions/selectionMatches'
+import { showDirectives } from '@salplabs/pegea/extensions/directives'
+import { stickyLines } from '@salplabs/pegea/extensions/stickyLines'
 import { editorLanguages, followEditorLanguages } from '../../extensions/languages'
-import { announce } from '@salpland/ui'
+import { announce } from '@salplabs/ui'
 import {
   changesTo,
   editorCommands,
@@ -15,20 +15,20 @@ import {
   type EditorViewOptions,
   type Selection,
   type Text
-} from '@salpland/pegea'
+} from '@salplabs/pegea'
 import {
   copyToClipboard,
   cutToClipboard,
   hasSelection,
   pasteFromClipboard
-} from '@salpland/pegea/features'
+} from '@salplabs/pegea/features'
 import {
   Hover,
   renderDocumentation,
   sectionHover,
   type LanguageFeatures,
   type OpenDocument
-} from '@salpland/pegea-lsp'
+} from '@salplabs/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
 import {
   preferenceSnapshot,
@@ -190,7 +190,7 @@ export class CodeEditor {
       !input.isField &&
       (!this.view.nativeSelection || matchMedia('(any-pointer: fine)').matches)
     ) {
-      void import('@salpland/pegea/extensions/drag').then(({ drag }) => {
+      void import('@salplabs/pegea/extensions/drag').then(({ drag }) => {
         if (!this.isDisposed) this.cleanups.push(this.view.use(drag))
       })
     }

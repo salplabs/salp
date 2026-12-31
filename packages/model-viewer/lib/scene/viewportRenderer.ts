@@ -11,16 +11,16 @@ import {
   type Object3D,
   type InstancedMesh,
   type BufferAttribute
-} from '@salpland/scene'
-import { ParticleDrawList } from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer'
-import type { BillboardSurface } from '@salpland/pyrosome/billboards'
+} from '@salplabs/scene'
+import { ParticleDrawList } from '@salplabs/particle-renderer/core'
+import type { ParticleRuntime } from '@salplabs/particle-renderer'
+import type { BillboardSurface } from '@salplabs/pyrosome/billboards'
 import {
   openEntity,
   type EntityPass,
   type EntityMesh,
   type EntityImage
-} from '@salpland/pyrosome/entity'
+} from '@salplabs/pyrosome/entity'
 import { EntityDrawList } from './entityDrawList'
 import { RigidMesh } from './rig'
 
@@ -36,7 +36,7 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
     distances = geometry.getAttribute('lineDistance')
   const instanceColors =
     colors && 'isInstancedBufferAttribute' in colors
-      ? (colors as import('@salpland/scene').InstancedBufferAttribute)
+      ? (colors as import('@salplabs/scene').InstancedBufferAttribute)
       : undefined
   const vertexColors = instanceColors ? undefined : colors
   const positionData = positions,

@@ -1,4 +1,4 @@
-import { EditorDocument } from '@salpland/pegea/document'
+import { EditorDocument } from '@salplabs/pegea/document'
 import {
   flushResourceWork,
   hasPendingResourceWork
@@ -11,7 +11,7 @@ import type {
   JigsawGraph,
   JigsawPlacedConnector,
   JigsawPlacedPiece
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { acquireStructureResource, type StructureResource } from '../structureResource'
 import { linkedFilesFixture } from '~/workbench/editor/linkedFilesTestFixtures'
 import { createJigsawEditor } from './createJigsawEditor'

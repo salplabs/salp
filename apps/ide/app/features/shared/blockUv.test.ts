@@ -7,7 +7,7 @@ import {
   glslFaceUv,
   projectUv,
   textureFrame
-} from '@salpland/pyrosome/blockUv'
+} from '@salplabs/pyrosome/blockUv'
 
 describe('block UV projection', () => {
   it('matches the native mesher’s project_uv fixture', () => {

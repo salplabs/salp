@@ -1,5 +1,5 @@
 import { createSignal, For } from 'solid-js'
-import { Card, SettingGroup, SettingRow, ShortcutAddButton, ShortcutChip } from '@salpland/ui'
+import { Card, SettingGroup, SettingRow, ShortcutAddButton, ShortcutChip } from '@salplabs/ui'
 
 type Row = { id: string; label: string; shortcuts: string[][] }
 

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { isBedrockDataMessage } from './bedrockDataShare'
-import { decodeFrame, encodeFrame, STORAGE_AREAS, type Request } from '@salpland/protocol'
-import { LspConnection } from '@salpland/pegea-lsp'
+import { decodeFrame, encodeFrame, STORAGE_AREAS, type Request } from '@salplabs/protocol'
+import { LspConnection } from '@salplabs/pegea-lsp'
 import { runLanguageQuery } from './languageQueries'
 import {
   removeStorage,

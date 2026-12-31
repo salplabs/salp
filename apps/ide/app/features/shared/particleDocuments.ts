@@ -1,4 +1,4 @@
-import type { ParticleDocument } from '@salpland/particle-renderer/core'
+import type { ParticleDocument } from '@salplabs/particle-renderer/core'
 import { assetJsonPathCandidates } from '~/shared/preview/assetStore'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 

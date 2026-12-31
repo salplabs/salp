@@ -1,4 +1,4 @@
-import type { ContributedFileOpenOptions } from '@salpland/ide-core'
+import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import {
   createEffect,
   createMemo,
@@ -22,7 +22,7 @@ import {
   PlaybackStateBadge,
   playbackState,
   TransportControls
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { ModelPaneModel } from './contracts'
 import { StudioOpening } from '../studio/StudioOpening'
 import { useModelRuntime } from './useModelRuntime'

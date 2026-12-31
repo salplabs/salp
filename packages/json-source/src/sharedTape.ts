@@ -1,5 +1,5 @@
-import { Strings } from '@salpland/columns'
-import type { EditorDocument, Text, Update } from '@salpland/pegea/document'
+import { Strings } from '@salplabs/columns'
+import type { EditorDocument, Text, Update } from '@salplabs/pegea/document'
 import type { Snapshot } from './snapshot'
 import { Tape, type Span, type Tags } from './tape'
 

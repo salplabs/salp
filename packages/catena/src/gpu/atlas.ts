@@ -1,4 +1,4 @@
-import type { Gpu } from '@salpland/gpu'
+import type { Gpu } from '@salplabs/gpu'
 import { fontOf, type Glyphs } from '../text'
 import { FONT_SIZE } from '../scene'
 import { grown } from '../graph'

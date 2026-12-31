@@ -15,7 +15,7 @@ import {
   SkeletonRows,
   ToggleGroup,
   ToolbarToggleButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { featureKindPlural, type FeatureBase, type FeatureKind } from '~/shared/featurePlanning'
 import { VanillaPacksNotice } from '../vanillaPacks/VanillaPacksNotice'
 import { baseKey, SEARCH_PREVIEW, type FeatureStudio } from './createFeatureStudio'

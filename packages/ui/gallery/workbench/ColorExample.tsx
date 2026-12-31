@@ -1,5 +1,5 @@
 import { createMemo, createSignal } from 'solid-js'
-import { Card, ColorPicker, HueSlider, OpacitySlider, Switch } from '@salpland/ui'
+import { Card, ColorPicker, HueSlider, OpacitySlider, Switch } from '@salplabs/ui'
 
 export function ColorExample() {
   const [hue, setHue] = createSignal(24)

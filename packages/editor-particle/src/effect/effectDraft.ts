@@ -1,6 +1,6 @@
-import { cloneJson, setAtPointer, valueAtPointer } from '@salpland/json-source'
-import type { Lines, Tape } from '@salpland/json-source/tape'
-import { isMolangExpressionObject, preserveMolangVersions } from '@salpland/molang/json'
+import { cloneJson, setAtPointer, valueAtPointer } from '@salplabs/json-source'
+import type { Lines, Tape } from '@salplabs/json-source/tape'
+import { isMolangExpressionObject, preserveMolangVersions } from '@salplabs/molang/json'
 
 /** Stands for a value that is written whole, with nothing left of the old one. */
 const REPLACED = Symbol()

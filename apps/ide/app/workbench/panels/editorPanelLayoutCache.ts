@@ -1,7 +1,7 @@
 import {
   cloneEditorPanelLayoutState,
   type EditorPanelLayoutState
-} from '@salpland/ui/editor-panel-model'
+} from '@salplabs/ui/editor-panel-model'
 import { browserStorage, readStored, type PersistentStorage } from '../../utils/persistentStorage'
 import { createPersistentRecordCache } from '../../utils/persistentRecordCache'
 import { normalizeDocumentPath } from '../editor/documentIdentity'

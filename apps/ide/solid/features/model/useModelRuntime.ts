@@ -8,7 +8,7 @@ import {
   untrack,
   useContext
 } from 'solid-js'
-import { ViewShown } from '@salpland/ui'
+import { ViewShown } from '@salplabs/ui'
 import { createEditorPanelLayout } from '../../../app/workbench/panels/createEditorPanelLayout'
 import { useFooterHintBinding } from '../../../app/workbench/panels/useFooterHintBinding'
 import { useBiomeTintPreviewState } from '../biome'

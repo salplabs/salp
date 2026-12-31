@@ -1,4 +1,4 @@
-import { Euler, MeshBasicMaterial, Vector3 } from '@salpland/scene'
+import { Euler, MeshBasicMaterial, Vector3 } from '@salplabs/scene'
 import { compiledFaces } from './compiledRecords'
 import { describe, expect, it } from 'vite-plus/test'
 import type { IGeoSchema, IUVObj } from '../Schema/Model'

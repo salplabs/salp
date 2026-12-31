@@ -20,7 +20,7 @@ import { tabGroupMemberPath, type TabGroupMembershipChange, type TabGroupRecord 
 import { sameDocumentPath } from './documentIdentity'
 import { preferredSavedGroupsForFile, savedTabGroupForFile } from './savedTabGroupFileOpen'
 import type { PreparedSavedTabView, SavedTabView } from './savedTabViews'
-import { assertPhase, createGenerationGate, type GenerationGate } from '@salpland/task-queue'
+import { assertPhase, createGenerationGate, type GenerationGate } from '@salplabs/task-queue'
 
 /** Private saved-groups phase. scope()/runScoped hide generation; sync commands own begin/finish. */
 

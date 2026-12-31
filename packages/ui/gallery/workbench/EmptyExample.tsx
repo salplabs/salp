@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { Button, Card, Empty } from '@salpland/ui'
+import { Button, Card, Empty } from '@salplabs/ui'
 import { useWorkbenchModel } from './model'
 
 export function EmptyExample() {

@@ -2,12 +2,12 @@ import type {
   JigsawConnectorPatch,
   McStructureBlock,
   McStructureEdit
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type {
   StructureOperation,
   StructureTransform
-} from '@salpland/agent-host/structureContracts'
-import { facingCode, isOrientedStateValue } from '@salpland/ide-runtime/browser'
+} from '@salplabs/agent-host/structureContracts'
+import { facingCode, isOrientedStateValue } from '@salplabs/ide-runtime/browser'
 import { DEFAULT_BLOCK_VERSION } from '~/utils/blockVersion'
 import { transformBuilderBlock, type BuilderTransform } from '../shared/voxelBuilderTransforms'
 import {

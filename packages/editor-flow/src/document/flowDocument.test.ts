@@ -1,5 +1,5 @@
-import { kindOf, leftPin, MOST_ROWS, NONE, pinRow } from '@salpland/catena/graph'
-import { EditorDocument } from '@salpland/pegea/document'
+import { kindOf, leftPin, MOST_ROWS, NONE, pinRow } from '@salplabs/catena/graph'
+import { EditorDocument } from '@salplabs/pegea/document'
 import { expect, it } from 'vite-plus/test'
 import { FlowDocument } from './flowDocument'
 import {

@@ -1,6 +1,6 @@
-import { forEachPiece, type Change, type Text } from '@salpland/pegea/document'
-import { grown } from '@salpland/columns'
-import { ARRAY, NONE, STRING, type Tape } from '@salpland/json-source/tape'
+import { forEachPiece, type Change, type Text } from '@salplabs/pegea/document'
+import { grown } from '@salplabs/columns'
+import { ARRAY, NONE, STRING, type Tape } from '@salplabs/json-source/tape'
 import type { FormDocument } from './formDocument'
 
 /** Longer texts are compared with the whole file at once, because every piece would overlap. */

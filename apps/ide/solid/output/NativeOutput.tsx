@@ -1,5 +1,5 @@
 import { createMemo, For, lazy, Loading, Show } from 'solid-js'
-import { ViewShown } from '@salpland/ui'
+import { ViewShown } from '@salplabs/ui'
 import type { Output } from '../runtime/output'
 import { OutputContext, type OutputPanel } from './OutputContext'
 

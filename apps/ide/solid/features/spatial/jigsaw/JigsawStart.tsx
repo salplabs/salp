@@ -1,5 +1,5 @@
 import { createMemo, createSignal, Show, untrack } from 'solid-js'
-import { Alert, Button, ChoiceCards, InspectorSection, Select } from '@salpland/ui'
+import { Alert, Button, ChoiceCards, InspectorSection, Select } from '@salplabs/ui'
 import type { JigsawEditor } from '../../../../app/features/structure/jigsaw/createJigsawEditor'
 import {
   LOCATION_PRESETS,

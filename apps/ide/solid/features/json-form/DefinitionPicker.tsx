@@ -1,5 +1,5 @@
 import { createMemo, createSignal } from 'solid-js'
-import { CommandPalette } from '@salpland/ui'
+import { CommandPalette } from '@salplabs/ui'
 import type { DefinitionChoice, JsonPane } from '../../../app/features/json-form/jsonPane'
 
 /** Several places where a value is defined. It goes away with the question that it answers. */

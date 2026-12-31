@@ -10,7 +10,7 @@ import {
   removeJsoncNode,
   renameJsoncProperty,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 import { parseGeometryDocument } from './geometryEditor'
 import { isKeyframeMap, parseAnimationValue, setBoneKeyframeChannelValue } from './animationEditor'
 import type { Vec3 } from './geometryEditor'

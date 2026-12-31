@@ -9,7 +9,7 @@ import type {
   BdsVersions,
   BdsWorldKind,
   BdsWorlds
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { detectRuntimeKind } from './runtimeKind'
 
 async function bdsRequest<T extends BdsRequest>(

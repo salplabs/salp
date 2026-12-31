@@ -1,5 +1,5 @@
-import { loadImage } from '@salpland/pyrosome/image'
-import type { EntityImage, PixelRect } from '@salpland/pyrosome/entity'
+import { loadImage } from '@salplabs/pyrosome/image'
+import type { EntityImage, PixelRect } from '@salplabs/pyrosome/entity'
 
 /** Texture ownership stays with the host. GPU storage belongs to the pass. */
 export type ModelTexture = {

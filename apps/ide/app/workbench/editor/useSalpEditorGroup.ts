@@ -1,4 +1,4 @@
-import { announce } from '@salpland/ui'
+import { announce } from '@salplabs/ui'
 import { whenSettled } from '~/runtime/settled'
 import { isReadonlyResourcePath } from '../resources/resourceAccess'
 import { externalImportGroups } from './localActionSources'
@@ -13,7 +13,7 @@ import {
   untrack
 } from '@solidjs/signals'
 import { useToast } from '~/composables/useToast'
-import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { EditorAction, EditorActionGroup } from './editorActions'
 import type {
   EditorPaneActionBridge,

@@ -1,5 +1,5 @@
-import { evaluateNumberExpression } from '@salpland/editor-model/numberExpression'
-import { NONE } from '@salpland/json-source/tape'
+import { evaluateNumberExpression } from '@salplabs/editor-model/numberExpression'
+import { NONE } from '@salplabs/json-source/tape'
 import {
   CHOICE,
   CODE,

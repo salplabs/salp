@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url'
-import { openBrowser, pause, servePage } from '@salpland/pegea/bench'
+import { openBrowser, pause, servePage } from '@salplabs/pegea/bench'
 
 /**
  * How long every single frame keeps the main thread busy, from a trace of a browser without a

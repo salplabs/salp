@@ -1,4 +1,4 @@
-import type { ResourceTransaction } from '@salpland/ide-core/workspace'
+import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
 import { HistoryEntries } from './historyEntries'
 
 export interface HistoryController {

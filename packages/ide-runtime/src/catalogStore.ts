@@ -1,4 +1,4 @@
-import { STORAGE_AREAS } from '@salpland/protocol'
+import { STORAGE_AREAS } from '@salplabs/protocol'
 import { transactionComplete } from './indexedDb'
 
 const DB_NAME = STORAGE_AREAS.projectLibrary.path

@@ -36,7 +36,7 @@ export function wasmResponse(url: string, response: Response): Response {
 }
 
 async function compileWorkspaceModule(): Promise<WebAssembly.Module> {
-  const { workspaceWasmUrl: url } = await import('@salpland/salp-wasm/wasm-urls')
+  const { workspaceWasmUrl: url } = await import('@salplabs/salp-wasm/wasm-urls')
   if (!shouldUseDurableAssetCache())
     return WebAssembly.compileStreaming(wasmResponse(url, await fetch(url)))
   let module: WebAssembly.Module | undefined

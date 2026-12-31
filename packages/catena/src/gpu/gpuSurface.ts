@@ -5,7 +5,7 @@ import {
   takeScreen,
   type Gpu,
   type Screen
-} from '@salpland/gpu'
+} from '@salplabs/gpu'
 import { type Changes, FRAME, type Graph, NONE, PIN_MASK, type Texts } from '../graph'
 import {
   colorsOf,

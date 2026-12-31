@@ -1,5 +1,5 @@
 import { createMemo, untrack } from '@solidjs/signals'
-import type { DisplayFilter } from '@salpland/editor-texture/sprite'
+import type { DisplayFilter } from '@salplabs/editor-texture/sprite'
 import { useBiomeTintPreviewState } from '~/features/biome'
 import { createBiomeTintPreview } from '~/features/biome/biomeTintPreview'
 import {

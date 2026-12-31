@@ -1,5 +1,5 @@
-import { decodeFrame, encodeFrame, PROTOCOL_VERSION } from '@salpland/protocol'
-import type { SessionChange } from '@salpland/protocol'
+import { decodeFrame, encodeFrame, PROTOCOL_VERSION } from '@salplabs/protocol'
+import type { SessionChange } from '@salplabs/protocol'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { isBedrockDataMessage } from './bedrockDataShare'
 import type { WorkerRequest } from './buildWorkerProtocol'

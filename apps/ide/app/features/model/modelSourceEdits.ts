@@ -1,6 +1,6 @@
-import { OBJECT, NONE, Edits, type Tape } from '@salpland/json-source/tape'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
-import type { Changes } from '@salpland/pegea/document'
+import { OBJECT, NONE, Edits, type Tape } from '@salplabs/json-source/tape'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
+import type { Changes } from '@salplabs/pegea/document'
 import {
   animationDocumentValue,
   animationEditorDataValue,
@@ -10,7 +10,7 @@ import {
   type EditableGeometry,
   type GeometryDocument,
   type AnimationDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 function initial(tape: Tape, value: unknown): Changes {
   const source = value ? new Edits(tape).print(value, '') + '\n' : ''

@@ -1,11 +1,11 @@
-import type { UiExtensionActivate } from '@salpland/ide-extension-api'
-import type { ExtensionManifest } from '@salpland/ide-runtime/protocol'
-import blockbenchManifest from '@salpland/extension-blockbench/manifest.json'
-import { activate as blockbench } from '@salpland/extension-blockbench'
-import featureDependenciesManifest from '@salpland/extension-feature-dependencies/manifest.json'
-import { activate as featureDependencies } from '@salpland/extension-feature-dependencies'
-import vanillaPacksManifest from '@salpland/extension-salp-vanilla-packs/manifest.json'
-import { activate as vanillaPacks } from '@salpland/extension-salp-vanilla-packs'
+import type { UiExtensionActivate } from '@salplabs/ide-extension-api'
+import type { ExtensionManifest } from '@salplabs/ide-runtime/protocol'
+import blockbenchManifest from '@salplabs/extension-blockbench/manifest.json'
+import { activate as blockbench } from '@salplabs/extension-blockbench'
+import featureDependenciesManifest from '@salplabs/extension-feature-dependencies/manifest.json'
+import { activate as featureDependencies } from '@salplabs/extension-feature-dependencies'
+import vanillaPacksManifest from '@salplabs/extension-salp-vanilla-packs/manifest.json'
+import { activate as vanillaPacks } from '@salplabs/extension-salp-vanilla-packs'
 
 // UI extensions are packages the app depends on; only their compiled code supplies entry points.
 const packages: Array<[ExtensionManifest, UiExtensionActivate]> = [

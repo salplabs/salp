@@ -8,7 +8,7 @@ import {
   Show,
   untrack
 } from 'solid-js'
-import { Alert, Empty, LoadingState, Select } from '@salpland/ui'
+import { Alert, Empty, LoadingState, Select } from '@salplabs/ui'
 import type { ReadonlyResource } from '../../../app/workbench/resources/editorResources'
 import type { FsbBank } from '../../../app/workbench/audio/fsb'
 import { extensionOf } from '../../../app/workbench/editor/mediaKinds'

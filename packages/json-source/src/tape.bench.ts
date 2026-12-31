@@ -1,6 +1,6 @@
 import { afterAll, test } from 'vite-plus/test'
-import { Strings } from '@salpland/columns'
-import { EditorDocument } from '@salpland/pegea/document'
+import { Strings } from '@salplabs/columns'
+import { EditorDocument } from '@salplabs/pegea/document'
 import { Snapshot } from './snapshot'
 import { SharedTape } from './sharedTape'
 import { Edits } from './edits'

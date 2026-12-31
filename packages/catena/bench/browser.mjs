@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { median, openBrowser, pause, servePage } from '@salpland/pegea/bench'
+import { median, openBrowser, pause, servePage } from '@salplabs/pegea/bench'
 
 /**
  * Measures the graph in a real browser without a window. Times are what the page's main thread works

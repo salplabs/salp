@@ -1,5 +1,5 @@
 /** Framework-neutral domain service contract shared by every sidebar renderer. */
-import type { KeySet } from '@salpland/ui/key-set'
+import type { KeySet } from '@salplabs/ui/key-set'
 import type {
   FileIconAppearance,
   GitDiff,
@@ -10,7 +10,7 @@ import type {
   ProjectSearchMatch,
   ProjectSearchQuery,
   VanillaVersion
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { ExtensionHost } from '~/composables/useIdeExtensions'
 import type { ExplorerMutation } from '~/composables/useIdeFileMutations'
 import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
@@ -112,7 +112,7 @@ export type SidebarVanillaImportSnapshot = {
 }
 
 export type SidebarVanillaImport = {
-  reviewFiles?(version: import('@salpland/protocol').VanillaVersion, paths: string[]): Promise<void>
+  reviewFiles?(version: import('@salplabs/protocol').VanillaVersion, paths: string[]): Promise<void>
   snapshot(): SidebarVanillaImportSnapshot
   open(mode: VanillaImportMode): void
   close(): void

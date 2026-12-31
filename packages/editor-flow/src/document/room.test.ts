@@ -1,4 +1,4 @@
-import { FRAME, Graph, NONE } from '@salpland/catena/graph'
+import { FRAME, Graph, NONE } from '@salplabs/catena/graph'
 import { expect, it } from 'vite-plus/test'
 import { Room } from './room'
 

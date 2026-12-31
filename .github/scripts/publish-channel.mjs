@@ -31,7 +31,7 @@ main(import.meta.url, async () => {
       channel: { type: 'string' },
       tag: { type: 'string' },
       directory: { type: 'string', default: join(ROOT, 'dist') },
-      repository: { type: 'string', default: process.env.GITHUB_REPOSITORY ?? 'salpland/salp' },
+      repository: { type: 'string', default: process.env.GITHUB_REPOSITORY ?? 'salplabs/salp' },
       commit: { type: 'string', default: process.env.GITHUB_SHA },
       keep: { type: 'string' }
     }

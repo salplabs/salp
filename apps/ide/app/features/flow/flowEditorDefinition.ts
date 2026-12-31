@@ -1,6 +1,6 @@
 import { createFlowTab, type FlowEditorCapabilities } from './flowContracts'
 import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import type {
   EditorActionAdapter,
   EditorSessionFactoryContext,
@@ -13,7 +13,7 @@ import type {
 import { flowControlGroups } from './flowControls'
 import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
-import { FLOW_LAYOUT_FILE } from '@salpland/editor-flow'
+import { FLOW_LAYOUT_FILE } from '@salplabs/editor-flow'
 import { acquireFlowResource, type FlowResource } from './flowEditorResource'
 import { flowEditorViewState, type FlowEditorViewState } from './flowEditorState'
 import { createFlowActionGroups } from './flowActions'

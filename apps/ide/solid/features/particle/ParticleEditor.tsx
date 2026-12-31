@@ -10,7 +10,7 @@ import {
   TransportControls,
   ToolbarToggleButton,
   ViewShown
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   Errored,
   Loading,

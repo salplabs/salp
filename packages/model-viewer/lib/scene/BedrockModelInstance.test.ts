@@ -5,7 +5,7 @@ import {
   Ray,
   Raycaster,
   Vector3
-} from '@salpland/scene'
+} from '@salplabs/scene'
 import { RigidMesh } from './rig'
 import { describe, expect, it } from 'vite-plus/test'
 import { BedrockModelInstance } from './BedrockModelInstance'

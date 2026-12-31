@@ -1,9 +1,9 @@
-import { Jsonc, appendJsoncArrayItem, jsoncNodeValue } from '@salpland/json-source'
+import { Jsonc, appendJsoncArrayItem, jsoncNodeValue } from '@salplabs/json-source'
 import {
   normalizeTexturePath,
   serializeFlipbookFile,
   type FlipbookEntry
-} from '@salpland/editor-texture/flipbook-file'
+} from '@salplabs/editor-texture/flipbook-file'
 import type { NormalizedTextureCreateInput } from '~/shared/assets/textureCreation'
 import { updateFlipbookEntry } from './flipbookDocument'
 

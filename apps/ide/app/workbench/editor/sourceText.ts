@@ -1,5 +1,5 @@
-import { type Text, type LineEnding } from '@salpland/pegea/document'
-import type { DraftSource, TextSplice, TextVersion } from '@salpland/ide-runtime/protocol'
+import { type Text, type LineEnding } from '@salplabs/pegea/document'
+import type { DraftSource, TextSplice, TextVersion } from '@salplabs/ide-runtime/protocol'
 
 /** Text inside of the editor only has `\n`, so files keep their line ending beside it. */
 export function readSource(source: string): { normalized: string; ending: LineEnding } {

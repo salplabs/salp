@@ -2,7 +2,7 @@
  * The scene of Pegea's hero: a sea of code up to the horizon, and a chain of Pegea, the salp,
  * that glows above it. `draw-readme-art.mjs` opens this page in a browser and gets the picture.
  */
-import { PerspectiveCamera, Vector3, Quaternion, Object3D, SphereGeometry } from '@salpland/scene'
+import { PerspectiveCamera, Vector3, Quaternion, Object3D, SphereGeometry } from '@salplabs/scene'
 import { painter } from './draw.mjs'
 import { target, expose } from './exposure.mjs'
 import { shell, spline, water } from './geometry.mjs'

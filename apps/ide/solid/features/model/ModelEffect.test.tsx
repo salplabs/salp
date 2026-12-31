@@ -1,4 +1,4 @@
-import { editJsonc, type Jsonc } from '@salpland/json-source'
+import { editJsonc, type Jsonc } from '@salplabs/json-source'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'

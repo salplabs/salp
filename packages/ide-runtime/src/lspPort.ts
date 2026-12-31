@@ -8,10 +8,10 @@ import {
   EDITOR_COMMAND_KIND,
   EDITOR_COMMAND_URI_LENGTH,
   type LanguageRequest
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { decodeBatch } from './lspBinary'
 import type { ConnectLink, LinkEvents, LspLink, Position, Range } from './lspLink'
-import type { MessageInfo } from '@salpland/pegea-lsp'
+import type { MessageInfo } from '@salplabs/pegea-lsp'
 import type { BusyWatch } from './busyWatch'
 import { LspPump } from './lspPump'
 import { LANE, laneOf, SyncBarrier } from './lspQueue'

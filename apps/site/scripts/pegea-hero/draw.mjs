@@ -1,4 +1,4 @@
-import { linkProgram } from '@salpland/pyrosome/gl'
+import { linkProgram } from '@salplabs/pyrosome/gl'
 
 // One-shot art surface. The page is closed after the PNG has been posted.
 export function painter(gl, camera, lights) {

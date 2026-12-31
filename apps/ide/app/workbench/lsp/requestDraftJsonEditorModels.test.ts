@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import { requestDraftJsonEditorModels } from './requestDraftJsonEditorModels'
 import { SCRATCH_DOCUMENT } from './scratchDocuments'
 

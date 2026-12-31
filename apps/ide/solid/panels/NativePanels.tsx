@@ -7,7 +7,7 @@ import {
   Switch,
   type Component
 } from 'solid-js'
-import { Button, Empty } from '@salpland/ui'
+import { Button, Empty } from '@salplabs/ui'
 import type { Panels } from '../runtime/panels'
 import { agentSettled } from '../runtime/agent/agentSettled'
 import type { AgentThreads } from '../runtime/panels/agentThreads'

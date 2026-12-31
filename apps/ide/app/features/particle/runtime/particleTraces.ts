@@ -3,15 +3,15 @@ import {
   copyParticlePreviewSettings,
   inferParticleDuration,
   type ParticlePreviewSettings
-} from '@salpland/editor-particle'
-import type { ParticleConfig, ParticleDocument } from '@salpland/particle-renderer/core'
+} from '@salplabs/editor-particle'
+import type { ParticleConfig, ParticleDocument } from '@salplabs/particle-renderer/core'
 import type {
   ParticleEffectTrace,
   ParticleLife,
   ParticlePath,
   ParticleTraceInput
-} from '@salpland/particle-renderer'
-import type { Object3D } from '@salpland/scene'
+} from '@salplabs/particle-renderer'
+import type { Object3D } from '@salplabs/scene'
 import { createParticleStageRun, type FiredEffect, type LocatorTrack } from './particleStageScene'
 
 /** Longest stretch of effect time to simulate ahead of the stage. */
@@ -114,7 +114,7 @@ export function createParticleTraces(options: {
     }
     const [{ Group }, { traceParticleEffect, traceParticlePath }] = await Promise.all([
       import('~/shared/preview/scenePrimitives'),
-      import('@salpland/particle-renderer')
+      import('@salplabs/particle-renderer')
     ])
     if (token !== generation) return
     const locator = options.locator()

@@ -12,7 +12,7 @@ import {
   PanelHeading,
   Select,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { Errored, Loading, Show, createMemo, untrack } from 'solid-js'
 import {
   createDialogueStudio,

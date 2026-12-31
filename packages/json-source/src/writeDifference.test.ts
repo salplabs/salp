@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import { EditorDocument } from '@salpland/pegea/document'
+import { EditorDocument } from '@salplabs/pegea/document'
 import { Edits, SharedTape } from './tapeEntry'
 
 function rewrite(source: string, change: (value: any) => unknown): string {

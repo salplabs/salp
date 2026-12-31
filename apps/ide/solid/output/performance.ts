@@ -1,4 +1,4 @@
-import { TimeSeriesBuffer, type TimeSeriesData, type MetricRow } from '@salpland/ui'
+import { TimeSeriesBuffer, type TimeSeriesData, type MetricRow } from '@salplabs/ui'
 /** The schema and the stat tree are supplied by the connected game. */
 export type View = {
   name: string

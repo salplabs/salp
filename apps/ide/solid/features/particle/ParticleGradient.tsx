@@ -1,4 +1,4 @@
-import { gradientKey, gradientStopsToObject, parseGradientStops } from '@salpland/editor-particle'
+import { gradientKey, gradientStopsToObject, parseGradientStops } from '@salplabs/editor-particle'
 import {
   Button,
   ColorField,
@@ -6,7 +6,7 @@ import {
   NumberScrubField,
   ToolbarButton,
   type GradientStop
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { createMemo, For, Show } from 'solid-js'
 import { ParticleExpression } from './ParticleExpression'
 import { object, type ValueProps } from './ParticleObjectValue'

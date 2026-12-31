@@ -1,4 +1,4 @@
-import { MarkBuffer, MarkSet, type EditorView } from '@salpland/pegea'
+import { MarkBuffer, MarkSet, type EditorView } from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { AfterPause } from './afterPause'
 import type { LspConnection } from './connection'

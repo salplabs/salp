@@ -7,7 +7,7 @@ import {
   storedRecord,
   useModelSelectionState
 } from './runtime/useModelSelectionState'
-import type { GeometryDocument } from '@salpland/editor-model'
+import type { GeometryDocument } from '@salplabs/editor-model'
 
 function selectionState(document: Parameters<typeof useModelSelectionState>[0]['document']) {
   return useModelSelectionState({

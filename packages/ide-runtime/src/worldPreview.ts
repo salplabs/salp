@@ -6,13 +6,13 @@ import type {
   WorldMetadata,
   WorldRegionOccupancy,
   WorldEditSummary
-} from '@salpland/protocol'
-export type { WorldBlockReadResult, WorldEditSummary } from '@salpland/protocol'
+} from '@salplabs/protocol'
+export type { WorldBlockReadResult, WorldEditSummary } from '@salplabs/protocol'
 import {
   MAX_WORLD_EDITS_PER_REQUEST,
   MAX_WORLD_CHUNKS_PER_REQUEST,
   type WorldBlockEditInput
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { HostFailure } from './protocol'
 import { ownWorldSession } from './worldSessionLifecycle'
 import type { McStructureBlock, McStructureQuad, McStructureSize } from './contracts'
@@ -27,7 +27,7 @@ export {
   WORLD_CHUNK_AXIS,
   WORLD_RENDER_REGION_AXIS,
   WORLD_RENDER_SECTION_HEIGHT
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 /** World dimension identifiers mirrored from the Bedrock save format. */
 export type WorldDimension = 'overworld' | 'nether' | 'the_end' | (string & {})
@@ -61,8 +61,8 @@ export function dimensionId(dimension: WorldDimension): number {
   }
 }
 
-import type { WorldDimensionWire } from '@salpland/protocol'
-export type { WorldDimensionWire } from '@salpland/protocol'
+import type { WorldDimensionWire } from '@salplabs/protocol'
+export type { WorldDimensionWire } from '@salplabs/protocol'
 
 /** Renderable preview for one chunk column (mirrors `salp_world::ChunkPreview`). */
 export type WorldChunkPreview = {
@@ -89,14 +89,14 @@ export type WorldChunkOutcome = {
 }
 
 /** Summary record for one populated chunk column. */
-export type { WorldChunkSummary } from '@salpland/protocol'
+export type { WorldChunkSummary } from '@salplabs/protocol'
 
-export type { WorldDimensionDescriptor } from '@salpland/protocol'
+export type { WorldDimensionDescriptor } from '@salplabs/protocol'
 
 /** Rust-owned metadata loaded while opening a world preview session. */
-export type { WorldMetadata } from '@salpland/protocol'
+export type { WorldMetadata } from '@salplabs/protocol'
 
-export type { WorldRegionOccupancy } from '@salpland/protocol'
+export type { WorldRegionOccupancy } from '@salplabs/protocol'
 
 export type WorldRegionMeshGroup = {
   paletteIndex: number
@@ -180,7 +180,7 @@ export type WorldRegionLoadOptions = {
   sections?: Array<[number, number, number]>
 }
 
-export type { WorldBlockEditInput } from '@salpland/protocol'
+export type { WorldBlockEditInput } from '@salplabs/protocol'
 
 /** A retained world session. Edits stay staged until `save` is called. */
 export type WorldPreviewSession = {
@@ -263,7 +263,7 @@ export async function openWorldSession(
 
 /** A preview load; its reply carries encoded meshes. */
 type WorldPreviewLoad = Extract<
-  import('@salpland/protocol').WorldRequest,
+  import('@salplabs/protocol').WorldRequest,
   { type: 'loadChunks' | 'loadRegions' }
 >
 
@@ -278,7 +278,7 @@ export async function openServiceWorldSession(
     release?: () => void
   }
 ): Promise<WorldPreviewSession> {
-  const world = <T extends import('@salpland/protocol').WorldRequest>(request: T) =>
+  const world = <T extends import('@salplabs/protocol').WorldRequest>(request: T) =>
     client.request({ domain: 'world', request })
   let opened
   try {

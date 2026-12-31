@@ -1,5 +1,5 @@
-import { isJsonObject, type Jsonc } from '@salpland/json-source'
-import type { Edits, Lines } from '@salpland/json-source/tape'
+import { isJsonObject, type Jsonc } from '@salplabs/json-source'
+import type { Edits, Lines } from '@salplabs/json-source/tape'
 import { EffectDraft } from './effectDraft'
 import {
   applyParticleTemplate,

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, onSettled, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { classes, LoadingState } from '@salpland/ui'
+import { classes, LoadingState } from '@salplabs/ui'
 
 /** A lookup that takes longer, or never answers, doesn't keep the studio closed. */
 const LONGEST_WAIT_MS = 1000

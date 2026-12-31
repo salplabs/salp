@@ -1,6 +1,6 @@
 import { taskProgress } from '~/shared/taskProgress'
 import { Accessor, createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
-import { HostFailure, hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { HostFailure, hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 
 import type {
   BuildStats,
@@ -8,8 +8,8 @@ import type {
   ProjectSession,
   SalpBuildMode,
   SalpDiagnostic
-} from '@salpland/ide-runtime/protocol'
-import { CoalescingTask } from '@salpland/task-queue'
+} from '@salplabs/ide-runtime/protocol'
+import { CoalescingTask } from '@salplabs/task-queue'
 import {
   beginBuilding,
   finishFailure,

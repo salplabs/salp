@@ -2,7 +2,7 @@
 //!
 //! The buffer is the document's own arena plus a small header, so encoding is
 //! a few `memcpy`s and a JavaScript reader can walk it lazily, decoding only
-//! the values it touches (see `@salpland/protocol`'s `openJsonBuffer`).
+//! the values it touches (see `@salplabs/protocol`'s `openJsonBuffer`).
 //!
 //! Offsets are UTF-16 code units, the unit JavaScript strings index by, so a
 //! reader slices the source string directly and never decodes UTF-8 per

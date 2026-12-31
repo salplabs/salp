@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import type { ProjectCatalogEntry } from '@salpland/ide-runtime/protocol'
+import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
 import { BUILT_IN_PROFILES } from '~/shared/buildProfiles'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createMemo, createSignal, flush } from '@solidjs/signals'
 
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import { openDocumentationUrl } from '@salpland/ide-runtime/browser/shell'
+import { openDocumentationUrl } from '@salplabs/ide-runtime/browser/shell'
 import { DOCUMENTATION_LINKS } from '~/utils/documentationLinks'
 import {
   keybindsConflict,
@@ -18,7 +18,7 @@ import {
 import { configurableEditorCommandMetadata } from '~/workbench/codeEditor/editorKeymapMetadata'
 import { createLifetime } from '~/runtime/owner'
 import { menuSectionsFromEntries } from '~/utils/contextMenu'
-import { launchMinecraft, openMinecraftWorld } from '@salpland/ide-runtime/browser/shell'
+import { launchMinecraft, openMinecraftWorld } from '@salplabs/ide-runtime/browser/shell'
 import { nativeMenuGroups } from '../../solid/nativeMenu'
 import {
   browserTabReservesTabKeys,
@@ -27,7 +27,7 @@ import {
   type IdeEditorActionsHandle
 } from './useIdeAppActions'
 
-vi.mock('@salpland/ide-runtime/browser/shell', () => ({
+vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
   launchMinecraft: vi.fn(async () => {}),
   openMinecraftWorld: vi.fn(async () => {}),
   openDocumentationUrl: vi.fn(async () => {}),

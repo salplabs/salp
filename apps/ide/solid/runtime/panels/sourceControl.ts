@@ -1,6 +1,6 @@
 import { createMemo, createSignal } from '@solidjs/signals'
-import { writeClipboardText } from '@salpland/ui'
-import type { GitFileStatus } from '@salpland/ide-runtime/protocol'
+import { writeClipboardText } from '@salplabs/ui'
+import type { GitFileStatus } from '@salplabs/ide-runtime/protocol'
 import { useSourceControl } from '~/components/sidebar/views/scm/useSourceControl'
 import { gitDecorationFor } from '~/utils/fileTree'
 import { resolveDirectoryIcon } from '~/utils/packAppearance'

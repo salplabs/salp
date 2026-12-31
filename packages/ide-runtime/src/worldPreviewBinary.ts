@@ -1,4 +1,4 @@
-import { WORLD_CHUNK_AXIS } from '@salpland/protocol'
+import { WORLD_CHUNK_AXIS } from '@salplabs/protocol'
 import { SceneBinaryReader, readVoxelGpuMesh } from './sceneBinary'
 import type { McStructureBlock } from './contracts'
 import type {

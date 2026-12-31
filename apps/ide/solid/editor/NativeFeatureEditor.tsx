@@ -1,6 +1,6 @@
 import { For, Loading, Show } from 'solid-js'
 import { Dynamic, Portal } from '@solidjs/web'
-import { Empty, LoadingState, ViewShown } from '@salpland/ui'
+import { Empty, LoadingState, ViewShown } from '@salplabs/ui'
 import type { EditorGroup } from '../runtime/editor/group'
 import type { NativePane } from './nativePane'
 import { NativeEditorBoundary } from './NativeEditorBoundary'

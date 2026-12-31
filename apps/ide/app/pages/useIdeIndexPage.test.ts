@@ -12,8 +12,8 @@ import { useIdeIndexPage } from './useIdeIndexPage'
 
 // This regression constructs the real page graph; no editor, diagnostics or
 // controller owner is replaced. Background WASM prefetch is outside this test.
-vi.mock('@salpland/ide-runtime/browser/hub', async importOriginal => ({
-  ...(await importOriginal<typeof import('@salpland/ide-runtime/browser/hub')>()),
+vi.mock('@salplabs/ide-runtime/browser/hub', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser/hub')>()),
   scheduleIdleBuildWasmPrefetch: vi.fn()
 }))
 

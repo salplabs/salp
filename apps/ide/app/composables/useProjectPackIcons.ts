@@ -10,8 +10,8 @@ import type {
   OpenedProject,
   ProjectCatalogEntry,
   ProjectFileSystem
-} from '@salpland/ide-runtime/protocol'
-import type { AssetChangeBus } from '@salpland/asset-source'
+} from '@salplabs/ide-runtime/protocol'
+import type { AssetChangeBus } from '@salplabs/asset-source'
 import {
   deletePackIcons,
   loadPackIconCache,

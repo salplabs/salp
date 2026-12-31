@@ -1,7 +1,7 @@
-import { isJsonObject } from '@salpland/json-source'
-import { ARRAY, Edits, NONE, SharedTape, type Lines } from '@salpland/json-source/tape'
-import type { Changes, EditorDocument } from '@salpland/pegea/document'
-import { serializeFlipbookFile, type FlipbookEntry } from '@salpland/editor-texture/flipbook-file'
+import { isJsonObject } from '@salplabs/json-source'
+import { ARRAY, Edits, NONE, SharedTape, type Lines } from '@salplabs/json-source/tape'
+import type { Changes, EditorDocument } from '@salplabs/pegea/document'
+import { serializeFlipbookFile, type FlipbookEntry } from '@salplabs/editor-texture/flipbook-file'
 
 const FLIPBOOK_FIELDS = [
   'flipbook_texture',

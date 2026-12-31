@@ -1,5 +1,5 @@
-import type { ContributedFileOpenOptions } from '@salpland/ide-core'
-import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
+import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { IdeTab } from './ideTabs'
 import type { EditorTabRecovery } from './editorTabRecovery'
 import type { EditorActionGroup } from './editorActions'

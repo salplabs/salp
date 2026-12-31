@@ -9,8 +9,8 @@ import {
   Select,
   Switch,
   ToolbarButton
-} from '@salpland/ui'
-import { particleComponentPointer } from '@salpland/editor-particle'
+} from '@salplabs/ui'
+import { particleComponentPointer } from '@salplabs/editor-particle'
 import { createMemo, createSignal, For, Loading, Show } from 'solid-js'
 import { PARTICLE_PREVIEW_PARENT_MODES } from '../../../app/features/particle/particleStudioData'
 import { particleQueryValue } from '../../../app/features/particle/runtime/particleStageScene'

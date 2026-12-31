@@ -1,4 +1,4 @@
-import { createDragSession } from '@salpland/ui'
+import { createDragSession } from '@salplabs/ui'
 
 type SalpTabDragPayload = {
   tabId: string

@@ -1,4 +1,4 @@
-import { mapConcurrent } from '@salpland/task-queue'
+import { mapConcurrent } from '@salplabs/task-queue'
 import {
   captureProjectOperation,
   type CaptureFileChangeNotifications,
@@ -6,7 +6,7 @@ import {
   type ProjectOperation
 } from '~/utils/projectOperation'
 import type { Accessor } from '@solidjs/signals'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import {
   dispatchWorkspaceMutations,
@@ -122,7 +122,7 @@ export function useIdeFileMutations(options: {
     if (payload.kind === 'delete') {
       await operation.controller.deletePath(payload.path, {
         async removeOnDisk() {
-          const { trashProjectPath } = await import('@salpland/ide-runtime/browser/trash')
+          const { trashProjectPath } = await import('@salplabs/ide-runtime/browser/trash')
           await trashProjectPath(operation.fs, payload.path, {
             scope: opened.fs,
             isCurrent: () => operation.isCurrent() && (payload.isCurrent?.() ?? true)

@@ -1,6 +1,6 @@
-import { onTexts } from '@salpland/json-source/testing'
+import { onTexts } from '@salplabs/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
-import * as jsonSource from '@salpland/json-source'
+import * as jsonSource from '@salplabs/json-source'
 import { editParticleSource } from './sourceCommands'
 
 const { jsoncNodeValue } = onTexts(jsonSource)

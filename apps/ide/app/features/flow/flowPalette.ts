@@ -1,5 +1,5 @@
-import { escapeRegExp } from '@salpland/json-source'
-import { flowComponentCategory, flowComponentCategoryLabel } from '@salpland/editor-flow'
+import { escapeRegExp } from '@salplabs/json-source'
+import { flowComponentCategory, flowComponentCategoryLabel } from '@salplabs/editor-flow'
 
 export interface PaletteItem {
   readonly id: string

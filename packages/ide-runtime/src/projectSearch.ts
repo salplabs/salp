@@ -1,4 +1,4 @@
-import type { SearchQuery } from '@salpland/protocol'
+import type { SearchQuery } from '@salplabs/protocol'
 import type { ProjectSearch, ProjectSearchQuery, SearchDocument } from './contracts'
 import { retainSearchSession } from './retainedSearch'
 import { detectRuntimeKind } from './runtimeKind'

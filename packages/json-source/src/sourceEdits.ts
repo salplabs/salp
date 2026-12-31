@@ -1,4 +1,4 @@
-import { Strings } from '@salpland/columns'
+import { Strings } from '@salplabs/columns'
 import { Edits, keyLength, type Lines } from './edits'
 import { write, type JsonEdit } from './jsonEdit'
 import {

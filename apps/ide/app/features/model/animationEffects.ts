@@ -1,6 +1,6 @@
-import type { AnimationDocument } from '@salpland/editor-model'
+import type { AnimationDocument } from '@salplabs/editor-model'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
-import type { ParticleDocument } from '@salpland/particle-renderer/core'
+import type { ParticleDocument } from '@salplabs/particle-renderer/core'
 
 /** Collect unique particle effect short names referenced by clip particle_effects stamps. */
 export function collectParticleEffectNames(document: AnimationDocument): string[] {

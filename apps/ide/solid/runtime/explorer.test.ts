@@ -4,7 +4,7 @@ import { createLifetime } from '~/runtime/owner'
 import { createSignal } from '@solidjs/signals'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import type {
   SidebarHost,
   SidebarOpenEditor,
@@ -13,8 +13,8 @@ import type {
 import { createExplorerClipboardStore } from '../../app/utils/explorerClipboard'
 import type { SavedTabGroups } from '../../app/workbench/editor/useSavedTabGroups'
 import type { SavedTabGroup } from '../../app/workbench/editor/savedTabGroups'
-import type { MenuItem } from '@salpland/ui'
-import { createKeySet } from '@salpland/ui/key-set'
+import type { MenuItem } from '@salplabs/ui'
+import { createKeySet } from '@salplabs/ui/key-set'
 import { followChanges } from '../testState'
 import { createExplorer } from './explorer'
 

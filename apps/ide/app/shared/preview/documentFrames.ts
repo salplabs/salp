@@ -1,6 +1,6 @@
-import type { TextEdit } from '@salpland/json-source/tape'
-import type { Text } from '@salpland/pegea/document'
-import type { AssetChange, AssetKind } from '@salpland/asset-source'
+import type { TextEdit } from '@salplabs/json-source/tape'
+import type { Text } from '@salplabs/pegea/document'
+import type { AssetChange, AssetKind } from '@salplabs/asset-source'
 
 /** The document owns its immutable source. Keep just a reference until a frame is due. */
 type PreviewSnapshot = {

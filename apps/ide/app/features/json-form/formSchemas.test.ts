@@ -1,12 +1,12 @@
-import { FormDocument } from '@salpland/editor-json-form'
-import type { JsonEditorModel, LanguageServerConnection } from '@salpland/ide-runtime/browser'
-import { EditorDocument, Text } from '@salpland/pegea/document'
+import { FormDocument } from '@salplabs/editor-json-form'
+import type { JsonEditorModel, LanguageServerConnection } from '@salplabs/ide-runtime/browser'
+import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 import { FormSchemas } from './formSchemas'
 
 const request = vi.hoisted(() => ({ models: vi.fn(), isBudget: vi.fn(() => false) }))
-vi.mock('@salpland/ide-runtime/browser', async load => ({
+vi.mock('@salplabs/ide-runtime/browser', async load => ({
   ...(await load<object>()),
   requestJsonEditorViews: async (
     connection: unknown,

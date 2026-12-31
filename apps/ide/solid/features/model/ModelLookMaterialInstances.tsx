@@ -1,6 +1,6 @@
 import { createSignal, createUniqueId, For, Show } from 'solid-js'
 import { IdentifierField } from './ModelIdentifierField'
-import { Button, InspectorSection, Select, Switch, ToolbarButton } from '@salpland/ui'
+import { Button, InspectorSection, Select, Switch, ToolbarButton } from '@salplabs/ui'
 import {
   BLOCK_FACES,
   BLOCK_RENDER_METHODS,
@@ -8,7 +8,7 @@ import {
   type BlockMaterialFlag,
   type BlockMaterialInstance,
   type BlockVisualEdits
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { NameField } from './ModelLookCard'
 import { TextureThumb, type LookCard } from './ModelLookShared'
 

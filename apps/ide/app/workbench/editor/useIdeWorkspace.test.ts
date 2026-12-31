@@ -1,5 +1,5 @@
-import { Tape } from '@salpland/json-source/tape'
-import { Text } from '@salpland/pegea/document'
+import { Tape } from '@salplabs/json-source/tape'
+import { Text } from '@salplabs/pegea/document'
 import { createResourceCollection } from '../resources/resourceCollection'
 import { describe, expect, it, vi } from 'vitest'
 import { createEffect, createMemo, createSignal } from '@solidjs/signals'

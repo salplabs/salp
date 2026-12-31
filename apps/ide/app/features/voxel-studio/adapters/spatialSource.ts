@@ -1,4 +1,4 @@
-import type { WorldDimension } from '@salpland/ide-runtime/protocol'
+import type { WorldDimension } from '@salplabs/ide-runtime/protocol'
 import type { StructureResource } from '~/features/structure/structureResource'
 import type { WorldPreviewResource } from '~/features/world/worldResource'
 import type { VoxelStudioSource } from '../engine/studioSource'

@@ -4,7 +4,7 @@ import {
   requestJsonEditorViews,
   type JsonEditorView,
   type LanguageServerConnection
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import {
   formIssuesByPointer,
   formIssuesFromLsp,
@@ -13,8 +13,8 @@ import {
   type FormIssue,
   type FormOption,
   type FormSchema
-} from '@salpland/editor-json-form'
-import { ARRAY, NONE, OBJECT, STRING } from '@salpland/json-source/tape'
+} from '@salplabs/editor-json-form'
+import { ARRAY, NONE, OBJECT, STRING } from '@salplabs/json-source/tape'
 import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 
 export interface FormServer {

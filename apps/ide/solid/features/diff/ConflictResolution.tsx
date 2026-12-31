@@ -1,6 +1,6 @@
 import { createSignal, For, Show } from 'solid-js'
-import { Button, TabList, TabsRoot, TabTrigger } from '@salpland/ui'
-import type { GitConflictResolution, GitDiff } from '@salpland/ide-runtime/protocol'
+import { Button, TabList, TabsRoot, TabTrigger } from '@salplabs/ui'
+import type { GitConflictResolution, GitDiff } from '@salplabs/ide-runtime/protocol'
 
 type Side = 'base' | 'ours' | 'theirs'
 export function ConflictResolution(props: {

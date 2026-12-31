@@ -5,4 +5,4 @@ export type {
   TimelineGroup as TimelineSurfaceGroup,
   TimelineMarkerSelection,
   TimelineMarkerMove
-} from '@salpland/ui'
+} from '@salplabs/ui'

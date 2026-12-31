@@ -144,16 +144,16 @@ for (const [name, source, rule] of [
 }
 
 for (const [name, file, source] of [
-  ['the root runtime barrel', 'app/lintProbe.ts', "import { x } from '@salpland/ide-runtime'"],
+  ['the root runtime barrel', 'app/lintProbe.ts', "import { x } from '@salplabs/ide-runtime'"],
   [
     'the root runtime barrel dynamically',
     'app/lintProbe.ts',
-    "export const x = () => import('@salpland/ide-runtime')"
+    "export const x = () => import('@salplabs/ide-runtime')"
   ],
   [
     'host registration in editor packages',
     'packages/editor-probe/src/index.ts',
-    "import { x } from '@salpland/ide-core'"
+    "import { x } from '@salplabs/ide-core'"
   ],
   [
     'application aliases in editor packages',
@@ -163,7 +163,7 @@ for (const [name, file, source] of [
   [
     'the runtime in editor packages',
     'packages/editor-probe/src/index.ts',
-    "import { x } from '@salpland/ide-runtime/protocol'"
+    "import { x } from '@salplabs/ide-runtime/protocol'"
   ],
   [
     'application aliases in feature models',
@@ -186,13 +186,13 @@ for (const [name, file, source] of [
 }
 
 test('desktop transport imports must be dynamic outside tests', async () => {
-  const eager = "import { desktop } from '@salpland/ide-runtime/desktop'; export { desktop }"
+  const eager = "import { desktop } from '@salplabs/ide-runtime/desktop'; export { desktop }"
   const rule = 'salp/no-eager-desktop-import'
   assert.ok((await lint(eager, 'app/lintProbe.ts')).some(message => message.ruleId === rule))
   assert.deepEqual(await lint(eager, 'app/lintProbe.test.ts'), [])
   for (const source of [
-    "export const load = () => import('@salpland/ide-runtime/desktop')",
-    "import type { Desktop } from '@salpland/ide-runtime/desktop'; export type { Desktop }"
+    "export const load = () => import('@salplabs/ide-runtime/desktop')",
+    "import type { Desktop } from '@salplabs/ide-runtime/desktop'; export type { Desktop }"
   ])
     assert.deepEqual(await lint(source, 'app/lintProbe.ts'), [])
 })
@@ -205,7 +205,7 @@ test('class names are joined with the helper', async () => {
       (await lint(probe(list))).some(message => message.ruleId === rule),
       list
     )
-  const good = "import { classes } from '@salpland/ui'; " + probe("classes('a', props.class)")
+  const good = "import { classes } from '@salplabs/ui'; " + probe("classes('a', props.class)")
   assert.deepEqual(await lint(good), [])
 })
 
@@ -308,7 +308,7 @@ test('rows name their attributes', async () => {
 
 test('feature models may import other feature models and libraries', async () => {
   const source =
-    "import { a } from '../../other/model/a'; import { b } from './b'; import { c } from '@salpland/protocol'; export { a, b, c }"
+    "import { a } from '../../other/model/a'; import { b } from './b'; import { c } from '@salplabs/protocol'; export { a, b, c }"
   assert.deepEqual(await lint(source, 'app/features/probe/model/index.ts'), [])
 })
 

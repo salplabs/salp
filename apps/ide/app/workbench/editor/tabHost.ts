@@ -1,4 +1,4 @@
-import { hasUnsavedResourceChanges } from '@salpland/ide-core/workspace'
+import { hasUnsavedResourceChanges } from '@salplabs/ide-core/workspace'
 import { isReadonlyResourcePath, retainReadonlyResourcePath } from '../resources/resourceAccess'
 import { createEffect, createSignal, runWithOwner, onCleanup } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'

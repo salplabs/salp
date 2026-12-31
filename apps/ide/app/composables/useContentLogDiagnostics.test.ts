@@ -3,11 +3,11 @@ import { createLifetime } from '~/runtime/owner'
 import { createSignal } from '@solidjs/signals'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { useContentLogDiagnostics } from './useContentLogDiagnostics'
 
 const request = vi.hoisted(() => vi.fn())
-vi.mock('@salpland/ide-runtime/desktop', () => ({ tauriServiceRequest: request }))
+vi.mock('@salplabs/ide-runtime/desktop', () => ({ tauriServiceRequest: request }))
 let scope: ReturnType<typeof createLifetime>
 const flush = async () => {
   await whenSettled()

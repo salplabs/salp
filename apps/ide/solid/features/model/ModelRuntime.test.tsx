@@ -3,7 +3,7 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
 import { ModelStudioView } from './ModelEditor'
 import { createSignal, flush, Loading, OBSERVE } from 'solid-js'
-import { ViewShown } from '@salpland/ui'
+import { ViewShown } from '@salplabs/ui'
 import { createEffect as observeEffect } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
@@ -11,7 +11,7 @@ import {
   animationEvents,
   parseAnimationDocument,
   parseGeometryDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { acquireLinkedFiles } from '../../../app/workbench/editor/linkedFiles'
 import { EditorResourceRegistry } from '../../../app/workbench/resources/editorResourceStore'
 import {

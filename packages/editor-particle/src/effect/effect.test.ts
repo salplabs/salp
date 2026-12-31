@@ -1,5 +1,5 @@
-import { onTexts } from '@salpland/json-source/testing'
-import * as jsonSource from '@salpland/json-source'
+import { onTexts } from '@salplabs/json-source/testing'
+import * as jsonSource from '@salplabs/json-source'
 import { describe, expect, it } from 'vite-plus/test'
 import templates from '../../../../crates/bedrock/bedrock_data/studio/particle/templates.json'
 import { type ParticleEffectEdit } from './effectEdits'

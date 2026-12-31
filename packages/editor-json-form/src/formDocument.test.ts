@@ -1,5 +1,5 @@
-import { NONE } from '@salpland/json-source/tape'
-import { EditorDocument, singleSelection } from '@salpland/pegea/document'
+import { NONE } from '@salplabs/json-source/tape'
+import { EditorDocument, singleSelection } from '@salplabs/pegea/document'
 import { describe, expect, it } from 'vite-plus/test'
 import { FormDocument, type FormOptions } from './formDocument'
 import { emptyFormSchema, type FormSchema } from './formSchema'

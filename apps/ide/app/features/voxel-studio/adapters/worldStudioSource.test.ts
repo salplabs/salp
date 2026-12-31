@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemo, createSignal } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
-import { MAX_WORLD_EDITS_PER_REQUEST } from '@salpland/protocol'
+import { MAX_WORLD_EDITS_PER_REQUEST } from '@salplabs/protocol'
 import type {
   WorldDimension,
   WorldRegionMesh,
   WorldRegionOutcome
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { WorldPreviewResource } from '~/features/world/worldResource'
 import { AIR, type StudioBlock, type StudioEdit } from '../engine/studioTypes'
 import type { RegionUpload } from '../engine/voxelRenderer'

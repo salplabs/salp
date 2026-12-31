@@ -7,10 +7,10 @@
  * and samples but keep their own particle runtimes and sound players, because
  * their clocks differ.
  */
-import type { AssetChange } from '@salpland/asset-source'
-import { captureOwnedOperation, type CapturedOperation } from '@salpland/ide-core/workspace'
-import type { ParticleDocument } from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer'
+import type { AssetChange } from '@salplabs/asset-source'
+import { captureOwnedOperation, type CapturedOperation } from '@salplabs/ide-core/workspace'
+import type { ParticleDocument } from '@salplabs/particle-renderer/core'
+import type { ParticleRuntime } from '@salplabs/particle-renderer'
 import { assetPathsMatch } from '~/shared/preview/assetStore'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import type { JsonEditorModel, JsonEditorProperty } from '@salpland/protocol'
+import type { JsonEditorModel, JsonEditorProperty } from '@salplabs/protocol'
 import { property as catalogProperty } from '../test/property'
 import { flowComponentCatalog } from './flowComponentCatalog'
 

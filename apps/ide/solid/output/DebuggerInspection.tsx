@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js'
-import { Icon, Input, SectionHeader, TreeRow, TooltipArea, classes } from '@salpland/ui'
+import { Icon, Input, SectionHeader, TreeRow, TooltipArea, classes } from '@salplabs/ui'
 import { baseName } from '../../app/workbench/debugger/debuggerView'
 import { useOutput } from './OutputContext'
 import { useDebugger } from './useDebugger'

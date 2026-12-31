@@ -10,8 +10,8 @@ import type {
   DraftSummary,
   LintReport,
   SearchQuery
-} from '@salpland/protocol'
-import { STORAGE_AREAS } from '@salpland/protocol'
+} from '@salplabs/protocol'
+import { STORAGE_AREAS } from '@salplabs/protocol'
 import type { FsEntry, OpenedProject, ProjectSearchMatch } from './contracts'
 import type { LanguageServerConnection } from './languageServer'
 import type { ServiceClient } from './serviceClient'

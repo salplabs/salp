@@ -1,10 +1,10 @@
-import { MathUtils } from '@salpland/scene'
-import type { MolangEnvironment, MolangProgram } from '@salpland/molang'
+import { MathUtils } from '@salplabs/scene'
+import type { MolangEnvironment, MolangProgram } from '@salplabs/molang'
 import {
   isMolangExpressionObject,
   normalizeMolangExpressions,
   type NormalizedMolang
-} from '@salpland/molang/json'
+} from '@salplabs/molang/json'
 import type { TBoneModifier, TTimestampEntry as AuthoredTimestampEntry } from '../Schema/Animation'
 
 type TTimestampEntry = NormalizedMolang<AuthoredTimestampEntry>

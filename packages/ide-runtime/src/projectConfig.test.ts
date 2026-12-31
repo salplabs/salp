@@ -1,6 +1,6 @@
 import { protocolInfoEnvelope } from './test/serviceFixtures'
 import { beforeEach, expect, it, vi } from 'vite-plus/test'
-import { PROTOCOL_VERSION } from '@salpland/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/protocol'
 const ports = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', async () => ({
   invoke: (await import('./test/serviceFixtures')).framedInvoke((...args) => ports.invoke(...args))

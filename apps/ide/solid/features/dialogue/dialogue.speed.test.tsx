@@ -1,4 +1,4 @@
-import { singleSelection } from '@salpland/pegea/document'
+import { singleSelection } from '@salplabs/pegea/document'
 import { it, expect } from 'vitest'
 import { createRoot, flush } from 'solid-js'
 import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'

@@ -1,4 +1,4 @@
-import type { Text } from '@salpland/pegea/document'
+import type { Text } from '@salplabs/pegea/document'
 
 /** Members, and the paths of imports. */
 const SCRIPT_TRIGGERS = '."\'`/@#'

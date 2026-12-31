@@ -1,5 +1,5 @@
-import type { AgentEffort, AgentProviderId } from '@salpland/agent-host/protocol'
-import type { ToolResult } from '@salpland/agent-host/toolBroker'
+import type { AgentEffort, AgentProviderId } from '@salplabs/agent-host/protocol'
+import type { ToolResult } from '@salplabs/agent-host/toolBroker'
 import type { ChangeAction } from './changeset'
 import type { AgentThread } from './threads'
 

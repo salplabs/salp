@@ -11,8 +11,8 @@
  * Run with `pnpm -C apps/ide exec vp test bench --project node app/features/texture/textureHistory.bench.ts --run`.
  */
 import { describe, test } from 'vite-plus/test'
-import { cloneImageData, makeImageData } from '@salpland/asset-source/imageData'
-import { createSprite, packRgba, SpriteDocument, TiledImage } from '@salpland/editor-texture/sprite'
+import { cloneImageData, makeImageData } from '@salplabs/asset-source/imageData'
+import { createSprite, packRgba, SpriteDocument, TiledImage } from '@salplabs/editor-texture/sprite'
 import { createPixelPatchHistory, type PixelPatchHistory } from './pixelHistory'
 import type { TextureResourceState } from './textureEditorResource'
 

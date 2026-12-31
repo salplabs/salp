@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AssetChange, AssetChangeListener } from '@salpland/asset-source'
+import type { AssetChange, AssetChangeListener } from '@salplabs/asset-source'
 import { subscribeAssetBytes } from './assetByteSubscription'
 
 function fixture() {

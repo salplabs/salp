@@ -1,7 +1,7 @@
-import type { DraftSource } from '@salpland/ide-runtime/protocol'
-import { cloneJson } from '@salpland/json-source'
-import { SharedTape, TapeReader, valueOf } from '@salpland/json-source/tape'
-import type { Changes } from '@salpland/pegea/document'
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
+import { cloneJson } from '@salplabs/json-source'
+import { SharedTape, TapeReader, valueOf } from '@salplabs/json-source/tape'
+import type { Changes } from '@salplabs/pegea/document'
 import { replay, type FieldChange } from './runtime/geometryDraft'
 import { geometryEdits, animationEdits, curveEdits } from './modelSourceEdits'
 import {
@@ -23,7 +23,7 @@ import {
   phaseAllows,
   SerialQueue,
   type GenerationGate
-} from '@salpland/task-queue'
+} from '@salplabs/task-queue'
 import {
   type AnimationDocument,
   animationEditorDataPath,
@@ -33,7 +33,7 @@ import {
   restoreAnimationEditorValue,
   type FaceName,
   type GeometryDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import {
   createResourceCollection,

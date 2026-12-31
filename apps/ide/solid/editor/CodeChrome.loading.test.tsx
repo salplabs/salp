@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
-import { EditorDocument, EditorModel, EditorView } from '@salpland/pegea'
+import { EditorDocument, EditorModel, EditorView } from '@salplabs/pegea'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CodeChrome } from './CodeChrome'

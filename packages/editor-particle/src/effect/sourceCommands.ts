@@ -1,5 +1,5 @@
-import { normalizeMolangExpressions } from '@salpland/molang/json'
-import { Jsonc, jsoncNodeValue, parentPointerOf } from '@salpland/json-source'
+import { normalizeMolangExpressions } from '@salplabs/molang/json'
+import { Jsonc, jsoncNodeValue, parentPointerOf } from '@salplabs/json-source'
 import { applyParticleEffectEdit, type ParticleEffectEdit } from './effectEdits'
 import { isParticleAxis, particleField, particleKindRefusal } from './fields'
 import {

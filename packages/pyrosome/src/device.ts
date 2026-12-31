@@ -1,6 +1,6 @@
 import type { Pixels } from './material'
 import type { EntityImage, PixelRect } from './entity'
-import { connectGpu } from '@salpland/gpu'
+import { connectGpu } from '@salplabs/gpu'
 import { kept } from './pipeline'
 
 // Catena, Pegea and Pyrosome share the adapter and device. Fan out loss once

@@ -1,4 +1,4 @@
-import type { UiExtensionHost } from '@salpland/ide-extension-api'
+import type { UiExtensionHost } from '@salplabs/ide-extension-api'
 
 /**
  * The UI extension host whose file actions and openers the Explorer and file

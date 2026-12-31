@@ -1,23 +1,23 @@
-import type { FrameLoop } from '@salpland/pyrosome/orbit'
+import type { FrameLoop } from '@salplabs/pyrosome/orbit'
 import type { ParticleViewport } from './particleViewport'
 import { parsePreviewChange } from '~/shared/preview/documentFrames'
 import { untrack } from '@solidjs/signals'
 import { createEffect } from '@solidjs/signals'
 import { createSignal, createMemo, createStore, onCleanup } from '@solidjs/signals'
-import type { AssetChange } from '@salpland/asset-source'
-import { createParticleSeekController, inferParticleDuration } from '@salpland/editor-particle'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
-import { valueOf } from '@salpland/json-source/tape'
+import type { AssetChange } from '@salplabs/asset-source'
+import { createParticleSeekController, inferParticleDuration } from '@salplabs/editor-particle'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
+import { valueOf } from '@salplabs/json-source/tape'
 import {
   parseParticleDocument,
   type ParticleDiagnostic,
   type ParticleDocument
-} from '@salpland/particle-renderer/core'
+} from '@salplabs/particle-renderer/core'
 import type {
   ParticleEffectInstance,
   ParticleRuntime,
   TextureSource
-} from '@salpland/particle-renderer'
+} from '@salplabs/particle-renderer'
 import { assetPathsMatch, resolvePreviewTextureSource } from '~/shared/preview/assetStore'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'

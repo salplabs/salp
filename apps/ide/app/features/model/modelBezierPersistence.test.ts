@@ -1,4 +1,4 @@
-import { WorkspaceController } from '@salpland/ide-core/workspace'
+import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import { whenSettled } from '~/runtime/settled'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { createModelEditTab } from '~/features/model/modelContracts'
@@ -11,7 +11,7 @@ import {
   setGraphInterpolation,
   serializeAnimationDocument,
   parseGeometryDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { readAnimationEditorData } from './animationEditorData'
 import { createModelEditSetup } from './modelSessions'
 import type { ModelResource } from './modelEditorResource'

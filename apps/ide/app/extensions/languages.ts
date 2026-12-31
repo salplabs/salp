@@ -1,5 +1,5 @@
-import type { LexerSpec } from '@salpland/pegea/lexer/spec'
-import type { ExtensionLanguageIndentation } from '@salpland/ide-runtime/protocol'
+import type { LexerSpec } from '@salplabs/pegea/lexer/spec'
+import type { ExtensionLanguageIndentation } from '@salplabs/ide-runtime/protocol'
 import { bundledExtensions } from './bundled'
 
 /** A language an extension contributes, as the language server reads it. */

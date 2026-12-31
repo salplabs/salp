@@ -7,8 +7,8 @@ import {
 import { createLifetime as createOwnerScope } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { describe, expect, it, vi } from 'vitest'
-import type { AnimationDocument } from '@salpland/editor-model'
-import { captureOwnedOperation, WorkspaceController } from '@salpland/ide-core/workspace'
+import type { AnimationDocument } from '@salplabs/editor-model'
+import { captureOwnedOperation, WorkspaceController } from '@salplabs/ide-core/workspace'
 import type { AnimationSoundPlayer } from './animationSounds'
 import { createEntityEffectSet, type EntityEffectSet } from './entityEffectSet'
 import {
@@ -71,7 +71,7 @@ function setup() {
     props: { path: 'RP/entity/hero.json', context },
     storedModelView: {},
     modelResource: createShallowCell(null)[0],
-    document: createShallowCell<import('@salpland/editor-model').GeometryDocument | null>(null),
+    document: createShallowCell<import('@salplabs/editor-model').GeometryDocument | null>(null),
     loading: createCell<boolean>(false),
     sidePanel,
     tool: createCell<import('~/features/model/runtime/useModelSelectionState').ModelEditTool>(

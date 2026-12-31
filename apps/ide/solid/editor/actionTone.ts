@@ -1,4 +1,4 @@
-import type { Tone } from '@salpland/ui'
+import type { Tone } from '@salplabs/ui'
 
 /** Domain action colors retain semantic meaning at the native rendering boundary. */
 export function actionTone(value: string | undefined): Tone {

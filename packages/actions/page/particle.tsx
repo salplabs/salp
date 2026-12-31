@@ -1,5 +1,5 @@
-import { ToolbarButton, TransportControls, ViewportBarDivider } from '@salpland/ui'
-import type { CiParticleLook } from '@salpland/protocol'
+import { ToolbarButton, TransportControls, ViewportBarDivider } from '@salplabs/ui'
+import type { CiParticleLook } from '@salplabs/protocol'
 import { createSignal } from 'solid-js'
 import { Compare3D, type Mode, type Side } from './compare'
 import type { Files } from './files'

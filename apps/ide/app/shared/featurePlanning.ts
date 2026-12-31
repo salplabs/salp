@@ -4,17 +4,17 @@
  * shared by the Create Feature tab, the agent's feature tools, Explorer
  * Duplicate and previews without reaching into the feature module.
  */
-import { duplicatableFileTypes, identifierSlug } from '@salpland/ide-runtime/browser/shell'
+import { duplicatableFileTypes, identifierSlug } from '@salplabs/ide-runtime/browser/shell'
 import type {
   FeatureCopyOperation,
   FeatureFileChoice,
   FeatureMemberRole
-} from '@salpland/ide-runtime/browser/feature-copy'
+} from '@salplabs/ide-runtime/browser/feature-copy'
 import type {
   FeatureCatalogEntry,
   FeatureGroup,
   VanillaVersion
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 
 export type { FeatureCopyOperation, FeatureFileChoice, FeatureMemberRole }
 

@@ -1,5 +1,5 @@
-import { ARRAY, NONE, OBJECT, TapeReader, type Span, type Tape } from '@salpland/json-source/tape'
-import type { EditorDocument, Update } from '@salpland/pegea/document'
+import { ARRAY, NONE, OBJECT, TapeReader, type Span, type Tape } from '@salplabs/json-source/tape'
+import type { EditorDocument, Update } from '@salplabs/pegea/document'
 import { collectPreviewTranslationKeys } from '~/shared/preview/previewTranslationModel'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import {

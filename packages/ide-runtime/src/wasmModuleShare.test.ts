@@ -2,7 +2,7 @@ import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 
 const MAIN = 'https://example.test/assets/salp_wasm_workspace_bg.wasm'
-vi.mock('@salpland/salp-wasm/wasm-urls', () => ({
+vi.mock('@salplabs/salp-wasm/wasm-urls', () => ({
   workspaceWasmUrl: 'https://example.test/assets/salp_wasm_workspace_bg.wasm'
 }))
 const EMPTY_WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])
@@ -93,7 +93,7 @@ it('allows a new worker to retry after an invalid module', async () => {
 
 it('compiles a gzip workspace stream from the web build and keeps the compressed bytes offline', async () => {
   const url = MAIN + '.gz'
-  vi.doMock('@salpland/salp-wasm/wasm-urls', () => ({ workspaceWasmUrl: url }))
+  vi.doMock('@salplabs/salp-wasm/wasm-urls', () => ({ workspaceWasmUrl: url }))
   const { installMemoryCaches } = await import('./test/cacheStorage')
   const cache = await import('./durableAssetCache')
   installMemoryCaches('withDelete')
@@ -115,7 +115,7 @@ it('compiles a gzip workspace stream from the web build and keeps the compressed
     )
     expect(fetchMock).toHaveBeenCalledOnce()
   } finally {
-    vi.doUnmock('@salpland/salp-wasm/wasm-urls')
+    vi.doUnmock('@salplabs/salp-wasm/wasm-urls')
     cache.setDurableAssetCacheTestOverride(undefined)
   }
 })

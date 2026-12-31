@@ -1,11 +1,11 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { expect, it, vi } from 'vitest'
-import { writeClipboardText } from '@salpland/ui'
+import { writeClipboardText } from '@salplabs/ui'
 import { ConnectMinecraftWindow } from './ConnectMinecraftWindow'
 import type { ComponentProps } from 'solid-js'
 
-vi.mock('@salpland/ui', async original => ({
-  ...(await original<typeof import('@salpland/ui')>()),
+vi.mock('@salplabs/ui', async original => ({
+  ...(await original<typeof import('@salplabs/ui')>()),
   writeClipboardText: vi.fn()
 }))
 type Page = ComponentProps<typeof ConnectMinecraftWindow>['page']

@@ -12,7 +12,7 @@ import {
   SidebarView,
   Switch,
   type SidebarAction
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { Extensions } from '../runtime/panels/extensions'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
 import { PanelLoading } from './PanelLoading'

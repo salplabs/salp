@@ -1,6 +1,6 @@
 import { createSignal } from '@solidjs/signals'
-import type { Changes, EditorDocument } from '@salpland/pegea/document'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import type { Changes, EditorDocument } from '@salplabs/pegea/document'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import {
   hasUnsavedResourceChanges,
   resourceHistory,
@@ -8,7 +8,7 @@ import {
   type HistoryDirection,
   type ResourceTransaction,
   type TransactionResource
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import type {
   EditorServices,
   EditorSession,

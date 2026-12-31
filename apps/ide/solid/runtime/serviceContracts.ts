@@ -1,9 +1,9 @@
-import type { DraftSource } from '@salpland/ide-runtime/protocol'
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import type { SourcePosition } from '../../app/workbench/editor/editorRegistry'
 import type { ProfileSummary } from '~/shared/buildProfiles'
 import type { MinecraftSyncController } from '~/composables/useMinecraftSync'
 import type { Accessor, Signal } from '@solidjs/signals'
-import type { FileIconAppearance, ThemeDocument } from '@salpland/ide-runtime/protocol'
+import type { FileIconAppearance, ThemeDocument } from '@salplabs/ide-runtime/protocol'
 import type { CommandBarMode, CommandBarSymbol } from '~/components/commandBarItems'
 import type { PanelHost } from '~/components/panel/panelHost'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
@@ -31,7 +31,7 @@ import type {
   ExistingTextureSetMapSelection,
   TextureCreateInput
 } from '~/shared/assets/textureCreation'
-import type { ExportFormat } from '@salpland/ide-runtime/protocol'
+import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
 import type { TemplateExportTarget, WorldDiscoveryStatus } from '~/utils/templateExport'
 
 // These facets name canonical owners and their consumed capabilities. They do
@@ -50,11 +50,11 @@ export type ApplicationDependencies = {
 }
 export type UiExtensionDependencies = {
   editor?: {
-    readonly readonlyResources: import('@salpland/ide-extension-api').ReadonlyResourceHost
-    readonly featureGroups?: import('@salpland/ide-extension-api').FeatureGroupHost
-    readonly references?: import('@salpland/ide-extension-api').FileReferenceHost
-    readonly extensionTabs?: import('@salpland/ide-extension-api').ExtensionTabHost
-    readonly projectFiles?: import('@salpland/ide-extension-api').ProjectFileHost
+    readonly readonlyResources: import('@salplabs/ide-extension-api').ReadonlyResourceHost
+    readonly featureGroups?: import('@salplabs/ide-extension-api').FeatureGroupHost
+    readonly references?: import('@salplabs/ide-extension-api').FileReferenceHost
+    readonly extensionTabs?: import('@salplabs/ide-extension-api').ExtensionTabHost
+    readonly projectFiles?: import('@salplabs/ide-extension-api').ProjectFileHost
   }
   shell: {
     settingsOpen: boolean
@@ -245,9 +245,9 @@ export type FeatureStudioDependencies = {
       drawers: import('~/shared/preview/featureThumbnails').ThumbnailDrawers
     }
     indexRevision(): string | number
-    listFiles(project: import('@salpland/ide-runtime/protocol').OpenedProject): Promise<string[]>
+    listFiles(project: import('@salplabs/ide-runtime/protocol').OpenedProject): Promise<string[]>
     fileType(path: string): string | null
-    project(): import('@salpland/ide-runtime/protocol').OpenedProject | null
+    project(): import('@salplabs/ide-runtime/protocol').OpenedProject | null
     packRoots(): Readonly<Record<string, string>>
     /** Pinned bases, stored with the project an id names. */
     readonly pins?: {

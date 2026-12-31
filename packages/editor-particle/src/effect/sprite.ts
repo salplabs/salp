@@ -1,4 +1,4 @@
-import { childPointer, isJsonObject } from '@salpland/json-source'
+import { childPointer, isJsonObject } from '@salplabs/json-source'
 import type { EffectDraft } from './effectDraft'
 import { particleComponentPointer } from './recipe'
 

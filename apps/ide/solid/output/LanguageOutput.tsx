@@ -9,7 +9,7 @@ import {
   TooltipArea,
   classes,
   type SidebarAction
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { lspStatusLabel } from '~/utils/languageServiceStatus'
 import type { LanguageServiceLogLevel } from '../../app/composables/useLanguageService'
 import { useOutput } from './OutputContext'

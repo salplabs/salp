@@ -1,4 +1,4 @@
-import { Button, IconButton, PropertyRow, Select, Switch } from '@salpland/ui'
+import { Button, IconButton, PropertyRow, Select, Switch } from '@salplabs/ui'
 import type { JSX } from '@solidjs/web'
 import { Show } from 'solid-js'
 import { useParticle } from './ParticleContext'

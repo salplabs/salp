@@ -1,4 +1,4 @@
-import type { DraftSource } from '@salpland/ide-runtime/protocol'
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import {
   Accessor,
   createEffect,
@@ -9,16 +9,16 @@ import {
   untrack
 } from '@solidjs/signals'
 import { useToast } from '~/composables/useToast'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
-import { isOperationRetired } from '@salpland/ide-core/workspace'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
+import { isOperationRetired } from '@salplabs/ide-core/workspace'
 
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { useIdeDocuments } from './useIdeDocuments'
 import type { useProjectWorkspace } from './useProjectWorkspace'
-import type { AssetChange } from '@salpland/asset-source'
+import type { AssetChange } from '@salplabs/asset-source'
 import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
 import { ensureProjectParentDirectories, writeProjectAssetBytes } from '~/utils/projectAssetWriter'
-import { createLatestValueQueue, type LatestValueQueue } from '@salpland/task-queue'
+import { createLatestValueQueue, type LatestValueQueue } from '@salplabs/task-queue'
 import {
   captureProjectOperation,
   type ProjectOperation,

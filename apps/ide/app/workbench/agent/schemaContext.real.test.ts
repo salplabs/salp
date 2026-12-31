@@ -6,8 +6,8 @@ import type {
   LanguageRequest,
   LanguageResponse,
   LanguageServerConnection
-} from '@salpland/ide-runtime/protocol'
-import { PROTOCOL_VERSION } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/ide-runtime/protocol'
 import { requestDraftJsonEditorModels } from '~/workbench/lsp/requestDraftJsonEditorModels'
 import { schemaLookupContext } from './schemaContext'
 

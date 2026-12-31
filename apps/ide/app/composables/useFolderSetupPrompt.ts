@@ -1,4 +1,4 @@
-import type { ConfirmFolderSetup, FolderSetup } from '@salpland/ide-runtime/browser/hub'
+import type { ConfirmFolderSetup, FolderSetup } from '@salplabs/ide-runtime/browser/hub'
 import { createSignal, onCleanup } from '@solidjs/signals'
 
 type FolderSetupRequest = FolderSetup & { resolve(create: boolean): void }

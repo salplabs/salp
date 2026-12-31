@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/molang",
+  "name": "@salplabs/molang",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
     "bench": "node scripts/build-compiler.mjs --release && vp test bench --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest"
   },
   "dependencies": {
-    "@salpland/asset-source": "workspace:*"
+    "@salplabs/asset-source": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

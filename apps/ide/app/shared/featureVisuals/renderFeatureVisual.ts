@@ -5,7 +5,7 @@
  * draws them with the renderers the studios use: Model Studio's model, the
  * block browser's inventory icon, the structure renderer and plain textures.
  */
-import type { FeatureVisual } from '@salpland/ide-runtime/protocol'
+import type { FeatureVisual } from '@salplabs/ide-runtime/protocol'
 import { cropTextureRegion, particleTextureRegion } from './featureTextures'
 
 export type { FeatureVisual }

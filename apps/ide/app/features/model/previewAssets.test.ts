@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { loadVanillaModelFixture } from '~/features/shared/vanillaModelFixture'
 
-import { hasPreviewableGeometry } from '@salpland/editor-model'
-import type { ModelAssetOwner, ModelAssets } from '@salpland/ide-runtime/protocol'
+import { hasPreviewableGeometry } from '@salplabs/editor-model'
+import type { ModelAssetOwner, ModelAssets } from '@salplabs/ide-runtime/protocol'
 import {
   resolveAnimationAssets,
   resolveBuiltinBlockPreviewAssets,
@@ -13,7 +13,7 @@ import {
 import type { ModelAssetQuery } from './previewAssets'
 import { normalizeAssetPath } from '~/workbench/editor/documentIdentity'
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   classifyBedrockFile: vi.fn(async (path: string) => {
     const value = normalizeAssetPath(path)
     if (value.includes('/models/') && value.endsWith('.json')) return 'geometry'

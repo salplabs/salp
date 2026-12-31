@@ -1,6 +1,6 @@
-export type { WorkspaceFileChange } from '@salpland/protocol'
+export type { WorkspaceFileChange } from '@salplabs/protocol'
 import type { LspRequestConnection } from './lspRequests'
-import type { WorkspaceFileChange, LspWorkspaceSnapshot } from '@salpland/protocol'
+import type { WorkspaceFileChange, LspWorkspaceSnapshot } from '@salplabs/protocol'
 import type { JigsawPreviewInput, JigsawPreviewResult } from './jigsawPreview'
 import type { LanguageQueryConnection } from './languageQueries'
 export type WorkspaceSnapshot = LspWorkspaceSnapshot<string>

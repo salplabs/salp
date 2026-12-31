@@ -1,4 +1,4 @@
-import type { LanguageQuery, SymbolReferencePage } from '@salpland/protocol'
+import type { LanguageQuery, SymbolReferencePage } from '@salplabs/protocol'
 import { runLanguageQuery, type LanguageQueryConnection } from './languageQueries'
 
 /** Retained-source query: does not open a duplicate document or add scratch identifiers. */

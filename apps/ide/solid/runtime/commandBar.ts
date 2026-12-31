@@ -1,8 +1,8 @@
 import {
   vanillaResourcePath,
   parseVanillaResourcePath
-} from '@salpland/ide-runtime/vanilla-resource'
-import { resolveFileIcon } from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/ide-runtime/vanilla-resource'
+import { resolveFileIcon } from '@salplabs/ide-runtime/browser/shell'
 import { whenSettled } from '~/runtime/settled'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 import { createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'

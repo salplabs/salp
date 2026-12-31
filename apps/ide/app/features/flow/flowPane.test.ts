@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { flush } from '@solidjs/signals'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { COLLAPSED, leftPin, NONE, rightPin, SELECTED } from '@salpland/catena/graph'
-import { EVENT, GROUP } from '@salpland/editor-flow'
+import { COLLAPSED, leftPin, NONE, rightPin, SELECTED } from '@salplabs/catena/graph'
+import { EVENT, GROUP } from '@salplabs/editor-flow'
 import { flowMenu } from './flowMenu'
-import type { EditorDocument } from '@salpland/pegea/document'
+import type { EditorDocument } from '@salplabs/pegea/document'
 import { FlowPane } from './flowPane'
 import { findPalette } from './flowPalettes'
 import { closeFlowPanes, ENTITY, offerSlots, openFlowPane } from './flowPaneFixture'

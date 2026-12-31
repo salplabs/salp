@@ -7,8 +7,8 @@ import {
   untrack
 } from '@solidjs/signals'
 
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { browserStorage, readStored, writeStored } from '~/utils/persistentStorage'
 import type { ProblemDiagnostic } from '~/utils/problems'
 import { createLatePart } from '~/runtime/latePart'
@@ -93,7 +93,7 @@ export function useContentLogDiagnostics(options: {
   async function poll(current: number) {
     try {
       const [{ tauriServiceRequest }, { contentLogFolders }] = await Promise.all([
-        import('@salpland/ide-runtime/desktop'),
+        import('@salplabs/ide-runtime/desktop'),
         parser.load()
       ])
       if (current !== generation) return

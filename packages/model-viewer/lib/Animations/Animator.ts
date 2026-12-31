@@ -9,8 +9,8 @@ import {
   type EntityScenario,
   type StateEffect
 } from './entityRuntime'
-import type { ParticleDocument } from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer'
+import type { ParticleDocument } from '@salplabs/particle-renderer/core'
+import type { ParticleRuntime } from '@salplabs/particle-renderer'
 
 /** Treat multi-second gaps between preview frames as suspension, not a burst of missed effects. */
 const SUSPENDED_FRAME_SECONDS = 3

@@ -11,7 +11,7 @@ import {
   TreeContextMenu,
   type MenuItem,
   type TreeHandle
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { highlightSegments } from '../../app/components/commandBarText'
 import type {
   FeatureTabEditorChoice,

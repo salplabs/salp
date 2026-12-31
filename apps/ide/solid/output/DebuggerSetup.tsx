@@ -12,7 +12,7 @@ import {
   Select,
   Spinner,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { useOutput } from './OutputContext'
 import { useDebugger, useDebuggerShortcuts } from './useDebugger'
 import { DebuggerConnection, MinecraftCard, RejoinWorld } from './DebuggerConnection'

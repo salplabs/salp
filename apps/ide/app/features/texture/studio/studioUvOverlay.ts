@@ -3,8 +3,8 @@ import {
   geometryEntryFromValue,
   parseGeometryDocument,
   type EditableGeometry
-} from '@salpland/editor-model'
-import type { PixelRect } from '@salpland/editor-texture'
+} from '@salplabs/editor-model'
+import type { PixelRect } from '@salplabs/editor-texture'
 import { loadGeometryParents } from '~/features/model/geometryParents'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
 import { geometryFaceTexels, type GeometryFace } from '../geometryFaces'

@@ -1,6 +1,6 @@
 import { rgba } from './fixtures/rgba'
 import { EditorMarkers } from './scene/editorMarkers'
-import { Group, type SphereGeometry, type MeshBasicMaterial, Mesh, Vector3 } from '@salpland/scene'
+import { Group, type SphereGeometry, type MeshBasicMaterial, Mesh, Vector3 } from '@salplabs/scene'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   biomeTintMethodMatchesCategory,

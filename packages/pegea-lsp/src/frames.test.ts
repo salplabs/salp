@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { EditorDocument, EditorModel, EditorView, MarkBuffer, plainText } from '@salpland/pegea'
+import { EditorDocument, EditorModel, EditorView, MarkBuffer, plainText } from '@salplabs/pegea'
 import type { ServerCapabilities } from 'vscode-languageserver-protocol'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vite-plus/test'
 import { LanguageClient } from '.'

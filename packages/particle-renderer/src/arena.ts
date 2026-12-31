@@ -1,5 +1,5 @@
-import type { MolangValue } from '@salpland/molang'
-import { Affine, Quaternion, Vector2, Vector3, Vector4 } from '@salpland/pyrosome/spatial'
+import type { MolangValue } from '@salplabs/molang'
+import { Affine, Quaternion, Vector2, Vector3, Vector4 } from '@salplabs/pyrosome/spatial'
 import { SeededRandom } from './prng'
 import type { ParticleInspection } from './types'
 

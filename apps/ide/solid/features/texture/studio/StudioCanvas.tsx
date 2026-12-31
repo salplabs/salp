@@ -1,4 +1,4 @@
-import { frameLoop } from '@salpland/pyrosome/orbit'
+import { frameLoop } from '@salplabs/pyrosome/orbit'
 import {
   createEffect,
   createMemo,
@@ -18,7 +18,7 @@ import {
   ViewportBarDivider,
   ViewportSlot,
   ViewportToolRail
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   DARK_RENDER_THEME,
   LIGHT_RENDER_THEME,
@@ -28,8 +28,8 @@ import {
   type ToolButton,
   type ToolId,
   type ToolPointer
-} from '@salpland/editor-texture/sprite'
-import { isTgaViewMode, TGA_VIEW_MODES } from '@salpland/editor-texture'
+} from '@salplabs/editor-texture/sprite'
+import { isTgaViewMode, TGA_VIEW_MODES } from '@salplabs/editor-texture'
 import type { TextureStudio } from '../../../../app/features/texture/studio/createTextureStudio'
 import { StudioToolOptions } from './StudioToolOptions'
 

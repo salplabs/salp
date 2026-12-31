@@ -13,7 +13,7 @@ import {
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
 import { whenSettled } from '~/runtime/settled'
 
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { IdeDocuments } from './useIdeDocuments'
 import type {
   AnyEditorResource,
@@ -42,7 +42,7 @@ import {
   createGenerationGate,
   phaseAllows,
   type GenerationGate
-} from '@salpland/task-queue'
+} from '@salplabs/task-queue'
 
 /** Private recovery session phase. Host commands own begin/finish; callers see `run(project, ctx => …)` with `ctx.isCurrent()` only. */
 

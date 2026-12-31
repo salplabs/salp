@@ -14,7 +14,7 @@ import {
   removeJsoncNode,
   renameJsoncProperty,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 
 type Json = Record<string, unknown>
 export const isJsonObject = (value: unknown): value is Json =>

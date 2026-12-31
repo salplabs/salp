@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/example-ui-extension",
+  "name": "@salplabs/example-ui-extension",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
@@ -11,8 +11,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/ide-extension-api": "workspace:*",
-    "@salpland/ui": "workspace:*",
+    "@salplabs/ide-extension-api": "workspace:*",
+    "@salplabs/ui": "workspace:*",
     "@solidjs/web": "2.0.4",
     "solid-js": "2.0.4"
   },

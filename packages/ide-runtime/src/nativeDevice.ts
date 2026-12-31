@@ -5,7 +5,7 @@ import type {
   LiveReloadStatus,
   MinecraftSetup,
   ReloadPolicy
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { nativeInvoke } from './nativeInvoke'
 
 /** Emitted when a device asks for the latest build. */

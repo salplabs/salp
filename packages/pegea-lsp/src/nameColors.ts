@@ -1,4 +1,4 @@
-import { MarkSet, type ChangeRange, type Text } from '@salpland/pegea/document'
+import { MarkSet, type ChangeRange, type Text } from '@salplabs/pegea/document'
 
 /**
  * Colors of names, whose values are token roles. Letters, digits and the like that are typed at the

@@ -2,7 +2,7 @@ import {
   AuthoredPlanConflict,
   sameAuthoredBytes,
   type AuthoredFilePrecondition
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { ProjectOperation } from './projectOperation'

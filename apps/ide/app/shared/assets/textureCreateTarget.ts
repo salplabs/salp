@@ -1,4 +1,4 @@
-import { normalizeProjectPath, parentProjectPath } from '@salpland/ide-runtime/browser'
+import { normalizeProjectPath, parentProjectPath } from '@salplabs/ide-runtime/browser'
 
 export const TEXTURE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'tga'] as const
 export type TextureExtension = (typeof TEXTURE_EXTENSIONS)[number]

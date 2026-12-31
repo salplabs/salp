@@ -15,7 +15,7 @@ import {
   createDocumentResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
-import type { GeometryDocument } from '@salpland/editor-model'
+import type { GeometryDocument } from '@salplabs/editor-model'
 
 function state(
   geometrySourceSnapshot: string,

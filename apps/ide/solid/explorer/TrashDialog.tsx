@@ -9,7 +9,7 @@ import {
   Input,
   ToolbarButton,
   TooltipArea
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { Explorer } from '../runtime/explorer'
 
 const PAGE_SIZE = 100

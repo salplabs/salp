@@ -586,7 +586,7 @@ export class EditorGroupStore {
       originalPath?: string | null
       original?: string | null
       modified?: string | null
-      texture?: import('@salpland/ide-runtime/protocol').GitTextureDiff | null
+      texture?: import('@salplabs/ide-runtime/protocol').GitTextureDiff | null
       title?: string
     }
   ): OpenDiffTabResult {

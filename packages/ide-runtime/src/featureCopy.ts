@@ -4,7 +4,7 @@
  * Pure: callers fetch the group, supply file reads and write the result.
  */
 
-import type { FeatureGroup, FeatureGroupMember, FeatureGroupRecord } from '@salpland/protocol'
+import type { FeatureGroup, FeatureGroupMember, FeatureGroupRecord } from '@salplabs/protocol'
 import {
   Jsonc,
   appendJsoncArrayItem,
@@ -23,8 +23,8 @@ import {
   uniqueKey,
   valueAtPointer,
   escapeRegExp
-} from '@salpland/json-source'
-import { mapConcurrent } from '@salpland/task-queue'
+} from '@salplabs/json-source'
+import { mapConcurrent } from '@salplabs/task-queue'
 import { langValues } from './langFile'
 import {
   isProjectPathEqualOrUnder,

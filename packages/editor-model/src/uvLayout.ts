@@ -1,4 +1,4 @@
-import { boxUvSpan, faceUvRegion, faceUvSize } from '@salpland/model-viewer/core'
+import { boxUvSpan, faceUvRegion, faceUvSize } from '@salplabs/model-viewer/core'
 import {
   cloneGeometryDocument,
   FACE_NAMES,

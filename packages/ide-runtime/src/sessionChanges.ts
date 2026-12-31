@@ -1,5 +1,5 @@
 import type { BuildChange, DraftSource, TextSplice } from './contracts'
-import type { SessionChange } from '@salpland/protocol'
+import type { SessionChange } from '@salplabs/protocol'
 
 type Entry = Exclude<SessionChange, string>
 /** A change whose bytes can no longer change, and whose text is only joined when it is sent. */

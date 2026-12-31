@@ -1,4 +1,4 @@
-import { useDialogs, useFileActions, useFileOpeners, useFiles } from '@salpland/ide-extension-api'
+import { useDialogs, useFileActions, useFileOpeners, useFiles } from '@salplabs/ide-extension-api'
 
 const BBMODEL = ['**/*.bbmodel']
 

@@ -1,6 +1,6 @@
 import { render } from '@solidjs/testing-library'
 import { createSignal, flush, useContext } from 'solid-js'
-import { ViewShown } from '@salpland/ui'
+import { ViewShown } from '@salplabs/ui'
 import { expect, it } from 'vitest'
 import { SidebarPane } from './SidebarPane'
 

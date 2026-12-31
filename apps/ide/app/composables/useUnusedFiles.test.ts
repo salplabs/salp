@@ -1,5 +1,5 @@
 import { createEffect, createRoot, createSignal, flush } from '@solidjs/signals'
-import type { UnusedFile } from '@salpland/ide-runtime/protocol'
+import type { UnusedFile } from '@salplabs/ide-runtime/protocol'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useUnusedFiles } from './useUnusedFiles'
 

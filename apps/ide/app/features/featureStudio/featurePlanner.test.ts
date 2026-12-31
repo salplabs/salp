@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { FeatureCatalogEntry, FeatureGroup } from '@salpland/ide-runtime/protocol'
+import type { FeatureCatalogEntry, FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { encode, decode, featureProject, boxTemplate } from '../../../test/featureFixtures'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
@@ -12,7 +12,7 @@ import {
   type FeaturePlanResult
 } from '~/shared/featurePlanning'
 
-vi.mock('@salpland/ide-runtime/browser/shell', async importOriginal => ({
+vi.mock('@salplabs/ide-runtime/browser/shell', async importOriginal => ({
   ...(await importOriginal<object>()),
   formatSource: (await import('../../../test/formatSource')).formatSource
 }))

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vite-plus/test'
 import { withBrowserExportLedger } from './browserExportLedger'
-import type { ExportAllocation } from '@salpland/protocol'
+import type { ExportAllocation } from '@salplabs/protocol'
 function environment() {
   let state: string | null = null,
     pending = Promise.resolve()

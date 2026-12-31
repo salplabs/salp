@@ -1,4 +1,4 @@
-import { grown } from '@salpland/columns'
+import { grown } from '@salplabs/columns'
 
 /** Numbers per shape: the one before it with the same key, and five that say what it is. */
 const FIELDS = 6

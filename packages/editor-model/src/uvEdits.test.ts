@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { createEditableGeometryPreview } from './editableGeometryPreview'
 import { layoutUvTemplate, scaleGeometryUvs } from './uvLayout'
-import { compileBedrockGeometry } from '@salpland/model-viewer/core'
+import { compileBedrockGeometry } from '@salplabs/model-viewer/core'
 import {
   parseGeometryDocument,
   serializeGeometryDocument,

@@ -1,4 +1,4 @@
-import { WORLD_CHUNK_AXIS } from '@salpland/protocol'
+import { WORLD_CHUNK_AXIS } from '@salplabs/protocol'
 
 type WorldPickBounds = {
   min: { x: number; y: number; z: number }

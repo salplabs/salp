@@ -1,7 +1,7 @@
 import { encodeTextureFile } from './textureEncode'
 import { StudioDelta } from './model/texturePixels'
-import { escapePointerSegment } from '@salpland/json-source'
-import { changesFor, SharedTape, valueOf } from '@salpland/json-source/tape'
+import { escapePointerSegment } from '@salplabs/json-source'
+import { changesFor, SharedTape, valueOf } from '@salplabs/json-source/tape'
 import {
   createMemo,
   createSignal,
@@ -25,7 +25,7 @@ import type {
   EditorResourceHandle,
   EditorResourceRegistry
 } from '~/workbench/resources/editorResourceStore'
-import type { resourceHistory, TransactionResource } from '@salpland/ide-core/workspace'
+import type { resourceHistory, TransactionResource } from '@salplabs/ide-core/workspace'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 import { createPixelPatchHistory } from './pixelHistory'
 import {
@@ -35,9 +35,9 @@ import {
   type ResolvedFlipbook,
   resizeCanvasImageData,
   type ResizeCanvasAnchor
-} from '@salpland/editor-texture'
+} from '@salplabs/editor-texture'
 
-import { layerFilePathFor } from '@salpland/editor-texture/sprite'
+import { layerFilePathFor } from '@salplabs/editor-texture/sprite'
 import { decodeImageBytes } from '~/shared/image/imageCodec'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { resolvePreviewTexturePath, type PreviewAssetStore } from '~/shared/preview/assetStore'

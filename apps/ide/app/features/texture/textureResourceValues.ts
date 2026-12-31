@@ -1,6 +1,6 @@
-import { cloneImageData } from '@salpland/asset-source/imageData'
+import { cloneImageData } from '@salplabs/asset-source/imageData'
 import { StudioDelta, StudioSnapshot } from './model/texturePixels'
-import type { TexturePadding } from '@salpland/editor-texture'
+import type { TexturePadding } from '@salplabs/editor-texture'
 import type { TextureResourceState } from './textureEditorResource'
 
 export function receiveTexture(value: TextureResourceState): TextureResourceState {

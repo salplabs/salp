@@ -16,7 +16,7 @@ import {
   type TreeHandle,
   TooltipArea,
   whileShown
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   groupProblems,
   listProblems,

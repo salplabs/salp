@@ -1,4 +1,4 @@
-import type { MessageInfo, ServerMessage } from '@salpland/pegea-lsp'
+import type { MessageInfo, ServerMessage } from '@salplabs/pegea-lsp'
 import type { LspMessageBatch } from './lspBinary'
 import type { ConnectLink } from './lspLink'
 

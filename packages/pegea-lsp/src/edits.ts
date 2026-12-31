@@ -6,7 +6,7 @@ import {
   type Changes,
   type EditorView,
   type Text
-} from '@salpland/pegea'
+} from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspConnection } from './connection'
 import type { FileDiagnostics } from './diagnostics'

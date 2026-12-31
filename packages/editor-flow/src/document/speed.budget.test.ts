@@ -1,6 +1,6 @@
-import { leftPin, rightPin } from '@salpland/catena/graph'
+import { leftPin, rightPin } from '@salplabs/catena/graph'
 import { FlowActions } from './actions'
-import { EditorDocument } from '@salpland/pegea/document'
+import { EditorDocument } from '@salplabs/pegea/document'
 import { expect, it } from 'vite-plus/test'
 import { FlowDocument } from './flowDocument'
 

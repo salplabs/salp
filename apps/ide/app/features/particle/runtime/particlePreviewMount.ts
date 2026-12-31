@@ -1,14 +1,14 @@
-import { type FrameLoop, frameLoop } from '@salpland/pyrosome/orbit'
+import { type FrameLoop, frameLoop } from '@salplabs/pyrosome/orbit'
 import { openParticleViewport, type ParticleViewport } from './particleViewport'
 import type { Accessor } from '@solidjs/signals'
-import type { AssetChange } from '@salpland/asset-source'
-import { inferParticleDuration } from '@salpland/editor-particle'
+import type { AssetChange } from '@salplabs/asset-source'
+import { inferParticleDuration } from '@salplabs/editor-particle'
 import {
   BEDROCK_MODEL_UNITS_PER_BLOCK,
   parseParticleDocument,
   type ParticleDocument
-} from '@salpland/particle-renderer/core'
-import { ParticleRuntime } from '@salpland/particle-renderer'
+} from '@salplabs/particle-renderer/core'
+import { ParticleRuntime } from '@salplabs/particle-renderer'
 import type {
   AxesHelper,
   GridHelper,
@@ -16,8 +16,8 @@ import type {
   PerspectiveCamera,
   Scene,
   OrthographicCamera
-} from '@salpland/scene'
-import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
+} from '@salplabs/scene'
+import type { ViewportOrbit } from '@salplabs/model-viewer/orbit'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { PreviewBinding } from '../../studio/runtime/featureRuntime'
@@ -139,7 +139,7 @@ export function createParticlePreviewMount(bindings: Context) {
       const [assets, three, controlsModule, document] = await Promise.all([
         resolveParticleAssets(context, bindings.props.path),
         import('~/shared/preview/scenePrimitives'),
-        import('@salpland/model-viewer/orbit'),
+        import('@salplabs/model-viewer/orbit'),
         bindings.readParticleDocument(context)
       ])
       if (!bindings.runtimeSession.isCurrent(generation)) return

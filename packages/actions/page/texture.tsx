@@ -1,4 +1,4 @@
-import { Spinner, ViewportNotice, ViewportSlot } from '@salpland/ui'
+import { Spinner, ViewportNotice, ViewportSlot } from '@salplabs/ui'
 import { createMemo, Loading, Show } from 'solid-js'
 import { Compare, type Mode, type Side } from './compare'
 import type { Files } from './files'

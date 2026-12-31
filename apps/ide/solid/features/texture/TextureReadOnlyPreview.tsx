@@ -1,5 +1,5 @@
 import { createEffect, createSignal, Show } from 'solid-js'
-import { Alert, Empty } from '@salpland/ui'
+import { Alert, Empty } from '@salplabs/ui'
 import { texturePreviewScale } from '../../../app/workbench/editor/mediaKinds'
 
 export function TextureReadOnlyPreview(props: { path: string; url: string | null }) {

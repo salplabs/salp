@@ -3,7 +3,7 @@ import { createLifetime } from '~/runtime/owner'
 import { createEffect, createRoot, createSignal } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import type { IdeFileTab } from './ideTabs'
 import { TabHost } from './tabHost'

@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { createTexturePaletteStore, TEXTURE_PALETTE_FILE } from '~/shared/assets/texturePalettes'
 import { captureProjectOperation } from './projectOperation'
 import { projectMetadataIo } from './projectMetadata'
 
-vi.mock('@salpland/ide-runtime/browser/shell', async importOriginal => ({
+vi.mock('@salplabs/ide-runtime/browser/shell', async importOriginal => ({
   ...(await importOriginal<object>()),
   formatSource: (await import('../../test/formatSource')).formatSource
 }))

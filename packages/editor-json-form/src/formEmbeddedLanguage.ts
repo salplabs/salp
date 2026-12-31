@@ -1,4 +1,4 @@
-import type { JsonEditorEmbeddedLanguage } from '@salpland/protocol'
+import type { JsonEditorEmbeddedLanguage } from '@salplabs/protocol'
 
 function embeddedLanguageMatches(rule: JsonEditorEmbeddedLanguage, value: string): boolean {
   const normalized = value.trimStart()

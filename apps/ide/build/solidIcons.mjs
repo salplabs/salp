@@ -25,13 +25,13 @@ const EXCLUDED_DIRECTORIES = new Set([
   'gallery'
 ])
 
-/** Bundled UI extensions are app dependencies named `@salpland/extension-*`; scan where they are installed. */
+/** Bundled UI extensions are app dependencies named `@salplabs/extension-*`; scan where they are installed. */
 function extensionPackageDirectories(root) {
   const manifest = join(root, 'package.json')
   if (!existsSync(manifest)) return []
   const { dependencies = {} } = JSON.parse(readFileSync(manifest, 'utf8'))
   return Object.keys(dependencies)
-    .filter(name => name.startsWith('@salpland/extension-'))
+    .filter(name => name.startsWith('@salplabs/extension-'))
     .map(name => realpathSync(join(root, 'node_modules', name)))
 }
 

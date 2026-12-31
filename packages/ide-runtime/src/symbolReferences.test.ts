@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
-import type { LanguageQueryResult, SymbolReferencePage } from '@salpland/protocol'
+import type { LanguageQueryResult, SymbolReferencePage } from '@salplabs/protocol'
 import { requestSymbolReferences } from './symbolReferences'
 const page: SymbolReferencePage = {
   symbol: 'demo:cow',

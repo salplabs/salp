@@ -4,14 +4,14 @@
  * keeping comments. Short names belong to their entity, so a controller
  * another entity also uses is not edited; the caller refuses the rename then.
  */
-import { renderResourcePointers } from '@salpland/editor-model'
+import { renderResourcePointers } from '@salplabs/editor-model'
 import {
   Jsonc,
   childPointer,
   jsoncNodeValue,
   renameJsoncProperty,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 
 export type ShortNameKind = 'animation' | 'texture' | 'geometry' | 'material' | 'particle' | 'sound'
 

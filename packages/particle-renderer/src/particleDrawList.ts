@@ -1,6 +1,6 @@
 import type { RendererBundle as Batch } from './particleRendering'
 import type { ParticleRuntime } from './runtime'
-import type { BillboardDraw, BillboardSurface } from '@salpland/pyrosome/billboards'
+import type { BillboardDraw, BillboardSurface } from '@salplabs/pyrosome/billboards'
 
 type Draw = { source: Batch; draw: BillboardDraw }
 function byOrder(a: Draw, b: Draw) {

@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vite-plus/test'
-import { PROTOCOL_VERSION } from '@salpland/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/protocol'
 import {
   deleteDurableCache,
   matchDurableAsset,
@@ -17,18 +17,18 @@ const artifacts = vi.hoisted(() => ({
   info: vi.fn(),
   data: vi.fn()
 }))
-vi.mock('@salpland/salp-wasm/workspace', () => ({
+vi.mock('@salplabs/salp-wasm/workspace', () => ({
   default: artifacts.workspace,
   protocolInfo: artifacts.info,
   initializeBedrockDataAsync: artifacts.data
 }))
-vi.mock('@salpland/salp-wasm/world', () => ({
+vi.mock('@salplabs/salp-wasm/world', () => ({
   default: artifacts.world,
   protocolInfo: artifacts.info,
   initializeBedrockDataAsync: artifacts.data
 }))
-vi.mock('@salpland/salp-wasm/bedrock-data', () => ({ default: 'https://example.test/bedrock.bin' }))
-vi.mock('@salpland/salp-wasm/wasm-urls', () => ({
+vi.mock('@salplabs/salp-wasm/bedrock-data', () => ({ default: 'https://example.test/bedrock.bin' }))
+vi.mock('@salplabs/salp-wasm/wasm-urls', () => ({
   workspaceWasmUrl: 'https://example.test/assets/salp_wasm_workspace_bg.wasm',
   worldWasmUrl: 'https://example.test/assets/salp_wasm_world_bg.wasm'
 }))
@@ -71,7 +71,7 @@ describe('wasmArtifacts', () => {
   })
 
   it('streams the compressed engine directly in a worker without a page or Cache Storage', async () => {
-    const urls = await import('@salpland/salp-wasm/wasm-urls')
+    const urls = await import('@salplabs/salp-wasm/wasm-urls')
     const url = WORKSPACE_WASM_URL + '.gz'
     vi.spyOn(urls, 'workspaceWasmUrl', 'get').mockReturnValue(url)
     try {

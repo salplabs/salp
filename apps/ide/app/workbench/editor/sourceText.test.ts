@@ -1,4 +1,4 @@
-import { EditorDocument, plainText } from '@salpland/pegea/document'
+import { EditorDocument, plainText } from '@salplabs/pegea/document'
 import { expect, it, vi } from 'vite-plus/test'
 import { readSource, SourceText } from './sourceText'
 

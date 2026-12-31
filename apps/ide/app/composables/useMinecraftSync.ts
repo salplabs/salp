@@ -5,10 +5,10 @@ import type {
   MachineTarget,
   MinecraftEdition,
   MinecraftInstall
-} from '@salpland/protocol'
-import { hostErrorFromUnknown, isCancellation } from '@salpland/ide-runtime/protocol'
-import { SerialQueue } from '@salpland/task-queue'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/protocol'
+import { hostErrorFromUnknown, isCancellation } from '@salplabs/ide-runtime/protocol'
+import { SerialQueue } from '@salplabs/task-queue'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { NotificationSink } from '~/utils/notifications'
 
 /** This computer's setting for one edition. */
@@ -125,7 +125,7 @@ export function useMinecraftSync(options: {
       )
       .map(each => EDITION_LABEL[each])
   )
-  const native = () => import('@salpland/ide-runtime/desktop')
+  const native = () => import('@salplabs/ide-runtime/desktop')
 
   let loading: Promise<MinecraftInstall[]> | null = null
   let checkedAt = 0

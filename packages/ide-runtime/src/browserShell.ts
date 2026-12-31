@@ -1,7 +1,7 @@
 /**
  * Narrow browser shell helpers used by the IDE chrome before a project opens:
  * extensions/themes, path utils, light parsers, Minecraft launch, world config defaults.
- * Deep session/LSP/WASM adapters stay on `@salpland/ide-runtime/browser`.
+ * Deep session/LSP/WASM adapters stay on `@salplabs/ide-runtime/browser`.
  */
 export {
   EXTENSION_JSON_LIMIT,

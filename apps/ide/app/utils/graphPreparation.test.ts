@@ -2,7 +2,7 @@
 import { beforeEach, expect, it, vi } from 'vite-plus/test'
 
 const catena = vi.hoisted(() => ({ prepareGraph: vi.fn() }))
-vi.mock('@salpland/catena', async importOriginal => ({
+vi.mock('@salplabs/catena', async importOriginal => ({
   ...(await importOriginal<object>()),
   prepareGraph: catena.prepareGraph
 }))

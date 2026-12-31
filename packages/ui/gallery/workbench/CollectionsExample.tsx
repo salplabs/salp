@@ -11,7 +11,7 @@ import {
   SortableItem,
   SortableList,
   type FileViewEntry
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 const ENTRIES: FileViewEntry[] = [
   { path: 'entities', name: 'entities', kind: 'directory' },

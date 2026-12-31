@@ -1,4 +1,4 @@
-import { ParticleRuntime } from '@salpland/particle-renderer'
+import { ParticleRuntime } from '@salplabs/particle-renderer'
 import { resolvePreviewTextureSource } from '~/shared/preview/assetStore'
 import { resolveParticleDocument } from '../shared/particleDocuments'
 import type { ParticleEffectsContext } from './animationEffects'

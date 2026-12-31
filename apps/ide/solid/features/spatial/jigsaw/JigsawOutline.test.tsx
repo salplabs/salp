@@ -1,7 +1,7 @@
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createRoot, createSignal, flush, Show, untrack } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import type { JigsawGraph } from '@salpland/ide-runtime/protocol'
+import type { JigsawGraph } from '@salplabs/ide-runtime/protocol'
 import type { StructureResource } from '../../../../app/features/structure/structureResource'
 import { createJigsawEditor } from '../../../../app/features/structure/jigsaw/createJigsawEditor'
 import { linkedFilesFixture } from '../../../../app/workbench/editor/linkedFilesTestFixtures'

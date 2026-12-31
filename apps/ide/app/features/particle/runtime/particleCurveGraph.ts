@@ -1,5 +1,5 @@
 import { createMemo, createSignal } from '@solidjs/signals'
-import type { GraphKeyframe } from '@salpland/editor-model'
+import type { GraphKeyframe } from '@salplabs/editor-model'
 import {
   addParticleGraphKey,
   convertParticleValue,
@@ -20,7 +20,7 @@ import {
   type ParticleGraphCurve,
   type ParticleGraphCurveType,
   type ParticleGraphKey
-} from '@salpland/editor-particle'
+} from '@salplabs/editor-particle'
 import {
   selectedCurveKeyIndex,
   type CurveGraphInput,

@@ -21,7 +21,7 @@ pub use dispatch::{
 /// Report Rust panics before the trap. A panic aborts as `unreachable` on
 /// wasm32, which otherwise reaches the page without its message or location.
 /// Every worker that loads a salp_wasm artifact defines `salpReportPanic`
-/// (`reportWorkerPanics` in `@salpland/ide-runtime`) so the page fails its
+/// (`reportWorkerPanics` in `@salplabs/ide-runtime`) so the page fails its
 /// pending requests at once instead of waiting for their deadlines.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]

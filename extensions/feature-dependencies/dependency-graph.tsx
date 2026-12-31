@@ -1,6 +1,6 @@
 import { createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
-import type { FeatureGroup, ProjectFiles } from '@salpland/ide-extension-api'
-import { GraphView, neighbour } from '@salpland/catena'
+import type { FeatureGroup, ProjectFiles } from '@salplabs/ide-extension-api'
+import { GraphView, neighbour } from '@salplabs/catena'
 import {
   Graph,
   heightOf,
@@ -10,9 +10,9 @@ import {
   rowBits,
   SELECTED,
   type Texts
-} from '@salpland/catena/graph'
-import { Button } from '@salpland/ui'
-import { readGraphTheme, watchGraphTheme } from '@salpland/ui/graph-theme'
+} from '@salplabs/catena/graph'
+import { Button } from '@salplabs/ui'
+import { readGraphTheme, watchGraphTheme } from '@salplabs/ui/graph-theme'
 import { layoutGroup } from './layout'
 
 const CARD = { width: 240, height: heightOf(2) }

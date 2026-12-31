@@ -1,6 +1,6 @@
 import { TaskProgress } from './TaskProgress'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
-import { Button, Icon, Kbd, Spinner, ToolbarButton, Tooltip } from '@salpland/ui'
+import { Button, Icon, Kbd, Spinner, ToolbarButton, Tooltip } from '@salplabs/ui'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
 import type { WorkbenchHost, WorkbenchState } from '../runtime/host'
 import { ControlsDialog } from './ControlsDialog'

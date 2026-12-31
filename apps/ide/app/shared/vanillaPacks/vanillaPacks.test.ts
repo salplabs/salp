@@ -4,7 +4,7 @@ import type {
   MinecraftEdition,
   VanillaStatus,
   VanillaVersion
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { createVanillaPacks, type VanillaPackSource } from './vanillaPacks'
 import type { VanillaSourceOptions } from '../vanillaSource'
 

@@ -1,5 +1,5 @@
-import type { EditorView } from '@salpland/pegea'
-import { reserveOverview } from '@salpland/pegea/features'
+import type { EditorView } from '@salplabs/pegea'
+import { reserveOverview } from '@salplabs/pegea/features'
 import {
   preferenceSnapshot,
   subscribePreferences,
@@ -77,8 +77,8 @@ export class OverviewStrip {
     const { view, mode } = this
     if (!view || !mode) return
     void Promise.all([
-      import('@salpland/pegea/extensions/overview'),
-      mode === 'map' ? import('@salpland/pegea/extensions/minimap') : undefined
+      import('@salplabs/pegea/extensions/overview'),
+      mode === 'map' ? import('@salplabs/pegea/extensions/minimap') : undefined
     ]).then(([{ overview }, map]) => {
       if (this.view !== view || this.mode !== mode) return
       this.remove?.()

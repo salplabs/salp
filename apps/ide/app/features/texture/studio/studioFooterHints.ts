@@ -1,4 +1,4 @@
-import type { ToolId } from '@salpland/editor-texture/sprite'
+import type { ToolId } from '@salplabs/editor-texture/sprite'
 import type { FooterHint } from '~/workbench/panels/footerHints'
 import { HISTORY_KEYBINDS } from '~/utils/historyKeybinds'
 import { TEXTURE_KEYBINDS } from '../textureKeybinds'

@@ -1,5 +1,5 @@
 import { createSignal } from '@solidjs/signals'
-import type { UiExtensionHost } from '@salpland/ide-extension-api'
+import type { UiExtensionHost } from '@salplabs/ide-extension-api'
 import type { CommandBar } from './commandBar'
 import type {
   WorkbenchCommands,

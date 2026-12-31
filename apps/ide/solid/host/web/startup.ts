@@ -1,4 +1,4 @@
-import { prebootLastWebProject } from '@salpland/ide-runtime/browser/hub'
+import { prebootLastWebProject } from '@salplabs/ide-runtime/browser/hub'
 import { isStaleChunkError } from '../../staleChunk'
 
 export const kind = 'web'

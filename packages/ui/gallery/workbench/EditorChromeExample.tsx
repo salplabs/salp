@@ -10,7 +10,7 @@ import {
   TabList,
   TabStrip,
   TabsRoot
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 type ExampleFile = { id: string; icon: string; backIcon?: string }
 const resources: readonly ExampleFile[] = [

@@ -1,4 +1,4 @@
-import { Badge, Button, Card, ChatMessages, ChatReasoning } from '@salpland/ui'
+import { Badge, Button, Card, ChatMessages, ChatReasoning } from '@salplabs/ui'
 import { useWorkbenchModel } from './model'
 
 export function ConversationExample() {

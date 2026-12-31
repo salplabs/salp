@@ -1,6 +1,6 @@
 import { createMemo } from 'solid-js'
 import { Portal, type JSX } from '@solidjs/web'
-import { ViewShown } from '@salpland/ui'
+import { ViewShown } from '@salplabs/ui'
 import { PARKED_VIEW } from '../parkedView'
 
 /**

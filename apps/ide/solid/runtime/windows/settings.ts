@@ -1,6 +1,6 @@
 import { createMemo, createEffect, createSignal } from '@solidjs/signals'
-import { editJsonc, setJsoncPath } from '@salpland/json-source'
-import { CHORD_SEPARATOR } from '@salpland/ui'
+import { editJsonc, setJsoncPath } from '@salplabs/json-source'
+import { CHORD_SEPARATOR } from '@salplabs/ui'
 import { editorPanelLayoutCache } from '~/workbench/panels/editorPanelLayoutCache'
 
 import {

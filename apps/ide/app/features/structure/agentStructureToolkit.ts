@@ -2,7 +2,7 @@ import {
   applyMcstructureEdits,
   createMcstructure,
   openMcstructureSession
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import { DEFAULT_BLOCK_VERSION } from '~/utils/blockVersion'
 import { loadWorldBlockLibrary } from '../shared/worldBlocks'
 import { applyStructureOperations, parseBlockSpec } from './agentStructureOps'

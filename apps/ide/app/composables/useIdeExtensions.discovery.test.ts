@@ -5,9 +5,9 @@ let flushPromises: typeof import('../../test/owner').flushPromises
 let mountOwner: typeof import('../../test/owner').mountOwner
 let settledTick: typeof import('~/runtime/settled').whenSettled
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
-import type { Request } from '@salpland/ide-runtime/desktop'
-import { decodeFrame } from '@salpland/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
+import type { Request } from '@salplabs/ide-runtime/desktop'
+import { decodeFrame } from '@salplabs/protocol'
 import type { ExtensionHost } from './useIdeExtensions'
 import {
   createExtensionDiscoveryHost,
@@ -52,7 +52,7 @@ async function setup(project = signals.createSignal<OpenedProject | null>(null))
 }
 
 async function project(id: string): Promise<OpenedProject> {
-  const { createNativeFileSystem } = await import('@salpland/ide-runtime/desktop')
+  const { createNativeFileSystem } = await import('@salplabs/ide-runtime/desktop')
   return { id, fs: createNativeFileSystem(`/${id}`) } as OpenedProject
 }
 
@@ -217,7 +217,7 @@ it('retries a failed native extension-root lookup on explicit refresh', async ()
 it('ignores a disposed scan and initializes a new owner when mounted again', async () => {
   native.addExtension(GLOBAL_EXTENSION_ROOT, 'fixture')
   const gate = Promise.withResolvers<undefined>()
-  const shell = await import('@salpland/ide-runtime/browser/shell')
+  const shell = await import('@salplabs/ide-runtime/browser/shell')
   const createStore = shell.createGlobalExtensionStore
   vi.spyOn(shell, 'createGlobalExtensionStore').mockImplementationOnce(async () => {
     await gate.promise

@@ -8,7 +8,7 @@ import {
   runWithOwner,
   until
 } from '@solidjs/signals'
-import type { ProjectSearchMatch, ProjectSearchQuery } from '@salpland/ide-runtime/protocol'
+import type { ProjectSearchMatch, ProjectSearchQuery } from '@salplabs/ide-runtime/protocol'
 import type { ProjectOperation } from '~/utils/projectOperation'
 
 type Request = { operation: ProjectOperation; abort: AbortController }

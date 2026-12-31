@@ -1,5 +1,5 @@
-import type { EditorDocument } from '@salpland/pegea/document'
-import { valueOf } from '@salpland/json-source/tape'
+import type { EditorDocument } from '@salplabs/pegea/document'
+import { valueOf } from '@salplabs/json-source/tape'
 import {
   createProjectDocumentResource,
   createPreviewResource,

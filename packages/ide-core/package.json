@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/ide-core",
+  "name": "@salplabs/ide-core",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/task-queue": "workspace:*"
+    "@salplabs/task-queue": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

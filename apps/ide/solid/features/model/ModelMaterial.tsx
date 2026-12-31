@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Show } from 'solid-js'
-import { Badge, InspectorSection, PropertyRow } from '@salpland/ui'
-import type { MaterialTraits } from '@salpland/model-viewer/core'
+import { Badge, InspectorSection, PropertyRow } from '@salplabs/ui'
+import type { MaterialTraits } from '@salplabs/model-viewer/core'
 import { setDescriptionValue } from '../../../app/features/model/entityDescriptionEdits'
 import type { PartsSelection } from './ModelParts'
 import type { ModelPreviewController } from './useModelRuntime'

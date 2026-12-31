@@ -1,6 +1,6 @@
-import type { GeometryEntry } from '@salpland/editor-model'
-import type { GeometryChange } from '@salpland/model-viewer/editor'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+import type { GeometryEntry } from '@salplabs/editor-model'
+import type { GeometryChange } from '@salplabs/model-viewer/editor'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 
 type Fields = Record<string, unknown>
 function record(value: unknown): value is Fields {

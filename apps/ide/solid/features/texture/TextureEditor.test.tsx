@@ -17,7 +17,7 @@ import {
   SpriteViews,
   applySpriteEdit,
   createSprite
-} from '@salpland/editor-texture/sprite'
+} from '@salplabs/editor-texture/sprite'
 
 const cleanup: Array<() => void> = []
 beforeEach(() => {

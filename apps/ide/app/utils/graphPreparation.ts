@@ -1,5 +1,5 @@
-import { prepareGraph } from '@salpland/catena'
-import { readGraphTheme } from '@salpland/ui/graph-theme'
+import { prepareGraph } from '@salplabs/catena'
+import { readGraphTheme } from '@salplabs/ui/graph-theme'
 import { useEditorGpu } from './idePreferences'
 
 let isPrepared = false

@@ -8,7 +8,7 @@ use tauri::ipc::Channel;
 use tauri::State;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-const RELEASES: &str = "https://github.com/salpland/salp/releases";
+const RELEASES: &str = "https://github.com/salplabs/salp/releases";
 /// Progress messages are coalesced to one per this many downloaded bytes.
 const PROGRESS_STEP: u64 = 512 * 1024;
 

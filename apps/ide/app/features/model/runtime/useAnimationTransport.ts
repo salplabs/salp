@@ -1,4 +1,4 @@
-import type { ModelViewerAnimationState } from '@salpland/model-viewer/editor'
+import type { ModelViewerAnimationState } from '@salplabs/model-viewer/editor'
 import type { Signal } from '@solidjs/signals'
 import { createMemo as computed, getOwner } from '@solidjs/signals'
 import { whenSettled } from '~/runtime/settled'

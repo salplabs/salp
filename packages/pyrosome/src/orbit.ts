@@ -1,4 +1,4 @@
-import { BUFFERS } from '@salpland/gpu'
+import { BUFFERS } from '@salplabs/gpu'
 
 /**
  * Draws a view only when asked, and goes on by itself as long as `draw` says

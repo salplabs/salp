@@ -8,8 +8,8 @@ import {
   MarkSet,
   markValue,
   paintOf
-} from '@salpland/pegea'
-import type { HoverSection } from '@salpland/pegea-lsp'
+} from '@salplabs/pegea'
+import type { HoverSection } from '@salplabs/pegea-lsp'
 import type { EditorFeature } from '../codeEditor/types'
 import type { ScriptDebugger } from './scriptDebugger'
 

@@ -1,4 +1,4 @@
-import { Text } from '@salpland/pegea/document'
+import { Text } from '@salplabs/pegea/document'
 import { SourceText } from './sourceText'
 import { recoveryStorage as createNativeRecoveryStorage } from '../../../solid/host/desktop/recovery'
 import { afterEach, describe, expect, it, vi } from 'vitest'

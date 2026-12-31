@@ -12,9 +12,9 @@ import init, {
   initializeBedrockData,
   registerProjectRoot,
   unregisterProjectRoot
-} from '@salpland/salp-wasm/workspace'
-import { decodeFrame, encodeFrame } from '@salpland/salp-wasm/frame'
-import bedrockDataUrl from '@salpland/salp-wasm/bedrock-data'
+} from '@salplabs/salp-wasm/workspace'
+import { decodeFrame, encodeFrame } from '@salplabs/salp-wasm/frame'
+import bedrockDataUrl from '@salplabs/salp-wasm/bedrock-data'
 
 await init()
 const data = await fetch(bedrockDataUrl)
@@ -47,4 +47,4 @@ To build again after a change, keep the session open. Send `applyChanges` with t
 
 Deploy the JavaScript bindings and the matching `salp_wasm_workspace_bg.wasm` together. The workspace engine now arrives in a single request. Hosts can remove calls to `provideDeferredModule` and imports of `deferredWasmUrl`.
 
-The workspace module also has the editor features. `@salpland/salp-wasm/world` works the same way for worlds. All requests are defined in `crates/protocol`. Inside this repository, use the generated `ServiceClient` instead of writing requests by hand.
+The workspace module also has the editor features. `@salplabs/salp-wasm/world` works the same way for worlds. All requests are defined in `crates/protocol`. Inside this repository, use the generated `ServiceClient` instead of writing requests by hand.

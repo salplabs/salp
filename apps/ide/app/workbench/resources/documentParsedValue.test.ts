@@ -1,5 +1,5 @@
 import { createRoot } from '@solidjs/signals'
-import { valueOf } from '@salpland/json-source/tape'
+import { valueOf } from '@salplabs/json-source/tape'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createDocumentResource } from './documentResource'
 

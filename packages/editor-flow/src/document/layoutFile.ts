@@ -1,7 +1,7 @@
-import type { Changes, EditorDocument } from '@salpland/pegea/document'
+import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import type { FlowPositions } from './flowDocument'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
-import { ARRAY, Edits, NONE, OBJECT, TapeReader, type Tape } from '@salpland/json-source/tape'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
+import { ARRAY, Edits, NONE, OBJECT, TapeReader, type Tape } from '@salplabs/json-source/tape'
 
 export const FLOW_LAYOUT_FILE = 'salp/flow-layouts.json'
 const VERSION = 3

@@ -1,4 +1,4 @@
-import { STORAGE_AREAS } from '@salpland/ide-runtime/protocol'
+import { STORAGE_AREAS } from '@salplabs/ide-runtime/protocol'
 import { SourceText, type SourceChange } from './sourceText'
 import type { WorkspaceRecoveryStorage } from './workspaceRecovery'
 

@@ -1,6 +1,6 @@
 import { createMemo, createProjection, mapArray, untrack } from '@solidjs/signals'
 
-import type { AgentEffort, AgentProviderId } from '@salpland/agent-host/protocol'
+import type { AgentEffort, AgentProviderId } from '@salplabs/agent-host/protocol'
 import type { AgentThread } from '../../../app/workbench/agent/threads'
 import type { AgentController } from '../../../app/workbench/agent/useAgentSidebar'
 import type { AgentMessageView, AgentReview } from '../../agent/contracts'

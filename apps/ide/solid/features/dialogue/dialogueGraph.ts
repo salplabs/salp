@@ -7,7 +7,7 @@ import {
   rightPin,
   rowBits,
   type Texts
-} from '@salpland/catena/graph'
+} from '@salplabs/catena/graph'
 import { displayDialogueText } from '../../../app/features/dialogue/model'
 import type {
   DialogueSource,

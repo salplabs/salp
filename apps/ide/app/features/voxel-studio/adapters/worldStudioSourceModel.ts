@@ -2,22 +2,22 @@ import { createLifetime, type Lifetime } from '~/runtime/owner'
 import { createEffect } from '@solidjs/signals'
 import { createSignal, createMemo, untrack, refresh, until, onCleanup } from '@solidjs/signals'
 import type { Accessor } from '@solidjs/signals'
-import { isCancellation } from '@salpland/ide-runtime/protocol'
-import { mapConcurrent } from '@salpland/task-queue'
+import { isCancellation } from '@salplabs/ide-runtime/protocol'
+import { mapConcurrent } from '@salplabs/task-queue'
 import {
   MAX_WORLD_EDITS_PER_REQUEST,
   MAX_WORLD_OCCUPANCY_RADIUS,
   WORLD_CHUNK_AXIS,
   WORLD_RENDER_REGION_AXIS,
   WORLD_RENDER_SECTION_HEIGHT
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import type {
   McStructureBlock,
   WorldBlockEditInput,
   WorldDimension,
   WorldRegionMesh,
   WorldRegionOutcome
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { WorldLoadEpoch, WorldPreviewResource } from '~/features/world/worldResource'
 import {
   createPackedWorldPickTable,
@@ -1257,7 +1257,7 @@ function createWorldStudioSourceController(
     const cells: Array<
       Cell & {
         block: StudioBlock
-        voxelData?: import('@salpland/ide-runtime/protocol').VoxelCellData
+        voxelData?: import('@salplabs/ide-runtime/protocol').VoxelCellData
       }
     > = []
     if (!resource || size.x * size.y * size.z > READ_VOLUME) {

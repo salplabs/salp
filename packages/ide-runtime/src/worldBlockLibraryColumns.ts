@@ -5,7 +5,7 @@ import type {
   WorldBlockLibrary,
   WorldBlockLibraryColumns,
   WorldBlockSource
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 /** A resolved world block library with the project files each entry came from. */
 export type WorldBlocks = { library: WorldBlockLibrary; files: WorldBlockFiles }

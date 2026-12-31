@@ -5,7 +5,7 @@ import { createSignal, createRoot, flush } from '@solidjs/signals'
 
 import { beforeEach, expect, it, vi } from 'vite-plus/test'
 import { createEmptyDocuments } from '../../../../../test/emptyDocuments'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import { createExplorerClipboardStore } from '~/utils/explorerClipboard'
 import type { FileTreeEntry } from '~/utils/fileTree'
@@ -14,8 +14,8 @@ import type { useExplorerTree } from './useExplorerTree'
 import { useExplorerCommands } from './useExplorerCommands'
 
 const trashMocks = vi.hoisted(() => ({ list: vi.fn(), restore: vi.fn(), purge: vi.fn() }))
-vi.mock('@salpland/ide-runtime/browser/trash', async original => ({
-  ...(await original<typeof import('@salpland/ide-runtime/browser/trash')>()),
+vi.mock('@salplabs/ide-runtime/browser/trash', async original => ({
+  ...(await original<typeof import('@salplabs/ide-runtime/browser/trash')>()),
   listProjectTrash: trashMocks.list,
   restoreProjectTrash: trashMocks.restore,
   purgeProjectTrash: trashMocks.purge

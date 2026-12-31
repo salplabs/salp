@@ -5,7 +5,7 @@ import {
   MarkSet,
   markValue,
   type EditorView
-} from '@salpland/pegea'
+} from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call } from './connection'
 import type { AttachOptions, LanguageClient } from './client'

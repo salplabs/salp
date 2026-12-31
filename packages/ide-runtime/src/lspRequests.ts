@@ -1,4 +1,4 @@
-import type { ServerMessage, Transport } from '@salpland/pegea-lsp'
+import type { ServerMessage, Transport } from '@salplabs/pegea-lsp'
 
 /** A transport for the editors that also carries requests the app makes by itself. */
 export type LspRequestConnection = Transport & {

@@ -1,5 +1,5 @@
 import { createSignal, type Accessor } from 'solid-js'
-import type { DeviceExport, DevicePageState } from '@salpland/protocol'
+import type { DeviceExport, DevicePageState } from '@salplabs/protocol'
 
 /** What the page tells the user, from the latest state. */
 export type SidecarStatus =

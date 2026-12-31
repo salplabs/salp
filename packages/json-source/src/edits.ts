@@ -1,4 +1,4 @@
-import type { Changes, Text } from '@salpland/pegea/document'
+import type { Changes, Text } from '@salplabs/pegea/document'
 import { jsonEquals } from './jsonEquals'
 import { isJsonObject } from './jsonPointer'
 import { ARRAY, NONE, OBJECT, type Source, type Tape } from './tape'

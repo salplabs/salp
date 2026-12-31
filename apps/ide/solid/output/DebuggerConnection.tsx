@@ -1,4 +1,4 @@
-import { MINECRAFT_LINK_PORT, type MinecraftLinkState } from '@salpland/protocol'
+import { MINECRAFT_LINK_PORT, type MinecraftLinkState } from '@salplabs/protocol'
 import { createSignal, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import {
@@ -12,7 +12,7 @@ import {
   Select,
   Switch,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { MinecraftConnection, type MinecraftState } from '../minecraft/MinecraftConnection'
 import { useOutput } from './OutputContext'
 import { useDebugger } from './useDebugger'

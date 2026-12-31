@@ -22,8 +22,8 @@ import {
   type PointerPhase,
   type StudioLifecyclePhase
 } from './studioLifecycleState'
-import { WORLD_CHUNK_AXIS } from '@salpland/protocol'
-import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+import { WORLD_CHUNK_AXIS } from '@salplabs/protocol'
+import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import type { VoxelClipboardBinding } from '~/shared/voxelClipboardModel'
 import { createBlockTextureStore, type BlockTextureContext } from './blockTextures'
 import { createBlockIconCache, type BlockIconCache } from './blockIcons'

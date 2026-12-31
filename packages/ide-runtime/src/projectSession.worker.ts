@@ -25,14 +25,14 @@ import {
   registerBrowserProjectRoot,
   type WasmServiceModule
 } from './browserWasmService'
-import { assertPhase } from '@salpland/task-queue'
+import { assertPhase } from '@salplabs/task-queue'
 import { assertProtocol, hostErrorFromUnknown, type HostError } from './protocol'
 import type { ServiceClient } from './serviceClient'
 import { loadWorkspaceWasm } from './wasmArtifacts'
 import { reportWorkerPanics } from './workerPanic'
 import { fromWorkerRoot, type WorkerRoot } from './workerRoots'
 import { trackDrafts, type DraftEdit } from './sessionChanges'
-import type { BuildStats, CommitPermit, SessionChange } from '@salpland/protocol'
+import type { BuildStats, CommitPermit, SessionChange } from '@salplabs/protocol'
 
 reportWorkerPanics()
 

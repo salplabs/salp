@@ -9,7 +9,7 @@ import {
   untrack,
   type Accessor
 } from '@solidjs/signals'
-import type { GitFileStatus, GitStatus } from '@salpland/ide-runtime/protocol'
+import type { GitFileStatus, GitStatus } from '@salplabs/ide-runtime/protocol'
 
 type ProjectWithGit =
   | { id: string; git?: { status(): Promise<GitStatus> } | null }

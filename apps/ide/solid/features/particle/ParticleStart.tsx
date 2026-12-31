@@ -1,4 +1,4 @@
-import { Combobox, Icon, prefersReducedMotion } from '@salpland/ui'
+import { Combobox, Icon, prefersReducedMotion } from '@salplabs/ui'
 import { For, Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 import {
   createParticleGallery,

@@ -7,10 +7,10 @@ import {
   particleUvCellAt,
   particleUvRectFromDrag,
   type ParticleUvRect
-} from '@salpland/editor-particle'
+} from '@salplabs/editor-particle'
 import { assetPathsMatch, resolvePreviewTextureSource } from '~/shared/preview/assetStore'
 import { studioLiteralNumber } from '~/utils/studioInteractions'
-import type { ParticleEffectEdit } from '@salpland/editor-particle'
+import type { ParticleEffectEdit } from '@salplabs/editor-particle'
 import type { ParticleStudio } from './createParticleStudio'
 import { createQuietRevision } from './quietRevision'
 

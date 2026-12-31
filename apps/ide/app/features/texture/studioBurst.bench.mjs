@@ -8,8 +8,8 @@ import {
   spriteToStrip,
   spriteStripRegions,
   patchSpriteStrip
-} from '@salpland/editor-texture/sprite'
-import { makeImageData } from '@salpland/asset-source/imageData'
+} from '@salplabs/editor-texture/sprite'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 import { StudioDelta } from './model/texturePixels'
 import { createPixelPatchHistory } from './pixelHistory'
 

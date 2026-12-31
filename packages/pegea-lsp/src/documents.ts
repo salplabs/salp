@@ -1,4 +1,4 @@
-import { LabelSet } from '@salpland/pegea'
+import { LabelSet } from '@salplabs/pegea'
 import {
   mapPosition,
   type ChangeRange,
@@ -6,7 +6,7 @@ import {
   type MarkSet,
   type Text,
   type Update
-} from '@salpland/pegea/document'
+} from '@salplabs/pegea/document'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspConnection } from './connection'
 import { NameColors } from './nameColors'

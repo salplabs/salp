@@ -1,18 +1,18 @@
-import { Jsonc } from '@salpland/json-source'
+import { Jsonc } from '@salplabs/json-source'
 import {
   DEFAULT_PARTICLE_PREVIEW_SETTINGS,
   applyParticleEffectEdit,
   inferParticleDuration
-} from '@salpland/editor-particle'
+} from '@salplabs/editor-particle'
 import {
   BEDROCK_MODEL_UNITS_PER_BLOCK as BLOCK,
   parseParticleDocument
-} from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer'
-import type { BillboardSurface } from '@salpland/pyrosome/billboards'
-import { frameLoop } from '@salpland/pyrosome/orbit'
-import { openBillboardSurface } from '@salpland/pyrosome/billboards'
-import { ParticleDrawList } from '@salpland/particle-renderer'
+} from '@salplabs/particle-renderer/core'
+import type { ParticleRuntime } from '@salplabs/particle-renderer'
+import type { BillboardSurface } from '@salplabs/pyrosome/billboards'
+import { frameLoop } from '@salplabs/pyrosome/orbit'
+import { openBillboardSurface } from '@salplabs/pyrosome/billboards'
+import { ParticleDrawList } from '@salplabs/particle-renderer'
 import { spriteTextureBytes } from '../particleSpriteTexture'
 import {
   PARTICLE_SPRITE_LAYOUT,
@@ -100,7 +100,7 @@ export function createParticleGallery(options: { still: boolean }) {
     try {
       const [three, particles] = await Promise.all([
         import('~/shared/preview/scenePrimitives'),
-        import('@salpland/particle-renderer')
+        import('@salplabs/particle-renderer')
       ])
       const isCurrent = () => !disposed && examples.has(example)
       if (!isCurrent()) return

@@ -5,7 +5,7 @@ import {
   requestSchemaReferencePlaces,
   type JsonEditorModel,
   type LanguageServerConnection
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import {
   eventSlots,
   flowComponentCatalog,
@@ -14,8 +14,8 @@ import {
   propertyStarter,
   type EventSlot,
   type FlowEventResponseCatalogEntry
-} from '@salpland/editor-flow'
-import type { EditorDocument } from '@salpland/pegea/document'
+} from '@salplabs/editor-flow'
+import type { EditorDocument } from '@salplabs/pegea/document'
 import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 import {
   syncHeadlessLspDocument,

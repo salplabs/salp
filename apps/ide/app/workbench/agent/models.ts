@@ -1,4 +1,4 @@
-import type { AgentEffort, AgentProviderId } from '@salpland/agent-host/protocol'
+import type { AgentEffort, AgentProviderId } from '@salplabs/agent-host/protocol'
 
 type AgentModelChoice = {
   id: string

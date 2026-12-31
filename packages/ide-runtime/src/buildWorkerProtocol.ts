@@ -10,7 +10,7 @@ import type {
   HostError,
   LintReport,
   LintRunRequest
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import type { SessionConfiguration } from './contracts'
 import type { DraftEdit } from './sessionChanges'
 
@@ -29,7 +29,7 @@ export type WorkerRequest =
       type: 'export'
       requestId: number
       session: string
-      request: Omit<import('@salpland/protocol').ExportRequest, 'path' | 'sessionId'>
+      request: Omit<import('@salplabs/protocol').ExportRequest, 'path' | 'sessionId'>
     }
   | { type: 'setMode'; requestId: number; session: string; mode: BuildMode }
   | {
@@ -62,9 +62,9 @@ export type WorkerMessage =
   | {
       type: 'dependencyGraph'
       requestId: number
-      graph: import('@salpland/protocol').BuildDependencyGraph
+      graph: import('@salplabs/protocol').BuildDependencyGraph
     }
-  | { type: 'exported'; requestId: number; result: import('@salpland/protocol').ExportResult }
+  | { type: 'exported'; requestId: number; result: import('@salplabs/protocol').ExportResult }
   | { type: 'built'; requestId: number; stats: BuildStats; permit: CommitPermit }
   | { type: 'linted'; requestId: number; report: LintReport }
   | { type: 'cancelled'; requestId: number; session: string }

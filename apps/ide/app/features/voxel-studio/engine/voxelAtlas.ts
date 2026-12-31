@@ -1,4 +1,4 @@
-import type { WorldAtlas } from '@salpland/pyrosome/world'
+import type { WorldAtlas } from '@salplabs/pyrosome/world'
 import {
   BLOCK_TEXTURE_TILE,
   writeBlockTile,

@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import { EditorDocument } from '@salpland/pegea/document'
+import { EditorDocument } from '@salplabs/pegea/document'
 import { valueOf } from './tapeEntry'
 
 it('handles BOM, CRLF, comments, trailing commas, duplicate keys, __proto__, escapes and big numbers', () => {

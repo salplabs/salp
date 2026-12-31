@@ -4,7 +4,7 @@ import {
   resolveBlockMaterial,
   type BlockMaterialInstance,
   type BlockVisualKind
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 /**
  * The material instances a block draws now as `kind` (placed, item or

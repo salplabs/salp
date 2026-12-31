@@ -1,5 +1,5 @@
 import { createMemo, createSignal, untrack } from '@solidjs/signals'
-import { extractPalette, flipbookIntervalMs } from '@salpland/editor-texture'
+import { extractPalette, flipbookIntervalMs } from '@salplabs/editor-texture'
 import {
   DEFAULT_TOOL_SETTINGS,
   changeBounds,
@@ -20,10 +20,10 @@ import {
   type ToolHost,
   type ToolId,
   type ToolSettings
-} from '@salpland/editor-texture/sprite'
-import type { PixelRect, TgaViewMode } from '@salpland/editor-texture'
+} from '@salplabs/editor-texture/sprite'
+import type { PixelRect, TgaViewMode } from '@salplabs/editor-texture'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
-import type { FlipbookEntry } from '@salpland/editor-texture/flipbook-file'
+import type { FlipbookEntry } from '@salplabs/editor-texture/flipbook-file'
 import type { TextureResource, TextureSetResource } from '../textureEditorResource'
 import { createStudioDocument } from './studioDocument'
 import { createStudioBiomeTint } from './studioBiomeTint'

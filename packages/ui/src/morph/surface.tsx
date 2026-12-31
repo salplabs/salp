@@ -23,7 +23,7 @@ import {
 import { prefersReducedMotion } from '../motion'
 import { createMorphPresence } from './presence'
 import { morphOriginTransform, type MorphOrigin } from './origin'
-import { assertPhase } from '@salpland/task-queue'
+import { assertPhase } from '@salplabs/task-queue'
 import { classes } from '../classes'
 
 export type MorphPhase =

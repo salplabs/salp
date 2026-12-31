@@ -3,7 +3,7 @@
  * entities use one. Model Studio asks about an entity's short name, Particle
  * Studio about a particle's identifier; both show the same list.
  */
-import type { EntityState } from '@salpland/model-viewer/core'
+import type { EntityState } from '@salplabs/model-viewer/core'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 
 type Json = Record<string, unknown>

@@ -11,7 +11,7 @@ import {
   layerFilePathFor,
   packRgba,
   spriteToStrip
-} from '@salpland/editor-texture/sprite'
+} from '@salplabs/editor-texture/sprite'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
 import { acquireTextureResource } from '../textureEditorResource'

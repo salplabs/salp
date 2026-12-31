@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { deep, flush } from 'solid-js'
-import { EditorPanelHost } from '@salpland/ui'
+import { EditorPanelHost } from '@salplabs/ui'
 import { createEditorPanelLayout } from '../../../../app/workbench/panels/createEditorPanelLayout'
 import { JIGSAW_PANEL_DESCRIPTORS } from '../../../../app/features/voxel-studio/studioPanels'
 import { createLifetime } from '~/runtime/owner'

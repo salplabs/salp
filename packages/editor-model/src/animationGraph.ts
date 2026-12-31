@@ -1,4 +1,4 @@
-import { cloneJson } from '@salpland/json-source'
+import { cloneJson } from '@salplabs/json-source'
 import { editClip, type AnimationClip, type TransformChannelName } from './animationEditor'
 import { defaultBezierHandles, numericAnimationVector, type BezierHandles } from './animationBezier'
 

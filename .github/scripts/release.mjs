@@ -136,7 +136,7 @@ if (isMain(import.meta.url)) {
         tag: { type: 'string' },
         directory: { type: 'string', default: 'dist' },
         'skip-lock': { type: 'boolean', default: false },
-        repository: { type: 'string', default: process.env.GITHUB_REPOSITORY ?? 'salpland/salp' }
+        repository: { type: 'string', default: process.env.GITHUB_REPOSITORY ?? 'salplabs/salp' }
       }
     })
     if (positionals.length !== 1)

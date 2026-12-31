@@ -6,7 +6,7 @@ import {
   timelineTimesEqual,
   type AnimationChannelLane,
   type AnimationTransformChannel
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type {
   TimelineMarkerMove,
   TimelineMarkerSelection,

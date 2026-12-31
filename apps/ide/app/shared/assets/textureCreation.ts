@@ -1,6 +1,6 @@
-import { entryName, joinProjectPath, normalizeProjectPath } from '@salpland/ide-runtime/browser'
+import { entryName, joinProjectPath, normalizeProjectPath } from '@salplabs/ide-runtime/browser'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { Jsonc, appendJsoncObjectProperty } from '@salpland/json-source'
+import { Jsonc, appendJsoncObjectProperty } from '@salplabs/json-source'
 import {
   TEXTURE_EXTENSIONS,
   normalizedPackRoot,
@@ -11,7 +11,7 @@ import {
   type TextureExtension
 } from './textureCreateTarget'
 import { encodeImageBytes } from '~/shared/image/imageCodec'
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 
 export type TextureCreateInput = {
   target: TextureCreateTarget

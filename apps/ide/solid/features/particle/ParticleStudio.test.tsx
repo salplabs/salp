@@ -1,6 +1,6 @@
 import { fireEvent, render, within } from '@solidjs/testing-library'
 import { createSignal, OBSERVE, flush } from 'solid-js'
-import { ViewShown } from '@salpland/ui'
+import { ViewShown } from '@salplabs/ui'
 import { afterEach, expect, it, vi } from 'vitest'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { createParticleEditorActions } from '../../../app/features/particle/particleActions'
@@ -14,9 +14,9 @@ import { opens } from '../studio/opens.fixture'
 import { ParticleEditor } from './ParticleEditor'
 
 const counts = vi.hoisted(() => ({ renderer: 0, dispose: 0 }))
-const orbits = vi.hoisted(() => [] as import('@salpland/model-viewer/orbit').ViewportOrbit[])
-vi.mock('@salpland/model-viewer/orbit', async original => {
-  const { ViewportOrbit } = await original<typeof import('@salpland/model-viewer/orbit')>()
+const orbits = vi.hoisted(() => [] as import('@salplabs/model-viewer/orbit').ViewportOrbit[])
+vi.mock('@salplabs/model-viewer/orbit', async original => {
+  const { ViewportOrbit } = await original<typeof import('@salplabs/model-viewer/orbit')>()
   return {
     ViewportOrbit: class extends ViewportOrbit {
       constructor(...args: ConstructorParameters<typeof ViewportOrbit>) {
@@ -32,7 +32,7 @@ vi.mock('~/features/particle/runtime/particleViewport', async () => {
   return { openParticleViewport: vi.fn(async () => new Renderer()) }
 })
 vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
-  const { Vector3 } = await import('@salpland/scene')
+  const { Vector3 } = await import('@salplabs/scene')
   return {
     OrbitControls: class {
       target = new Vector3()
@@ -42,9 +42,9 @@ vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
     }
   }
 })
-vi.mock('@salpland/particle-renderer', async original => {
+vi.mock('@salplabs/particle-renderer', async original => {
   // The traces behind the Timeline run the real simulator; only the stage is faked.
-  const real = await original<typeof import('@salpland/particle-renderer')>()
+  const real = await original<typeof import('@salplabs/particle-renderer')>()
   return {
     ...real,
     ParticleRuntime: class {

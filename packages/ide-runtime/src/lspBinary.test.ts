@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs'
 import { expect, it } from 'vite-plus/test'
-import type { CompletionItems } from '@salpland/pegea-lsp'
+import type { CompletionItems } from '@salplabs/pegea-lsp'
 import {
   decodeFrame,
   EDITOR_ANSWER_KIND,
@@ -15,7 +15,7 @@ import {
   EDITOR_MENU_SHAPE,
   EDITOR_MENU_SHAPES_LENGTH,
   encodeFrame
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import edits from '../../../crates/lsp/tests/editor_messages/edit.json'
 import colorsRequests from '../../../crates/lsp/tests/editor_messages/colorsRequest.json'
 import completionRequests from '../../../crates/lsp/tests/editor_messages/completionRequest.json'

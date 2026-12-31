@@ -1,4 +1,4 @@
-import type { MessageInfo } from '@salpland/pegea-lsp'
+import type { MessageInfo } from '@salplabs/pegea-lsp'
 import { completionCommand, editorCommand, type LspMessageBatch } from './lspBinary'
 import { LspPump, Watchdog } from './lspPump'
 import { LANE, laneOf, type SyncBarrier } from './lspQueue'

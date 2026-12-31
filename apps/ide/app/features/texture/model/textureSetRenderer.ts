@@ -1,8 +1,8 @@
-import type { PixelRect } from '@salpland/editor-texture'
+import type { PixelRect } from '@salplabs/editor-texture'
 import { StudioDelta, textureEdit, type EditedImage } from './texturePixels'
-import { openMaterial, type MaterialPass, type Pixels } from '@salpland/pyrosome/material'
-import { frameLoop, orbit } from '@salpland/pyrosome/orbit'
-import { parseBedrockHexColorOrDefault } from '@salpland/particle-renderer/core'
+import { openMaterial, type MaterialPass, type Pixels } from '@salplabs/pyrosome/material'
+import { frameLoop, orbit } from '@salplabs/pyrosome/orbit'
+import { parseBedrockHexColorOrDefault } from '@salplabs/particle-renderer/core'
 export type TextureUniform =
   | number
   | [number, number, number]

@@ -1,4 +1,4 @@
-import type { FileToClassify } from '@salpland/protocol'
+import type { FileToClassify } from '@salplabs/protocol'
 import { detectRuntimeKind } from './runtimeKind'
 
 async function classifyFiles(files: FileToClassify[]): Promise<(string | null)[]> {

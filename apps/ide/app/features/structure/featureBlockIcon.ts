@@ -20,11 +20,11 @@ import { DEFAULT_BLOCK_VERSION } from '~/utils/blockVersion'
 
 /** Reads a block icon draws through (layered). */
 export type BlockIconContext = {
-  vanillaVersion?: import('@salpland/ide-runtime/protocol').VanillaVersion
+  vanillaVersion?: import('@salplabs/ide-runtime/protocol').VanillaVersion
   /** Layered reads, for images the service leaves to the client (JPEG, WebP). */
   readBytes?: (path: string) => Promise<Uint8Array>
   /** Block texture tiles for a batch of references, decoded by the service; the same path worlds draw with. */
-  requestBlockTextures?: import('@salpland/ide-runtime/browser').RequestBlockTextures
+  requestBlockTextures?: import('@salplabs/ide-runtime/browser').RequestBlockTextures
   /** The layered index's block library; without it, the release's alone. */
   requestWorldBlocks?: () => Promise<WorldBlocks>
 }

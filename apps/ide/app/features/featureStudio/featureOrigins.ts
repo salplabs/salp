@@ -1,5 +1,5 @@
-import { isProjectPathEqualOrUnder, normalizeProjectPath } from '@salpland/ide-runtime/browser'
-import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { isProjectPathEqualOrUnder, normalizeProjectPath } from '@salplabs/ide-runtime/browser'
+import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import {
   featureKinds,
   type FeatureGenerator,

@@ -1,4 +1,4 @@
-import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { isFormattableDocumentPath } from '~/workbench/lsp/documentPathKinds'
 
 /** Formats a file's text; text it cannot format comes back unchanged. */
@@ -16,7 +16,7 @@ export function projectFormatter(fs: Pick<ProjectFileSystem, 'readText'>): TextF
     if (!source || !isFormattableDocumentPath(path)) return source
     try {
       config ??= fs.readText('config.json').catch(() => undefined)
-      const { formatSource } = await import('@salpland/ide-runtime/browser/shell')
+      const { formatSource } = await import('@salplabs/ide-runtime/browser/shell')
       return (await formatSource({ path, source, config: await config })) ?? source
     } catch {
       return source

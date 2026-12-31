@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { FeatureVisual, VanillaVersion } from '@salpland/ide-runtime/protocol'
-import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import type { FeatureVisual, VanillaVersion } from '@salplabs/ide-runtime/protocol'
+import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import {
   ENTRY_LIMIT,
   createFeatureThumbnails,

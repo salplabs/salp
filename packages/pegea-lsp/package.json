@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/pegea-lsp",
+  "name": "@salplabs/pegea-lsp",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -19,7 +19,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/pegea": "workspace:*",
+    "@salplabs/pegea": "workspace:*",
     "marked": "18.4.4",
     "vscode-languageserver-protocol": "^3.18.7"
   },

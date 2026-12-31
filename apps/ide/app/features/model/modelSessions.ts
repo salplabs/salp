@@ -6,7 +6,7 @@ import { createSession, createSessionTools } from '~/workbench/editor/editorSess
 import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
 import { acquireModelResource } from './modelEditorResource'
 import { supportsModelEdit } from './modelKinds'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 
 export function createModelEditSetup(context: EditorSessionFactoryContext): EditorSessionSetup {
   if (context.tab.kind !== 'model-edit')

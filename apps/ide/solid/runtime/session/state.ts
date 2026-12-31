@@ -1,5 +1,5 @@
 import { createEffect, createMemo, onCleanup, type Accessor } from '@solidjs/signals'
-import type { ShellRegionId } from '@salpland/ide-core/layout'
+import type { ShellRegionId } from '@salplabs/ide-core/layout'
 import { menuGroups } from '../../shell/menuItems'
 import type { EditorWorkspace } from '../editor/group'
 import type { WorkbenchRestoreSnapshot, WorkbenchState } from '../hostContracts'

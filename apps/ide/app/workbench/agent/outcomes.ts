@@ -1,7 +1,7 @@
-import type { ToolCheck, ToolResultData, ToolResultImage } from '@salpland/agent-host/toolResults'
+import type { ToolCheck, ToolResultData, ToolResultImage } from '@salplabs/agent-host/toolResults'
 import type { AgentUiPart } from './transcript'
 import { attachmentName } from './attachmentPaths'
-import type { AgentWriting } from '@salpland/agent-host/protocol'
+import type { AgentWriting } from '@salplabs/agent-host/protocol'
 
 /**
  * Outcome-first view of an assistant reply. Between two things the agent says, each kind of work is

@@ -11,9 +11,9 @@ import {
   type OutlinerDrag,
   type OutlinerPoint,
   type OutlinerDropHint
-} from '@salpland/editor-model'
-import type { GeometryChange } from '@salpland/model-viewer/editor'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+} from '@salplabs/editor-model'
+import type { GeometryChange } from '@salplabs/model-viewer/editor'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import { uniqueBone } from './useModelSelectionState'
 
 /** Row inset + twistie + icon before a tree row's label starts (px). */

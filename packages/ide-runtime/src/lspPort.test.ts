@@ -11,8 +11,8 @@ import {
   EDITOR_COMMAND_URI_LENGTH,
   encodeFrame,
   type Request
-} from '@salpland/protocol'
-import type { MessageInfo } from '@salpland/pegea-lsp'
+} from '@salplabs/protocol'
+import type { MessageInfo } from '@salplabs/pegea-lsp'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import type { LspMessageBatch } from './lspBinary'
 import { serviceLink, type LspLink } from './lspLink'

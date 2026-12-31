@@ -1,4 +1,4 @@
-import type { NativeMenuGroup } from '@salpland/ide-runtime/protocol'
+import type { NativeMenuGroup } from '@salplabs/ide-runtime/protocol'
 
 type MenuSender = (groups: NativeMenuGroup[]) => Promise<void>
 

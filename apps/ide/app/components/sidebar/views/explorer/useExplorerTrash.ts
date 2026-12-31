@@ -1,6 +1,6 @@
 import { createSignal, getOwner, onCleanup } from '@solidjs/signals'
-import { isProjectPathEqualOrUnder } from '@salpland/ide-runtime/browser/shell'
-import type { ProjectTrashEntry } from '@salpland/ide-runtime/browser/trash'
+import { isProjectPathEqualOrUnder } from '@salplabs/ide-runtime/browser/shell'
+import type { ProjectTrashEntry } from '@salplabs/ide-runtime/browser/trash'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
 import { taskProgress } from '~/shared/taskProgress'
 import { parentPath } from '~/utils/fileTree'
@@ -8,7 +8,7 @@ import { preferenceSnapshot } from '~/utils/idePreferences'
 import type { useExplorerTree } from './useExplorerTree'
 
 /** Loads when the trash is opened, or swept a moment after the start. */
-const projectTrash = () => import('@salpland/ide-runtime/browser/trash')
+const projectTrash = () => import('@salplabs/ide-runtime/browser/trash')
 
 /** What was deleted from the project, and how it comes back or goes for good. */
 export function useExplorerTrash(options: {

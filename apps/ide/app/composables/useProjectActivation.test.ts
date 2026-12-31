@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { useProjectActivation, type ProjectActivationDependencies } from './useProjectActivation'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 
 function fixture() {
   const plan = Promise.withResolvers<{

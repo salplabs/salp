@@ -1,4 +1,4 @@
-import type { ScaffoldOptions } from '@salpland/ide-runtime/protocol'
+import type { ScaffoldOptions } from '@salplabs/ide-runtime/protocol'
 
 export type LibraryCreateDestination = 'opfs' | 'native' | 'library'
 

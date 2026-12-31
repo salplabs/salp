@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import type { Request } from '@salpland/protocol'
+import type { Request } from '@salplabs/protocol'
 
 const runtime = vi.hoisted(() => ({
   native: false,

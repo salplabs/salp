@@ -2,10 +2,10 @@ import { canvasDataUrl } from '~/shared/image/canvasDataUrl'
 import type { BlockModelDefinition, BlockModelMaterial } from './blockModels'
 import type { BlockTextureStore } from './blockTextures'
 import type { StudioBlock } from './studioTypes'
-import { compileBedrockGeometry } from '@salpland/model-viewer/core'
+import { compileBedrockGeometry } from '@salplabs/model-viewer/core'
 import { bakeVoxelModel } from './voxelModelGeometry'
 import { BLOCK_TEXTURE_TILE, TINT_COLORS, writeBlockTile } from './blockTextures'
-import { openTiles, type TileStream } from '@salpland/pyrosome/tiles'
+import { openTiles, type TileStream } from '@salplabs/pyrosome/tiles'
 
 /** The same compiler, voxel buffers, materials and directional lighting as world/structure. */
 export async function prepareBlockModelIcon(

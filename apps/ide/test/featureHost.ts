@@ -3,7 +3,7 @@ import type {
   FeatureGroup,
   OpenedProject,
   ProjectFileSystem
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from '../app/composables/useIdeDocuments'
 import { createLateFeaturePlanner } from '../app/features/featureStudio/lateFeaturePlanner'
 import type { FeatureGenerator } from '../app/shared/featurePlanning'

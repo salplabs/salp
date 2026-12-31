@@ -1,4 +1,4 @@
-import type { DraftSource } from '@salpland/ide-runtime/protocol'
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { whenSettled } from '~/runtime/settled'
 import {
   Context,
@@ -17,10 +17,10 @@ import { useWorkbenchEditorActivation } from './useWorkbenchEditorActivation'
 
 import { IdeDocumentsKey } from './ideInjectionKeys'
 import type { IdeDocuments as IdeDocumentsApi } from '~/composables/useIdeDocuments'
-import type { LanguageServerConnection, OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { getAssetDocumentBytes } from '~/shared/preview/assetStore'
 import type { DocumentResource, ProjectResourceServices } from '../resources/editorResources'
-import { hasUnsavedResourceChanges } from '@salpland/ide-core/workspace'
+import { hasUnsavedResourceChanges } from '@salplabs/ide-core/workspace'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { normalizeDocumentPath, sameDocumentPath } from './documentIdentity'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'

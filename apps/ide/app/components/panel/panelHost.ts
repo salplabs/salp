@@ -7,7 +7,7 @@ import type {
   BdsVersions,
   LintDiagnostic,
   SalpDiagnostic
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { BdsLogEntry } from '~/composables/useBdsServer'
 import type { BuildState } from '~/composables/useBuildSession'
 import type {

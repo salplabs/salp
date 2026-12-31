@@ -1,8 +1,8 @@
 import { createEffect, createSignal, untrack } from '@solidjs/signals'
-import { makeImageData } from '@salpland/asset-source/imageData'
-import { resolveFlipbookForTexture, type ResolvedFlipbook } from '@salpland/editor-texture'
-import { flipbookJsonPathFor, type FlipbookEntry } from '@salpland/editor-texture/flipbook-file'
-import { valueOf } from '@salpland/json-source/tape'
+import { makeImageData } from '@salplabs/asset-source/imageData'
+import { resolveFlipbookForTexture, type ResolvedFlipbook } from '@salplabs/editor-texture'
+import { flipbookJsonPathFor, type FlipbookEntry } from '@salplabs/editor-texture/flipbook-file'
+import { valueOf } from '@salplabs/json-source/tape'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { appendFlipbookEntryChanges, updateFlipbookEntryChanges } from '../flipbookDocument'
 import {
@@ -21,7 +21,7 @@ import {
   type LayerEncodings,
   type Sprite,
   type SpriteChange
-} from '@salpland/editor-texture/sprite'
+} from '@salplabs/editor-texture/sprite'
 import {
   decodeImageBytes,
   extensionOf,

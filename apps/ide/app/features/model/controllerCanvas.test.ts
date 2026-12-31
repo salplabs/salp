@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { ControllerGraph } from '@salpland/editor-model'
-import { NONE, SELECTED } from '@salpland/catena/graph'
+import type { ControllerGraph } from '@salplabs/editor-model'
+import { NONE, SELECTED } from '@salplabs/catena/graph'
 import { ControllerCanvas, type ControllerCanvasHost } from './controllerCanvas'
 
 beforeEach(() => {

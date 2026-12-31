@@ -19,7 +19,7 @@ import {
   Textarea,
   ToolbarButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { For, Match, Show, Switch } from 'solid-js'
 import { DialogueFormatCodes } from './DialogueFormatCodes'
 

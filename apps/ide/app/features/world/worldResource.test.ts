@@ -3,21 +3,21 @@ import { createEffect } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { createWorldStudioSource } from '../voxel-studio/adapters/worldStudioSourceModel'
-import { openWorldSession } from '@salpland/ide-runtime/browser/world'
+import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 
 import { createWorldPreviewResource } from './worldResource'
 import type {
   WorldBlockEditInput,
   WorldDimension,
   WorldPreviewSession
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { WorldDraft } from './worldDraft'
 
 const close = vi.fn(async () => undefined)
 const cancelLoadsBefore = vi.fn()
 
-vi.mock('@salpland/ide-runtime/browser/world', async importOriginal => {
-  const actual = await importOriginal<typeof import('@salpland/ide-runtime/browser/world')>()
+vi.mock('@salplabs/ide-runtime/browser/world', async importOriginal => {
+  const actual = await importOriginal<typeof import('@salplabs/ide-runtime/browser/world')>()
   return {
     ...actual,
     openWorldSession: vi.fn(async () => ({

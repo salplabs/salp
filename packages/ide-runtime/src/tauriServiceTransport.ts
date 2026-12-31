@@ -1,5 +1,5 @@
 import type { ResponseFor, ServiceTransport } from './serviceClient'
-import type { HostCapability, Request } from '@salpland/protocol'
+import type { HostCapability, Request } from '@salplabs/protocol'
 import { createServiceClient, type ServiceClient } from './serviceClient'
 import { nativeInvoke } from './nativeInvoke'
 import { decodeResponseFrame, encodeRequestFrame } from './serviceFrames'

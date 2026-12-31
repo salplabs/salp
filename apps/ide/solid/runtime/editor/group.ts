@@ -7,8 +7,8 @@ import {
   mapArray,
   onCleanup
 } from '@solidjs/signals'
-import type { MenuItem } from '@salpland/ui'
-import { createKeySet } from '@salpland/ui/key-set'
+import type { MenuItem } from '@salplabs/ui'
+import { createKeySet } from '@salplabs/ui/key-set'
 import type {
   SalpEditorGroupInput,
   useSalpEditorGroup

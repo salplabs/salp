@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/editor-model",
+  "name": "@salplabs/editor-model",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,9 +14,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/json-source": "workspace:*",
-    "@salpland/model-viewer": "workspace:*",
-    "@salpland/molang": "workspace:*"
+    "@salplabs/json-source": "workspace:*",
+    "@salplabs/model-viewer": "workspace:*",
+    "@salplabs/molang": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

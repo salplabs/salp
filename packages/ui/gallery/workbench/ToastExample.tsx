@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { Button, Card, ToastViewport, type ToastView } from '@salpland/ui'
+import { Button, Card, ToastViewport, type ToastView } from '@salplabs/ui'
 
 export function ToastExample() {
   // Toasts show over the page, so the example waits for a button.

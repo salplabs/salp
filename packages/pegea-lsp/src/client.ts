@@ -1,4 +1,4 @@
-import { LabelSet, type EditorDocument, type EditorView } from '@salpland/pegea'
+import { LabelSet, type EditorDocument, type EditorView } from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { Completion, type CompletionOptions } from './completion'
 import { LspConnection, type ConnectionOptions, type Transport } from './connection'

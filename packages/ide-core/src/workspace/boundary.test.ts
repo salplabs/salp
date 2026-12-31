@@ -6,7 +6,7 @@ it('keeps workspace ownership independent of Vue and runtime implementations', (
     const source = readFileSync(new URL(`./${name}.ts`, import.meta.url), 'utf8')
     expect(source).not.toMatch(/(?:from\s+|import\s*(?:\(\s*)?)['"](?:vue|@vue\/[^'"]+)['"]/)
     expect(source).not.toContain('@tauri-apps/')
-    expect(source).not.toContain('@salpland/salp-wasm')
-    expect(source).not.toContain('@salpland/ide-runtime')
+    expect(source).not.toContain('@salplabs/salp-wasm')
+    expect(source).not.toContain('@salplabs/ide-runtime')
   }
 })

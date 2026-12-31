@@ -1,5 +1,5 @@
-import type { JsonEditorModel } from '@salpland/protocol'
-import { readableName } from '@salpland/json-source'
+import type { JsonEditorModel } from '@salplabs/protocol'
+import { readableName } from '@salplabs/json-source'
 import type { FlowEventResponseCatalogEntry } from './flowEventResponseCatalog'
 
 /** Filter keys that compose child filters rather than test a value. */

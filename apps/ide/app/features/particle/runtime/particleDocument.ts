@@ -1,7 +1,7 @@
 import { createMemo, createStore, type Accessor } from '@solidjs/signals'
-import { valueAtPointer } from '@salpland/json-source'
-import { Edits, SharedTape } from '@salpland/json-source/tape'
-import { normalizeMolangExpressions } from '@salpland/molang/json'
+import { valueAtPointer } from '@salplabs/json-source'
+import { Edits, SharedTape } from '@salplabs/json-source/tape'
+import { normalizeMolangExpressions } from '@salplabs/molang/json'
 import {
   collectParticleEffectEdits,
   freeParticleRandomSlots,
@@ -15,8 +15,8 @@ import {
   type ParticleRandomSlot,
   type ParticleReadValue,
   type ParticleValue
-} from '@salpland/editor-particle'
-import { parseParticleDocument, type ParticleConfig } from '@salpland/particle-renderer/core'
+} from '@salplabs/editor-particle'
+import { parseParticleDocument, type ParticleConfig } from '@salplabs/particle-renderer/core'
 import { createAsyncGeneration } from '~/workbench/panels/previewRuntimeSession'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { createParticleMolangValidation } from '../particleMolangValidation'

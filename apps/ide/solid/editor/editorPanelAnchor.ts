@@ -1,4 +1,4 @@
-import type { EditorView } from '@salpland/pegea'
+import type { EditorView } from '@salplabs/pegea'
 import type { JSX } from '@solidjs/web'
 
 const GUTTER = 8

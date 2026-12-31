@@ -1,5 +1,5 @@
 import { plainGeometry } from './geometryDraft'
-import type { ContributedFileOpenOptions } from '@salpland/ide-core'
+import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import { untrack } from '@solidjs/signals'
 import { whenSettled as nextTick } from '~/runtime/settled'
 import {
@@ -22,7 +22,7 @@ import {
   type GeometryEntry,
   type ModelOutlinerTreeModel,
   type OutlinerElementRef
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { createModelControllerState } from './controllerState'
 import { modelPreviewSeedKindForPath } from '../modelKinds'
 import { createGeometryCommands } from './geometryCommands'
@@ -34,7 +34,7 @@ import type {
   GeometryChange,
   ModelViewerCameraState,
   ModelViewerHit
-} from '@salpland/model-viewer/editor'
+} from '@salplabs/model-viewer/editor'
 import { isContentEditableTarget, isUiInputTarget } from '~/utils/keyboard'
 import { useModelElementCommands } from './useModelElementCommands'
 

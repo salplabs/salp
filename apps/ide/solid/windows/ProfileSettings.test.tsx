@@ -1,7 +1,7 @@
 import { fireEvent, render, waitFor, within } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import type { ProfileSummary } from '@salpland/protocol'
+import type { ProfileSummary } from '@salplabs/protocol'
 import { draftFromSummary, profileDraftProblem, writeProfile } from '~/shared/profileEdits'
 import { BUILT_IN_PROFILES } from '~/shared/buildProfiles'
 import { insertPlaceholder } from './NameTemplateInput'

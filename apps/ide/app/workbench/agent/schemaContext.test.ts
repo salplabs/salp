@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { schemaLookupContext } from './schemaContext'
 import { executeIdeTool, type AgentWorkspace } from './tools'
-import type { JsonEditorModel } from '@salpland/ide-runtime/protocol'
+import type { JsonEditorModel } from '@salplabs/ide-runtime/protocol'
 
 const table = {
   pools: [

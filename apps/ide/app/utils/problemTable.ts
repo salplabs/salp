@@ -1,4 +1,4 @@
-import { grown, Strings } from '@salpland/columns'
+import { grown, Strings } from '@salplabs/columns'
 import type { Diagnostic } from 'vscode-languageserver-protocol'
 import { pooledProblems, ProblemPool, type PooledProblems } from './problemPool'
 import type {

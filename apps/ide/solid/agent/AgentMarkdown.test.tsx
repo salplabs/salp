@@ -1,7 +1,7 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ViewShown } from '@salpland/ui'
+import { ViewShown } from '@salplabs/ui'
 import { AgentMarkdown } from './AgentMarkdown'
 
 const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')

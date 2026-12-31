@@ -16,7 +16,7 @@ import {
   supportsModelEditSeedType
 } from './modelKinds'
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   classifyBedrockFile: vi.fn(async (path: string) => {
     const ids: Record<string, string> = {
       'RP/animations/client.animation.json': 'clientAnimation',

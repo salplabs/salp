@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from '@solidjs/signals'
-import type { UnusedFile } from '@salpland/ide-runtime/protocol'
+import type { UnusedFile } from '@salplabs/ide-runtime/protocol'
 
 const EMPTY: ReadonlyMap<string, string> = new Map()
 

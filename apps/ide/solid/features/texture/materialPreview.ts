@@ -1,7 +1,7 @@
 import {
   supportsHeightmapPreview,
   validateTextureSetFlipbookLayers
-} from '@salpland/editor-texture'
+} from '@salplabs/editor-texture'
 import type {
   TextureSetInput,
   TextureUniform

@@ -1,4 +1,4 @@
-import { decorationColor } from '@salpland/ui'
+import { decorationColor } from '@salplabs/ui'
 import type { GitDecoration } from '../../app/utils/fileTree'
 
 const gitTones = {

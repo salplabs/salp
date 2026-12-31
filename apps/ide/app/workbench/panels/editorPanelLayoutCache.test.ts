@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   createEditorPanelLayoutState,
   type EditorPanelDescriptor
-} from '@salpland/ui/editor-panel-model'
+} from '@salplabs/ui/editor-panel-model'
 import { createEditorPanelLayout } from './createEditorPanelLayout'
 import { createEditorPanelLayoutCache, editorPanelWorkspaceKey } from './editorPanelLayoutCache'
 

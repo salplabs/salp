@@ -1,11 +1,11 @@
 import { StudioDelta } from './model/texturePixels'
 import { describe, expect, it } from 'vitest'
-import { makeImageData as createImage } from '@salpland/asset-source/imageData'
-import { ResourceTransactions } from '@salpland/ide-core/workspace'
+import { makeImageData as createImage } from '@salplabs/asset-source/imageData'
+import { ResourceTransactions } from '@salplabs/ide-core/workspace'
 import { changedPixelRect, PixelPatchHistory, createPixelPatchHistory } from './pixelHistory'
 import type { TextureResourceState } from './textureEditorResource'
 import { samePixelBytes } from './textureResourceValues'
-import { SPRITE_HISTORY_LIMIT } from '@salpland/editor-texture/sprite'
+import { SPRITE_HISTORY_LIMIT } from '@salplabs/editor-texture/sprite'
 
 function stateWith(
   image: ImageData,

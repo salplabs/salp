@@ -1,7 +1,7 @@
-import { isNamespacedIdentifier as isIdentifier } from '@salpland/ide-runtime/browser/shell'
-import { isJsonObject, pathPointer, setAtPointer, valueAtPointer } from '@salpland/json-source'
-import { Edits, SharedTape } from '@salpland/json-source/tape'
-import type { Changes, EditorDocument } from '@salpland/pegea/document'
+import { isNamespacedIdentifier as isIdentifier } from '@salplabs/ide-runtime/browser/shell'
+import { isJsonObject, pathPointer, setAtPointer, valueAtPointer } from '@salplabs/json-source'
+import { Edits, SharedTape } from '@salplabs/json-source/tape'
+import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 
 /** Format version written into files the jigsaw editor creates. */
 export const JIGSAW_FORMAT_VERSION = '1.21.100'

@@ -2,7 +2,7 @@ import type { WorkerMessage, WorkerRequest } from './buildWorkerProtocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { isBedrockDataMessage } from './bedrockDataShare'
 import type { BuildStats, ProjectSession } from './contracts'
-import { PROTOCOL_VERSION } from '@salpland/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/protocol'
 import { openWorkerProjectSession } from './projectBuildWorker'
 import { openNativeProjectSession } from './tauriAdapter'
 import { framedInvoke } from './test/serviceFixtures'
@@ -108,7 +108,7 @@ beforeEach(() => {
     __TAURI_INTERNALS__: { invoke: framedInvoke((...args) => transport.invoke(...args)) }
   })
   transport.invoke.mockImplementation(
-    async (command: string, args: { request: import('@salpland/protocol').Request }) => {
+    async (command: string, args: { request: import('@salplabs/protocol').Request }) => {
       if (command !== 'salp_dispatch') throw new Error(`Unexpected command: ${command}`)
       const { domain, request } = args.request
       if (

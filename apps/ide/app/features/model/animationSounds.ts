@@ -1,7 +1,7 @@
-import { mapConcurrent } from '@salpland/task-queue'
-import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { mapConcurrent } from '@salplabs/task-queue'
+import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { prepareAudioPreview } from '~/workbench/audio/audioPreview'
-import type { AnimationDocument } from '@salpland/editor-model'
+import type { AnimationDocument } from '@salplabs/editor-model'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 
 type SoundContext = Pick<

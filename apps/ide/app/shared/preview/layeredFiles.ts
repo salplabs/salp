@@ -12,8 +12,8 @@ import {
   hostErrorFromUnknown,
   IMAGE_EXTENSIONS,
   type VanillaVersion
-} from '@salpland/ide-runtime/protocol'
-import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+} from '@salplabs/ide-runtime/protocol'
+import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { canonicalVanillaPath } from '~/shared/vanillaPackPaths'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 import { readVanillaFile } from '~/shared/vanillaSource'

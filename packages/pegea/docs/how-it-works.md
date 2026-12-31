@@ -29,7 +29,7 @@ The one rule behind all of it: **work per keystroke and per frame never grows wi
 
 ## Keyboard commands
 
-Import `editorCommands` from `@salpland/pegea/commands` when binding application shortcuts
+Import `editorCommands` from `@salplabs/pegea/commands` when binding application shortcuts
 for comments, line operations or multiple selections. Import it statically with the key handler.
 The root export contains the basic commands used by editing fields. Both use the same
 `runCommand` read-only check.

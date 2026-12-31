@@ -7,7 +7,7 @@ pub mod editor_wire;
 
 /// Image formats Bedrock reads for a texture, in the order a reference
 /// without an extension resolves them. One list for packs, previews and the
-/// IDE (exported as `IMAGE_EXTENSIONS` in `@salpland/protocol`).
+/// IDE (exported as `IMAGE_EXTENSIONS` in `@salplabs/protocol`).
 pub const IMAGE_EXTENSIONS: [&str; 4] = ["png", "tga", "jpg", "jpeg"];
 
 /// Whether `extension` (without the dot, any case) is one of [`IMAGE_EXTENSIONS`].

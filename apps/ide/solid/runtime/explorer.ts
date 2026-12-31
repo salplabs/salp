@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
-import type { MenuItem } from '@salpland/ui'
-import { createKeySet } from '@salpland/ui/key-set'
+import type { MenuItem } from '@salplabs/ui'
+import { createKeySet } from '@salplabs/ui/key-set'
 import { inNextFrame } from '~/runtime/nextFrame'
 import { whenSettled } from '~/runtime/settled'
 import type { SidebarHost, SidebarOpenEditor, SidebarProjectOperation } from '~/shared/sidebarHost'

@@ -1,4 +1,4 @@
-import type { FormIssueSeverity } from '@salpland/editor-json-form'
+import type { FormIssueSeverity } from '@salplabs/editor-json-form'
 
 /** What the row of a problem shows, and which value it belongs to. */
 interface SavedProblem {

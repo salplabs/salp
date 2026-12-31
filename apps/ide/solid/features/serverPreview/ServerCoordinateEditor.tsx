@@ -1,5 +1,5 @@
-import { Alert, EditorPanelHost, Empty, LoadingState } from '@salpland/ui'
-import { valueOf } from '@salpland/json-source/tape'
+import { Alert, EditorPanelHost, Empty, LoadingState } from '@salplabs/ui'
+import { valueOf } from '@salplabs/json-source/tape'
 import {
   Errored,
   For,

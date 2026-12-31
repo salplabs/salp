@@ -1,7 +1,7 @@
-import type { DraftSource } from '@salpland/ide-runtime/protocol'
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { Accessor, createMemo, markRaw, onCleanup } from '@solidjs/signals'
 
-import { parseJsonc, parseTextureSet } from '@salpland/ide-runtime/browser'
+import { parseJsonc, parseTextureSet } from '@salplabs/ide-runtime/browser'
 import { isOpenedFilePath, type OpenedFileStore } from '~/utils/openedFiles'
 import type { IdeDocuments } from './useIdeDocuments'
 import { useOpenedFileConflicts } from './useOpenedFileConflicts'
@@ -14,7 +14,7 @@ import {
   type ImageEditContext
 } from '~/shared/preview/previewContext'
 import type { ProjectResourceServices } from '~/workbench/resources/editorResources'
-import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 
 type ProjectContexts = {
   model: Accessor<ModelPreviewContext | null>

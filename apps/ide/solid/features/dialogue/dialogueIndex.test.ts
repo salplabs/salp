@@ -1,5 +1,5 @@
-import { singleSelection } from '@salpland/pegea/document'
-import { NONE, rightPin } from '@salpland/catena/graph'
+import { singleSelection } from '@salplabs/pegea/document'
+import { NONE, rightPin } from '@salplabs/catena/graph'
 import { createRoot, flush } from 'solid-js'
 import { expect, it } from 'vitest'
 import { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'

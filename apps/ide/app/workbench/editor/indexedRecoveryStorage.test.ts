@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Text, type LineEnding } from '@salpland/pegea/document'
+import { Text, type LineEnding } from '@salplabs/pegea/document'
 import {
   createWorkspaceRecoveryStore,
   type CapturedDraft,

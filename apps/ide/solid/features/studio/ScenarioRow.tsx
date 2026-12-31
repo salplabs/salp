@@ -1,4 +1,4 @@
-import { TooltipArea, Input, NumberScrubField, Switch, ToolbarButton } from '@salpland/ui'
+import { TooltipArea, Input, NumberScrubField, Switch, ToolbarButton } from '@salplabs/ui'
 import { createEffect, createSignal, Show, untrack } from 'solid-js'
 import {
   parseTrackText,

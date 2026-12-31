@@ -1,8 +1,8 @@
 import { createEffect, createMemo, createSignal, markRaw, type Accessor } from '@solidjs/signals'
 
 import ignore, { type Ignore } from 'ignore'
-import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
-import { shouldShowExplorerEntry } from '@salpland/ide-runtime/browser/shell'
+import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
+import { shouldShowExplorerEntry } from '@salplabs/ide-runtime/browser/shell'
 import { browserStorage, readStored, writeStored } from '~/utils/persistentStorage'
 import {
   ancestorPaths,

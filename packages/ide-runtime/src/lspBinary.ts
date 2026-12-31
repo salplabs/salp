@@ -29,8 +29,8 @@ import {
   EDITOR_MENU_SHAPE,
   EDITOR_MENU_SHAPES_LENGTH,
   EDITOR_MENU_SORTED
-} from '@salpland/protocol'
-import type { CompletionItems, ServerMessage } from '@salpland/pegea-lsp'
+} from '@salplabs/protocol'
+import type { CompletionItems, ServerMessage } from '@salplabs/pegea-lsp'
 
 type CompletionItem = NonNullable<ReturnType<CompletionItems['at']>>
 

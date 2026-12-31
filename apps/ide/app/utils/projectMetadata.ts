@@ -3,8 +3,8 @@
  * texture palettes):
  * versioned JSON written through the project activation that admitted it.
  */
-import { isOperationRetired } from '@salpland/ide-core/workspace'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { isOperationRetired } from '@salplabs/ide-core/workspace'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import { ensureProjectParentDirectories } from './projectAssetWriter'
 import { projectFormatter } from './projectFormatting'
 import type { ProjectOperation } from './projectOperation'

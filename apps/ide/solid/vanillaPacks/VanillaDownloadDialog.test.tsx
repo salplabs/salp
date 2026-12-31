@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import { formatFileSize } from '@salpland/ui'
+import { formatFileSize } from '@salplabs/ui'
 import type { VanillaDownloadRequest } from '~/shared/vanillaPacks'
 import { VanillaDownloadDialog } from './VanillaDownloadDialog'
 

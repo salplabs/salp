@@ -18,7 +18,7 @@ import {
   initialOwnership,
   ownershipAcceptsWork,
   type OwnershipState
-} from '@salpland/task-queue'
+} from '@salplabs/task-queue'
 import { ownProjectSession } from './sessionLifecycle'
 import { createBuildWorker, takePrefetchedBuildWorker } from './buildWasmPrefetch'
 import { toWorkerRoot, type WorkerRoot } from './workerRoots'
@@ -228,7 +228,7 @@ export async function openWorkerProjectSession(
   const host: ProjectSession = {
     async exportSession(request) {
       await ensureWorker()
-      return call<import('@salpland/protocol').ExportResult>({
+      return call<import('@salplabs/protocol').ExportResult>({
         type: 'export',
         session: sessionId,
         request
@@ -236,7 +236,7 @@ export async function openWorkerProjectSession(
     },
     async dependencyGraph() {
       await ensureWorker()
-      return call<import('@salpland/protocol').BuildDependencyGraph>({
+      return call<import('@salplabs/protocol').BuildDependencyGraph>({
         type: 'dependencyGraph',
         session: sessionId
       })

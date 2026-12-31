@@ -1,4 +1,4 @@
-import bedrockDataUrl from '@salpland/salp-wasm/bedrock-data'
+import bedrockDataUrl from '@salplabs/salp-wasm/bedrock-data'
 import {
   BEDROCK_ASSET_CACHE,
   canUseCacheStorage,

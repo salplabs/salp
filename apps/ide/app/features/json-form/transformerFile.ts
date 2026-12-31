@@ -1,10 +1,10 @@
-import { requestJsonTransformers } from '@salpland/ide-runtime/browser'
-import type { JsonTransformers, LanguageServerConnection } from '@salpland/ide-runtime/protocol'
+import { requestJsonTransformers } from '@salplabs/ide-runtime/browser'
+import type { JsonTransformers, LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import {
   planTransformerEdit,
   type FormDocument,
   type TransformerEdit
-} from '@salpland/editor-json-form'
+} from '@salplabs/editor-json-form'
 import { Cell } from '~/utils/cell'
 
 const PAUSE_MS = 120

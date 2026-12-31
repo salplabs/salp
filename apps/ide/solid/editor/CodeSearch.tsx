@@ -1,5 +1,5 @@
 import { For } from 'solid-js'
-import { ToggleGroup, ToolbarToggleButton } from '@salpland/ui'
+import { ToggleGroup, ToolbarToggleButton } from '@salplabs/ui'
 import { runPanelKey } from '../../app/workbench/codeEditor/keys'
 import type { EditorPanels, EditorSearchModel } from '../../app/workbench/codeEditor/panels'
 

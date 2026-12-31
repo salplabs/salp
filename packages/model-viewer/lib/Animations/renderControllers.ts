@@ -5,7 +5,7 @@
  * and the colour and overlay tints. `part_visibility` and `materials` rules
  * apply in order, so a later matching rule wins.
  */
-import { Molang, type MolangEnvironment } from '@salpland/molang'
+import { Molang, type MolangEnvironment } from '@salplabs/molang'
 
 type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json =>

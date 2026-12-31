@@ -22,14 +22,14 @@
  *   than a copied base; the planner validates, captures and commits them the
  *   same way.
  */
-import { mapConcurrent } from '@salpland/task-queue'
+import { mapConcurrent } from '@salplabs/task-queue'
 import {
   isNamespacedIdentifier,
   isTextFilePath,
   joinProjectPath,
   normalizeProjectPath,
   upsertLangEntries
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import {
   classifyFeatureMembers,
   copyFeature,
@@ -39,18 +39,18 @@ import {
   type FeatureCopyOperation,
   type FeatureCopySource,
   type FeatureMemberClass
-} from '@salpland/ide-runtime/browser/feature-copy'
+} from '@salplabs/ide-runtime/browser/feature-copy'
 import type {
   FeatureCatalogEntry,
   FeatureDuplicateRule,
   FeatureGroup,
   OpenedProject,
   VanillaVersion
-} from '@salpland/ide-runtime/protocol'
-import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+} from '@salplabs/ide-runtime/protocol'
+import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import { projectFormatter } from '~/utils/projectFormatting'
-import { readableName } from '@salpland/json-source'
+import { readableName } from '@salplabs/json-source'
 import {
   featureBaseOf,
   featureKindPlural,

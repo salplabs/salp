@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 import { decodeImageBytes } from '~/shared/image/imageCodec'
 import { encodeTextureFile } from './textureEncode'
 import { StudioDelta } from './model/texturePixels'

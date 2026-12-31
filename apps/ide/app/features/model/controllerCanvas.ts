@@ -1,5 +1,5 @@
-import { type Jsonc } from '@salpland/json-source'
-import { GraphView, GRID_STEP, neighbour, type Host, type Theme } from '@salpland/catena'
+import { type Jsonc } from '@salplabs/json-source'
+import { GraphView, GRID_STEP, neighbour, type Host, type Theme } from '@salplabs/catena'
 import {
   DIVIDED,
   Graph,
@@ -13,17 +13,17 @@ import {
   rowBits,
   SELECTED,
   type Texts
-} from '@salpland/catena/graph'
+} from '@salplabs/catena/graph'
 import {
   layoutControllerGraph,
   type controllerEdits,
   type ControllerGraph,
   type ControllerState,
   type StatePosition
-} from '@salpland/editor-model'
-import type { TransitionInspection } from '@salpland/model-viewer/core'
+} from '@salplabs/editor-model'
+import type { TransitionInspection } from '@salplabs/model-viewer/core'
 import { watchGpuPreference } from '~/utils/idePreferences'
-import { readGraphTheme, watchGraphTheme } from '@salpland/ui/graph-theme'
+import { readGraphTheme, watchGraphTheme } from '@salplabs/ui/graph-theme'
 
 type Edits = ReturnType<typeof controllerEdits>
 export type Positions = Record<string, StatePosition>

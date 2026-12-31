@@ -1,5 +1,5 @@
-import type { Changes, EditorDocument } from '@salpland/pegea/document'
-import { OBJECT, SharedTape } from '@salpland/json-source/tape'
+import type { Changes, EditorDocument } from '@salplabs/pegea/document'
+import { OBJECT, SharedTape } from '@salplabs/json-source/tape'
 import {
   JIGSAW_FORMAT_VERSION,
   poolPathFor,

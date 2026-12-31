@@ -8,11 +8,11 @@ import type {
   NativeTerminalEvent,
   NativeTerminalSession,
   OpenedProject
-} from '@salpland/ide-runtime/protocol'
-import { openNativeTerminalSession } from '@salpland/ide-runtime/desktop'
+} from '@salplabs/ide-runtime/protocol'
+import { openNativeTerminalSession } from '@salplabs/ide-runtime/desktop'
 import { useTerminalSessions as createService } from './useTerminalSessions'
 
-vi.mock('@salpland/ide-runtime/desktop', () => ({
+vi.mock('@salplabs/ide-runtime/desktop', () => ({
   openNativeTerminalSession: vi.fn()
 }))
 

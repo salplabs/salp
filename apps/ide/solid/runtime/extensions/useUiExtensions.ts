@@ -1,7 +1,7 @@
 import { taskProgress } from '~/shared/taskProgress'
 import { createSignal, onCleanup } from '@solidjs/signals'
 
-import type { UiExtensionHost } from '@salpland/ide-extension-api'
+import type { UiExtensionHost } from '@salplabs/ide-extension-api'
 import type { UiExtensionDependencies } from '../serviceContracts'
 import { IDE_SETTINGS_SECTIONS } from '~/utils/idePreferences'
 import { isSidebarPaneId } from '../../../app/utils/sidebarPanes'

@@ -1,6 +1,6 @@
 import { decodeBatch, type LspMessageBatch } from './lspBinary'
 import { serviceLink, type ConnectLink } from './lspLink'
-import type { LanguageQuery, LanguageRequest } from '@salpland/protocol'
+import type { LanguageQuery, LanguageRequest } from '@salplabs/protocol'
 import {
   beginOwnershipClose,
   createGenerationGate,
@@ -9,7 +9,7 @@ import {
   ownershipAcceptsWork,
   type GenerationGate,
   type OwnershipState
-} from '@salpland/task-queue'
+} from '@salplabs/task-queue'
 import type {
   LanguageServerConnection,
   WorkspaceFileChange,

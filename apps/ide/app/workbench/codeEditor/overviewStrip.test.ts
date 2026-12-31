@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
-import type { EditorView } from '@salpland/pegea'
+import type { EditorView } from '@salplabs/pegea'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { resetPreference, updatePreference } from '~/utils/idePreferences'
 import { OverviewStrip } from './overviewStrip'
 
 const remove = vi.fn()
 const overview = vi.fn((_map?: unknown) => () => remove)
-vi.mock('@salpland/pegea/extensions/overview', () => ({
+vi.mock('@salplabs/pegea/extensions/overview', () => ({
   overview: (map?: unknown) => overview(map)
 }))
-vi.mock('@salpland/pegea/extensions/minimap', () => ({ minimap: () => {} }))
+vi.mock('@salplabs/pegea/extensions/minimap', () => ({ minimap: () => {} }))
 
 let resizeTo: (width: number) => void
 const readWidth = vi.fn(() => 1000)

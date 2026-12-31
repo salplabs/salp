@@ -1,15 +1,15 @@
 import { createSignal, onCleanup, type Accessor } from '@solidjs/signals'
-import type { AssetKind } from '@salpland/asset-source'
+import type { AssetKind } from '@salplabs/asset-source'
 import {
   identifierSlug,
   isTextFilePath,
   requestVanillaFeatureCatalog
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import type {
   FeatureCatalogEntry,
   FeatureGroup,
   OpenedProject
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 import { readVanillaFile, vanillaFeatureGroup } from '~/shared/vanillaSource'
 import type { NotificationSink } from '~/utils/notifications'

@@ -5,7 +5,7 @@ import {
   requestVanillaInstallArchive,
   requestVanillaReleases,
   requestVanillaStatus
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import { subscribePreferences, updatePreference } from '~/utils/idePreferences'
 import { previewReleaseChanged } from '../preview/previewReleaseRevision'
 import { taskProgress } from '../taskProgress'

@@ -4,7 +4,7 @@
  * direction holds the same neighbour, so a rule culls its face when the
  * neighbour is full and opaque (`default`), or the block itself (`same_*`).
  */
-import type { GeometryEntry } from '@salpland/editor-model'
+import type { GeometryEntry } from '@salplabs/editor-model'
 
 export type NeighbourKind = 'none' | 'self' | 'stone' | 'glass'
 

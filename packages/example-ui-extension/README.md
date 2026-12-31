@@ -1,7 +1,7 @@
 # Example Notes extension
 
-A trusted bundled prototype using only `@salpland/ide-extension-api`,
-`@salpland/ui` and Solid 2. The native `/solid/` entry activates it explicitly.
+A trusted bundled prototype using only `@salplabs/ide-extension-api`,
+`@salplabs/ui` and Solid 2. The native `/solid/` entry activates it explicitly.
 It contributes the **Example Notes** activity-rail pane, **Show Example Notes**
 command and **Open Example Notes Window** command. The sidebar header can also
 open the window. Sidebar and window edit one shared draft, saved under the

@@ -3,7 +3,7 @@ import { createModelEditTab, createModelPreviewTab } from '~/features/model/mode
 import { createTextureTab } from '~/features/texture/textureContracts'
 import { createFlowTab } from './flow/flowContracts'
 import { describe, expect, it, vi } from 'vitest'
-import { HostFailure } from '@salpland/ide-runtime/protocol'
+import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import {
   createAudioSession,
   createDiffSession,

@@ -1,4 +1,4 @@
-import { Card, LoadingState, Progress, SkeletonRows } from '@salpland/ui'
+import { Card, LoadingState, Progress, SkeletonRows } from '@salplabs/ui'
 
 export function LoadingExample() {
   return (

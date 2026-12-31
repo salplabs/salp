@@ -1,4 +1,4 @@
-import { Button, Menu, MenuGroup, type MenuItem } from '@salpland/ui'
+import { Button, Menu, MenuGroup, type MenuItem } from '@salplabs/ui'
 
 /** The gallery uses the same connected buttons as the application titlebar. */
 export function WorkbenchMenuExample(props: {

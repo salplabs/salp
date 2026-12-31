@@ -10,7 +10,7 @@ import {
   SidebarView,
   SidebarViewChip,
   type SidebarAction
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
 import type { AgentThreads } from '../runtime/panels/agentThreads'
 import { ThreadTree } from './ThreadTree'

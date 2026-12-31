@@ -1,7 +1,7 @@
 import type { SourcePosition } from '~/workbench/editor/editorRegistry'
-import type { ContributedFileOpenOptions } from '@salpland/ide-core'
+import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { GuidedTourId } from '~/shared/guidedTours'
-import type { JigsawPreviewInput } from '@salpland/ide-runtime/protocol'
+import type { JigsawPreviewInput } from '@salplabs/ide-runtime/protocol'
 import { locationMouseNavigation } from '~/utils/locationHistory'
 import { preferenceSnapshot, subscribePreferences, updatePreference } from '~/utils/idePreferences'
 import { useUnusedFiles } from '~/composables/useUnusedFiles'
@@ -80,10 +80,10 @@ import {
   parseJsonc,
   parseMcstructure,
   parseIdeProjectConfig
-} from '@salpland/ide-runtime/browser'
-import { resolveWebProjectDirectoryHandle } from '@salpland/ide-runtime/browser/hub'
-import { isPageUnloading } from '@salpland/ide-runtime/lifecycle'
-import { writeClipboardText } from '@salpland/ui'
+} from '@salplabs/ide-runtime/browser'
+import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
+import { isPageUnloading } from '@salplabs/ide-runtime/lifecycle'
+import { writeClipboardText } from '@salplabs/ui'
 import {
   configuredWorldDirectories,
   DEFAULT_WORLD_DIRECTORY,
@@ -92,7 +92,7 @@ import {
   openExternalUri,
   type WorldEntry,
   requestFeatureView
-} from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/ide-runtime/browser/shell'
 
 import { canOpenSidebarPane, isSidebarPaneId, type SidebarPaneId } from '../utils/sidebarPanes'
 import type { ContentPanelId } from '../composables/useIdePanels'
@@ -129,7 +129,7 @@ import {
   serverPin,
   withServerTarget
 } from '~/shared/buildProfiles'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import { isBdsActive, useBdsServer } from '../composables/useBdsServer'
 import { useProjectDiagnostics } from '../composables/useProjectDiagnostics'
 import { useProjectLint } from '../composables/useProjectLint'
@@ -156,7 +156,7 @@ const STRUCTURE_PATH = /\.mcstructure$/i
 
 export function useIdeIndexPage() {
   async function revealNativePath(path: string): Promise<void> {
-    const native = await import('@salpland/ide-runtime/desktop')
+    const native = await import('@salplabs/ide-runtime/desktop')
     await native.revealNativePath(path)
   }
   const toast = useToast()
@@ -232,7 +232,7 @@ export function useIdeIndexPage() {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (workspace.runtimeKind() !== 'tauri' || !operation || operation.project.origin !== 'native')
       return
-    const native = await operation.run(() => import('@salpland/ide-runtime/desktop'))
+    const native = await operation.run(() => import('@salplabs/ide-runtime/desktop'))
     await operation.run(() => native.revealNativeProjectPath(operation.project.locationKey, path))
   }
   /** Bound once the file openers exist; they depend on the language service. */
@@ -465,7 +465,7 @@ export function useIdeIndexPage() {
         const absolute = /^(?:\/|[a-zA-Z]:[\\/])/.test(path)
           ? path
           : `${operation.project.locationKey}/${path}`
-        const native = await operation.run(() => import('@salpland/ide-runtime/desktop'))
+        const native = await operation.run(() => import('@salplabs/ide-runtime/desktop'))
         await operation.run(() => native.revealNativePath(absolute))
       },
       build: async () => {
@@ -717,7 +717,7 @@ export function useIdeIndexPage() {
       return
     }
     try {
-      const desktop = await import('@salpland/ide-runtime/desktop')
+      const desktop = await import('@salplabs/ide-runtime/desktop')
       // Installed Minecraft listing and configured project targets are independent.
       const [listing, targets] = await Promise.all([
         opened ? desktop.listNativeWorlds(opened.locationKey) : desktop.listNativeMinecraftWorlds(),
@@ -2160,7 +2160,7 @@ export function useIdeIndexPage() {
     return fileOpeners.openExplorerFileFromEditor(payload)
   }
   async function openDiagnostic(
-    diagnostic: import('@salpland/ide-runtime/protocol').SalpDiagnostic
+    diagnostic: import('@salplabs/ide-runtime/protocol').SalpDiagnostic
   ) {
     return fileOpeners.openDiagnostic(diagnostic)
   }
@@ -2260,7 +2260,7 @@ export function useIdeIndexPage() {
       runCi: createLocalCi({
         capture: () => captureProjectOperation(workspace.currentProject, documents),
         request: async rootPath =>
-          (await import('@salpland/ide-runtime/local-ci')).runLocalCi(rootPath),
+          (await import('@salplabs/ide-runtime/local-ci')).runLocalCi(rootPath),
         dirtyCount,
         toast,
         openFile: (path, line = 0, column = 0) => openProblem(path, line + 1, column + 1),
@@ -2459,7 +2459,7 @@ export function useIdeIndexPage() {
             installNativeUpdate,
             NATIVE_MENU_ACTION_EVENT,
             NATIVE_CLOSE_REQUESTED_EVENT
-          } = await import('@salpland/ide-runtime/desktop')
+          } = await import('@salplabs/ide-runtime/desktop')
           await ensureNativeProtocol([])
           const requestClose = createNativeCloseHandler({
             async flush() {
@@ -2571,7 +2571,7 @@ export function useIdeIndexPage() {
       stopNativeClose?.()
     }
     if (workspace.runtimeKind() === 'tauri' && !unloading) {
-      void import('@salpland/ide-runtime/desktop')
+      void import('@salplabs/ide-runtime/desktop')
         .then(({ setNativeCloseReady }) => setNativeCloseReady(false))
         .catch(() => undefined)
     }
@@ -2680,7 +2680,7 @@ export function useIdeIndexPage() {
     if (!projectPath) return false
     const kind = input.generator === 'superflat' ? 'flat' : input.generator
     return voxelCreation.world.run(async () => {
-      const { nativeBdsServer } = await import('@salpland/ide-runtime/desktop')
+      const { nativeBdsServer } = await import('@salplabs/ide-runtime/desktop')
       await nativeBdsServer.createWorld(projectPath, input.name, kind)
       voxelCreation.world.setOpen(false)
       explorerRevision[1](previous => previous + 1)

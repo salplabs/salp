@@ -1,4 +1,4 @@
-import type { Strings } from '@salpland/columns'
+import type { Strings } from '@salplabs/columns'
 import {
   emptyFormSchema,
   isSuggested,

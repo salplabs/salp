@@ -2,8 +2,8 @@ import { createAgentAttachments } from './attachments'
 import { useToast } from '~/composables/useToast'
 import type { OpenedFile } from '~/utils/openedFiles'
 
-import type { ToolResult } from '@salpland/agent-host/toolBroker'
-import { mergeLimits } from '@salpland/agent-host/limits'
+import type { ToolResult } from '@salplabs/agent-host/toolBroker'
+import { mergeLimits } from '@salplabs/agent-host/limits'
 
 import {
   createEffect,
@@ -15,10 +15,10 @@ import {
   untrack,
   until
 } from '@solidjs/signals'
-import { assertPhase } from '@salpland/task-queue'
+import { assertPhase } from '@salplabs/task-queue'
 import type { SidebarHost } from '~/shared/sidebarHost'
-import { detectRuntimeKind, projectPathAliasKey } from '@salpland/ide-runtime/browser/hub'
-import type { FileIconAppearance } from '@salpland/ide-runtime/protocol'
+import { detectRuntimeKind, projectPathAliasKey } from '@salplabs/ide-runtime/browser/hub'
+import type { FileIconAppearance } from '@salplabs/ide-runtime/protocol'
 import { browserStorage } from '~/utils/persistentStorage'
 import { usePreferenceValues } from '~/utils/idePreferences'
 import {
@@ -84,8 +84,8 @@ import type {
   AgentInputSubmission,
   AgentProviderId,
   AgentTurnRequest
-} from '@salpland/agent-host/protocol'
-import { AGENT_ACCESS, errorMessage } from '@salpland/agent-host/protocol'
+} from '@salplabs/agent-host/protocol'
+import { AGENT_ACCESS, errorMessage } from '@salplabs/agent-host/protocol'
 import { scopeAgentWorkspace, type AgentProject, type AgentWorkspace } from './workspace'
 import { agentDiagnostic, draftIdOf, type AgentDraft } from './drafts'
 import {

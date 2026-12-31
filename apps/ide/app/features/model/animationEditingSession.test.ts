@@ -6,7 +6,7 @@ import {
   parseGeometryDocument,
   setBoneKeyframeTransformChannel,
   serializeAnimationDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { createAnimationMarkerCommands } from './runtime/animationMarkerCommands'
 import { createModelEditTab } from './modelContracts'
 import { createModelEditSetup } from './modelSessions'

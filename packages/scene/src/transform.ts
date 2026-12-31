@@ -6,8 +6,8 @@ import {
   type Point3,
   type Rotation,
   type Transform
-} from '@salpland/pyrosome/spatial'
-export { Vector4 } from '@salpland/pyrosome/spatial'
+} from '@salplabs/pyrosome/spatial'
+export { Vector4 } from '@salplabs/pyrosome/spatial'
 export const MathUtils = {
   damp: (a: number, b: number, k: number, t: number) => a + (b - a) * (1 - Math.exp(-k * t)),
   DEG2RAD: Math.PI / 180,

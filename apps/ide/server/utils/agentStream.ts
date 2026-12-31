@@ -1,4 +1,4 @@
-import type { AgentEvent } from '@salpland/agent-host/protocol'
+import type { AgentEvent } from '@salplabs/agent-host/protocol'
 
 /** Closing the response or cancelling its reader terminates the provider and its brokers. */
 export function agentStream(

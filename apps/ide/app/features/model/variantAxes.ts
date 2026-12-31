@@ -4,7 +4,7 @@
  * → variant 0, 1, …), columns from the first yes/no query the entity reads
  * (`is_saddled` → off, on).
  */
-import type { EntityState } from '@salpland/model-viewer/core'
+import type { EntityState } from '@salplabs/model-viewer/core'
 import { entityQueries, queryKind, type ScenarioValues } from './entityScenario'
 
 type VariantAxis = { query: string; values: number[] }

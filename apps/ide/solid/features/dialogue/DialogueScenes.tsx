@@ -6,7 +6,7 @@ import {
   startDragCopy,
   ToolbarButton,
   ViewportBar
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import type { DialogueController } from './DialogueChoices'
 import { DialogueCanvas } from './dialogueCanvas'

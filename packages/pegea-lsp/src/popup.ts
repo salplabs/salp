@@ -1,4 +1,4 @@
-import { installStyle, type EditorView } from '@salpland/pegea'
+import { installStyle, type EditorView } from '@salplabs/pegea'
 
 const CSS_TEXT = `
 .salp-popup{

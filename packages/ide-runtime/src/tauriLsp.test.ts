@@ -1,9 +1,9 @@
 import type { ServiceTransport } from './serviceClient'
 import { protocolInfoEnvelope } from './test/serviceFixtures'
-import type { LanguageQuery, Request } from '@salpland/protocol'
+import type { LanguageQuery, Request } from '@salplabs/protocol'
 import { createServiceClient } from './serviceClient'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { PROTOCOL_VERSION } from '@salpland/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/protocol'
 import { openTauriLanguageServer } from './tauriLsp'
 
 const client = (invoke: unknown) =>

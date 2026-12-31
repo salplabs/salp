@@ -1,6 +1,6 @@
-import type { DraftSource } from '@salpland/ide-runtime/protocol'
-import { Strings } from '@salpland/columns'
-import { SharedTape, Tape } from '@salpland/json-source/tape'
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
+import { Strings } from '@salplabs/columns'
+import { SharedTape, Tape } from '@salplabs/json-source/tape'
 import {
   changesTo,
   EditorDocument,
@@ -8,8 +8,8 @@ import {
   singleSelection,
   type Changes,
   type LineEnding
-} from '@salpland/pegea/document'
-import { ResourceTransactions, type ResourceTransaction } from '@salpland/ide-core/workspace'
+} from '@salplabs/pegea/document'
+import { ResourceTransactions, type ResourceTransaction } from '@salplabs/ide-core/workspace'
 import {
   createMemo,
   createSignal,

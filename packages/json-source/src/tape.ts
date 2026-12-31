@@ -1,6 +1,6 @@
 import { CommentRanges, MULTILINE, TRAILING } from './commentRanges'
-import { grown, type Strings } from '@salpland/columns'
-import type { Text } from '@salpland/pegea/document'
+import { grown, type Strings } from '@salplabs/columns'
+import type { Text } from '@salplabs/pegea/document'
 
 /**
  * The structure of a JSONC file as flat arrays: one entry per value, in the order of the file. What

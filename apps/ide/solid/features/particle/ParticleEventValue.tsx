@@ -1,4 +1,4 @@
-import { Button, InspectorSection, NumberScrubField, Select, ToolbarButton } from '@salpland/ui'
+import { Button, InspectorSection, NumberScrubField, Select, ToolbarButton } from '@salplabs/ui'
 import { For, Show } from 'solid-js'
 import { PARTICLE_EVENT_TYPES } from '../../../app/features/particle/particleStudioData'
 import { ParticleExpression } from './ParticleExpression'

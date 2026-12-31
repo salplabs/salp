@@ -1,6 +1,6 @@
-import type { WorkspaceController } from '@salpland/ide-core/workspace'
+import type { WorkspaceController } from '@salplabs/ide-core/workspace'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
-import type { TgaViewMode } from '@salpland/editor-texture'
+import type { TgaViewMode } from '@salplabs/editor-texture'
 import {
   createTabId,
   titleFromPath,
@@ -111,7 +111,7 @@ declare module '~/workbench/editor/editorRegistry' {
   }
 }
 
-declare module '@salpland/ide-core' {
+declare module '@salplabs/ide-core' {
   interface ContributedFileOpenOptions {
     textureSetPath?: string | null
   }

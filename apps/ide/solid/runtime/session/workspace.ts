@@ -1,4 +1,4 @@
-import type { DraftSource } from '@salpland/ide-runtime/protocol'
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import {
   createEffect,
   createMemo,
@@ -7,7 +7,7 @@ import {
   runWithOwner,
   untrack
 } from '@solidjs/signals'
-import { parseJsonc } from '@salpland/ide-runtime/browser/shell'
+import { parseJsonc } from '@salplabs/ide-runtime/browser/shell'
 import {
   useSalpEditorWorkspace,
   type SalpEditorWorkspaceInput,

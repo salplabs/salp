@@ -18,7 +18,7 @@ import {
   type Object3D,
   type PerspectiveCamera,
   type OrthographicCamera
-} from '@salpland/scene'
+} from '@salplabs/scene'
 import { AXIS_COLORS, ACTIVE_COLOR, closestLineParameter, handleSize } from './scene/resizeHandles'
 
 type Camera = PerspectiveCamera | OrthographicCamera

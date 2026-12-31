@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import type { JsonEditorProperty } from '@salpland/protocol'
+import type { JsonEditorProperty } from '@salplabs/protocol'
 import { formSchemaFromEditorModel, formSchemaFromEditorProperty, propertyOf } from './formSchema'
 import { starterValue } from './formValues'
 

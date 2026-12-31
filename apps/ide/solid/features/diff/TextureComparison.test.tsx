@@ -2,7 +2,7 @@ import { render, waitFor } from '@solidjs/testing-library'
 import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
 import { createSignal, flush, OBSERVE } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { GitTextureDiff } from '@salpland/ide-runtime/protocol'
+import type { GitTextureDiff } from '@salplabs/ide-runtime/protocol'
 import { imageBytesToPreviewUrl } from '../../../app/shared/image/imageCodec'
 import { TextureComparison } from './TextureComparison'
 

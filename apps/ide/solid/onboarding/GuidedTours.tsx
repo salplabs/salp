@@ -1,6 +1,6 @@
 import { createMemo, For, Match, Switch } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { GuidedTour, type GuidedTourStep } from '@salpland/ui'
+import { GuidedTour, type GuidedTourStep } from '@salplabs/ui'
 import { GUIDED_TOURS } from '~/shared/guidedTours'
 import { guidedTourSteps, type TourBlock, type TourStepSpec } from '~/shared/guidedTourSteps'
 import type { GuidedTours as Tours } from '../runtime/windows/tours'

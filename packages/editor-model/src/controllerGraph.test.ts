@@ -1,4 +1,4 @@
-import { onTexts } from '@salpland/json-source/testing'
+import { onTexts } from '@salplabs/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
 import { controllerEdits, layoutControllerGraph, readControllerGraph } from './controllerGraph'
 

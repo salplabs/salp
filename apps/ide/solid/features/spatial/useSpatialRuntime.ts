@@ -10,8 +10,8 @@ import {
   useContext,
   snapshot as commandSnapshot
 } from 'solid-js'
-import { ViewShown } from '@salpland/ui'
-import { type EditorPanelCommands } from '@salpland/ui/editor-panel-model'
+import { ViewShown } from '@salplabs/ui'
+import { type EditorPanelCommands } from '@salplabs/ui/editor-panel-model'
 import { createEditorPanelLayout } from '../../../app/workbench/panels/createEditorPanelLayout'
 import {
   jigsawPanelDescriptors,
@@ -22,9 +22,9 @@ import { createVoxelClipboardBinding } from '../../../app/shared/voxelClipboardM
 import { loadWorldBlockLibrary } from '../../../app/features/shared/worldBlocks'
 import { vanillaPacks } from '../../../app/shared/vanillaPacks'
 import { previewReleaseRevision } from '../../../app/shared/preview/previewReleaseRevision'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import type { StructureResource } from '../../../app/features/structure/structureResource'
-import type { WorldBlockLibrary, WorldDimension } from '@salpland/ide-runtime/protocol'
+import type { WorldBlockLibrary, WorldDimension } from '@salplabs/ide-runtime/protocol'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import { createJigsawRuntime } from './jigsaw/createJigsawRuntime'
 import type { SpatialPaneModel } from './contracts'

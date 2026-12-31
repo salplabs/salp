@@ -2,7 +2,7 @@
  * Browser host entry: one typed service transport over WASM `dispatch`,
  * plus browser-only helpers (FSA hub, workers) that remain outside the result.
  *
- * Prefer `@salpland/ide-runtime/browser/hub` and `…/browser/shell` on the IDE
+ * Prefer `@salplabs/ide-runtime/browser/hub` and `…/browser/shell` on the IDE
  * Library cold path; this barrel re-exports those plus deep session/LSP/WASM APIs.
  */
 export {
@@ -26,7 +26,7 @@ export {
   type ServiceTransport,
   type ResponseFor
 } from './serviceClient'
-export { PROTOCOL_VERSION, type Request, type Response } from '@salpland/protocol'
+export { PROTOCOL_VERSION, type Request, type Response } from '@salplabs/protocol'
 export {
   FACING_DIRECTIONS,
   facingCode,

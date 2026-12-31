@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show } from 'solid-js'
-import { Alert, Button, createCopyFeedback, Icon, Input } from '@salpland/ui'
-import type { AgentProviderId } from '@salpland/agent-host/protocol'
+import { Alert, Button, createCopyFeedback, Icon, Input } from '@salplabs/ui'
+import type { AgentProviderId } from '@salplabs/agent-host/protocol'
 import { providerLabel } from '../../app/workbench/agent/models'
 import { useAgent } from './AgentContext'
 

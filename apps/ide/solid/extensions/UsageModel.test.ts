@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import type { FileReferences } from '@salpland/ide-extension-api'
-import { usageRows } from '@salpland/extension-feature-dependencies/usage-model'
+import type { FileReferences } from '@salplabs/ide-extension-api'
+import { usageRows } from '@salplabs/extension-feature-dependencies/usage-model'
 
 const MAIN = 'BP/functions/main.mcfunction'
 const START = 'BP/functions/start.mcfunction'
