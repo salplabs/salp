@@ -1067,3 +1067,74 @@ it('takes Tab back into a modal dialog that lost the focus', async () => {
   view.unmount()
   expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(true)
 })
+
+it('closes a popover when the focus moves on to something else', async () => {
+  const [state, setState] = createSignal({ filters: true, asking: false })
+  const view = render(() => (
+    <>
+      <input aria-label="Palette" />
+      <Popover
+        open={state().filters}
+        onOpenChange={filters => setState(state => ({ ...state, filters }))}
+        ariaLabel="Filters"
+        trigger="Filters"
+      >
+        <button>Reset</button>
+        <Dialog
+          open={state().asking}
+          onOpenChange={asking => setState(state => ({ ...state, asking }))}
+          title="Reset filters"
+        >
+          Really?
+        </Dialog>
+      </Popover>
+    </>
+  ))
+  await settled()
+  const reset = screen.getByRole('button', { name: 'Reset' })
+  expect(document.activeElement).toBe(reset)
+  // Its trigger, what opens inside it and losing the focus don't count as something else.
+  view.getByRole('button', { name: 'Filters' }).focus()
+  reset.focus()
+  setState({ filters: true, asking: true })
+  await settled()
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close dialog' }))
+  setState({ filters: true, asking: false })
+  await settled()
+  expect(document.activeElement).toBe(reset)
+  reset.blur()
+  await settled()
+  expect(state().filters).toBe(true)
+
+  reset.focus()
+  const palette = screen.getByRole('textbox', { name: 'Palette' })
+  palette.focus()
+  await settled()
+  expect(state().filters).toBe(false)
+  expect(document.activeElement).toBe(palette)
+  view.unmount()
+})
+
+it('closes a popover that never had the focus when the focus moves', async () => {
+  const [open, setOpen] = createSignal(true)
+  const view = render(() => (
+    <>
+      <input aria-label="Palette" />
+      <Popover
+        open={open()}
+        onOpenChange={setOpen}
+        ariaLabel="Keyframe"
+        anchor={{ x: 10, y: 10 }}
+        initialFocus="none"
+      >
+        Content
+      </Popover>
+    </>
+  ))
+  await settled()
+  expect(open()).toBe(true)
+  screen.getByRole('textbox', { name: 'Palette' }).focus()
+  await settled()
+  expect(open()).toBe(false)
+  view.unmount()
+})
