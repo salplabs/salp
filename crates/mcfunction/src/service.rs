@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use lsp_types::{CompletionItem, Diagnostic, DocumentSymbol, FoldingRange, Hover, Position};
+use lsp_types::{CompletionList, Diagnostic, DocumentSymbol, FoldingRange, Hover, Position};
 use salp_project_config::{load_standard_config, RequiresContext, StandardProjectConfig};
 
 use crate::catalog::CommandCatalog;
@@ -368,7 +368,7 @@ impl McfunctionLanguageService {
         findings_to_lsp(source, self.document_findings(document, provider))
     }
 
-    pub fn completions(&self, source: &str, position: Position) -> Vec<CompletionItem> {
+    pub fn completions(&self, source: &str, position: Position) -> CompletionList {
         self.completions_with_provider(source, position, &EmptySchemaProvider)
     }
 
@@ -377,7 +377,7 @@ impl McfunctionLanguageService {
         source: &str,
         position: Position,
         provider: &dyn SchemaValueProvider,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         let index = CommandDocument::new(source);
         self.completions_with_index(source, &index, position, provider)
     }
@@ -388,7 +388,7 @@ impl McfunctionLanguageService {
         index: &CommandDocument,
         position: Position,
         provider: &dyn SchemaValueProvider,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         self.completions_with_index_and_options(source, index, position, provider, false)
     }
 
@@ -400,7 +400,7 @@ impl McfunctionLanguageService {
         index: &CommandDocument,
         position: Position,
         provider: &dyn SchemaValueProvider,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         self.completions_with_index_and_options(source, index, position, provider, true)
     }
 
@@ -411,7 +411,7 @@ impl McfunctionLanguageService {
         position: Position,
         provider: &dyn SchemaValueProvider,
         include_documentation: bool,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         let line = index.line(source, position.line).unwrap_or_default();
         let tokens = index
             .lines()
@@ -438,7 +438,7 @@ impl McfunctionLanguageService {
         document: McfunctionSource<'_>,
         position: Position,
         provider: &dyn SchemaValueProvider,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         self.document_completions_with_options(document, position, provider, false)
     }
 
@@ -447,7 +447,7 @@ impl McfunctionLanguageService {
         document: McfunctionSource<'_>,
         position: Position,
         provider: &dyn SchemaValueProvider,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         self.document_completions_with_options(document, position, provider, true)
     }
 
@@ -457,7 +457,7 @@ impl McfunctionLanguageService {
         position: Position,
         provider: &dyn SchemaValueProvider,
         include_documentation: bool,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         match document {
             McfunctionSource::Standalone { source } => {
                 let index = CommandDocument::new(source);
@@ -507,20 +507,21 @@ impl McfunctionLanguageService {
         position: Position,
         provider: &dyn SchemaValueProvider,
         include_documentation: bool,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         let offset = lines.offset(source.len(), position);
         let Some(entry) = active_entry_at(entries, offset) else {
-            return Vec::new();
+            return CompletionList::default();
         };
         let positions = entry.embedded.positions(source, lines);
-        let items = self.completions_with_index_and_options(
+        let mut list = self.completions_with_index_and_options(
             entry.embedded.command(),
             &entry.index,
             positions.command_position(offset),
             provider,
             include_documentation,
         );
-        positions.map_completion_items(items)
+        list.items = positions.map_completion_items(list.items);
+        list
     }
 
     pub fn hover(&self, source: &str, position: Position) -> Option<Hover> {
@@ -935,19 +936,15 @@ mod tests {
         );
 
         let partial = source.find("tprt").unwrap() + 4;
-        let completions = service.document_completions(
-            document,
-            position_at(source, partial),
-            &EmptySchemaProvider,
-        );
+        let completions = service
+            .document_completions(document, position_at(source, partial), &EmptySchemaProvider)
+            .items;
         assert!(completions.iter().any(|item| item.label == "teleport"));
 
         let empty = source.rfind("\"\"").unwrap() + 1;
-        let completions = service.document_completions(
-            document,
-            position_at(source, empty),
-            &EmptySchemaProvider,
-        );
+        let completions = service
+            .document_completions(document, position_at(source, empty), &EmptySchemaProvider)
+            .items;
         assert!(completions.is_empty());
 
         let slashless = source.find("event:name").unwrap() + "event".len();
@@ -957,6 +954,7 @@ mod tests {
                 position_at(source, slashless),
                 &EmptySchemaProvider,
             )
+            .items
             .is_empty());
         assert!(service
             .document_hover(
@@ -1023,11 +1021,9 @@ mod tests {
             .any(|diagnostic| diagnostic.message.contains("must not start with `/`")));
 
         let empty = source.find("\"\"").unwrap() + 1;
-        let completions = service.document_completions(
-            document,
-            position_at(source, empty),
-            &EmptySchemaProvider,
-        );
+        let completions = service
+            .document_completions(document, position_at(source, empty), &EmptySchemaProvider)
+            .items;
         let say = completions
             .iter()
             .find(|item| item.label == "say")

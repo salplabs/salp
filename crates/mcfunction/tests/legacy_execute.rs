@@ -67,7 +67,8 @@ fn legacy_execute_target_version_behavior() {
         Position::new(0, 17),
         &legacy,
         &EmptySchemaProvider,
-    );
+    )
+    .items;
     assert!(
         legacy_completions.iter().any(|item| item.label == "say"),
         "legacy completion: {legacy_completions:?}"
@@ -78,7 +79,8 @@ fn legacy_execute_target_version_behavior() {
         Position::new(0, 8),
         &legacy,
         &EmptySchemaProvider,
-    );
+    )
+    .items;
     assert!(
         !modern_completions_on_legacy
             .iter()

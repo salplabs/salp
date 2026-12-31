@@ -48,7 +48,7 @@ pub use resolve::{
     hover_description_for_token, next_completion_arguments, resolve_command, ArgumentBinding,
     BoundCommand, BoundNode,
 };
-pub use schema::{CompletionCandidate, EmptySchemaProvider, SchemaValueProvider};
+pub use schema::{EmptySchemaProvider, SchemaValueProvider};
 pub use service::{
     EmbeddedJsonArgument, McfunctionLanguageService, McfunctionSchema, McfunctionSource,
 };

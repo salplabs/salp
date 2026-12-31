@@ -61,12 +61,12 @@ impl LanguageFeatures for Script {
             entries: snapshot.embedded_mcfunction(),
         };
         let service = &analysis.services(request.uri).mcfunction;
-        let items = if request.include_documentation {
+        let list = if request.include_documentation {
             service.document_completions_with_documentation(commands, request.position, &provider)
         } else {
             service.document_completions(commands, request.position, &provider)
         };
-        (items, false)
+        (list.items, list.is_incomplete)
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {

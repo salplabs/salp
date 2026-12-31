@@ -120,12 +120,11 @@ impl Case {
         let index = black_box(&self.index);
         let position = black_box(self.position);
         match self.operation {
-            Operation::Completion => Response::Completion(service.completions_with_index(
-                source,
-                index,
-                position,
-                &EmptySchemaProvider,
-            )),
+            Operation::Completion => Response::Completion(
+                service
+                    .completions_with_index(source, index, position, &EmptySchemaProvider)
+                    .items,
+            ),
             Operation::Hover => Response::Hover(service.hover_with_index(
                 source,
                 index,

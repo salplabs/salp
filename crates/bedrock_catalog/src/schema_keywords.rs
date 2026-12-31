@@ -1333,13 +1333,6 @@ impl ReferenceDescriptions {
         self.describe(self.paths.paths(value))
     }
 
-    /// Every described name, in order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, String)> + '_ {
-        self.paths
-            .entries()
-            .filter_map(|(value, defining)| Some((value, self.describe(defining)?)))
-    }
-
     fn describe<'p>(&self, mut defining: impl ExactSizeIterator<Item = &'p str>) -> Option<String> {
         match defining.len() {
             0 => None,
@@ -5027,8 +5020,8 @@ mod composition_tests {
         assert_eq!(family.get("mob").as_deref(), Some("Family · 2 behaviors"));
         assert_eq!(item.get("demo:missing"), None);
         assert_eq!(
-            item.iter().collect::<Vec<_>>(),
-            [("demo:sword", "Item · BP/items/new.json".to_owned())]
+            item.get("demo:sword").as_deref(),
+            Some("Item · BP/items/new.json")
         );
     }
 

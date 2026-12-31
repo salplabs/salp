@@ -864,9 +864,11 @@ fn commands_complete_the_spawn_eggs_of_entities() {
     let eggs = |definition: &str| {
         let reference = format!("/data/packages/minecraftBedrock/schema/general/reference/identifiers.json#/definitions/{definition}");
         provider
-            .completion_values(&reference)
+            .name_page(Some(&reference), &[], "", usize::MAX)
+            .unwrap()
+            .options
             .into_iter()
-            .filter(|value| value.label == "demo:goblin_spawn_egg")
+            .filter(|option| option.value == "demo:goblin_spawn_egg")
             .count()
     };
     assert_eq!(eggs("item_identifiers"), 1);

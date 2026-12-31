@@ -6,6 +6,7 @@ use lsp_types::{
 };
 use salp_bedrock_catalog::{
     BedrockCatalog, BedrockSchemaValue, BedrockValidationContext, PropertyMatch, PropertyMatches,
+    MENU_PAGE,
 };
 use salp_json::{
     fuzzy_completion_score, JsonPathSegment, JsonRead, JsonSourceIndex, JsonSourceTokenKind,
@@ -32,13 +33,9 @@ impl JsonCompletionResult {
     }
 }
 
-/// Completion lists are capped for clients that page with `isIncomplete`. No
-/// menu of properties is that long, unless a project names more.
-pub(crate) const MAX_JSON_COMPLETION_ITEMS: usize = 512;
-
 pub(crate) struct JsonCompletionOptions<'a> {
     pub(crate) analysis: &'a crate::Analysis,
-    /// Cap long value lists at [`MAX_JSON_COMPLETION_ITEMS`] and mark them
+    /// Cap long value lists at [`MENU_PAGE`] and mark them
     /// incomplete; a follow-up request for an incomplete list gets them all.
     pub(crate) page_results: bool,
     pub(crate) include_documentation: bool,
@@ -92,7 +89,7 @@ pub(crate) fn json_completions(
             validation_context,
             include_documentation,
             index,
-            page_results.then_some(MAX_JSON_COMPLETION_ITEMS),
+            page_results.then_some(MENU_PAGE),
         );
         if !schema.items.is_empty() {
             return schema;
@@ -113,7 +110,7 @@ pub(crate) fn json_completions(
         line_index,
         validation_context,
         index,
-        page_results.then_some(MAX_JSON_COMPLETION_ITEMS),
+        page_results.then_some(MENU_PAGE),
     );
     if let Some(values) = schema_values {
         return values;

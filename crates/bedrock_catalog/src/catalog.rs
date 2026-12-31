@@ -1123,6 +1123,7 @@ mod reference_places;
 mod schema_shape;
 mod value_menu;
 pub use model_projection::BedrockPropertyProjection;
+pub use value_menu::{ValuePage, MENU_PAGE};
 
 /// Whether the caller no longer wants the answer. Once true it stays true: a
 /// walk that sees it ends early, and its caller discards what it found.
@@ -3397,12 +3398,16 @@ impl BedrockCatalog {
             let values = self.completion_names_at(schema)?;
             return Some((values, Default::default()));
         };
-        let descriptions = self.schemas.context.reference_set_descriptions(
-            &query,
+        Some((values, self.describe_names(&query)))
+    }
+
+    /// Where the names `query` finds are from.
+    fn describe_names(&self, query: &crate::IndexQuery) -> ReferenceDescriptions {
+        self.schemas.context.reference_set_descriptions(
+            query,
             &|kind| self.feature_label(kind).to_owned(),
             &|kind| self.feature_unit(kind).to_ascii_lowercase(),
-        );
-        Some((values, descriptions))
+        )
     }
 
     /// [`Self::value_names_at`] as the owner's list itself,
@@ -3944,50 +3949,6 @@ fn normalize_schema_reference(reference: &str) -> Option<(String, Option<String>
         return None;
     }
     Some((path.to_owned(), fragment))
-}
-
-/// Display details of every reference-set node reachable from `value`.
-fn collect_value_descriptions(
-    catalog: &BedrockCatalog,
-    schema_key: &str,
-    value: Schema<'_>,
-    depth: usize,
-    out: &mut BTreeMap<String, String>,
-) {
-    if depth > 6 || !catalog.admits_format(value) {
-        return;
-    }
-    if let Some((_, descriptions)) = catalog.value_set_at(value) {
-        for (value, description) in descriptions.iter() {
-            if !out.contains_key(value) {
-                out.insert(value.to_owned(), description);
-            }
-        }
-        return;
-    }
-    if let Some(reference) = value.get("$ref").and_then(Schema::as_str) {
-        if let Some((target, pointer)) =
-            resolve_schema_reference_with_pointer(schema_key, reference)
-        {
-            if let Ok(schema) = catalog.schemas.get(&target) {
-                let node = pointer
-                    .as_deref()
-                    .and_then(|pointer| schema.pointer(pointer))
-                    .unwrap_or(schema);
-                collect_value_descriptions(catalog, &target, node, depth + 1, out);
-            }
-        }
-    }
-    for keyword in ["anyOf", "oneOf", "allOf"] {
-        for item in value
-            .get(keyword)
-            .and_then(Schema::as_array)
-            .into_iter()
-            .flatten()
-        {
-            collect_value_descriptions(catalog, schema_key, item, depth + 1, out);
-        }
-    }
 }
 
 /// `x-salp-reference` queries in an unprojected schema, following the same

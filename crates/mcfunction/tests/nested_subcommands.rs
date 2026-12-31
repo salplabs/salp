@@ -54,7 +54,8 @@ fn execute_context_modifiers_preserve_validation_completion_and_hover() {
             Position::new(0, prefix.len() as u32),
             &catalog,
             &EmptySchemaProvider,
-        );
+        )
+        .items;
         assert!(
             items.iter().any(|item| item.label == "say"),
             "{source}: {items:?}"

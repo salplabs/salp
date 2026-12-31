@@ -1,10 +1,13 @@
 //! Cursor-aware completion for selector maps and block-state lists.
 
-use crate::complete::{completion_specs_to_items, selector_value_completions, type_completions};
+use crate::complete::{
+    complete, completion_specs_to_items, names_of, selector_value_completions, type_completions,
+};
 use crate::position::{byte_to_lsp_character, lsp_character_to_byte_offset};
 use crate::regions::ArgumentRegions;
 use crate::{ArgumentType, CommandArgument, CommandCatalog, SchemaValueProvider};
-use lsp_types::{CompletionItem, CompletionItemKind, Position, Range};
+use lsp_types::{CompletionItem, CompletionItemKind, CompletionList, Position, Range};
+use salp_bedrock_catalog::MENU_PAGE;
 use salp_json::fuzzy_completion_score;
 
 /// Structured arguments have a grammar inside one command token. Resolve that
@@ -20,7 +23,7 @@ pub(crate) fn structured_completions(
     catalog: &CommandCatalog,
     schema: &dyn SchemaValueProvider,
     include_documentation: bool,
-) -> Option<Vec<CompletionItem>> {
+) -> Option<CompletionList> {
     // Avoid catalog/schema resolution for ordinary command tokens.
     let raw = prefix.get(tokens.last()?.start..)?;
     if !raw.starts_with('@') && !raw.starts_with('[') {
@@ -36,7 +39,7 @@ pub(crate) fn structured_completions(
     let source = syntax.source();
     let absolute_cursor = token_origin + prefix.len();
     let selector = raw.starts_with('@');
-    let (mut items, fragment_start) = if selector {
+    let (mut list, fragment_start) = if selector {
         if tokens.len() > 1
             && !arguments
                 .iter()
@@ -45,19 +48,19 @@ pub(crate) fn structured_completions(
             return None;
         }
         let Some(open) = raw.find('[') else {
-            return Some(completion_specs_to_items(
+            return Some(complete(completion_specs_to_items(
                 catalog.selector_completions(),
                 Some(raw),
                 None,
                 include_documentation,
-            ));
+            )));
         };
         let body = OpenFields::new(
             value_node.child(crate::SyntaxKind::List)?,
             source,
             absolute_cursor,
         )?;
-        let (items, start) = selector_fields(
+        let (list, start) = selector_fields(
             body,
             Some(catalog.selector_arguments()),
             None,
@@ -66,7 +69,7 @@ pub(crate) fn structured_completions(
             schema,
             include_documentation,
         )?;
-        (items, open + 1 + start)
+        (list, open + 1 + start)
     } else {
         if !arguments
             .iter()
@@ -100,7 +103,7 @@ pub(crate) fn structured_completions(
                     ..Default::default()
                 })
                 .collect();
-            (items, 1 + value_start)
+            (complete(items), 1 + value_start)
         } else {
             let start = segment_start + segment.len() - segment.trim_start().len();
             let query = body[start..].trim_matches('"');
@@ -125,7 +128,7 @@ pub(crate) fn structured_completions(
                     ..Default::default()
                 })
                 .collect();
-            (items, 1 + start)
+            (complete(items), 1 + start)
         }
     };
     let start = region.range.start + fragment_start;
@@ -152,7 +155,7 @@ pub(crate) fn structured_completions(
             }
         }
     }
-    for item in &mut items {
+    for item in &mut list.items {
         let mut new_text = item
             .insert_text
             .clone()
@@ -192,7 +195,7 @@ pub(crate) fn structured_completions(
             new_text,
         }));
     }
-    Some(items)
+    Some(list)
 }
 
 /// A cursor-clipped view of a retained container. Separators and nested values
@@ -269,7 +272,7 @@ fn selector_fields(
     catalog: &CommandCatalog,
     schema: &dyn SchemaValueProvider,
     include_documentation: bool,
-) -> Option<(Vec<CompletionItem>, usize)> {
+) -> Option<(CompletionList, usize)> {
     let body = body_view.body();
     let (segment_start, active) = body_view.active_segment();
     let segment = &body[segment_start..];
@@ -287,7 +290,7 @@ fn selector_fields(
             let object_node;
             let object = if value.starts_with('[') {
                 if !field.is_some_and(CommandArgument::allow_array) {
-                    return Some((Vec::new(), start));
+                    return Some((CompletionList::default(), start));
                 }
                 let array_view = OpenFields::new(value_node, body_view.source, body_view.end)?;
                 let array = array_view.body();
@@ -300,12 +303,12 @@ fn selector_fields(
                 value
             };
             if !object.starts_with('{') {
-                return Some((Vec::new(), start));
+                return Some((CompletionList::default(), start));
             }
             // An unfinished map can have others in it, so its fields are not
             // always behind the first `{`. The syntax tree knows where they are.
             let object_view = OpenFields::new(object_node?, body_view.source, body_view.end)?;
-            let (items, inner_start) = selector_fields(
+            let (list, inner_start) = selector_fields(
                 object_view,
                 field.map(CommandArgument::fields),
                 field
@@ -316,22 +319,28 @@ fn selector_fields(
                 schema,
                 include_documentation,
             )?;
-            return Some((items, object_view.start() - body_view.start() + inner_start));
+            return Some((list, object_view.start() - body_view.start() + inner_start));
         }
         if value.starts_with('!') {
             if field.is_some_and(|field| !field.supports_negation()) {
-                return Some((Vec::new(), start));
+                return Some((CompletionList::default(), start));
             }
             start += 1;
         }
         let query = body[start..].trim_matches('"');
-        let items = match field {
+        let list = match field {
             Some(field) => {
                 selector_value_completions(field, query, catalog, schema, include_documentation)
             }
-            None => type_completions(value_type?, None, query, catalog, include_documentation),
+            None => complete(type_completions(
+                value_type?,
+                None,
+                query,
+                catalog,
+                include_documentation,
+            )),
         };
-        return Some((items, start));
+        return Some((list, start));
     }
     let start = segment_start + segment.len() - segment.trim_start().len();
     let query = body[start..].trim_matches('"');
@@ -377,24 +386,27 @@ fn selector_fields(
             ..Default::default()
         })
         .collect();
-    if let Some(reference) = key_reference {
-        items.extend(
-            schema
-                .completion_values(reference)
-                .into_iter()
-                .filter(|value| {
-                    fuzzy_completion_score(&value.label, query).is_some()
-                        && !body_view.previous().any(|segment| {
-                            segment.split('=').next().unwrap_or("").trim() == value.label
-                        })
-                })
-                .map(|value| CompletionItem {
-                    label: value.label.clone(),
-                    kind: Some(CompletionItemKind::PROPERTY),
-                    insert_text: Some(format!("{}=", value.label)),
-                    ..Default::default()
-                }),
-        );
-    }
-    Some((items, start))
+    let names = key_reference
+        .and_then(|reference| schema.name_page(Some(reference), &[], query, MENU_PAGE))
+        .unwrap_or_default();
+    let is_used = |name: &str| {
+        body_view
+            .previous()
+            .any(|segment| segment.split('=').next().unwrap_or("").trim() == name)
+    };
+    items.extend(
+        names_of(names.options)
+            .filter(|(name, _)| !is_used(name))
+            .map(|(name, _)| CompletionItem {
+                insert_text: Some(format!("{name}=")),
+                label: name,
+                kind: Some(CompletionItemKind::PROPERTY),
+                ..Default::default()
+            }),
+    );
+    let list = CompletionList {
+        items,
+        is_incomplete: names.has_more,
+    };
+    Some((list, start))
 }

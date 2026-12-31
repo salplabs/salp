@@ -147,6 +147,8 @@ mod feature_group_tests;
 #[cfg(test)]
 mod broken_file_tests;
 #[cfg(test)]
+mod command_menu_tests;
+#[cfg(test)]
 mod entity_lint_tests;
 #[cfg(test)]
 mod molang_context_tests;

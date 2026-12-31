@@ -42,6 +42,8 @@ enum Source<'s> {
         values: crate::Names,
         descriptions: ReferenceDescriptions,
     },
+    /// Other names of the project, sorted.
+    Others(&'s [String]),
 }
 
 struct Literal<'s> {
@@ -50,10 +52,24 @@ struct Literal<'s> {
     display: String,
 }
 
+/// How many values a menu shows at once. Editors ask again while more fit.
+pub const MENU_PAGE: usize = 512;
+
 /// A page of values, best first, and whether more fit.
-pub(super) struct ValuePage {
-    pub(super) options: Vec<BedrockSchemaValue>,
-    pub(super) has_more: bool,
+#[derive(Debug, Default)]
+pub struct ValuePage {
+    pub options: Vec<BedrockSchemaValue>,
+    pub has_more: bool,
+}
+
+impl ValuePage {
+    /// The best `limit` of `names` that fit `typed`. `None` without names.
+    pub fn of_names(mut names: Vec<String>, typed: &str, limit: usize) -> Option<Self> {
+        names.sort_unstable();
+        let mut menu = ValueMenu::default();
+        menu.add_names(&names);
+        (!menu.is_empty()).then(|| menu.page(typed, limit))
+    }
 }
 
 /// A value that fits what is typed.
@@ -160,6 +176,21 @@ impl<'s> ValueMenu<'s> {
         self.sources.push(Source::Literal(index as u32));
     }
 
+    /// Adds names of the project that no schema has. They have to be sorted.
+    pub(super) fn add_names(&mut self, names: &'s [String]) {
+        self.sources.push(Source::Others(names));
+    }
+
+    /// Whether nothing is offered, whatever is typed.
+    pub(super) fn is_empty(&self) -> bool {
+        self.sources.iter().all(|source| match source {
+            Source::Names { values, .. } => values.is_empty(),
+            Source::Enum(values) => values.values.is_empty(),
+            Source::Others(names) => names.is_empty(),
+            Source::Text { .. } | Source::Literal(_) => false,
+        })
+    }
+
     /// Ends the schema being read. Its own values come before the project's
     /// sets, so a name both have keeps the description the schema gives it.
     pub(super) fn end_schema(&mut self) {
@@ -178,7 +209,9 @@ impl<'s> ValueMenu<'s> {
         self.types.iter().map(|&kind| kind.to_owned()).collect()
     }
 
-    /// The best `limit` values that fit `prefix`: by score, then by text.
+    /// The best `limit` values that fit `prefix`: by score, then by text. With
+    /// nothing typed the project's names come first, or a page would be full
+    /// of vanilla's before it gets to them.
     pub(super) fn page(&self, prefix: &str, limit: usize) -> ValuePage {
         let query = FuzzyQuery::new(prefix);
         // Every name fits nothing typed equally well.
@@ -202,6 +235,15 @@ impl<'s> ValueMenu<'s> {
                 Source::Names { values, .. } => {
                     rank_sorted(values.iter(), at, query, keep, &mut found);
                 }
+                Source::Others(names) => {
+                    let names = names.iter().map(String::as_str);
+                    rank_sorted(names, at, query, keep, &mut found);
+                }
+            }
+        }
+        if query.is_none() {
+            for name in &mut found {
+                name.score = i32::from(self.is_project_name(name.display));
             }
         }
         found.sort_unstable_by(|left, right| self.compare(left, right));
@@ -238,6 +280,16 @@ impl<'s> ValueMenu<'s> {
         }
     }
 
+    fn is_project_name(&self, name: &str) -> bool {
+        self.sources.iter().any(|source| match source {
+            Source::Names { values, .. } => values.contains(name),
+            Source::Others(names) => names
+                .binary_search_by(|other| other.as_str().cmp(name))
+                .is_ok(),
+            Source::Text { .. } | Source::Literal(_) | Source::Enum(_) => false,
+        })
+    }
+
     fn literal(&self, found: &Found<'_>) -> Option<&Literal<'s>> {
         match self.sources[found.source as usize] {
             Source::Literal(literal) => Some(&self.literals[literal as usize]),
@@ -271,6 +323,7 @@ impl<'s> ValueMenu<'s> {
                 .sorted_description(found.position as usize)
                 .map(str::to_owned),
             Source::Names { descriptions, .. } => descriptions.get(found.display),
+            Source::Others(_) => None,
         }
     }
 }

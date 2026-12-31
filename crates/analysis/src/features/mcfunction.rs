@@ -48,7 +48,7 @@ impl LanguageFeatures for Mcfunction {
             analysis.project_index_handle(request.uri),
         )
         .with_document_index(index);
-        let items = if request.include_documentation {
+        let list = if request.include_documentation {
             service.completions_with_index_with_documentation(
                 text,
                 index,
@@ -58,7 +58,7 @@ impl LanguageFeatures for Mcfunction {
         } else {
             service.completions_with_index(text, index, request.position, &provider)
         };
-        (items, false)
+        (list.items, list.is_incomplete)
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {

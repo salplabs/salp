@@ -557,17 +557,20 @@ impl BedrockCatalog {
             schemas: self.schemas.with_context(Arc::new(context.clone())),
             ..self.clone()
         };
-        let Some((schema_key, pointer)) = normalize_schema_reference(reference) else {
-            return Vec::new();
-        };
-        let Ok(schema) = catalog.schemas.get(&schema_key) else {
-            return Vec::new();
-        };
-        let node = pointer
-            .as_deref()
-            .and_then(|pointer| schema.pointer(pointer))
-            .unwrap_or(schema);
-        collect_enum_values(&catalog, &schema_key, node, 0)
+        catalog
+            .referenced_schema(reference)
+            .map(|(key, schema)| collect_enum_values(&catalog, key, schema, 0))
+            .unwrap_or_default()
+    }
+
+    /// The schema `reference` names, as this catalog's context sees it, with
+    /// the key of its document.
+    pub(super) fn referenced_schema(&self, reference: &str) -> Option<(&str, Schema<'_>)> {
+        let (key, pointer) = normalize_schema_reference(reference)?;
+        let key = self.schemas.document_key(&key)?;
+        let document = self.schemas.get(key).ok()?;
+        let schema = pointer.and_then(|pointer| document.pointer(&pointer));
+        Some((key, schema.unwrap_or(document)))
     }
 
     /// The lists behind [`Self::values_for_schema_reference`], for testing or
@@ -585,74 +588,13 @@ impl BedrockCatalog {
                 ..self.clone()
             };
             let mut lists = Vec::new();
-            if let Some((schema_key, pointer)) = normalize_schema_reference(reference) {
-                if let Ok(schema) = catalog.schemas.get(&schema_key) {
-                    let node = pointer
-                        .as_deref()
-                        .and_then(|pointer| schema.pointer(pointer))
-                        .unwrap_or(schema);
-                    collect_value_lists(&catalog, &schema_key, node, 0, &mut lists);
-                }
+            if let Some((key, schema)) = catalog.referenced_schema(reference) {
+                collect_value_lists(&catalog, key, schema, 0, &mut lists);
             }
             SchemaReferenceValues {
                 lists: lists.into(),
             }
         })
-    }
-
-    /// [`Self::values_for_schema_reference`] plus the display detail of each
-    /// lightning-backed value: `Label · path` for a unique definition,
-    /// `Family · N behaviors` for a shared membership.
-    pub fn described_values_for_schema_reference(
-        &self,
-        reference: &str,
-        context: &crate::BedrockSchemaContext,
-    ) -> Vec<(String, Option<String>)> {
-        let catalog = Self {
-            schemas: self.schemas.with_context(Arc::new(context.clone())),
-            ..self.clone()
-        };
-        let Some((schema_key, pointer)) = normalize_schema_reference(reference) else {
-            return Vec::new();
-        };
-        let Ok(schema) = catalog.schemas.get(&schema_key) else {
-            return Vec::new();
-        };
-        let node = pointer
-            .as_deref()
-            .and_then(|pointer| schema.pointer(pointer))
-            .unwrap_or(schema);
-        let mut descriptions = BTreeMap::new();
-        collect_value_descriptions(&catalog, &schema_key, node, 0, &mut descriptions);
-        collect_enum_values(&catalog, &schema_key, node, 0)
-            .into_iter()
-            .map(|value| {
-                let detail = descriptions.get(&value).cloned();
-                (value, detail)
-            })
-            .collect()
-    }
-
-    /// Values of one `x-salp-reference` query with their display detail, for
-    /// consumers that declare a query directly instead of naming a schema.
-    pub fn described_reference_values(
-        &self,
-        query: &crate::IndexQuery,
-        context: &crate::BedrockSchemaContext,
-    ) -> Vec<(String, Option<String>)> {
-        let values = context.recorded_reference_set(query);
-        if values.is_empty() {
-            return Vec::new();
-        }
-        let descriptions = context.reference_set_descriptions(
-            query,
-            &|kind| self.feature_label(kind).to_owned(),
-            &|kind| self.feature_unit(kind).to_ascii_lowercase(),
-        );
-        values
-            .iter()
-            .map(|value| (value.to_owned(), descriptions.get(value)))
-            .collect()
     }
 
     /// The `x-salp-reference` queries an authored schema reaches through

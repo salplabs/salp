@@ -7,6 +7,7 @@ use lsp_types::{
     CodeActionOrCommand, CompletionItem, Diagnostic, DocumentLink, Hover, Location, Position,
     SignatureHelp, Uri,
 };
+use salp_bedrock_catalog::MENU_PAGE;
 use salp_mcfunction::McfunctionSource;
 
 use super::{
@@ -16,7 +17,7 @@ use super::{
 use crate::analysis::Analysis;
 use crate::completion::{
     json_completions, json_string_value_range, json_string_value_ranges, CompletionItems,
-    JsonCompletionOptions, JsonCompletionResult, MAX_JSON_COMPLETION_ITEMS,
+    JsonCompletionOptions, JsonCompletionResult,
 };
 use crate::diagnostics::json_code_actions;
 use crate::documents::{byte_range_with_index, translation_key_at, Document, DocumentSnapshot};
@@ -81,8 +82,8 @@ pub(crate) fn json_completion_list(
 ) -> (CompletionItems, bool) {
     let mut result = json_completion(analysis, request);
     if let CompletionItems::Items(items) = &mut result.items {
-        if request.pages_results() && items.len() > MAX_JSON_COMPLETION_ITEMS {
-            items.truncate(MAX_JSON_COMPLETION_ITEMS);
+        if request.pages_results() && items.len() > MENU_PAGE {
+            items.truncate(MENU_PAGE);
             result.is_incomplete = true;
         }
     }
@@ -412,13 +413,15 @@ fn embedded_completion(
             entries: snapshot.embedded_mcfunction(),
         };
         let service = &services.mcfunction;
-        return Some(JsonCompletionResult::complete(
-            if request.include_documentation {
-                service.document_completions_with_documentation(commands, position, &provider)
-            } else {
-                service.document_completions(commands, position, &provider)
-            },
-        ));
+        let list = if request.include_documentation {
+            service.document_completions_with_documentation(commands, position, &provider)
+        } else {
+            service.document_completions(commands, position, &provider)
+        };
+        return Some(JsonCompletionResult {
+            items: CompletionItems::Items(list.items),
+            is_incomplete: list.is_incomplete,
+        });
     }
     if !snapshot.embedded_molang().is_empty() {
         if let Some(entry) = snapshot

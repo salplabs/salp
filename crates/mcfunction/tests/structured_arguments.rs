@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use lsp_types::{CompletionItem, CompletionTextEdit, Position};
+use salp_bedrock_catalog::{BedrockSchemaValue, ValuePage};
 use salp_mcfunction::{completions_at, CommandCatalog, SchemaValueProvider};
 use serde_json::{json, Value};
 
@@ -17,27 +18,12 @@ impl SchemaValueProvider for Provider {
             Vec::new()
         }
     }
-    fn reference_completion_values(
-        &self,
-        queries: &[salp_bedrock_catalog::IndexQuery],
-    ) -> Vec<salp_mcfunction::CompletionCandidate> {
-        let labels: &[&str] = match queries.first().map(|query| query.key.as_str()) {
-            Some("scoreboardObjective") => &["mana", "health"],
-            Some("entityTag") => &["marked"],
-            _ => &[],
-        };
-        labels
-            .iter()
-            .map(|label| salp_mcfunction::CompletionCandidate {
-                label: (*label).into(),
-                detail: None,
-                documentation: None,
-                kind: None,
-                insert_text: None,
-                insert_text_format: None,
-                sort_text: None,
-            })
-            .collect()
+    fn reference_values(&self, queries: &[salp_bedrock_catalog::IndexQuery]) -> Vec<String> {
+        match queries.first().map(|query| query.key.as_str()) {
+            Some("scoreboardObjective") => vec!["mana".into(), "health".into()],
+            Some("entityTag") => vec!["marked".into()],
+            _ => Vec::new(),
+        }
     }
     fn block_states(&self, block: &str) -> BTreeMap<String, Vec<Value>> {
         assert_eq!(block, "demo:lamp");
@@ -58,7 +44,8 @@ fn complete(marked: &str) -> (String, Vec<CompletionItem>) {
         position,
         &CommandCatalog::bundled().unwrap(),
         &Provider,
-    );
+    )
+    .items;
     (source, items)
 }
 
@@ -240,7 +227,8 @@ fn replacement_catalog_controls_nested_fields_without_builtin_names() {
         Position::new(0, source.len() as u32),
         &catalog,
         &Provider,
-    );
+    )
+    .items;
     assert_eq!(
         items
             .iter()
@@ -363,24 +351,25 @@ impl SchemaValueProvider for ReferenceProvider {
         Vec::new()
     }
 
-    fn reference_completion_values(
+    fn name_page(
         &self,
+        reference: Option<&str>,
         queries: &[salp_bedrock_catalog::IndexQuery],
-    ) -> Vec<salp_mcfunction::CompletionCandidate> {
-        assert_eq!(queries.len(), 1);
+        typed: &str,
+        _limit: usize,
+    ) -> Option<ValuePage> {
+        assert_eq!((reference, queries.len(), typed), (None, 1, "demo:r"));
         assert_eq!(
             (queries[0].kind.as_str(), queries[0].key.as_str()),
             ("item", "identifier")
         );
-        vec![salp_mcfunction::CompletionCandidate {
-            label: "demo:ruby".into(),
-            detail: Some("Item · BP/items/ruby.json".into()),
-            documentation: None,
-            kind: None,
-            insert_text: None,
-            insert_text_format: None,
-            sort_text: None,
-        }]
+        Some(ValuePage {
+            options: vec![BedrockSchemaValue {
+                value: "demo:ruby".into(),
+                description: Some("Item · BP/items/ruby.json".into()),
+            }],
+            has_more: false,
+        })
     }
 
     fn reference_hover(
@@ -411,7 +400,8 @@ fn salp_reference_on_an_argument_drives_completion_detail_and_hover() {
         Position::new(0, source.len() as u32),
         &catalog,
         &ReferenceProvider,
-    );
+    )
+    .items;
     assert_eq!(items.len(), 1, "{items:?}");
     assert_eq!(
         items[0].detail.as_deref(),
@@ -450,18 +440,16 @@ fn retained_structure_matches_prefix_parsing_at_unicode_cursor_boundaries() {
         let index = CommandDocument::new(&source);
         for cursor in (0..=line.len()).filter(|&cursor| line.is_char_boundary(cursor)) {
             let character = line[..cursor].encode_utf16().count() as u32;
-            let actual = service.completions_with_index(
-                &source,
-                &index,
-                Position::new(1, character),
-                &Provider,
-            );
+            let actual = service
+                .completions_with_index(&source, &index, Position::new(1, character), &Provider)
+                .items;
             let expected = completions_at(
                 &line[..cursor],
                 Position::new(0, character),
                 service.catalog(),
                 &Provider,
-            );
+            )
+            .items;
             let proposals = |items: Vec<CompletionItem>| {
                 items
                     .into_iter()

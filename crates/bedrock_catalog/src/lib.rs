@@ -17,7 +17,8 @@ pub use catalog::{
     BedrockValidationContext, BedrockValueCompletion, CachedValidationResult,
     EmbeddedLanguageActivation, EmbeddedLanguages, EmbeddedMcfunctionLeadingSlash, EmbeddedRule,
     FeatureDuplication, FeatureMembership, FileFeatureView, MissingName, OwnedMember,
-    PropertyMatch, PropertyMatches, SchemaReferenceValues, UndeclaredName, UNDECLARED_HELP,
+    PropertyMatch, PropertyMatches, SchemaReferenceValues, UndeclaredName, ValuePage, MENU_PAGE,
+    UNDECLARED_HELP,
 };
 pub use names::Names;
 pub use projection::{
