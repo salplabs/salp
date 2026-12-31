@@ -445,9 +445,10 @@ export class EditorPanels {
     this.show()
     if (!focuses) return
     const { view, focused } = this
-    if (focused?.isConnected && focused !== view.input.element)
-      focused.focus({ preventScroll: true })
-    else view.focus()
+    if (!focused?.isConnected || focused === view.input.element) return view.focus()
+    // A peek keeps its scroll position only if it moves the focus to its text itself.
+    const target = focused.closest<HTMLElement>('[data-peek]') ?? focused
+    target.focus({ preventScroll: true })
   }
 
   // Go to line
