@@ -480,9 +480,7 @@ it.each([undefined, 'animation'])(
         .resources.find(item => item.kind === 'collection') as ModelResource
       model.bindSources({
         geometryPath,
-        animationPath,
-        parseGeometry: async () => null,
-        parseAnimation: async () => null
+        animationPath
       })
       await model.flush()
       expect(documents.tabHost.sourcePaths(studio)).toContain(animationPath)

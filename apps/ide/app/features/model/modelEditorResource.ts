@@ -125,8 +125,6 @@ export function snapshotModelResourceState(value: ModelResourceState): ModelReso
 type ModelSourceBinding = {
   geometryPath?: string | null
   animationPath?: string | null
-  parseGeometry?: (source: string) => Promise<GeometryDocument | null>
-  parseAnimation?: (source: string) => Promise<AnimationDocument | null>
 }
 
 type ModelMembers = {
@@ -317,19 +315,8 @@ export function acquireModelResource(
           return null
         }
       }
-      const [nextGeometry, parsedAnimation] = await Promise.all([
-        isGeometryNew && geometry
-          ? binding.parseGeometry
-            ? binding.parseGeometry(geometry.snapshot().source)
-            : readGeometry(geometry)
-          : current.geometry,
-        isAnimationNew && animation
-          ? binding.parseAnimation
-            ? binding.parseAnimation(animation.snapshot().source)
-            : readAnimation(animation)
-          : current.animation
-      ])
-      let nextAnimation = parsedAnimation
+      const nextGeometry = isGeometryNew && geometry ? readGeometry(geometry) : current.geometry
+      let nextAnimation = isAnimationNew && animation ? readAnimation(animation) : current.animation
       if (isAnimationNew && nextAnimation && curves && curves.document.text.length) {
         try {
           nextAnimation = await restoreAnimationEditorValue(

@@ -138,9 +138,7 @@ describe('editor session factories', () => {
     const modelResource = model.resources[0]?.resource as ModelResource
     modelResource.bindSources({
       geometryPath: 'BP/shared.json',
-      animationPath: null,
-      parseGeometry: async () => null,
-      parseAnimation: async () => null
+      animationPath: null
     })
     expect(modelResource.sourceDocument('BP/shared.json')).toBe(resource)
 
@@ -168,9 +166,7 @@ describe('editor session factories', () => {
 
     model.bindSources({
       geometryPath: 'RP/models/cow.geo.json',
-      animationPath: null,
-      parseGeometry: async source => ({ source }) as never,
-      parseAnimation: async () => null
+      animationPath: null
     })
     await model.load(
       {
@@ -271,9 +267,7 @@ describe('editor session factories', () => {
     const modelResource = model.resources?.[0]?.resource as ModelResource
     modelResource.bindSources({
       geometryPath: 'BP/demo.json',
-      animationPath: null,
-      parseGeometry: async () => null,
-      parseAnimation: async () => null
+      animationPath: null
     })
     expect(modelResource.sourceDocument('BP/demo.json')).toBe(file.resources?.[0]?.resource)
     expect(modelPreviewOne.resources?.[0]?.resource).toBe(modelPreviewTwo.resources?.[0]?.resource)
