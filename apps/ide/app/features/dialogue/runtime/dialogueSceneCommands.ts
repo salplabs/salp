@@ -49,6 +49,10 @@ export function createDialogueSceneCommands(bindings: Context) {
       else if (entry !== NONE && format !== value.trim()) edits.replace(entry, value.trim())
     })
   }
+  function shownScene() {
+    const owner = bindings.selectedRows()?.id
+    return owner && bindings.file().owners.get(owner)?.scene
+  }
   function selected(
     change: (item: SceneItem, file: DialogueSource, edits: Edits, row: SceneRows) => void,
     owner = bindings.selectedRows()?.id
@@ -61,12 +65,20 @@ export function createDialogueSceneCommands(bindings: Context) {
       patches.push({ at: item.index, remove: 1, rows: [row] })
     })
   }
+  /** Whether what somebody moves or removes parts of is still what they saw. Says so if not. */
+  function isStill(seen: unknown, now: unknown) {
+    if (JSON.stringify(seen) === JSON.stringify(now)) return true
+    bindings.referenceStatus[1]('This text changed before your edit.')
+    return false
+  }
   function updateScene(
     field: 'npc_name' | 'text',
     value: DialogueText | undefined,
     change?: RowChange
   ) {
+    const seen = shownScene()?.[field]
     return selected(({ scene, entry }, { tape }, edits) => {
+      if (change && !isStill(seen, scene[field])) return
       if (value === undefined && typeof scene[field] !== 'string') return
       fields(tape, edits, entry, { [field]: scene[field] }, { [field]: value }, change)
     })
@@ -263,10 +275,12 @@ export function createDialogueSceneCommands(bindings: Context) {
     change?: CommandChange | RowChange
   ) {
     const owner = bindings.selectedRows()?.buttons[buttonIndex]?.id
+    const seen = shownScene()?.buttons?.[buttonIndex]
     return selected((item, file, edits, row) => {
       const index = row.buttons.findIndex(button => button.id === owner)
       const button = item.scene.buttons?.[index]
       if (!button) return bindings.notifyDraftLoss()
+      if (change && 'after' in change && !isStill(seen, button)) return
       const previous = button.commands ?? []
       if (change && 'previous' in change && change.previous.length !== previous.length)
         return bindings.notifyDraftLoss()
