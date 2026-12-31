@@ -205,14 +205,24 @@ impl WorldBlockSources {
         path: &str,
         document: impl FnOnce() -> Arc<JsonDocument>,
     ) {
-        let documents = match kind {
-            Some("clientBlock") => &mut self.client_blocks,
-            Some("block") => &mut self.blocks,
-            Some("terrainTexture") => &mut self.terrain,
-            Some("geometry") => &mut self.geometries,
-            _ => return,
-        };
-        documents.push((path.to_owned(), document()));
+        if let Some(documents) = kind.and_then(|kind| self.of_type(kind)) {
+            documents.push((path.to_owned(), document()));
+        }
+    }
+
+    fn of_type(&mut self, kind: &str) -> Option<&mut Vec<(String, Arc<JsonDocument>)>> {
+        match kind {
+            "clientBlock" => Some(&mut self.client_blocks),
+            "block" => Some(&mut self.blocks),
+            "terrainTexture" => Some(&mut self.terrain),
+            "geometry" => Some(&mut self.geometries),
+            _ => None,
+        }
+    }
+
+    /// Whether an edit to a file of this type changes these documents.
+    pub(crate) fn reads_file_type(kind: &str) -> bool {
+        Self::default().of_type(kind).is_some()
     }
 }
 

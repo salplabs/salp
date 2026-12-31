@@ -5,14 +5,15 @@
 //!
 //! Every table is behind an `Arc`, so a copy of [`Facts`] costs its pointers
 //! and an edit copies only the tables a snapshot still holds.
+use crate::derived::{Derived, Effect};
 use crate::index_facts::{
     custom_components, feature_catalog_for, indexes_json, indexing_catalog, inventory_need,
     is_lang_path, is_language_catalog_path, is_pack_script_path,
 };
 use crate::index_queries::{
     json_parse, json_read, lang_analysis, last_valid_json, mcfunction_read,
-    shared_embedded_commands, ActiveContext, EmbeddedCommands, IndexDatabase, IndexWorkspaceInputs,
-    SourceFile,
+    shared_embedded_commands, ActiveContext, EmbeddedCommands, IndexDatabase, IndexSnapshot,
+    IndexWorkspaceInputs, SchemaContextView, SourceFile,
 };
 use crate::lightning_cache::{path_has_file_extension, IMAGE_SUFFIXES, TEXTURE_SET_SUFFIX};
 use crate::name_words::{NameWords, WordCounts};
@@ -30,7 +31,7 @@ use crate::translation_uses::{
 };
 use crate::{
     BedrockProjectIndex, BedrockProjectSettings, BedrockSchemaContext, LangDocument,
-    LightningFileEntry, LightningStore, PackRoots, SortedNames,
+    LightningFileEntry, LightningStore, PackRoots, SortedNames, WorldBlockSources,
 };
 use salp_bedrock_catalog::{BuildState, FileClassification, TRANSFORMED_KEY};
 use salp_json::JsonDocument;
@@ -292,22 +293,41 @@ pub(crate) struct Change<'a> {
     pub file: Option<SourceFile>,
 }
 
-/// What [`Facts::apply`] changed.
-#[derive(Default)]
-pub(crate) struct Effect {
-    /// A path was added or removed.
-    pub membership: bool,
-    /// Some file's rows changed.
-    pub rows: bool,
-    /// A file that jigsaw structures are made of changed.
-    pub jigsaw: bool,
-}
-
 /// What the index reads of build outputs it does not hold.
 #[derive(Default, Clone)]
 pub(crate) struct Outputs {
     pub properties: Arc<SortedNames>,
     pub words: Arc<[Arc<NameWords>]>,
+}
+
+/// What schemas read of the project, and what they read for files being edited.
+pub(crate) struct SchemaContexts {
+    pub project: SchemaContextView,
+    /// These extend `project`, so they go with it.
+    active: Memo<HashMap<SourceFile, Arc<ActiveContext>>>,
+}
+
+impl SchemaContexts {
+    fn new(project: BedrockSchemaContext) -> Arc<Self> {
+        Arc::new(Self {
+            project: SchemaContextView {
+                context: Arc::new(project),
+            },
+            active: Memo::default(),
+        })
+    }
+
+    /// The context of an active file: `make` gets the one it had.
+    pub fn active(
+        &self,
+        file: SourceFile,
+        make: impl FnOnce(Option<Arc<ActiveContext>>) -> Arc<ActiveContext>,
+    ) -> Arc<ActiveContext> {
+        let held = self.active.lock().get(&file).cloned();
+        let context = make(held);
+        self.active.lock().insert(file, Arc::clone(&context));
+        context
+    }
 }
 
 /// The words of every text a translation key can be used in.
@@ -366,17 +386,8 @@ pub(crate) struct Facts {
     // Only projects with authored translation keys need this relationship.
     pub words: OnceLock<Words>,
     components: Arc<BTreeMap<String, BTreeSet<String>>>,
-    /// Schemas read names, so it outlives edits that only change text or move
-    /// it. After other edits the next one keeps what it still answers.
-    context: OnceLock<Arc<BedrockSchemaContext>>,
-    unused: OnceLock<Arc<SortedNames>>,
-    pub index: OnceLock<Arc<BedrockProjectIndex>>,
-    /// The index before edits that only changed words. It is still the index
-    /// unless a translation key gained its first use or lost its last.
-    reworded: Option<Arc<BedrockProjectIndex>>,
-    pub layer: OnceLock<crate::PackLayer>,
-    /// Active files' contexts extend `context`, so they go with it.
-    contexts: Memo<HashMap<SourceFile, Arc<ActiveContext>>>,
+    /// What is made of the tables above, with the rules for when it is stale.
+    pub derived: Derived,
 }
 
 /// A lookup that a clone of its owner starts from.
@@ -522,49 +533,21 @@ impl Facts {
         ));
     }
 
-    /// Drop what depends on settings, build state and outputs.
-    pub fn forget_settings(&mut self) {
-        self.forget_index();
-        self.context.take();
-        self.contexts.get_mut().clear();
-        self.unused.take();
-    }
-
-    fn forget_index(&mut self) {
-        self.index.take();
-        self.reworded = None;
-    }
-
-    /// The context of an active file: `make` gets the one it had.
-    pub fn active(
-        &self,
-        file: SourceFile,
-        make: impl FnOnce(Option<Arc<ActiveContext>>) -> Arc<ActiveContext>,
-    ) -> Arc<ActiveContext> {
-        let held = self.contexts.lock().get(&file).cloned();
-        let context = make(held);
-        self.contexts.lock().insert(file, Arc::clone(&context));
-        context
-    }
-
-    pub fn apply(&mut self, pack: &Pack<'_>, changes: &[Change<'_>]) -> Effect {
+    /// Take over `changes`. Each step first drops what it makes stale
+    /// ([`Derived::forget`]), then changes the tables, which are copied only
+    /// if a snapshot holds them.
+    pub fn apply(&mut self, pack: &Pack<'_>, changes: &[Change<'_>]) {
         let roots = pack.roots;
-        let mut effect = Effect::default();
+        if !changes.is_empty() {
+            self.derived.forget(Effect::Text);
+        }
         let mut added_or_removed = Vec::new();
         for change in changes {
             let file = pack.files.get(&change.path);
             let path = change.path.as_str();
             if change.existed != file.is_some() {
-                if !effect.membership {
-                    // Drop our readers before mutating the shared path set.
-                    effect.membership = true;
-                    effect.jigsaw = true;
-                    self.layer.take();
-                    self.forget_index();
-                    self.context.take();
-                    self.contexts.get_mut().clear();
-                    // A generator among them may use any key.
-                    self.unused.take();
+                if added_or_removed.is_empty() {
+                    self.derived.forget(Effect::Files);
                 }
                 added_or_removed.push(path);
                 let paths = Arc::make_mut(&mut self.paths);
@@ -582,15 +565,13 @@ impl Facts {
         for change in changes {
             let path = change.path.as_str();
             if is_lang_path(path) || is_language_catalog_path(path) {
-                // Release our own snapshot first, so its tables are edited in place.
-                self.forget_index();
+                self.derived.forget(Effect::Languages);
                 self.set_language(path, pack.files.get(path));
                 lang |= is_lang_path(path);
             }
         }
         if lang {
             self.collect_translations();
-            self.unused.take();
             let namespace = pack.settings.namespace.as_deref();
             if self.authored_keys(namespace).next().is_none() {
                 self.words.take();
@@ -604,14 +585,14 @@ impl Facts {
                 .collect();
             if words.change(pack.files, &texts) {
                 // Text can mention a translation without emitting a lightning row.
-                self.unused.take();
-                if let Some(index) = self.index.take() {
-                    self.reworded = Some(index);
+                self.derived.forget(Effect::Words);
+                if let Some(index) = self.derived.index.take() {
+                    self.derived.reworded_index = Some(index);
                 }
             }
         }
 
-        let last = self.edited.take().filter(|_| !effect.membership);
+        let last = self.edited.take().filter(|_| added_or_removed.is_empty());
         let mut rows = Vec::new();
         // Whether files name something else now, not only somewhere else.
         let (mut catalog, mut names, mut scripts) = (false, false, false);
@@ -637,7 +618,7 @@ impl Facts {
             if let ([_], Some(document)) = (changes, document.into_inner()) {
                 self.edited = Some((path.to_owned(), document));
             }
-            let jigsaw = indexing_catalog().is_some_and(|catalog| {
+            let is_jigsaw = indexing_catalog().is_some_and(|catalog| {
                 match catalog.classify_pack_path(path, roots) {
                     FileClassification::Definition(kind) => crate::jigsaw::reads_file_type(kind),
                     // Its content decides, so either side of the edit may have been one.
@@ -645,15 +626,12 @@ impl Facts {
                     FileClassification::Unknown => false,
                 }
             });
-            effect.jigsaw |= jigsaw;
+            if is_jigsaw {
+                self.derived.forget(Effect::Jigsaw);
+            }
             let affected = || old.into_iter().chain(next.as_deref());
-            if affected().any(|entry| {
-                matches!(
-                    &*entry.file_type,
-                    "clientBlock" | "block" | "terrainTexture" | "geometry"
-                )
-            }) {
-                self.layer.take();
+            if affected().any(|entry| WorldBlockSources::reads_file_type(&entry.file_type)) {
+                self.derived.forget(Effect::Blocks);
             }
             if same || old == next.as_deref() {
                 continue;
@@ -662,20 +640,18 @@ impl Facts {
             names |= !same_names(old, next.as_deref());
             scripts |= affected().any(|entry| entry.file_type == "script");
             if marks_differ(old, next.as_deref()) || identifiers_differ(old, next.as_deref()) {
-                self.unused.take();
+                self.derived.forget(Effect::Content);
             }
             rows.push((path, next));
         }
-        effect.rows = !rows.is_empty();
-        if effect.rows {
-            self.layer.take();
-            self.forget_index();
+        if !rows.is_empty() {
+            self.derived.forget(Effect::Rows);
             let store = Arc::make_mut(&mut self.store);
             for (path, next) in rows {
                 store.set(path, next);
             }
         }
-        if effect.membership {
+        if !added_or_removed.is_empty() {
             // Only kinds whose rules consult this inventory can gain or
             // lose rows.
             let mut updates = Vec::new();
@@ -699,14 +675,14 @@ impl Facts {
                     if entry.value() != old {
                         catalog |= is_resolution_catalog_type(&entry.file_type);
                         if marks_differ(Some(old), Some(&entry)) {
-                            self.unused.take();
+                            self.derived.forget(Effect::Content);
                         }
                         updates.push((other.to_owned(), entry));
                     }
                 }
             }
             if !updates.is_empty() {
-                effect.rows = true;
+                self.derived.forget(Effect::Rows);
                 let store = Arc::make_mut(&mut self.store);
                 for (path, entry) in updates {
                     store.set(&path, Some(entry));
@@ -730,18 +706,19 @@ impl Facts {
             }
         }
         if names || catalog {
-            self.contexts.get_mut().clear();
-            if let Some(context) = self.context.take() {
+            if let Some(last) = self.derived.schema_contexts.take() {
                 let store = self.store.clone();
-                let next = context.with_references(Some(store), self.components.clone());
-                self.context = OnceLock::from(Arc::new(next));
+                let next = last
+                    .project
+                    .context
+                    .with_references(Some(store), self.components.clone());
+                self.derived.schema_contexts = OnceLock::from(SchemaContexts::new(next));
             }
         }
-        effect
     }
 
-    pub fn context(&self, pack: &Pack<'_>) -> &Arc<BedrockSchemaContext> {
-        self.context.get_or_init(|| {
+    pub fn schema_contexts(&self, pack: &Pack<'_>) -> &SchemaContexts {
+        self.derived.schema_contexts.get_or_init(|| {
             let context = BedrockSchemaContext::new(
                 pack.settings.clone(),
                 self.paths.clone(),
@@ -750,7 +727,7 @@ impl Facts {
                 self.components.clone(),
             );
             let Some(build) = pack.build else {
-                return Arc::new(context);
+                return SchemaContexts::new(context);
             };
             let context = context
                 .with_build(match build.built {
@@ -759,12 +736,16 @@ impl Facts {
                     Some(true) => BuildState::Complete,
                 })
                 .with_custom_sources(build.custom_sources);
-            Arc::new(if build.config_only {
+            SchemaContexts::new(if build.config_only {
                 context.without_index()
             } else {
                 context
             })
         })
+    }
+
+    fn context(&self, pack: &Pack<'_>) -> &Arc<BedrockSchemaContext> {
+        &self.schema_contexts(pack).project.context
     }
 
     /// The files a build may still add or change.
@@ -793,20 +774,21 @@ impl Facts {
     }
 
     /// `keep` and `outputs` are only the workspace database's.
-    pub fn index(
+    pub fn index<'o>(
         &self,
         pack: &Pack<'_>,
         keep: &Arc<salp_project_config::keep::KeepList>,
-        outputs: &Outputs,
-    ) -> &Arc<BedrockProjectIndex> {
-        self.index.get_or_init(|| {
+        outputs: impl FnOnce() -> &'o Outputs,
+    ) -> &IndexSnapshot {
+        self.derived.index.get_or_init(|| {
+            let outputs = outputs();
             let unused = self.unused(pack, outputs);
-            if let Some(index) = &self.reworded {
-                if index.unreferenced_translations() == &**unused {
-                    return Arc::clone(index);
+            if let Some(last) = &self.derived.reworded_index {
+                if last.index.unreferenced_translations() == &**unused {
+                    return Arc::clone(last);
                 }
             }
-            Arc::new(BedrockProjectIndex::from_parts(BedrockProjectIndexParts {
+            let index = BedrockProjectIndex::from_parts(BedrockProjectIndexParts {
                 settings: pack.settings.clone(),
                 pack_roots: pack.roots.clone(),
                 known_files: self.paths.clone(),
@@ -814,7 +796,7 @@ impl Facts {
                 translations: self.translations.clone(),
                 languages: self.languages.clone(),
                 lightning: self.store.clone(),
-                context: self.context(pack).clone(),
+                context: Arc::clone(self.context(pack)),
                 keep: keep.clone(),
                 entity_event_uses: self.store.names_in_all(EVENT_USES),
                 component_group_uses: self.store.names_in_all(GROUP_USES),
@@ -822,7 +804,10 @@ impl Facts {
                 unreferenced_translations: unused.clone(),
                 unbuilt: Arc::new(self.unbuilt(pack)),
                 has_scripts: self.has_scripts(),
-            }))
+            });
+            Arc::new(IndexSnapshot {
+                index: Arc::new(index),
+            })
         })
     }
 
@@ -831,18 +816,18 @@ impl Facts {
     }
 
     pub fn layer(&self, pack: &Pack<'_>) -> &crate::PackLayer {
-        self.layer.get_or_init(|| {
-            let mut sources = crate::WorldBlockSources::default();
+        self.derived.layer.get_or_init(|| {
+            let mut sources = WorldBlockSources::default();
             pack.files.for_each(|path, file| {
                 sources.push(file.kind(path, pack.roots), path, || file.json().clone());
             });
-            crate::PackLayer::new(
+            Arc::new(crate::PackLayer::new(
                 self.store.clone(),
                 self.paths.clone(),
                 pack.roots.clone(),
                 Arc::new(crate::AtlasIndex::build(&self.store)),
                 Arc::new(sources),
-            )
+            ))
         })
     }
 
@@ -890,7 +875,8 @@ impl Facts {
     /// [`crate::translation_uses`]. File texts are read only when there are
     /// such keys.
     fn unused(&self, pack: &Pack<'_>, outputs: &Outputs) -> &Arc<SortedNames> {
-        self.unused
+        self.derived
+            .unused_keys
             .get_or_init(|| Arc::new(self.unused_keys(pack, outputs)))
     }
 
@@ -959,26 +945,5 @@ impl Facts {
             content: &content,
         };
         SortedNames::new(keys.filter_map(|(name, key)| (!key.used(&uses)).then_some(name)))
-    }
-}
-
-#[cfg(test)]
-impl Facts {
-    /// Where each fact is kept, `None` until something asked for it. A fact
-    /// that an edit moved was made again.
-    pub(crate) fn places(&self) -> Vec<(&'static str, Option<usize>)> {
-        fn at<T: ?Sized>(fact: Option<&Arc<T>>) -> Option<usize> {
-            fact.map(|fact| Arc::as_ptr(fact).cast::<()>() as usize)
-        }
-        vec![
-            ("paths", at(Some(&self.paths))),
-            ("texture catalogs", at(Some(&self.catalogs))),
-            ("translations", at(Some(&self.translations))),
-            ("custom components", at(Some(&self.components))),
-            ("schema context", at(self.context.get())),
-            ("unused translations", at(self.unused.get())),
-            ("index", at(self.index.get())),
-            ("layer", self.layer.get().map(crate::PackLayer::place)),
-        ]
     }
 }

@@ -183,6 +183,15 @@ fn assert_matches_fresh(db: &IndexDatabase, workspace: IndexWorkspace) {
         facts_of(context, &kinds, db, workspace),
         facts_of(expected, &kinds, db, workspace)
     );
+    let outputs = workspace.built_outputs(db).iter();
+    for (&output, &other) in outputs.zip(copied.built_outputs(&fresh)) {
+        assert_eq!(
+            workspace.state(db).rows(db, output).as_deref(),
+            copied.state(&fresh).rows(&fresh, other).as_deref(),
+            "{}",
+            output.path(db)
+        );
+    }
     for (&file, &other) in workspace.files(db).iter().zip(copied.files(&fresh)) {
         let path = file.path(db).as_str();
         let text = |db, file| crate::facts::Input::Database(db, file).text();
@@ -2042,8 +2051,9 @@ fn unsorted_projects_with_empty_files_match_and_warm_nothing_project_wide() {
     }
     pack_file_references(&db, workspace, "BP/entities/e001.json");
     let state = workspace.state(&db);
-    assert!(state.graph.get().is_none() && state.references.get().is_none());
-    assert!(state.snapshot.get().is_none());
+    let derived = &state.facts.derived;
+    assert!(derived.graph.get().is_none() && derived.references.get().is_none());
+    assert!(derived.index.get().is_none());
     assert_matches_fresh(&db, workspace);
     files[0].set_revision(db.write(), entity("demo:added").into());
     files[1].set_revision(db.write(), "".into());
@@ -2500,7 +2510,7 @@ fn rebuilt(
 ) -> Vec<&'static str> {
     let places = |db: &IndexDatabase| {
         (0..8).for_each(|which| read_one(db, workspace, which));
-        workspace.state(db).places()
+        workspace.state(db).facts.derived.places()
     };
     let before = places(db);
     // As long as the old facts are held, no new one can take their place.
@@ -2524,7 +2534,7 @@ fn an_edit_rebuilds_only_what_reads_it() {
     let workspace = workspace(db.write(), vec![cow, function, texture, lang]);
 
     // Any text may name a file, so the list of unused ones is always checked.
-    let text_only = ["unused files"];
+    let text_only = ["unused_files"];
     assert_eq!(
         rebuilt(&mut db, workspace, |db| {
             function.set_revision(db, "say bye".into());
@@ -2544,25 +2554,21 @@ fn an_edit_rebuilds_only_what_reads_it() {
             cow.set_revision(db, entity("demo:bull").into());
         }),
         [
-            "schema context",
-            "unused translations",
+            "schema_contexts",
+            "unused_keys",
             "index",
             "layer",
-            "reference graph",
-            "feature groups",
-            "unused files",
+            "graph",
+            "references",
+            "feature_groups",
+            "unused_files",
         ]
     );
     assert_eq!(
         rebuilt(&mut db, workspace, |db| {
             lang.set_revision(db, "demo.quest.a=B".into());
         }),
-        [
-            "translations",
-            "unused translations",
-            "index",
-            "unused files",
-        ]
+        ["unused_keys", "index", "unused_files"]
     );
     // One file less. What names mean is the same, except for paths.
     assert_eq!(
@@ -2570,15 +2576,16 @@ fn an_edit_rebuilds_only_what_reads_it() {
             workspace.set_files(db, vec![cow, function, lang]);
         }),
         [
-            "paths",
-            "schema context",
-            "unused translations",
+            "outputs",
+            "schema_contexts",
+            "unused_keys",
             "index",
             "layer",
-            "reference graph",
-            "feature groups",
-            "jigsaw pack",
-            "unused files",
+            "graph",
+            "references",
+            "feature_groups",
+            "jigsaw",
+            "unused_files",
         ]
     );
 }
@@ -2641,138 +2648,322 @@ fn words_follow_the_pack_a_file_is_in() {
 
 #[test]
 fn random_edits_on_branches_match_fresh_databases() {
-    use crate::project_index_session::tests::{edit_pool, seeds};
-    let pool = edit_pool();
-    for seed in seeds(6) {
-        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        let mut random = |n: usize| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            (x >> 20) as usize % n
-        };
-        let mut db = IndexDatabase::default();
-        let workspace = workspace(db.write(), Vec::new());
-        workspace.set_namespace(db.write(), Some("demo".into()));
-        let mut branches: Vec<IndexDatabase> = Vec::new();
-        for step in 0..120 {
-            let (path, texts) = &pool[random(pool.len())];
-            let text = texts[random(texts.len())].as_str();
-            let mut files = workspace.files(&db).clone();
-            let at = files.iter().position(|file| file.path(&db) == path);
-            let action = random(19);
-            eprintln!("seed {seed} step {step}: {action} {path} {text:?}");
-            match (action, at) {
-                (0..=7, Some(at)) if path.ends_with(".mcstructure") => {
-                    let bytes = (!text.is_empty()).then(|| jigsaw_bytes(text));
-                    files[at].set_bytes(db.write(), bytes);
+    for seed in crate::project_index_session::tests::seeds(6) {
+        edit_branches(seed);
+    }
+}
+
+/// Without any one rule of the table, an edit below leaves something stale.
+#[test]
+fn every_rule_is_needed() {
+    use crate::derived::{LEFT_OUT, RULES};
+    make_one_edit_of_each_kind();
+    let mut for_nothing = Vec::new();
+    for &(fact, effects) in RULES {
+        for &effect in effects {
+            LEFT_OUT.set(Some((fact, effect)));
+            if std::panic::catch_unwind(make_one_edit_of_each_kind).is_ok() {
+                for_nothing.push((fact, effect));
+            }
+        }
+    }
+    LEFT_OUT.set(None);
+    assert!(
+        for_nothing.is_empty(),
+        "nothing gets stale without these rules in `derived.rs`: {for_nothing:?}\n\
+         Remove them, or add the edit that needs them to `make_one_edit_of_each_kind`."
+    );
+}
+
+fn make_one_edit_of_each_kind() {
+    let mut db = IndexDatabase::default();
+    let mut file =
+        |path: &str, text: &str| SourceFile::new(db.write(), path.into(), text.into(), false);
+    let atlas = r#"{"texture_data":{"glow":{"textures":"textures/blocks/gold"}}}"#;
+    let lamp = r#"{"minecraft:block":{"description":{"identifier":"demo:lamp"},"components":{"minecraft:material_instances":{"*":{"texture":"glow"}}}}}"#;
+    let hat = |texture: &str| {
+        format!(
+            r#"{{"minecraft:attachable":{{"description":{{"identifier":"demo:hat","textures":{{"default":"{texture}"}}}}}}}}"#
+        )
+    };
+    let sounds = r#"{"sound_definitions":{"demo.ping":{"sounds":["sounds/ping"]}}}"#;
+    let shape = |width: u32| {
+        format!(
+            r#"{{"format_version":"1.12.0","minecraft:geometry":[{{"description":{{"identifier":"geometry.bee","texture_width":{width}}}}}]}}"#
+        )
+    };
+    let town = |pool: &str| {
+        format!(
+            r#"{{"minecraft:jigsaw":{{"description":{{"identifier":"demo:town"}},"start_pool":"{pool}"}}}}"#
+        )
+    };
+    let cow = file("BP/entities/cow.json", &entity("demo:cow"));
+    let function = file("BP/functions/a.mcfunction", "say hi");
+    let lang = file(
+        "RP/texts/en_US.lang",
+        "demo.quest.a=A\nentity.demo:bee.name=B",
+    );
+    let model = file("RP/models/entity/bee.geo.json", &shape(16));
+    let town_file = file("BP/worldgen/structures/town.json", &town("demo:start"));
+    let gold = file("RP/textures/blocks/gold.png", "");
+    let hud = file("RP/ui/hud.json", "{}");
+    let notes = file("BP/notes.txt", "");
+    let mut files = vec![cow, function, lang, model, town_file, gold, hud, notes];
+    files.push(file("RP/textures/terrain_texture.json", atlas));
+    files.push(file("BP/blocks/lamp.json", lamp));
+    files.push(file("RP/sounds/sound_definitions.json", sounds));
+    let hat_file = file("RP/attachables/hat.json", &hat("textures/items/hat"));
+    let languages = file("RP/texts/languages.json", r#"["en_US"]"#);
+    files.extend([hat_file, languages]);
+    let image = file("RP/textures/items/hat.png", "");
+    let ping = file("RP/sounds/ping.wav", "");
+    let old_sounds = file("RP/sounds/sound_definitions.json", sounds);
+    let late = file("BP/late.txt", "");
+    let made = file(
+        "BP/entities/made.json",
+        r#"{"minecraft:entity":{"description":{"identifier":"demo:made","properties":{"demo:mode":{"type":"bool","default":true}}}},"text":"demo.quest.a"}"#,
+    );
+    let workspace = workspace(db.write(), files.clone());
+    workspace.set_namespace(db.write(), Some("demo".into()));
+    let check = |db: &IndexDatabase| assert_matches_fresh(db, workspace);
+    // The next answer starts from this state, in which nothing else was asked.
+    let read_nothing_else = |db: &IndexDatabase| {
+        workspace.state(db);
+    };
+    check(&db);
+
+    // Another name, then two names that trade places.
+    cow.set_revision(db.write(), entity("demo:calf").into());
+    check(&db);
+    for (identifier, other) in [("demo:calf", "demo:bee"), ("demo:bee", "demo:calf")] {
+        let text = format!(
+            r#"{{"minecraft:entity":{{"description":{{"identifier":"{identifier}"}}}},"other":"{other}"}}"#
+        );
+        cow.set_revision(db.write(), text.into());
+        check(&db);
+    }
+
+    // Another file is used.
+    hat_file.set_revision(db.write(), hat("textures/blocks/gold").into());
+    check(&db);
+
+    // A text uses a translation key. The index from before may only come back
+    // if nothing else changed.
+    function.set_revision(db.write(), "say demo.quest.a".into());
+    check(&db);
+    function.set_revision(db.write(), "say demo.other.a".into());
+    read_nothing_else(&db);
+    cow.set_revision(db.write(), entity("demo:cow").into());
+    check(&db);
+    function.set_revision(db.write(), "say demo.other.b".into());
+    read_nothing_else(&db);
+    languages.set_revision(db.write(), r#"["de_DE"]"#.into());
+    check(&db);
+    function.set_revision(db.write(), "say demo.other.c".into());
+    read_nothing_else(&db);
+    notes.set_path(db.write(), "BP/other.txt".into());
+    check(&db);
+    function.set_revision(db.write(), "say demo.other.d".into());
+    read_nothing_else(&db);
+    workspace.set_keep(db.write(), vec!["RP/textures/items/hat.png".into()]);
+    check(&db);
+
+    // Another translation key, then other languages.
+    lang.set_revision(db.write(), "demo.quest.b=B".into());
+    check(&db);
+    languages.set_revision(db.write(), r#"["en_US"]"#.into());
+    check(&db);
+    // Settings and builds.
+    workspace.set_namespace(db.write(), Some("other".into()));
+    check(&db);
+    workspace.set_namespace(db.write(), Some("demo".into()));
+    check(&db);
+    for built in [Some(false), Some(true), None] {
+        workspace.set_built(db.write(), built);
+        check(&db);
+    }
+    // Only documents of block and jigsaw previews.
+    model.set_revision(db.write(), shape(32).into());
+    check(&db);
+    town_file.set_revision(db.write(), town("demo:street").into());
+    check(&db);
+    // Only text, which names a file.
+    hud.set_revision(db.write(), r#"{"a":"textures/items/hat"}"#.into());
+    check(&db);
+
+    // Files come and go.
+    files.extend([image, ping]);
+    workspace.set_files(db.write(), files.clone());
+    check(&db);
+    gold.set_path(db.write(), "RP/textures/blocks/silver.png".into());
+    check(&db);
+    gold.set_path(db.write(), "RP/textures/blocks/gold.png".into());
+    check(&db);
+    notes.set_path(
+        db.write(),
+        "RP/textures/blocks/gold.texture_set.json".into(),
+    );
+    check(&db);
+    // A generator may use any translation key.
+    notes.set_path(db.write(), "BP/entities/made.gen.ts".into());
+    check(&db);
+    notes.set_path(db.write(), "BP/notes.txt".into());
+    check(&db);
+
+    // A build leaves outputs. The one of the sounds is stale, and a sound it
+    // names goes.
+    lang.set_revision(db.write(), "demo.quest.a=A".into());
+    files.extend([made, late]);
+    workspace.set_files(db.write(), files);
+    check(&db);
+    workspace.set_built_outputs(db.write(), vec![old_sounds, made]);
+    check(&db);
+    ping.set_path(db.write(), "RP/sounds/pong.wav".into());
+    check(&db);
+    // Another file hides an output. Until a build worked, any key may be used.
+    workspace.set_built(db.write(), Some(true));
+    check(&db);
+    late.set_path(db.write(), "BP/entities/made.json".into());
+    check(&db);
+    workspace.set_built_outputs(db.write(), Vec::new());
+    check(&db);
+}
+
+fn edit_branches(seed: u64) {
+    let mut pool = crate::project_index_session::tests::edit_pool();
+    if seed % 2 == 0 {
+        // Files only a build reads may use any name, so with them none is unused.
+        let only_builds_read = [".gen.ts", ".bbmodel", ".yaml"];
+        pool.retain(|(path, _)| !only_builds_read.iter().any(|end| path.ends_with(end)));
+    }
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut random = |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 20) as usize % n
+    };
+    let mut db = IndexDatabase::default();
+    let workspace = workspace(db.write(), Vec::new());
+    workspace.set_namespace(db.write(), Some("demo".into()));
+    let mut branches: Vec<IndexDatabase> = Vec::new();
+    for step in 0..120 {
+        let (path, texts) = &pool[random(pool.len())];
+        let text = texts[random(texts.len())].as_str();
+        let mut files = workspace.files(&db).clone();
+        let at = files.iter().position(|file| file.path(&db) == path);
+        let action = random(19);
+        eprintln!("seed {seed} step {step}: {action} {path} {text:?}");
+        match (action, at) {
+            (0..=7, Some(at)) if path.ends_with(".mcstructure") => {
+                let bytes = (!text.is_empty()).then(|| jigsaw_bytes(text));
+                files[at].set_bytes(db.write(), bytes);
+            }
+            (0..=7, Some(at)) => {
+                let before = files[at].revision(&db).clone();
+                let text = crate::project_index_session::tests::typed(&before, text);
+                if action < 5 {
+                    edit(&mut db, files[at], text);
+                } else {
+                    files[at].set_revision(db.write(), text);
                 }
-                (0..=7, Some(at)) => {
-                    let before = files[at].revision(&db).clone();
-                    let text = crate::project_index_session::tests::typed(&before, text);
-                    if action < 5 {
-                        edit(&mut db, files[at], text);
-                    } else {
-                        files[at].set_revision(db.write(), text);
-                    }
-                }
-                (0..=8, None) => {
-                    files.push(SourceFile::new(
-                        db.write(),
-                        (*path).into(),
-                        text.into(),
-                        false,
-                    ));
+            }
+            (0..=8, None) => {
+                files.push(SourceFile::new(
+                    db.write(),
+                    (*path).into(),
+                    text.into(),
+                    false,
+                ));
+                workspace.set_files(db.write(), files);
+            }
+            (8, Some(at)) => {
+                files.swap_remove(at);
+                workspace.set_files(db.write(), files);
+            }
+            (9 | 10, None) if !files.is_empty() => {
+                rename(&mut db, files[random(files.len())], path);
+            }
+            (9 | 10, Some(at)) => {
+                let other = files[random(files.len())];
+                let held = other.path(&db).clone();
+                rename(&mut db, other, path);
+                rename(&mut db, files[at], &held);
+            }
+            (11, Some(at)) => {
+                // A build changed this file. Its output stands for it, or
+                // is already stale.
+                let output = SourceFile::new(db.write(), (*path).into(), text.into(), false);
+                let mut outputs = workspace.built_outputs(&db).clone();
+                outputs.retain(|output| output.path(&db) != path);
+                outputs.push(output);
+                workspace.set_built_outputs(db.write(), outputs);
+                if random(2) == 0 {
+                    files[at] = output;
                     workspace.set_files(db.write(), files);
                 }
-                (8, Some(at)) => {
-                    files.swap_remove(at);
-                    workspace.set_files(db.write(), files);
+            }
+            (12, _) => {
+                let built = [None, Some(false), Some(true)][random(3)];
+                workspace.set_built(db.write(), built);
+            }
+            (13, _) => {
+                let mut inputs = workspace.state(&db).inputs().clone();
+                inputs.keep = vec![(*path).into()];
+                inputs.custom_sources = random(4) == 0;
+                inputs.resource_pack = (random(4) != 0).then(|| "RP".into());
+                inputs.behavior_pack = [Some("BP".into()), None, Some("other".into())]
+                    [random(12).saturating_sub(9)]
+                .clone();
+                inputs.namespace = (random(6) != 0).then(|| "demo".into());
+                inputs.config_only = random(8) == 0;
+                workspace.replace(db.write(), inputs);
+            }
+            (16, _) => {
+                // A template with the outputs that hold its text, or none.
+                let mut fragments = workspace.fragments(&db).clone();
+                fragments.retain(|(held, _)| held != path);
+                if random(3) != 0 {
+                    let users = workspace.built_outputs(&db).iter().copied();
+                    let users = users.filter(|_| random(2) == 0).collect();
+                    fragments.push(((*path).into(), users));
+                    fragments.sort_by(|a, b| a.0.cmp(&b.0));
                 }
-                (9 | 10, None) if !files.is_empty() => {
-                    rename(&mut db, files[random(files.len())], path);
-                }
-                (9 | 10, Some(at)) => {
-                    let other = files[random(files.len())];
-                    let held = other.path(&db).clone();
+                workspace.set_fragments(db.write(), fragments);
+            }
+            (17, Some(at)) => {
+                // Two files at one path: the last counts.
+                let other = files[random(files.len())];
+                if other != files[at] {
                     rename(&mut db, other, path);
-                    rename(&mut db, files[at], &held);
                 }
-                (11, Some(at)) => {
-                    // A build changed this file. Its output stands for it, or
-                    // is already stale.
-                    let output = SourceFile::new(db.write(), (*path).into(), text.into(), false);
-                    let mut outputs = workspace.built_outputs(&db).clone();
-                    outputs.retain(|output| output.path(&db) != path);
-                    outputs.push(output);
-                    workspace.set_built_outputs(db.write(), outputs);
-                    if random(2) == 0 {
-                        files[at] = output;
-                        workspace.set_files(db.write(), files);
-                    }
-                }
-                (12, _) => {
-                    let built = [None, Some(false), Some(true)][random(3)];
-                    workspace.set_built(db.write(), built);
-                }
-                (13, _) => {
-                    let mut inputs = workspace.state(&db).inputs().clone();
-                    inputs.keep = vec![(*path).into()];
-                    inputs.custom_sources = random(4) == 0;
-                    inputs.resource_pack = (random(4) != 0).then(|| "RP".into());
-                    inputs.behavior_pack = [Some("BP".into()), None, Some("other".into())]
-                        [random(12).saturating_sub(9)]
-                    .clone();
-                    inputs.namespace = (random(6) != 0).then(|| "demo".into());
-                    inputs.config_only = random(8) == 0;
-                    workspace.replace(db.write(), inputs);
-                }
-                (16, _) => {
-                    // A template with the outputs that hold its text, or none.
-                    let mut fragments = workspace.fragments(&db).clone();
-                    fragments.retain(|(held, _)| held != path);
-                    if random(3) != 0 {
-                        let users = workspace.built_outputs(&db).iter().copied();
-                        let users = users.filter(|_| random(2) == 0).collect();
-                        fragments.push(((*path).into(), users));
-                        fragments.sort_by(|a, b| a.0.cmp(&b.0));
-                    }
-                    workspace.set_fragments(db.write(), fragments);
-                }
-                (17, Some(at)) => {
-                    // Two files at one path: the last counts.
-                    let other = files[random(files.len())];
-                    if other != files[at] {
-                        rename(&mut db, other, path);
-                    }
-                }
-                (18, _) => {
-                    // The text of a stale output changes.
-                    let outputs = workspace.built_outputs(&db);
-                    if !outputs.is_empty() {
-                        let output = outputs[random(outputs.len())];
-                        output.set_revision(db.write(), text.into());
-                    }
-                }
-                (14, _) if branches.len() < 3 => branches.push(db.clone()),
-                (15, _) if !branches.is_empty() => {
-                    // Go on from an older database; this one becomes the branch.
-                    let at = random(branches.len());
-                    std::mem::swap(&mut db, &mut branches[at]);
-                }
-                _ => {}
             }
-            // Some writes land before anything reads the previous one, or after
-            // only one result was read.
-            match random(4) {
-                0 => {}
-                1 => read_one(&db, workspace, random(9)),
-                _ => assert_matches_fresh(&db, workspace),
+            (18, _) => {
+                // The text of a stale output changes.
+                let outputs = workspace.built_outputs(&db);
+                if !outputs.is_empty() {
+                    let output = outputs[random(outputs.len())];
+                    output.set_revision(db.write(), text.into());
+                }
             }
+            (14, _) if branches.len() < 3 => branches.push(db.clone()),
+            (15, _) if !branches.is_empty() => {
+                // Go on from an older database; this one becomes the branch.
+                let at = random(branches.len());
+                std::mem::swap(&mut db, &mut branches[at]);
+            }
+            _ => {}
         }
-        for branch in &branches {
-            assert_matches_fresh(branch, workspace);
+        // Some writes land before anything reads the previous one, or after
+        // only one result was read.
+        match random(4) {
+            0 => {}
+            1 => read_one(&db, workspace, random(9)),
+            _ => assert_matches_fresh(&db, workspace),
         }
+    }
+    for branch in &branches {
+        assert_matches_fresh(branch, workspace);
     }
 }
 

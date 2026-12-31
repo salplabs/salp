@@ -11,7 +11,7 @@ use salp_json::{JsonDocument, JsonSourceIndex};
 use salp_revision::Revision;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 #[derive(Default)]
 pub(crate) struct Source {
@@ -123,14 +123,19 @@ impl ProjectIndexSession {
     }
 
     pub fn index(&self) -> &BedrockProjectIndex {
-        self.facts()
-            .index(&self.pack(), &Arc::default(), &Outputs::default())
+        static NO_OUTPUTS: LazyLock<Outputs> = LazyLock::new(Outputs::default);
+        let facts = self.facts();
+        &facts
+            .index(&self.pack(), &Arc::default(), || &NO_OUTPUTS)
+            .index
     }
 
     pub fn into_index(self) -> BedrockProjectIndex {
         self.index();
         let mut facts = self.facts.into_inner().unwrap();
-        Arc::unwrap_or_clone(facts.index.take().unwrap())
+        let snapshot = Arc::unwrap_or_clone(facts.derived.index.take().unwrap());
+        drop(facts);
+        Arc::unwrap_or_clone(snapshot.index)
     }
 
     pub fn file(&self, path: &str) -> Option<BedrockProjectFile> {

@@ -22,6 +22,7 @@ use std::sync::{Arc, LazyLock};
 
 pub use salp_source::{json_parse, JsonParse, SourceFile};
 pub(crate) use salp_source::{json_read, last_valid_json};
+pub(crate) use workspace::ReadRows;
 pub use workspace::{IndexWorkspace, IndexWorkspaceInputs};
 
 /// What a host writes: source files, and projects made of them.
@@ -447,7 +448,7 @@ pub struct FeatureGroups {
 
 pub fn pack_feature_groups(db: &IndexDatabase, workspace: IndexWorkspace) -> &FeatureGroups {
     let state = workspace.state(db);
-    state.groups.get_or_init(|| {
+    state.facts.derived.feature_groups.get_or_init(|| {
         Arc::new(FeatureGroups {
             groups: crate::pack_spider::feature_groups_with_graph_and_classification(
                 &state.facts.store,
@@ -496,7 +497,7 @@ impl PartialEq for JigsawPackView {
 impl Eq for JigsawPackView {}
 pub fn jigsaw_pack(db: &IndexDatabase, workspace: IndexWorkspace) -> &JigsawPackView {
     let state = workspace.state(db);
-    state.jigsaw.get_or_init(|| {
+    state.facts.derived.jigsaw.get_or_init(|| {
         let roots = state.roots();
         let typed = state
             .files()
@@ -517,9 +518,9 @@ pub fn jigsaw_pack(db: &IndexDatabase, workspace: IndexWorkspace) -> &JigsawPack
             }
             Ok(Arc::clone(document))
         });
-        JigsawPackView {
+        Arc::new(JigsawPackView {
             pack: pack.map(Arc::new),
-        }
+        })
     })
 }
 
@@ -623,9 +624,8 @@ pub fn jigsaw_preview_sources(
 
 /// PackSpider's one-hop edges, for feature groups and the reference graph.
 fn pack_spider_graph(state: &workspace::State) -> &Arc<crate::PackSpiderGraph> {
-    state
-        .graph
-        .get_or_init(|| Arc::new(crate::PackSpiderGraph::build(&state.facts.store)))
+    let graph = &state.facts.derived.graph;
+    graph.get_or_init(|| Arc::new(crate::PackSpiderGraph::build(&state.facts.store)))
 }
 
 /// Who uses each file and what it uses.
@@ -634,7 +634,7 @@ pub fn pack_reference_graph(
     workspace: IndexWorkspace,
 ) -> &Arc<crate::ReferenceGraph> {
     let state = workspace.state(db);
-    state.references.get_or_init(|| {
+    state.facts.derived.references.get_or_init(|| {
         Arc::new(crate::ReferenceGraph::new(
             &state.facts.store,
             Arc::clone(pack_spider_graph(state)),
@@ -650,7 +650,7 @@ pub struct UnusedFilesView {
 /// while a build may still add uses: any kind of file can name some asset.
 pub fn pack_unused_files(db: &IndexDatabase, workspace: IndexWorkspace) -> &UnusedFilesView {
     let state = workspace.state(db);
-    state.unused_files.get_or_init(|| {
+    state.facts.derived.unused_files.get_or_init(|| {
         if state.facts.unbuilt(&state.pack(db)).may_use(None) {
             return Arc::new(UnusedFilesView { files: Vec::new() });
         }
@@ -828,9 +828,7 @@ impl Eq for SchemaContextView {}
 
 pub fn schema_context(db: &IndexDatabase, workspace: IndexWorkspace) -> &SchemaContextView {
     let state = workspace.state(db);
-    state.schema.get_or_init(|| SchemaContextView {
-        context: Arc::clone(state.facts.context(&state.pack(db))),
-    })
+    &state.facts.schema_contexts(&state.pack(db)).project
 }
 
 /// A context of one active file with everything it was made from. Comparing
@@ -925,7 +923,8 @@ pub fn active_schema_context(
     active: SourceFile,
 ) -> SchemaContextView {
     let state = workspace.state(db);
-    let base = &schema_context(db, workspace).context;
+    let contexts = state.facts.schema_contexts(&state.pack(db));
+    let base = &contexts.project.context;
     // The active file's build output holds what its transforms (`@import`,
     // `@extend`) added. Its facts join the authored ones, which stay current
     // while the next build catches up with edits; until then, what an edit
@@ -942,8 +941,7 @@ pub fn active_schema_context(
         .map(|file| state.rows(db, file))
         .collect();
     let template = users.is_some_and(<[_]>::is_empty);
-    state
-        .facts
+    contexts
         .active(active, |held| {
             ActiveContext::new(db, held, base, active, rows, template)
         })

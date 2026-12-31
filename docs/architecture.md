@@ -40,7 +40,7 @@ One thread owns the analysis of a project. It applies edits and hands out work. 
 - **`write()` is the only way to change anything** (`LiveDatabase` in `salp_analysis`, `IndexDatabase` in `salp_bedrock`). It tells outdated jobs to stop and returns the files and settings to change. As long as you hold them, nothing can be derived, so no answer is ever made from half a change.
 - Deriving something must not read files or have other side effects. Load the content first and pass it in as an input.
 - Only the host publishes changes. Changes to texts and changes to the list of files are separate.
-- Nothing records who reads what. **Whoever derives something new from several files also has to say what makes it stale.** The rules are in `facts.rs` and `index_queries/workspace.rs` of `salp_bedrock`. The random tests there compare an updated index with a new one, so add your result to that comparison.
+- Nothing records who reads what. **Whoever derives something new from several files also has to say what makes it stale.** Add one entry to the table in `derived.rs` of `salp_bedrock`, which explains how. It does not compile without its rule. Then add the result to `assert_matches_fresh` in the index tests, so random edits compare it with a new index.
 - A plugin runs outside of all this, even if it replaces a builtin loader, because it can do anything.
 
 ## Builds

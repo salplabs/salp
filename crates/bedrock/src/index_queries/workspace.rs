@@ -6,14 +6,13 @@
 //! database updates are therefore always its own earlier ones, a snapshot
 //! keeps its answers, and neither waits for the other.
 
-use super::{
-    FeatureGroups, IndexDatabase, IndexInputs, IndexSnapshot, SchemaContextView, UnusedFilesView,
-};
-use crate::facts::{position, Change, Facts, Files, Input, Memo, Outputs, Pack};
+use super::{IndexDatabase, IndexInputs, IndexSnapshot};
+use crate::derived::Effect;
+use crate::facts::{position, Change, Facts, Files, Input, Outputs, Pack};
 use crate::pack_spider::SharedLightningEntry;
 use crate::{BedrockProjectSettings, PackRoots};
 use salp_source::SourceFile;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -185,7 +184,7 @@ enum WarmState {
 }
 
 /// A file's rows with the generation they were read at.
-type ReadRows = (u64, Option<SharedLightningEntry>);
+pub(crate) type ReadRows = (u64, Option<SharedLightningEntry>);
 
 struct WarmRows {
     /// The project whose files these are. A later file list starts from them
@@ -286,17 +285,6 @@ pub(super) struct State {
     /// One bit per file handle.
     members: Arc<[u64]>,
     pub facts: Facts,
-    outputs: OnceLock<Outputs>,
-    /// Rows of files that are not members: stale outputs and files open
-    /// beside the output that stands for them.
-    others: Memo<HashMap<SourceFile, ReadRows>>,
-    pub schema: OnceLock<SchemaContextView>,
-    pub snapshot: OnceLock<IndexSnapshot>,
-    pub graph: OnceLock<Arc<crate::PackSpiderGraph>>,
-    pub references: OnceLock<Arc<crate::ReferenceGraph>>,
-    pub groups: OnceLock<Arc<FeatureGroups>>,
-    pub jigsaw: OnceLock<super::JigsawPackView>,
-    pub unused_files: OnceLock<Arc<UnusedFilesView>>,
 }
 
 fn members(files: &[SourceFile]) -> Arc<[u64]> {
@@ -367,15 +355,6 @@ impl State {
             members: members(&files),
             files,
             facts,
-            outputs: OnceLock::new(),
-            others: Memo::default(),
-            schema: OnceLock::new(),
-            snapshot: OnceLock::new(),
-            graph: OnceLock::new(),
-            references: OnceLock::new(),
-            groups: OnceLock::new(),
-            jigsaw: OnceLock::new(),
-            unused_files: OnceLock::new(),
         }
     }
 
@@ -448,35 +427,13 @@ impl State {
                 })
                 .collect()
         };
-        if !same_data {
-            state.facts.forget_settings();
+        if !same_data || changed.iter().any(|file| outputs.contains(file)) {
+            state.facts.derived.forget(Effect::Settings);
             state.data = Arc::clone(data);
         }
-        if !same_data || changed.iter().any(|file| outputs.contains(file)) {
-            state.outputs.take();
-            state.facts.forget_settings();
-        }
         state.generation = db.generation();
-        // The index snapshot holds the tables about to be edited.
-        state.snapshot.take();
-        state.schema.take();
-        let files = Arc::clone(&state.files);
-        let effect = state
-            .facts
-            .apply(&Self::pack_of(db, data, &files), &changes);
-        if effect.membership {
-            state.others.get_mut().clear();
-        }
-        if effect.rows || effect.membership {
-            state.graph.take();
-            state.references.take();
-            state.groups.take();
-        }
-        if effect.jigsaw {
-            state.jigsaw.take();
-        }
-        // Any text may mention an asset.
-        state.unused_files.take();
+        let pack = Self::pack_of(db, data, &state.files);
+        state.facts.apply(&pack, &changes);
         this
     }
 
@@ -522,7 +479,7 @@ impl State {
             return self.facts.store.shared(path).cloned();
         }
         let generation = file.generation(db);
-        if let Some((read, rows)) = self.others.lock().get(&file) {
+        if let Some((read, rows)) = self.facts.derived.others.lock().get(&file) {
             if *read == generation {
                 return rows.clone();
             }
@@ -533,7 +490,9 @@ impl State {
             &self.facts.paths,
             &Default::default(),
         );
-        self.others.lock().insert(file, (generation, rows.clone()));
+        let mut others = self.facts.derived.others.lock();
+        others.insert(file, (generation, rows.clone()));
+        drop(others);
         rows
     }
 
@@ -542,12 +501,9 @@ impl State {
     }
 
     pub fn index(&self, db: &IndexDatabase) -> &IndexSnapshot {
-        self.snapshot.get_or_init(|| IndexSnapshot {
-            index: Arc::clone(self.facts.index(
-                &self.pack(db),
-                &self.data.keep,
-                self.outputs.get_or_init(|| self.read_outputs(db)),
-            )),
+        let outputs = &self.facts.derived.outputs;
+        self.facts.index(&self.pack(db), &self.data.keep, || {
+            outputs.get_or_init(|| Arc::new(self.read_outputs(db)))
         })
     }
 
@@ -578,25 +534,6 @@ impl State {
             )),
             words: words.into(),
         }
-    }
-}
-
-#[cfg(test)]
-impl State {
-    /// See [`Facts::places`].
-    pub fn places(&self) -> Vec<(&'static str, Option<usize>)> {
-        fn at<T>(fact: Option<&Arc<T>>) -> Option<usize> {
-            fact.map(|fact| Arc::as_ptr(fact) as usize)
-        }
-        let jigsaw = self.jigsaw.get().and_then(|view| view.pack.as_ref().ok());
-        let mut places = self.facts.places();
-        places.extend([
-            ("reference graph", at(self.references.get())),
-            ("feature groups", at(self.groups.get())),
-            ("jigsaw pack", at(jigsaw)),
-            ("unused files", at(self.unused_files.get())),
-        ]);
-        places
     }
 }
 
