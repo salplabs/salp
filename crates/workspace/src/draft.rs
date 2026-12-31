@@ -1534,6 +1534,142 @@ fn is_project_root(path: &Utf8Path) -> bool {
     path.as_str().is_empty() || path.as_str() == "."
 }
 
+impl DraftFs {
+    /// Move a file or folder. Only `replace` lets a file take the place of
+    /// another one, or a folder that of an empty one.
+    async fn rename_path(
+        &self,
+        from: &Utf8Path,
+        to: &Utf8Path,
+        replace: bool,
+    ) -> Result<(), FsError> {
+        if describes_project(to) {
+            return Ok(());
+        }
+        match (is_internal(from.as_str()), is_internal(to.as_str())) {
+            (true, true) if replace => return self.base.rename(from, to).await,
+            (true, true) => return self.base.publish_new(from, to).await,
+            (false, false) => {}
+            _ => {
+                return Err(FsError::Other(
+                    "a draft cannot move files in or out of `salp/.local`".into(),
+                ))
+            }
+        }
+        let source = draft_key(from)?;
+        let destination = draft_key(to)?;
+        let mut writing = self.begin_write().await?;
+        let directory = self.metadata_loaded(&source).await?.is_dir;
+        if source == destination {
+            return Ok(());
+        }
+        if directory
+            && (destination.starts_with(source.as_path())
+                || source.starts_with(destination.as_path()))
+        {
+            return Err(FsError::Other(format!(
+                "cannot move overlapping directories `{source}` and `{destination}`"
+            )));
+        }
+        // Check under the same lock as the move. Another handle can
+        // have populated the destination since the explorer listed it.
+        if directory || !replace {
+            match self.metadata_loaded(&destination).await {
+                Err(FsError::NotFound { .. }) => {}
+                Err(error) => return Err(error),
+                Ok(found) => {
+                    // A draft edit at another spelling is independent
+                    // even when both names refer to one project folder.
+                    let same = self.overlay(&destination).is_none()
+                        && self.base.case_insensitive().await?
+                        && self.same_spelling_target(&source, &destination).await?;
+                    if !same
+                        && (!replace
+                            || !found.is_dir
+                            || !self.read_dir_loaded(&destination).await?.is_empty())
+                    {
+                        return Err(FsError::Io {
+                            path: source.into_path_buf(),
+                            operation: "rename",
+                            kind: std::io::ErrorKind::AlreadyExists,
+                            message: format!("`{destination}` already exists"),
+                        });
+                    }
+                }
+            }
+        }
+        // A file walk alone cannot see empty inherited directories.
+        let mut files = Vec::new();
+        if directory {
+            let mut pending = vec![source.as_path().to_owned()];
+            while let Some(dir) = pending.pop() {
+                let mut entries = self.read_dir_loaded(&dir).await?;
+                entries.retain(|entry| !is_internal(entry.path.as_str()));
+                if entries.is_empty() {
+                    let below = dir.strip_prefix(source.as_path()).expect("below source");
+                    writing.state.create_directory(&destination.join(below));
+                }
+                for entry in entries {
+                    if entry.is_dir {
+                        if self.base.is_link(&entry.path).await? {
+                            return Err(FsError::Other(format!(
+                                "cannot move a linked directory `{}`",
+                                entry.path
+                            )));
+                        }
+                        pending.push(entry.path);
+                    } else {
+                        files.push(entry.path);
+                    }
+                }
+            }
+            if files.is_empty() {
+                // Moving an empty project directory back has no file
+                // edits that would otherwise clear its removal marker.
+                writing.state.removed_dirs.remove(&destination);
+            }
+        } else {
+            files.push(source.as_path().to_owned());
+        }
+        let mut replacements = Vec::new();
+        let mut edits = Vec::with_capacity(files.len() * 2);
+        for file in files {
+            let bytes = writing.read(&file).await?;
+            let below = file
+                .strip_prefix(source.as_path())
+                .unwrap_or(Utf8Path::new(""));
+            let target = match below.as_str().is_empty() {
+                true => destination.as_path().to_owned(),
+                false => destination.join(below),
+            };
+            // If the original disappeared, the volume can no longer resolve
+            // Unicode aliases. Carry the first rename through this move.
+            if let Some(old) = writing
+                .state
+                .files
+                .get_path(&file)
+                .and_then(|entry| entry.replaces.clone())
+            {
+                replacements.push((draft_key(&target)?, old));
+            }
+            edits.push((file, None));
+            edits.push((target, Some(bytes)));
+        }
+        writing.stage(edits).await?;
+        if directory {
+            self.hide_directory(&mut writing.state, source).await?;
+        }
+        for (path, old) in replacements {
+            if let Some(file) = writing.state.files.get_mut(&path) {
+                if file.base.is_none() && file.replaces.is_none() {
+                    file.replaces = Some(old);
+                }
+            }
+        }
+        self.commit(writing.state).await
+    }
+}
+
 impl ProjectFs for DraftFs {
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         Box::pin(async move {
@@ -1729,138 +1865,11 @@ impl ProjectFs for DraftFs {
     }
 
     fn publish_new<'a>(&'a self, from: &'a Utf8Path, to: &'a Utf8Path) -> FsFuture<'a, ()> {
-        if is_internal(from.as_str()) && is_internal(to.as_str()) {
-            return self.base.publish_new(from, to);
-        }
-        Box::pin(async {
-            Err(FsError::Unsupported {
-                operation: "publish outside draft storage",
-            })
-        })
+        Box::pin(self.rename_path(from, to, false))
     }
 
     fn rename<'a>(&'a self, from: &'a Utf8Path, to: &'a Utf8Path) -> FsFuture<'a, ()> {
-        Box::pin(async move {
-            if describes_project(to) {
-                return Ok(());
-            }
-            match (is_internal(from.as_str()), is_internal(to.as_str())) {
-                (true, true) => return self.base.rename(from, to).await,
-                (false, false) => {}
-                _ => {
-                    return Err(FsError::Other(
-                        "a draft cannot move files in or out of `salp/.local`".into(),
-                    ))
-                }
-            }
-            let source = draft_key(from)?;
-            let destination = draft_key(to)?;
-            let mut writing = self.begin_write().await?;
-            let directory = self.metadata_loaded(&source).await?.is_dir;
-            if source == destination {
-                return Ok(());
-            }
-            if directory
-                && (destination.starts_with(source.as_path())
-                    || source.starts_with(destination.as_path()))
-            {
-                return Err(FsError::Other(format!(
-                    "cannot move overlapping directories `{source}` and `{destination}`"
-                )));
-            }
-            // Check under the same lock as the move. Another handle can
-            // have populated the destination since the explorer listed it.
-            if directory {
-                match self.metadata_loaded(&destination).await {
-                    Err(FsError::NotFound { .. }) => {}
-                    Err(error) => return Err(error),
-                    Ok(found) => {
-                        // A draft edit at another spelling is independent
-                        // even when both names refer to one project folder.
-                        let same = self.overlay(&destination).is_none()
-                            && self.base.case_insensitive().await?
-                            && self.same_spelling_target(&source, &destination).await?;
-                        if !same
-                            && (!found.is_dir
-                                || !self.read_dir_loaded(&destination).await?.is_empty())
-                        {
-                            return Err(FsError::Other(format!(
-                                "cannot move `{source}`: `{destination}` already exists"
-                            )));
-                        }
-                    }
-                }
-            }
-            // A file walk alone cannot see empty inherited directories.
-            let mut files = Vec::new();
-            if directory {
-                let mut pending = vec![source.as_path().to_owned()];
-                while let Some(dir) = pending.pop() {
-                    let mut entries = self.read_dir_loaded(&dir).await?;
-                    entries.retain(|entry| !is_internal(entry.path.as_str()));
-                    if entries.is_empty() {
-                        let below = dir.strip_prefix(source.as_path()).expect("below source");
-                        writing.state.create_directory(&destination.join(below));
-                    }
-                    for entry in entries {
-                        if entry.is_dir {
-                            if self.base.is_link(&entry.path).await? {
-                                return Err(FsError::Other(format!(
-                                    "cannot move a linked directory `{}`",
-                                    entry.path
-                                )));
-                            }
-                            pending.push(entry.path);
-                        } else {
-                            files.push(entry.path);
-                        }
-                    }
-                }
-                if files.is_empty() {
-                    // Moving an empty project directory back has no file
-                    // edits that would otherwise clear its removal marker.
-                    writing.state.removed_dirs.remove(&destination);
-                }
-            } else {
-                files.push(source.as_path().to_owned());
-            }
-            let mut replacements = Vec::new();
-            let mut edits = Vec::with_capacity(files.len() * 2);
-            for file in files {
-                let bytes = writing.read(&file).await?;
-                let below = file
-                    .strip_prefix(source.as_path())
-                    .unwrap_or(Utf8Path::new(""));
-                let target = match below.as_str().is_empty() {
-                    true => destination.as_path().to_owned(),
-                    false => destination.join(below),
-                };
-                // If the original disappeared, the volume can no longer resolve
-                // Unicode aliases. Carry the first rename through this move.
-                if let Some(old) = writing
-                    .state
-                    .files
-                    .get_path(&file)
-                    .and_then(|entry| entry.replaces.clone())
-                {
-                    replacements.push((draft_key(&target)?, old));
-                }
-                edits.push((file, None));
-                edits.push((target, Some(bytes)));
-            }
-            writing.stage(edits).await?;
-            if directory {
-                self.hide_directory(&mut writing.state, source).await?;
-            }
-            for (path, old) in replacements {
-                if let Some(file) = writing.state.files.get_mut(&path) {
-                    if file.base.is_none() && file.replaces.is_none() {
-                        file.replaces = Some(old);
-                    }
-                }
-            }
-            self.commit(writing.state).await
-        })
+        Box::pin(self.rename_path(from, to, true))
     }
 
     fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
@@ -1882,6 +1891,19 @@ impl ProjectFs for DraftFs {
             // exists while the draft is open and becomes real with its first file.
             let mut state = self.write_state();
             state.create_directory(path);
+            Ok(())
+        })
+    }
+
+    /// Only for a folder this draft created. If anything lies in it by now, it
+    /// goes on existing through that.
+    fn remove_empty_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            if is_internal(path.as_str()) {
+                return self.base.remove_empty_dir(path).await;
+            }
+            let folder = PathKey::from(path.to_owned());
+            self.write_state().created_dirs.remove(&folder);
             Ok(())
         })
     }

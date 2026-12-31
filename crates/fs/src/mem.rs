@@ -85,7 +85,11 @@ impl MemFs {
             let to = Self::normalize(to);
             let mut inner = self.inner.write().expect("memfs lock");
             if !replace && (inner.files.contains_path(&to) || inner.dirs.contains_path(&to)) {
-                return Err(FsError::Other(format!("`{to}` already exists")));
+                return Err(FsError::from_io(
+                    to,
+                    "rename to",
+                    std::io::ErrorKind::AlreadyExists.into(),
+                ));
             }
             if !inner.files.contains_path(&from) {
                 return Err(FsError::NotFound { path: from });

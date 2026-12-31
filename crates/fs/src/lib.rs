@@ -15,6 +15,8 @@ mod native;
 mod path_key;
 mod path_table;
 mod path_util;
+#[cfg(not(target_arch = "wasm32"))]
+mod rename;
 mod shared_source;
 pub use shared_source::SharedSource;
 mod subtree;
@@ -33,6 +35,8 @@ pub use path_util::{
     has_root_or_prefix, normalize_lexical_path, normalize_pack_path, normalize_path_separators,
     normalize_slashes, project_child, project_path,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use rename::rename_exclusive;
 pub use subtree::{any_within_sorted, is_below, is_within, remove_subtree, PathSubtreeExt};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::CaselessFs;
@@ -376,11 +380,13 @@ pub trait ProjectFs: Send + Sync {
         })
     }
 
-    /// Publish a staged file only if no other writer has created the destination.
+    /// Move a file, or a folder where the backend can, but never onto anything:
+    /// an `AlreadyExists` error says that the new name is taken. Changing only
+    /// upper and lower case works on disks that ignore it, too.
     fn publish_new<'a>(&'a self, _from: &'a Utf8Path, _to: &'a Utf8Path) -> FsFuture<'a, ()> {
         Box::pin(async {
             Err(FsError::Unsupported {
-                operation: "publish without replacing",
+                operation: "rename without replacing",
             })
         })
     }

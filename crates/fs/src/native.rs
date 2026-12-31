@@ -1068,28 +1068,18 @@ impl ProjectFs for NativeFs {
         Box::pin(async move {
             fs::rename(self.resolve_mut(from)?, self.resolve_mut(to)?)
                 .await
-                .map_err(|error| FsError::Io {
-                    path: from.to_owned(),
-                    operation: "rename",
-                    kind: error.kind(),
-                    message: format!("to `{to}`: {error}"),
-                })
+                .map_err(|error| rename_error(from, to, error))
         })
     }
 
     fn publish_new<'a>(&'a self, from: &'a Utf8Path, to: &'a Utf8Path) -> FsFuture<'a, ()> {
         Box::pin(async move {
-            // Linking a private staged copy fails atomically if another
-            // program has put a file back. No project file is linked.
             let source = self.resolve_mut(from)?;
             let target = self.resolve_mut(to)?;
-            tokio::task::spawn_blocking(move || {
-                publish_file(&source, &target, |a, b| std::fs::hard_link(a, b))
-            })
-            .await
-            .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
-            .map_err(|error| FsError::from_io(to.to_owned(), "publish", error))?;
-            self.remove_file(from).await
+            tokio::task::spawn_blocking(move || rename_new(&source, &target))
+                .await
+                .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
+                .map_err(|error| rename_error(from, to, error))
         })
     }
 
@@ -1376,6 +1366,59 @@ fn respell_folder(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn rename_error(from: &Utf8Path, to: &Utf8Path, error: std::io::Error) -> FsError {
+    FsError::Io {
+        path: from.to_owned(),
+        operation: "rename",
+        kind: error.kind(),
+        message: format!("to `{to}`: {error}"),
+    }
+}
+
+/// See [`ProjectFs::publish_new`].
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    let renamed = match crate::rename_exclusive(from, to) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::Unsupported | ErrorKind::InvalidInput
+            ) =>
+        {
+            rename_new_in_steps(from, to)
+        }
+        result => result,
+    };
+    // A disk that ignores case may call the new spelling taken, by the file
+    // itself. Windows just renames it.
+    #[cfg(unix)]
+    if renamed
+        .as_ref()
+        .is_err_and(|error| error.kind() == ErrorKind::AlreadyExists)
+        && same_file(
+            &std::fs::symlink_metadata(from)?,
+            &std::fs::symlink_metadata(to)?,
+        )
+    {
+        return std::fs::rename(from, to);
+    }
+    renamed
+}
+
+/// [`rename_new`] for FAT and network volumes that can't do it at once. A name
+/// is claimed by creating it, so nothing is replaced here either.
+fn rename_new_in_steps(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !std::fs::symlink_metadata(from)?.is_dir() {
+        publish_file(from, to, |a, b| std::fs::hard_link(a, b))?;
+        return std::fs::remove_file(from);
+    }
+    std::fs::create_dir(to)?;
+    // This fails once the new folder isn't empty any more.
+    std::fs::rename(from, to).inspect_err(|_| {
+        let _ = std::fs::remove_dir(to);
+    })
+}
+
 fn publish_file(
     source: &Path,
     target: &Path,
@@ -1563,6 +1606,45 @@ mod tests {
         assert_eq!(copied.unwrap(), b"complete");
         assert_eq!(collision.unwrap_err().kind(), ErrorKind::AlreadyExists);
         assert_eq!(retained, b"someone else");
+    }
+
+    #[test]
+    fn renaming_to_a_new_name_never_replaces_anything() {
+        type Rename = fn(&Path, &Path) -> std::io::Result<()>;
+        for (name, rename) in [
+            ("once", rename_new as Rename),
+            ("steps", rename_new_in_steps as Rename),
+        ] {
+            let root =
+                std::env::temp_dir().join(format!("salp-fs-rename-{name}-{}", std::process::id()));
+            let at = |path: &str| root.join(path);
+            std::fs::create_dir_all(at("folder")).unwrap();
+            std::fs::create_dir(at("empty")).unwrap();
+            std::fs::write(at("a"), b"a").unwrap();
+            std::fs::write(at("folder/b"), b"b").unwrap();
+            let refused = [
+                ("a", "folder/b"),
+                ("a", "empty"),
+                ("folder", "a"),
+                ("folder", "empty"),
+            ]
+            .map(|(from, to)| rename(&at(from), &at(to)).map_err(|error| error.kind()));
+            let kept = [std::fs::read(at("a")), std::fs::read(at("folder/b"))];
+            let moved =
+                [("a", "c"), ("folder", "new")].map(|(from, to)| rename(&at(from), &at(to)));
+            let found = [std::fs::read(at("c")), std::fs::read(at("new/b"))];
+            let left = at("a").exists() || at("folder").exists();
+            std::fs::remove_dir_all(&root).unwrap();
+            assert_eq!(
+                refused,
+                [Err(std::io::ErrorKind::AlreadyExists); 4],
+                "{name}"
+            );
+            assert_eq!(kept.map(Result::unwrap), [b"a", b"b"], "{name}");
+            assert!(moved.iter().all(Result::is_ok), "{name}: {moved:?}");
+            assert_eq!(found.map(Result::unwrap), [b"a", b"b"], "{name}");
+            assert!(!left, "{name}");
+        }
     }
 
     #[tokio::test]
