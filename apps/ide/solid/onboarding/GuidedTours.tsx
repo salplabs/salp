@@ -1,7 +1,8 @@
 import { createMemo, For, Match, Switch } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { GuidedTour, type GuidedTourStep } from '@salpland/ui'
-import { guidedTour, type TourBlock, type TourStepSpec } from '~/shared/guidedTours'
+import { GUIDED_TOURS } from '~/shared/guidedTours'
+import { guidedTourSteps, type TourBlock, type TourStepSpec } from '~/shared/guidedTourSteps'
 import type { GuidedTours as Tours } from '../runtime/windows/tours'
 
 type Run = { text: string; kind: 'plain' | 'strong' | 'code' }
@@ -83,22 +84,20 @@ function stepView(spec: TourStepSpec, tours: Tours): GuidedTourStep {
   }
 }
 
-/** The tour the session has on screen, rendered from the shared tour catalog. */
+/** The tour the session has on screen, rendered from what `guidedTourSteps.ts` says. */
 export function GuidedTours(props: { tours: Tours }) {
-  const definition = createMemo(() => {
-    const id = props.tours.tour()?.id
-    return id ? guidedTour(id) : undefined
+  const id = createMemo(() => props.tours.tour()?.id)
+  const title = () => GUIDED_TOURS.find(tour => tour.id === id())?.title
+  const steps = createMemo(() => {
+    const shown = id()
+    return shown
+      ? guidedTourSteps(shown, props.tours.environment()).map(spec => stepView(spec, props.tours))
+      : []
   })
-  const steps = createMemo(
-    () =>
-      definition()
-        ?.steps(props.tours.environment())
-        .map(spec => stepView(spec, props.tours)) ?? []
-  )
   return (
     <GuidedTour
-      open={!!definition() && steps().length > 0}
-      label={definition()?.title ?? 'Guided tour'}
+      open={steps().length > 0}
+      label={title() ?? 'Guided tour'}
       steps={steps()}
       step={props.tours.tour()?.step ?? 0}
       onStepChange={step => props.tours.setStep(step)}

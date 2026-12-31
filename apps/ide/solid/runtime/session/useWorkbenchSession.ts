@@ -4,8 +4,6 @@ import { AgentViewKey } from '../agent/agentViewKey'
 import { createNotices } from '../notices'
 import { useUiExtensions } from '../extensions/useUiExtensions'
 import { createFeatureStudioModel } from '../featureStudio'
-import { createSettings } from '../windows/settings'
-import { createSessionTours } from '../windows/sessionTours'
 
 import { createLatePart } from '~/runtime/latePart'
 import { useIdeIndexPage } from '~/pages/useIdeIndexPage'
@@ -132,11 +130,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     currentProject: page.library.workspace.currentProject,
     reportError
   })
-  const windows = {
-    page,
-    settings: createSettings(page, colorMode),
-    tours: createSessionTours({ page, host })
-  }
+  const windows = { page, commands: host.commands, colorMode }
   const context = {
     page,
     host,

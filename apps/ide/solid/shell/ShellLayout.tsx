@@ -332,10 +332,10 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
           <Show when={sidebarMounted()}>
             <NativeSidebarPanels state={state} host={props.host} outlets={props.outlets} />
           </Show>
-          <Show when={deferredChrome() && snapshot().ready && props.host.getWindows?.()}>
+          <Show when={deferredChrome() && snapshot().ready && props.host.getWindows?.()} keyed>
             {windows => (
               <Loading>
-                <NativeWindows windows={windows()} />
+                <NativeWindows windows={windows} />
               </Loading>
             )}
           </Show>

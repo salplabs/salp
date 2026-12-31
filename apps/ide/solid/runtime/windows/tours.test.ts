@@ -1,7 +1,7 @@
 import { memoryStorage } from '../../../test/memoryStorage'
 import { createRoot, createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import type { TourEnvironment } from '~/shared/guidedTours'
+import type { TourEnvironment } from '~/shared/guidedTourSteps'
 import {
   GUIDED_TOURS_OFFERED_KEY,
   guidedTourOffer,
