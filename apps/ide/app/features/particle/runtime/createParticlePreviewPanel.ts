@@ -11,7 +11,8 @@ import { valueOf } from '@salplabs/json-source/tape'
 import {
   parseParticleDocument,
   type ParticleDiagnostic,
-  type ParticleDocument
+  type ParticleDocument,
+  type ParticleTextureStatus
 } from '@salplabs/particle-renderer/core'
 import type {
   ParticleEffectInstance,
@@ -19,6 +20,7 @@ import type {
   TextureSource
 } from '@salplabs/particle-renderer'
 import { assetPathsMatch, resolvePreviewTextureSource } from '~/shared/preview/assetStore'
+import { missingTexture, type MissingAsset } from '~/shared/preview/missingAssets'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { FeatureRuntime } from '../../studio/runtime/featureRuntime'
@@ -48,6 +50,7 @@ export function createParticlePreviewPanel(
   const loading = createSignal(true)
   const error = createSignal<string | null>(null)
   const status = createSignal<string | null>(null)
+  const missing = createSignal<readonly MissingAsset[]>([])
   const playing = createSignal(props.initialPlaying ?? true)
   const previewTime = createSignal(0)
   const previewDuration = createSignal(10)
@@ -465,25 +468,15 @@ export function createParticlePreviewPanel(
     },
     canvasHostRef,
     resize,
-    previewStatus
+    showTextureStatus
   })
 
-  function previewStatus(
-    texture: { state: string; reference?: string; reason?: string; missing?: boolean },
-    linkedPath: string | null
-  ) {
-    if (texture.state === 'fallback') {
-      const name = texture.reference ? `“${texture.reference}”` : 'The texture'
-      if (texture.missing === false)
-        return `${name} could not be decoded (${texture.reason ?? 'unsupported image'}). Showing a placeholder.`
-      // Vanilla atlases are referenced constantly but never part of a project.
-      const vanilla =
-        texture.reference && /^textures\/particle\//i.test(texture.reference)
-          ? ' Vanilla textures are not bundled with Salp; add the image to your resource pack or pick a sprite.'
-          : ''
-      return `${name} is not in this project, so a placeholder is shown.${vanilla}`
-    }
-    return linkedPath ? null : 'No texture is set, so particles render untextured.'
+  /** Say what keeps the particles from their texture; both messages go once it loads. */
+  function showTextureStatus(texture: ParticleTextureStatus, linkedPath: string | null) {
+    const name = texture.reference ?? linkedPath
+    const isMissing = texture.state === 'fallback' && name
+    missing[1](isMissing ? [missingTexture(name, texture.missing === false)] : [])
+    status[1](name ? null : 'No texture is set, so particles render untextured.')
   }
 
   let sourceRequest = 0
@@ -557,7 +550,7 @@ export function createParticlePreviewPanel(
         if (resolvedPath && (!texturePath || !assetPathsMatch(texturePath, resolvedPath))) {
           bindTexturePath(resolvedPath)
         }
-        status[1](previewStatus(effect.textureStatus, texturePath))
+        showTextureStatus(effect.textureStatus, texturePath)
       }
       error[1](null)
       requestFrame()
@@ -634,7 +627,7 @@ export function createParticlePreviewPanel(
       })
       if (!runtimeSession.isCurrent(generation) || runtime() !== active) return
       const effect = active.effects.values().next().value
-      if (effect) status[1](previewStatus(effect.textureStatus, texturePath))
+      if (effect) showTextureStatus(effect.textureStatus, texturePath)
       requestFrame()
       return
     }
@@ -861,6 +854,7 @@ export function createParticlePreviewPanel(
     loading,
     error,
     status,
+    missing,
     playing,
     cameraView,
     previewSettings,

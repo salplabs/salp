@@ -23,6 +23,7 @@ const playback = vi.hoisted(() => ({
   rateMode: 'steady',
   emits: 0,
   texturePath: null as string | null,
+  textureStatus: null as object | null,
   seek: null as ((time: number) => Promise<void>) | null
 }))
 // jsdom calls itself WebKit, where the last frame is drawn more than once.
@@ -60,7 +61,10 @@ vi.mock('@salplabs/particle-renderer', async () => {
         definition: { rateMode: playback.rateMode },
         activeParticleCount: 0,
         timeSeconds: 0,
-        textureStatus: { state: 'ready', resolvedPath: playback.texturePath ?? undefined },
+        textureStatus: playback.textureStatus ?? {
+          state: 'ready',
+          resolvedPath: playback.texturePath ?? undefined
+        },
         emit() {
           playback.emits++
         }
@@ -87,7 +91,13 @@ vi.mock('@salplabs/particle-renderer', async () => {
 })
 beforeEach(() => {
   Object.assign(counts, { renderer: 0, rendererDispose: 0, controls: 0, controlsDispose: 0 })
-  Object.assign(playback, { rateMode: 'steady', emits: 0, texturePath: null, seek: null })
+  Object.assign(playback, {
+    rateMode: 'steady',
+    emits: 0,
+    texturePath: null,
+    textureStatus: null,
+    seek: null
+  })
   vi.stubGlobal('requestAnimationFrame', () => 1)
   vi.stubGlobal('cancelAnimationFrame', () => {})
 })
@@ -264,8 +274,20 @@ describe('particle viewport lifecycle', () => {
     await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
     expect(api.exposed.getParticlePlaybackState().texturePath).toBe(playback.texturePath)
     expect(api.status[0]()).toBeNull()
+    expect(api.missing[0]()).toEqual([])
     wrapper.unmount()
     resource.dispose()
+  })
+
+  it.each([
+    [true, { kind: 'texture', name: 'textures/smoke' }],
+    [false, { kind: 'texture', name: 'textures/smoke', unreadable: true }]
+  ])('names a texture it cannot draw (missing: %s)', async (missing, asset) => {
+    playback.textureStatus = { state: 'fallback', reference: 'textures/smoke', missing }
+    const { api, wrapper } = mountPanel('missing-texture', { path: 'RP/particles/probe.json' })
+    await vi.waitFor(() => expect(api.missing[0]()).toEqual([asset]))
+    expect(api.status[0]()).toBeNull()
+    wrapper.unmount()
   })
 
   it('starts a paused manual preview without priming particles before readiness', async () => {

@@ -6,7 +6,8 @@ import { inferParticleDuration } from '@salplabs/editor-particle'
 import {
   BEDROCK_MODEL_UNITS_PER_BLOCK,
   parseParticleDocument,
-  type ParticleDocument
+  type ParticleDocument,
+  type ParticleTextureStatus
 } from '@salplabs/particle-renderer/core'
 import { ParticleRuntime } from '@salplabs/particle-renderer'
 import type {
@@ -86,10 +87,7 @@ type Context = {
   resizeObserver: ResizeObserver | null
   canvasHostRef: StudioCell<HTMLElement | null>
   resize: () => void
-  previewStatus: (
-    texture: { state: string; reference?: string; reason?: string; missing?: boolean },
-    linkedPath: string | null
-  ) => string | null
+  showTextureStatus: (texture: ParticleTextureStatus, linkedPath: string | null) => void
 }
 /** Shared particle preview mount algorithms, retaining the controller's single state owner. */
 export function createParticlePreviewMount(bindings: Context) {
@@ -357,7 +355,7 @@ export function createParticlePreviewMount(bindings: Context) {
         bindings.resizeObserver.observe(host)
       }
       bindings.loading[1](false)
-      bindings.status[1](bindings.previewStatus(instance.textureStatus, linkedTexturePath))
+      bindings.showTextureStatus(instance.textureStatus, linkedTexturePath)
       bindings.publishFrame(activeRuntime)
       bindings.requestFrame()
     } catch (err) {

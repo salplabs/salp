@@ -297,6 +297,7 @@ function ParticleWorkspace(props: {
                   preview={props.preview}
                   editable
                   onTexture={() => studio.reveal('look')}
+                  missing={studio.entity.missing()}
                   onDisplay={(key, value) => transport.updateSetting(key, value)}
                   selection={studio.picked() === null ? null : `Particle ${studio.picked()! + 1}`}
                   peak={studio.parts.linked() ? null : (studio.traces.effect()?.peak ?? null)}
