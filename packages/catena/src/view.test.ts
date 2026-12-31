@@ -124,6 +124,27 @@ it('moves one end of a wire, and removes the wire if it ends nowhere', () => {
   expect(calls.connect).not.toHaveBeenCalled()
 })
 
+it('shows no wire where the pointer was before while a pin is only pressed', () => {
+  const { graph, card, view, send, drag } = open()
+  const [from, to] = [card(100, 100), card(600, 100)]
+  const wire = graph.connect(rightPin(graph.firstRow[from]!), leftPin(graph.firstRow[to]!))
+  drag([150, 110], [150, 510])
+  const path = () => {
+    view.draw()
+    return view.element.querySelector('svg path')!.getAttribute('d') ?? ''
+  }
+  const [x, y] = [600, graph.pinY(leftPin(graph.firstRow[to]!))]
+  send('pointerdown', x, y)
+  expect(path()).toBe('')
+  send('pointermove', x - 50, y + 60)
+  expect(path()).toMatch(new RegExp(` ${x - 50} ${y + 60}$`))
+  view.cancel()
+  // The end of a wire that is there stays on its pin until the pointer takes it along.
+  send('pointerdown', x, y, { metaKey: true })
+  expect(view.scene.movedWire).toBe(wire)
+  expect(path()).toMatch(new RegExp(` ${x} ${y}$`))
+})
+
 it('snaps cards to the grid unless Alt is held, and puts them back on cancel', () => {
   const { graph, card, view, calls, send, drag } = open()
   const node = card(100, 100)

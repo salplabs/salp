@@ -318,11 +318,12 @@ export class GraphView {
   /** Draws what the pointer pulls. */
   #draft(): void {
     const { scene, graph } = this
-    const { scale, left, top, right, bottom, wirePin, wireTarget } = scene
+    const { scale, left, top, right, bottom, wirePin, wireTarget, movedWire } = scene
     const { accent, pins } = this.#theme ?? {}
     let path = right > left ? `M${left} ${top}H${right}V${bottom}H${left}Z` : ''
     let look = `${accent};fill:${accent};fill-opacity:.12`
-    if (wirePin !== NONE) {
+    // A press alone pulls no new wire yet.
+    if (wirePin !== NONE && (this.#hasMoved || movedWire !== NONE)) {
       const x0 = graph.pinX(wirePin)
       const y0 = graph.pinY(wirePin)
       const x1 = wireTarget === NONE ? scene.wireX : graph.pinX(wireTarget)
@@ -525,6 +526,8 @@ export class GraphView {
             ? graph.wireTo(wire)
             : graph.wireFrom(wire)
         scene.movedWire = isMoved ? wire : NONE
+        scene.wireX = graph.pinX(hoveredPin)
+        scene.wireY = graph.pinY(hoveredPin)
         scene.legalTypes = this.host.legalTypes(scene.wirePin)
       }
     } else if (hoveredNode !== NONE && this.#isHandle(hoveredNode)) {
