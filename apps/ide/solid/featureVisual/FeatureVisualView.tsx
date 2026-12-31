@@ -50,8 +50,8 @@ type Shown = { missing: readonly MissingAsset[] } & (
 )
 
 /** What keeps a visual that did not draw from being drawn. */
-function undrawnAssets(visual: FeatureVisual): MissingAsset[] {
-  if (visual.type === 'sprite') return [missingTexture(visual.texturePath)]
+function undrawnAssets(visual: FeatureVisual, unreadable: boolean): MissingAsset[] {
+  if (visual.type === 'sprite') return [missingTexture(visual.texturePath, unreadable)]
   if (visual.type === 'block') return [{ kind: 'texture', name: visual.identifier }]
   return []
 }
@@ -75,7 +75,7 @@ export function FeatureVisualView(props: FeatureVisualViewProps) {
           ({ type: 'none' } as const)
         const next = await show(context, visual, element, cleanups).catch((): Shown => ({
           type: 'none',
-          missing: undrawnAssets(visual)
+          missing: undrawnAssets(visual, true)
         }))
         if (live) setShown(next)
         else for (const cleanup of cleanups) cleanup()
@@ -95,22 +95,33 @@ export function FeatureVisualView(props: FeatureVisualViewProps) {
   ): Promise<Shown> {
     const missing = visual.type === 'model' ? missingGeometries(visual.owner) : []
     if (visual.type === 'model') {
-      const view = await drawers().modelView?.({ canvas: element, context, owner: visual.owner })
+      const view = await drawers()
+        .modelView?.({ canvas: element, context, owner: visual.owner })
+        .catch(() => {
+          const geometry = visual.owner.geometries.find(binding => binding.path)
+          if (geometry)
+            missing.push({ kind: 'geometry', name: geometry.identifier, unreadable: true })
+          return null
+        })
       if (view) {
         cleanups.push(() => view.dispose())
         return { type: 'model', missing: [...missing, ...view.missing] }
       }
     }
     // Blocks, sprites, structures and models without a viewport, as thumbnails draw them.
+    let hasBytes = false
     const image = await drawFlatVisual(visual, {
       context,
       release: visual.type === 'block' ? await previewRelease() : null,
       drawers: drawers(),
-      decode: decodeImageBytes,
+      decode: (path, bytes) => {
+        hasBytes = true
+        return decodeImageBytes(path, bytes)
+      },
       encodePng: imageDataToPngBytes,
       blockSize: 256
     })
-    if (!image) return { type: 'none', missing: [...missing, ...undrawnAssets(visual)] }
+    if (!image) return { type: 'none', missing: [...missing, ...undrawnAssets(visual, hasBytes)] }
     const url = await imageBytesToPreviewUrl('visual.png', image.png)
     cleanups.push(() => URL.revokeObjectURL(url))
     return { type: 'image', url, pixelated: image.pixelated, missing }

@@ -5,6 +5,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { ThumbnailContext, ThumbnailDrawers } from '../../app/shared/preview/featureThumbnails'
 import { FeatureVisualView } from './FeatureVisualView'
 
+vi.mock('../../app/shared/image/imageCodec', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../app/shared/image/imageCodec')>()),
+  decodeImageBytes: async () => {
+    throw new Error('Bad PNG')
+  }
+}))
+
 afterEach(cleanup)
 
 const model = (geometry: string | null) =>
@@ -21,18 +28,18 @@ const model = (geometry: string | null) =>
     }
   }) as unknown as FeatureVisual
 
-async function show(visual: FeatureVisual, drawers: ThumbnailDrawers = {}) {
+function show(visual: FeatureVisual, drawers: ThumbnailDrawers = {}, bytes?: Uint8Array) {
   const context = {
-    readBytes: () => Promise.reject(new Error('Missing')),
+    readBytes: async () => {
+      if (bytes) return bytes
+      throw new Error('Missing')
+    },
     readText: () => Promise.reject(new Error('Missing')),
     parseJsonc: async (text: string) => JSON.parse(text)
   } as unknown as ThumbnailContext
-  const view = render(() => (
+  return render(() => (
     <FeatureVisualView context={context} visual={visual} drawers={drawers} label="Preview of pig" />
   ))
-  await new Promise(resolve => setTimeout(resolve, 20))
-  flush()
-  return view
 }
 
 it.each<[string, FeatureVisual, string]>([
@@ -43,24 +50,47 @@ it.each<[string, FeatureVisual, string]>([
     'Missing texture: textures/items/egg'
   ]
 ])('names %s it cannot draw', async (_, visual, text) => {
-  const view = await show(visual)
-  await vi.waitFor(() => {
-    flush()
-    expect(view.getByRole('status').textContent).toContain(text)
+  expect((await show(visual).findByRole('status')).textContent).toContain(text)
+})
+
+it('distinguishes a damaged sprite from a missing file', async () => {
+  const view = show(
+    { type: 'sprite', texturePath: 'RP/textures/items/egg.png' },
+    {},
+    new Uint8Array([0])
+  )
+  expect((await view.findByRole('status')).textContent).toContain(
+    'Unreadable texture: textures/items/egg'
+  )
+})
+
+it('names the geometry when the model drawer cannot read it', async () => {
+  const view = show(model('RP/models/pig.geo.json'), {
+    modelView: async ({ context }) => {
+      await context.readText('RP/models/pig.geo.json')
+      return null
+    }
   })
+  expect((await view.findByRole('status')).textContent).toContain(
+    'Unreadable geometry: geometry.pig'
+  )
 })
 
 it('says nothing over a complete model, and names a texture the model rests in', async () => {
   const dispose = vi.fn()
-  const complete = await show(model('RP/models/pig.geo.json'), {
+  const complete = show(model('RP/models/pig.geo.json'), {
     modelView: async () => ({ dispose, missing: [] })
+  })
+  await vi.waitFor(() => {
+    flush()
+    expect(complete.getByRole('img').classList.contains('opacity-0')).toBe(false)
   })
   expect(complete.queryByRole('status')).toBeNull()
   complete.unmount()
   expect(dispose).toHaveBeenCalledOnce()
 
-  const bare = await show(model('RP/models/pig.geo.json'), {
+  const bare = show(model('RP/models/pig.geo.json'), {
     modelView: async () => ({ dispose, missing: [{ kind: 'texture', name: 'textures/pig' }] })
   })
-  expect(bare.getByRole('status').textContent).toContain('Missing texture: textures/pig')
+  expect((await bare.findByRole('status')).textContent).toContain('Missing texture: textures/pig')
 })
