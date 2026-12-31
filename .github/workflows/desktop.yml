@@ -50,17 +50,17 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
           libappindicator3-dev librsvg2-dev patchelf
       - run: pnpm install --frozen-lockfile
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      # Oxc has long file names that Cargo cannot check out on Windows by itself.
+      - run: node .github/scripts/fetch-crates.mjs
       - name: Set the prerelease version
         if: ${{ inputs.version != '' }}
         run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
       - name: Use the data of this release
         if: ${{ inputs.data != '' }}
         run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
-      - name: Install the pinned Rust toolchain
-        run: rustup show
-      - uses: Swatinem/rust-cache@v2
-      # Oxc has long file names that Cargo cannot check out on Windows by itself.
-      - run: node .github/scripts/fetch-crates.mjs
       - run: node .github/scripts/package-desktop.mjs --platform ${{ matrix.asset }}
         env:
           # Updater bundles are signed with the key whose public half is in tauri.conf.json.

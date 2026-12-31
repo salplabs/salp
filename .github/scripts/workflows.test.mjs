@@ -13,5 +13,12 @@ for (const file of readdirSync(workflows).filter(name => name.endsWith('.yml')))
       test(name + ' installs the workspace before checking its packages', () => {
         assert.match(job, /pnpm install --frozen-lockfile\s*$/m)
       })
+    if (job.includes('windows-') && job.includes('release.mjs set-version'))
+      test(name + ' fetches long paths before Cargo updates the lockfile', () => {
+        assert.match(
+          job,
+          /rustup show[^]*rust-cache@[^]*fetch-crates\.mjs[^]*release\.mjs set-version/
+        )
+      })
   }
 }
