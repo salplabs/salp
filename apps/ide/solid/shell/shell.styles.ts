@@ -108,9 +108,12 @@ export const shellStyles = {
   // "busy" lies over "ready" and leaves the width alone, so nothing beside it moves.
   languageWord:
     "relative data-busy:invisible data-busy:after:visible data-busy:after:absolute data-busy:after:left-0 data-busy:after:content-['busy']",
-  // Room for what they say while a project loads, so that nothing beside them moves.
-  problems: 'salp-shell-problems min-w-20 justify-start tabular-nums',
-  languageStatus: 'salp-shell-language-status min-w-26 justify-start tabular-nums',
+  problems: 'salp-shell-problems tabular-nums',
+  languageStatus: 'salp-shell-language-status tabular-nums',
+  // Room for what they say while a project loads, so that nothing beside them moves. It is
+  // around the buttons, whose own size is what lights up on hover.
+  problemsRoom: 'flex min-w-20 justify-end',
+  languageRoom: 'flex min-w-26 justify-end',
   statusDot:
     'salp-shell-status-dot inline-block size-1.5 flex-none rounded-full bg-(--salp-text-muted) data-[tone=success]:bg-(--salp-success) data-[tone=error]:bg-(--salp-danger) data-[tone=warning]:bg-(--salp-warning)',
   mobileNavigation:
