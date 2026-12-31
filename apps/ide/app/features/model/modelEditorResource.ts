@@ -83,6 +83,12 @@ export type ModelResourceState = {
   selection: ModelSelectionSnapshot
 }
 
+/** A state without the text of its files. */
+type ModelProjection = Omit<
+  ModelResourceState,
+  'geometrySourceSnapshot' | 'animationSourceSnapshot'
+>
+
 /**
  * Resolve the source snapshot for a state capture. Existing state owns the
  * authored source. Only an unbound, newly created model needs a text fallback.
@@ -265,20 +271,27 @@ export function acquireModelResource(
     const versions = new WeakMap<DocumentResource<unknown>, number>()
     const changed = (doc: DocumentResource<unknown> | null) =>
       !!doc && versions.get(doc) !== doc.snapshot().revision
-    const update = (state: ModelResourceState) => {
+    /** `changes` come separately: a copy of `state` would read its files, which can be large. */
+    const update = (state: ModelResourceState, changes: Partial<ModelProjection> = {}) => {
       if (!modelApplyAcceptsWork(apply)) return
       const { geometry, animation } = memberDraft
       for (const doc of members()) versions.set(doc, doc.snapshot().revision)
       const geo = geometry?.snapshot(),
         anim = animation?.snapshot()
-      collection.setValue({
+      const next: ModelProjection = {
         geometry: state.geometry,
         animation: state.animation,
         geometryPath: state.geometryPath,
         animationPath: state.animationPath,
         animationDirty: state.animationDirty,
-        locks: { ...state.locks },
-        selection: { ...state.selection },
+        locks: state.locks,
+        selection: state.selection,
+        ...changes
+      }
+      collection.setValue({
+        ...next,
+        locks: { ...next.locks },
+        selection: { ...next.selection },
         get geometrySourceSnapshot() {
           return geo?.source ?? null
         },
@@ -334,8 +347,7 @@ export function acquireModelResource(
         members().some((doc, i) => doc.snapshot().revision !== revisions[i])
       )
         return
-      update({
-        ...current,
+      update(current, {
         geometry: nextGeometry ?? current.geometry,
         animation: nextAnimation ?? current.animation,
         animationDirty: !!animation?.snapshot().dirty,
@@ -418,7 +430,7 @@ export function acquireModelResource(
         await collection.flush()
         await project()
         const projected = collection.snapshot().value
-        if (projected) update({ ...projected, ...views[direction] })
+        if (projected) update(projected, views[direction])
       })
       if (fields?.length && geometry) {
         const delta = fields
@@ -433,8 +445,7 @@ export function acquireModelResource(
             return
           const value = collection.snapshot().value
           if (!value?.geometry) return
-          update({
-            ...value,
+          update(value, {
             geometry: replay(value.geometry, delta, direction),
             ...views[direction]
           })
