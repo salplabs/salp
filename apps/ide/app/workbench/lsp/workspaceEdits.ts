@@ -74,13 +74,19 @@ export class WorkspaceEdits {
     return { result: await call.answer, texts }
   }
 
-  /** Makes the files that name another one by its path use its new path, before it moves. */
-  async updateFileReferences(oldUri: string, newUri: string): Promise<void> {
+  /**
+   * Finds what names a file by its path, which the server only knows before the file moves. What it
+   * returns makes all of that use the new path once it has moved, and is false if some of it could
+   * not.
+   */
+  async updateFileReferences(oldUri: string, newUri: string): Promise<() => Promise<boolean>> {
     const { result, texts } = await this.request('workspace/willRenameFiles', {
       files: [{ oldUri, newUri }]
     })
-    if (result && !isEmpty(result) && !(await this.apply(result, texts)))
-      throw new Error('A file that names it could not be edited.')
+    if (!result || isEmpty(result)) return async () => true
+    const apply = await this.prepareAll(result, texts)
+    if (!apply) throw new Error('A file that names it could not be edited.')
+    return apply
   }
 
   /**
@@ -89,6 +95,14 @@ export class WorkspaceEdits {
    * the user changes while others move: if the edit no longer fits then, what came before stays.
    */
   async apply(edit: lsp.WorkspaceEdit, texts: Texts): Promise<boolean> {
+    return (await (await this.prepareAll(edit, texts))?.()) ?? false
+  }
+
+  /** Returns what applies the edit, or null if it does not fit. */
+  private async prepareAll(
+    edit: lsp.WorkspaceEdit,
+    texts: Texts
+  ): Promise<(() => Promise<boolean>) | null> {
     const steps = stepsOf(edit)
     const later = new Set<string>()
     const known: lsp.TextDocumentEdit[] = []
@@ -99,25 +113,27 @@ export class WorkspaceEdits {
       else if (step.kind === 'rename') later.add(step.newUri)
     }
     const prepared = await this.prepare(known, texts)
-    if (!prepared) return false
+    if (!prepared) return null
 
-    let isApplied = false
-    for (const step of steps) {
-      if ('kind' in step) {
-        if (!(await this.applyFileStep(step))) return false
-      } else if (step.edits.length) {
-        let ready = prepared.get(step)
-        const isTracked = texts.has(this.client.documents.get(step.textDocument.uri)!)
-        // The user can go on typing while files move. Only of the files that the server knew is it
-        // known where an edit belongs then.
-        if (!ready || (isTracked && ready.document.version !== ready.version))
-          ready = (await this.prepare([step], texts))?.get(step)
-        if (!ready || ready.document.version !== ready.version) return false
-        if (!ready.document.edit({ changes: ready.changes })) return false
+    return async () => {
+      let isApplied = false
+      for (const step of steps) {
+        if ('kind' in step) {
+          if (!(await this.applyFileStep(step))) return false
+        } else if (step.edits.length) {
+          let ready = prepared.get(step)
+          const isTracked = texts.has(this.client.documents.get(step.textDocument.uri)!)
+          // The user can go on typing while files move. Only of the files that the server knew is
+          // it known where an edit belongs then.
+          if (!ready || (isTracked && ready.document.version !== ready.version))
+            ready = (await this.prepare([step], texts))?.get(step)
+          if (!ready || ready.document.version !== ready.version) return false
+          if (!ready.document.edit({ changes: ready.changes })) return false
+        }
+        isApplied = true
       }
-      isApplied = true
+      return isApplied
     }
-    return isApplied
   }
 
   /** Finds out what every step changes, before the first one does. */

@@ -773,13 +773,13 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     return connected.connection
   }
 
-  /** Edit the files that name `from` by path to name `to`, before it moves there. */
+  /** Find what names `from` by path, before it moves. Returns what makes that name `to`. */
   async function updateFileReferences(from: string, to: string) {
     const lsp = await waitForIndex()
     const owned = currentReady
     if (!owned || owned.connection !== lsp || currentReady !== owned)
       throw new Error('Workspace operation is stale')
-    await owned.client.edits.updateFileReferences(lsp.toFileUri(from), lsp.toFileUri(to))
+    return owned.client.edits.updateFileReferences(lsp.toFileUri(from), lsp.toFileUri(to))
   }
 
   type FileChange = { path: string; source: DraftSource | null; revision?: number }

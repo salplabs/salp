@@ -137,15 +137,18 @@ describe('files', () => {
   })
 })
 
-it('updates the files that name one before it moves', async () => {
-  const { client, server, textOf } = await openProject({ a: '"old"' })
+it('finds what names a file before it moves, and changes that after', async () => {
+  const { client, server, textOf, documents } = await openProject({ a: '"old"' })
   const update = client.edits.updateFileReferences(uriOf('old'), uriOf('new'))
   expect(server.last('workspace/willRenameFiles')).toEqual({
     files: [{ oldUri: uriOf('old'), newUri: uriOf('new') }]
   })
   server.answer('workspace/willRenameFiles', { changes: { [uriOf('a')]: [replace(1, 4, 'new')] } })
-  await update
-  expect(textOf('a')).toBe('"new"')
+  const apply = await update
+  expect(textOf('a')).toBe('"old"')
+  documents.get('a')!.edit({ changes: [{ from: 0, to: 0, insert: Text.of(' ') }] })
+  expect(await apply()).toBe(true)
+  expect(textOf('a')).toBe(' "new"')
   const failing = client.edits.updateFileReferences(uriOf('old'), uriOf('new'))
   server.answer('workspace/willRenameFiles', { changes: { [uriOf('x')]: [replace(0, 0, 'n')] } })
   await expect(failing).rejects.toThrow('could not be edited')
