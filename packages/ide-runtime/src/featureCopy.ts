@@ -355,6 +355,9 @@ export async function copyFeature(
     for (const id of member.identifiers) renames.set(id, identifier(id))
   }
   const rename = (value: string) => renames.get(value) ?? value
+  // A model that inherits is written `name:parent`.
+  const renameInModel = (value: string) =>
+    renames.get(value) ?? value.split(':').map(rename).join(':')
 
   // Shared records. A key names the same thing in every shared file (a
   // block's texture key is both a terrain and a flipbook key), so a key gets
@@ -527,7 +530,7 @@ export async function copyFeature(
       const keep = edited.keep ?? []
       const rewritten = rewriteJsoncStrings(
         edited.text === original ? read : new Jsonc(edited.text),
-        rename,
+        member.kind === 'geometry' ? renameInModel : rename,
         keep
       )
       if (rewritten === null) throw new Error(`${member.path} could not be read as JSON.`)

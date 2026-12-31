@@ -196,6 +196,60 @@ describe('entity copy from a project entity', () => {
     expect(plan.names).toEqual([['entity.demo:mud_pig_jr.name', 'Mud Pig Jr']])
   })
 
+  it('renames both halves of the key of a model that inherits', async () => {
+    const base = 'RP/entity/king.json'
+    const files: Record<string, unknown> = {
+      [base]: {
+        'minecraft:client_entity': {
+          description: { identifier: 'demo:king', geometry: { default: 'geometry.king' } }
+        }
+      },
+      'RP/models/entity/king.json': { 'geometry.king:geometry.knight': { bones: [] } },
+      'RP/models/entity/knight.json': { 'geometry.knight': { bones: [] } }
+    }
+    const model = (name: string) => ({
+      path: `RP/models/entity/${name}.json`,
+      kind: 'geometry',
+      role: 'connected',
+      identifiers: [`geometry.${name}`]
+    })
+    const copy = (choices: Partial<FeatureCopyOptions>) =>
+      runProject(
+        { base, id: 'queen', featureId: 'demo:queen', ...choices },
+        {
+          featureGroup: async () => ({
+            seedIdentifier: 'demo:king',
+            duplicate: ENTITY_RULE,
+            members: [
+              { path: base, kind: 'clientEntity', role: 'seed', identifiers: ['demo:king'] },
+              model('king'),
+              model('knight')
+            ]
+          }),
+          readBytes: async path => encode(files[path])
+        }
+      )
+    const names = (plan: FeatureCopy) =>
+      plan.operations
+        .filter(operation => operation.path.includes('/models/'))
+        .map(operation => Object.keys(JSON.parse(operation.content!))[0])
+
+    const all = await copy({ copyLinkedFiles: true })
+    expect(json(all, all.primaryPath)['minecraft:client_entity'].description.geometry.default).toBe(
+      'geometry.demo.queen'
+    )
+    expect(names(all)).toEqual([
+      'geometry.demo.queen:geometry.demo.queen.knight',
+      'geometry.demo.queen.knight'
+    ])
+    // The copy of a model alone keeps the original parent.
+    const alone = await copy({
+      copyLinkedFiles: false,
+      files: { 'RP/models/entity/king.json': 'copy' }
+    })
+    expect(names(alone)).toEqual(['geometry.demo.queen:geometry.knight'])
+  })
+
   it('reads files concurrently and keeps the group order whichever read ends first', async () => {
     const files = projectFiles
     const started: string[] = []
