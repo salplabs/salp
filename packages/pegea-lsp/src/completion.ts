@@ -43,7 +43,6 @@ interface List {
   readonly defaults: lsp.CompletionList['itemDefaults']
   readonly isIncomplete: boolean
   readonly about: Snapshot
-  readonly names: readonly string[]
   readonly matcher: Matcher
   readonly isInString: boolean
 }
@@ -282,7 +281,6 @@ export class Completion {
       defaults,
       isIncomplete,
       about,
-      names,
       matcher: new Matcher(
         names,
         order,
@@ -302,11 +300,13 @@ export class Completion {
     if (head < this.#from || head - this.#from > 256) return this.close()
     this.#typed = text.slice(this.#from, head)
     const { languageId } = this.file
-    if (!continuesList(languageId, this.#typed, list.isInString, list.names)) return this.close()
+    const isWord = continuesList(languageId, this.#typed, list.isInString)
+    // Names can have more than a word, such as the rules in `// salp-ignore std/molang/number`.
+    if (!isWord && (isJson(languageId) || /\s/.test(this.#typed))) return this.close()
     const { matcher } = list
     matcher.filter(this.#typed)
-    // Nothing matches, but deleting a character can bring the list back.
-    if (!matcher.count) return this.#hide()
+    // Nothing matches, but deleting a character of a word can bring the list back.
+    if (!matcher.count) return isWord ? this.#hide() : this.close()
     const isNew = !this.isShown
     this.#rows.reset(matcher.count)
     this.#popup.show(this.#from, false)
