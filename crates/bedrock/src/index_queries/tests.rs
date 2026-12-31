@@ -2492,6 +2492,97 @@ fn files_that_trade_paths_keep_translation_uses_right() {
     assert_matches_fresh(&db, workspace);
 }
 
+/// The facts `edit` made again, of all that were read before and after it.
+fn rebuilt(
+    db: &mut IndexDatabase,
+    workspace: IndexWorkspace,
+    edit: impl FnOnce(&mut IndexInputs),
+) -> Vec<&'static str> {
+    let places = |db: &IndexDatabase| {
+        (0..8).for_each(|which| read_one(db, workspace, which));
+        workspace.state(db).places()
+    };
+    let before = places(db);
+    // As long as the old facts are held, no new one can take their place.
+    let held = db.clone();
+    edit(db.write());
+    let after = places(db);
+    drop(held);
+    let changed = before.iter().zip(&after).filter(|(old, new)| old != new);
+    changed.map(|((name, _), _)| *name).collect()
+}
+
+#[test]
+fn an_edit_rebuilds_only_what_reads_it() {
+    let mut db = IndexDatabase::default();
+    let mut file =
+        |path: &str, text: &str| SourceFile::new(db.write(), path.into(), text.into(), false);
+    let cow = file("BP/entities/cow.json", &entity("demo:cow"));
+    let function = file("BP/functions/a.mcfunction", "say hi");
+    let texture = file("RP/textures/items/hat.png", "");
+    let lang = file("RP/texts/en_US.lang", "demo.quest.a=A");
+    let workspace = workspace(db.write(), vec![cow, function, texture, lang]);
+
+    // Any text may name a file, so the list of unused ones is always checked.
+    let text_only = ["unused files"];
+    assert_eq!(
+        rebuilt(&mut db, workspace, |db| {
+            function.set_revision(db, "say bye".into());
+        }),
+        text_only
+    );
+    assert_eq!(
+        rebuilt(&mut db, workspace, |db| {
+            let text = entity("demo:cow").replace('{', "{ ");
+            cow.set_revision(db, text.as_str().into());
+        }),
+        text_only
+    );
+    // Another name.
+    assert_eq!(
+        rebuilt(&mut db, workspace, |db| {
+            cow.set_revision(db, entity("demo:bull").into());
+        }),
+        [
+            "schema context",
+            "unused translations",
+            "index",
+            "layer",
+            "reference graph",
+            "feature groups",
+            "unused files",
+        ]
+    );
+    assert_eq!(
+        rebuilt(&mut db, workspace, |db| {
+            lang.set_revision(db, "demo.quest.a=B".into());
+        }),
+        [
+            "translations",
+            "unused translations",
+            "index",
+            "unused files",
+        ]
+    );
+    // One file less. What names mean is the same, except for paths.
+    assert_eq!(
+        rebuilt(&mut db, workspace, |db| {
+            workspace.set_files(db, vec![cow, function, lang]);
+        }),
+        [
+            "paths",
+            "schema context",
+            "unused translations",
+            "index",
+            "layer",
+            "reference graph",
+            "feature groups",
+            "jigsaw pack",
+            "unused files",
+        ]
+    );
+}
+
 #[test]
 fn a_file_hidden_by_another_at_its_path_appears_once_it_moves() {
     let mut db = IndexDatabase::default();

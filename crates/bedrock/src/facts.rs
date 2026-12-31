@@ -961,3 +961,24 @@ impl Facts {
         SortedNames::new(keys.filter_map(|(name, key)| (!key.used(&uses)).then_some(name)))
     }
 }
+
+#[cfg(test)]
+impl Facts {
+    /// Where each fact is kept, `None` until something asked for it. A fact
+    /// that an edit moved was made again.
+    pub(crate) fn places(&self) -> Vec<(&'static str, Option<usize>)> {
+        fn at<T: ?Sized>(fact: Option<&Arc<T>>) -> Option<usize> {
+            fact.map(|fact| Arc::as_ptr(fact).cast::<()>() as usize)
+        }
+        vec![
+            ("paths", at(Some(&self.paths))),
+            ("texture catalogs", at(Some(&self.catalogs))),
+            ("translations", at(Some(&self.translations))),
+            ("custom components", at(Some(&self.components))),
+            ("schema context", at(self.context.get())),
+            ("unused translations", at(self.unused.get())),
+            ("index", at(self.index.get())),
+            ("layer", self.layer.get().map(crate::PackLayer::place)),
+        ]
+    }
+}

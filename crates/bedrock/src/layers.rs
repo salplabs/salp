@@ -146,6 +146,12 @@ impl PackLayer {
         &self.store
     }
 
+    /// Where the parts only this layer has are kept.
+    #[cfg(test)]
+    pub(crate) fn place(&self) -> usize {
+        Arc::as_ptr(&self.blocks) as usize
+    }
+
     /// Every value of `key` in this layer's files of `kind`, built once per
     /// layer.
     fn values(&self, kind: &str, key: &str) -> Arc<HashSet<String>> {

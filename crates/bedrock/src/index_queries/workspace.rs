@@ -581,6 +581,25 @@ impl State {
     }
 }
 
+#[cfg(test)]
+impl State {
+    /// See [`Facts::places`].
+    pub fn places(&self) -> Vec<(&'static str, Option<usize>)> {
+        fn at<T>(fact: Option<&Arc<T>>) -> Option<usize> {
+            fact.map(|fact| Arc::as_ptr(fact) as usize)
+        }
+        let jigsaw = self.jigsaw.get().and_then(|view| view.pack.as_ref().ok());
+        let mut places = self.facts.places();
+        places.extend([
+            ("reference graph", at(self.references.get())),
+            ("feature groups", at(self.groups.get())),
+            ("jigsaw pack", at(jigsaw)),
+            ("unused files", at(self.unused_files.get())),
+        ]);
+        places
+    }
+}
+
 /// Whether most of `files` were not in `held`.
 fn is_reseed(held: &[SourceFile], files: &[SourceFile]) -> bool {
     let bits = members(held);
