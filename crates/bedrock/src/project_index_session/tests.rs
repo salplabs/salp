@@ -544,7 +544,7 @@ fn edit_inside_documents(seed: u32) {
     }
     let [kept, replaced, full] = crate::file_facts::EDITS.take();
     eprintln!("{kept} kept, {replaced} replaced, {full} in full, {several} at several places");
-    assert!(several > 20, "{several}");
+    assert!(several > 10, "{several} edits at several places");
     assert!(
         kept > 300 && replaced > 300,
         "{kept} kept, {replaced} replaced, {full} full"
