@@ -90,6 +90,7 @@ These move to [Solid rules](solid-frontend.md) as the work lands.
 - **Read layout once per frame, before writing.** Fixed-size rows and panels use `contain`, so the browser can skip the rest of the page.
 - **Let the `ResizeObserver` measure first.** It reports a new element before the next paint, when the layout is ready anyway. A read in `onSettled` lays out the half-built page once more.
 - **Don't switch an inherited property on a container.** `visibility`, `pointer-events`, `inert` and ordinary custom properties restyle everything inside. Use `clip-path`, `z-index` or `content-visibility`, or register the property with `inherits: false`. A popup gets its limits before it shows for the first time.
+- **Fade a color where it shows.** `color` is inherited, so a transition on a container restyles everything inside with each frame. Put it on the label.
 - **What opens as it mounts is made at once.** Give signals their open value at the start, instead of opening in an effect, which makes a second render and layout.
 
 ## The work

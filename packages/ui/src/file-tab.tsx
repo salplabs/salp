@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { STATUS_TONES, type AgentStatusTone } from './status-tone'
 import { Badge, Icon, Spinner } from './primitives'
 import { TabAction, TabLabel, TabStatus, TabTrigger, type TabTriggerProps } from './tabs'
+import { tabStyles } from './tabs.styles'
 import { classes } from './classes'
 
 export type FileTabProps = Omit<TabTriggerProps, 'children' | 'as'> & {
@@ -97,7 +98,7 @@ function FileTabContents(props: FileTabProps) {
           onClick={() => props.onExpand?.()}
         />
       </Show>
-      <TabLabel preview={props.preview} fade={floating()}>
+      <TabLabel preview={props.preview} fade={floating()} class={tabStyles.stripLabel}>
         {props.label}
       </TabLabel>
       <Show when={props.status}>{status => <span class="sr-only">{status().label}</span>}</Show>
