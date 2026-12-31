@@ -134,7 +134,7 @@ import { isBdsActive, useBdsServer } from '../composables/useBdsServer'
 import { useProjectDiagnostics } from '../composables/useProjectDiagnostics'
 import { useProjectLint } from '../composables/useProjectLint'
 import { useIdePanelHost } from '../composables/useIdePanelHost'
-import { useIdeTextureCreation } from '~/features/texture/useIdeTextureCreation'
+import { createLatePart } from '~/runtime/latePart'
 import { useIdeVoxelCreation, type WorldCreateInput } from '~/composables/useIdeVoxelCreation'
 import { useIdeAppActions, type IdeEditorActionsHandle } from '../composables/useIdeAppActions'
 import type { TemplateExportTarget, WorldDiscoveryStatus } from '../utils/templateExport'
@@ -149,7 +149,8 @@ import { isContentEditableTarget, isUiInputTarget } from '../utils/keyboard'
 import { onKeybindChange, type IdeAction, type KeybindTarget } from '../utils/actions'
 import { createKeybindChords } from '../utils/keybindChords'
 import { editorKeybindTargets } from '~/workbench/codeEditor/editorKeymapMetadata'
-import type { TextureCreateDraft, TextureCreateInput } from '~/shared/assets/textureCreation'
+import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
+import type { TextureCreateInput } from '~/shared/assets/textureCreation'
 
 const STRUCTURE_PATH = /\.mcstructure$/i
 
@@ -1594,20 +1595,32 @@ export function useIdeIndexPage() {
       })
     }
   )
-  const textureCreation = useIdeTextureCreation({
-    workspace,
-    documents,
-    publisher: {
-      captureFileChangeNotifications,
-      emitAssetChange,
-      scheduleWatchBuild: build.scheduleWatchBuild,
-      markProjectIndexDirty,
-      refreshGitStatus: refreshGitStatusQuietly
-    },
-    resourcePackRoot: () => packRoots[0]().resourcePack ?? 'RP',
-    openTexture: openTextureFile,
-    toast
+  const textureCreation = createLatePart(async () => {
+    const { useIdeTextureCreation } = await import('~/features/texture/useIdeTextureCreation')
+    return () =>
+      useIdeTextureCreation({
+        workspace,
+        documents,
+        publisher: {
+          captureFileChangeNotifications,
+          emitAssetChange,
+          scheduleWatchBuild: build.scheduleWatchBuild,
+          markProjectIndexDirty,
+          refreshGitStatus: refreshGitStatusQuietly
+        },
+        resourcePackRoot: () => packRoots[0]().resourcePack ?? 'RP',
+        openTexture: openTextureFile,
+        toast
+      })
   })
+  async function loadTextureCreation() {
+    try {
+      return await textureCreation.load()
+    } catch {
+      toast.add({ title: 'Could not load the creation of textures', color: 'error' })
+      return null
+    }
+  }
   const textureSetupOpen = createSignal(false)
   const textureSetupKind = createSignal<'animation' | 'texture-set'>('texture-set')
   const textureSetupPath = createSignal('')
@@ -1619,7 +1632,7 @@ export function useIdeIndexPage() {
     width: number
     height: number
   }) {
-    textureCreation.clearError()
+    textureCreation()?.clearError()
     textureSetupPath[1](() => payload.path)
     textureSetupKind[1](() => payload.kind)
     textureSetupWidth[1](() => payload.width)
@@ -1634,7 +1647,9 @@ export function useIdeIndexPage() {
   }) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (!operation) return
-    const created = await textureCreation.createTextureSetForExistingTexture({
+    const creation = await loadTextureCreation()
+    if (!creation || !operation.isCurrent()) return
+    const created = await creation.createTextureSetForExistingTexture({
       texturePath: textureSetupPath[0](),
       width: textureSetupWidth[0](),
       height: textureSetupHeight[0](),
@@ -1651,7 +1666,9 @@ export function useIdeIndexPage() {
   }) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (!operation) return
-    const created = await textureCreation.createAnimationForExistingTexture({
+    const creation = await loadTextureCreation()
+    if (!creation || !operation.isCurrent()) return
+    const created = await creation.createAnimationForExistingTexture({
       texturePath: textureSetupPath[0](),
       width: textureSetupWidth[0](),
       height: textureSetupHeight[0](),
@@ -2649,7 +2666,7 @@ export function useIdeIndexPage() {
     dirtyGuard.currentRequest()?.resolve(action)
   }
   function onOpenCreateTexture(target: TextureCreateDraft) {
-    textureCreation.clearError()
+    textureCreation()?.clearError()
     createTextureTarget[1](() => target)
     createTextureOpen[1](() => true)
   }
@@ -2676,7 +2693,9 @@ export function useIdeIndexPage() {
   async function onCreateTexture(input: TextureCreateInput) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (!operation) return
-    const created = await textureCreation.createTexture(
+    const creation = await loadTextureCreation()
+    if (!creation || !operation.isCurrent()) return
+    const created = await creation.createTexture(
       input,
       projectNamespace[0](),
       workspace.project()?.name
@@ -3254,13 +3273,15 @@ export function useIdeIndexPage() {
       },
       openFile: openExplorerFile
     },
+    /** Loads once the project shows, or with its first use. */
+    laterParts: [textureCreation],
     featureStudio: featureStudio.pane,
     texture: {
       get creating() {
-        return textureCreation.creating()
+        return textureCreation()?.creating() ?? false
       },
       get error() {
-        return textureCreation.error()
+        return textureCreation()?.error() ?? null
       },
       get open() {
         return createTextureOpen[0]()

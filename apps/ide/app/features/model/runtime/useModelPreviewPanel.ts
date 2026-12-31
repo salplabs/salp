@@ -160,7 +160,7 @@ import {
 } from '~/features/biome/model/biomeTint'
 import type { BiomeTintMethod } from '~/features/biome/model/biomeTintResolver'
 import { createBiomeTintPreview } from '~/features/biome/biomeTintPreview'
-import { textureCreateTargetForPath } from '~/shared/assets/textureCreation'
+import { textureCreateTargetForPath } from '~/shared/assets/textureCreateTarget'
 import { isTgaPath } from '~/shared/image/imageCodec'
 import {
   resolvePreviewColorMode,

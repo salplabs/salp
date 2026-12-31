@@ -21,7 +21,10 @@ import {
 } from '~/extensions/uiFileContributions'
 import { projectFormatter } from '~/utils/projectFormatting'
 import { initialFileContents } from '~/workbench/editor/fileCreation'
-import { splitTextureFileName, textureCreateTargetForPath } from '~/shared/assets/textureCreation'
+import {
+  splitTextureFileName,
+  textureCreateTargetForPath
+} from '~/shared/assets/textureCreateTarget'
 import {
   nextAvailableCopyPath,
   copyName,

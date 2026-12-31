@@ -111,7 +111,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     agent,
     threads: panels.agent
   })
-  loadRest(() => (shell.restorePhase ?? 'idle') === 'idle', [panels.worlds])
+  loadRest(() => (shell.restorePhase ?? 'idle') === 'idle', [...page.laterParts, panels.worlds])
   const [editorWorkspace, showEditor] = createSignal<EditorWorkspace | null>(null)
   const { liveReload } = page
   const outputContent = createOutput({

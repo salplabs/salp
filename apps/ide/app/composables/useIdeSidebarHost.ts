@@ -12,7 +12,7 @@ import type {
   ProjectSearchQuery
 } from '@salpland/ide-runtime/protocol'
 import type { SidebarHost, SidebarOpenEditor, SidebarOpenOptions } from '~/shared/sidebarHost'
-import type { TextureCreateDraft } from '~/shared/assets/textureCreation'
+import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
 import { sameItems } from '~/utils/shallowEqual'
 import type { ProblemPathSummary } from '~/utils/problems'
 import type { SidebarPaneId } from '~/utils/sidebarPanes'

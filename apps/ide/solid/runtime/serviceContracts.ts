@@ -26,9 +26,9 @@ import type {
   SalpEditorWorkspaceInput
 } from '~/workbench/editor/useSalpEditorWorkspace'
 import type { ProjectPackIcon } from '~/composables/useProjectPackIcons'
+import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
 import type {
   ExistingTextureSetMapSelection,
-  TextureCreateDraft,
   TextureCreateInput
 } from '~/shared/assets/textureCreation'
 import type { ExportFormat } from '@salpland/ide-runtime/protocol'

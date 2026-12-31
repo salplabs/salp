@@ -15,6 +15,7 @@ import { useDialogTask } from '~/composables/useDialogTask'
 import type { NotificationSink } from '~/utils/notifications'
 import { parseJsonc } from '@salpland/ide-runtime/browser'
 import { normalizeTexturePath, type FlipbookEntry } from '@salpland/editor-texture/flipbook-file'
+import { textureCreateTargetForPath } from '~/shared/assets/textureCreateTarget'
 import {
   appendAtlasTextureSource,
   createBlankTextureBytes,
@@ -23,7 +24,6 @@ import {
   createTextureSetSourceForExistingTexture,
   flipbookTexturePath,
   normalizeTextureCreateInput,
-  textureCreateTargetForPath,
   textureSetPathsForExistingTexture,
   type ExistingTextureSetMapSelection,
   type TextureCreateInput

@@ -12,7 +12,7 @@ import type {
 } from '@salpland/ide-runtime/protocol'
 import type { ExtensionHost } from '~/composables/useIdeExtensions'
 import type { ExplorerMutation } from '~/composables/useIdeFileMutations'
-import type { TextureCreateDraft } from '~/shared/assets/textureCreation'
+import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
 import type { VanillaImportEntry, VanillaImportMode } from '~/shared/vanillaImport'
 import type { ProblemPathSummary } from '~/utils/problems'
 import type { SidebarPaneId } from '~/utils/sidebarPanes'
