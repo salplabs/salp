@@ -21,6 +21,10 @@ At 120 Hz a frame has 8.3 ms, and the interface needs most of it. MB are decimal
 - **Whoever needs the text in one piece pays for it.** Reading a key or comparing strings leaves the rest of an edited file alone. A contiguous string joins its pieces.
 - **An old snapshot holds memory.** Drop it when its job is done.
 
+## Tried and dropped
+
+**Raising the threads that answer the editor on macOS.** A real-time constraint made typical answers about twice as fast, but only while other programs kept the cores busy. On a quiet Mac the language server gained nothing, and fast typing under load made the slowest 5% of answers in the app slower. All of these times are below a millisecond, so it was not worth the system calls and the watchdog it needed.
+
 ## What stays in memory
 
 | Owner | What, how long | Can hide |

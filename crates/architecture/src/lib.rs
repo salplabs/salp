@@ -128,6 +128,9 @@ pub fn forbidden_domain_deps(krate: &str) -> Names {
             "salp_project",
             "salp_std",
             "salp_protocol",
+            // System calls belong to the hosts.
+            "libc",
+            "windows-sys",
         ]]),
         "salp_lsp" => set(&[&["salp_project", "salp_std", "salp_protocol"]]),
         "salp_project_config" => set(&[&[
@@ -206,7 +209,13 @@ pub const FORBIDDEN_SOURCE_PATTERNS: &[&str] = &[
 pub fn forbidden_owner_imports(folder: &str) -> Names {
     match folder {
         "bedrock_formats" => union(&[&format_forbidden()], &["rusty_leveldb", "std::fs"]),
-        "analysis" => set(&[&["salp_lsp", "salp_service", "salp_protocol"]]),
+        "analysis" => set(&[&[
+            "salp_lsp",
+            "salp_service",
+            "salp_protocol",
+            "libc",
+            "windows_sys",
+        ]]),
         "bedrock_catalog" => set(&[BEDROCK_CATALOG_FORBIDDEN]),
         "mcfunction" => set(&[&["salp_bedrock", "salsa"]]),
         "lint" => set(&[&["salp_lsp"]]),

@@ -57,23 +57,8 @@ where
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Turn {
     Ordered,
-    /// Ordered, and the editor waits for the answer while its user types.
-    #[cfg(feature = "language")]
-    Request,
     #[cfg(feature = "language")]
     Background,
-}
-
-impl Turn {
-    /// Set the priority of a session thread for its next job.
-    fn prioritize(self) {
-        #[cfg(feature = "language")]
-        if self == Self::Request {
-            salp_analysis::priority::request();
-        } else {
-            salp_analysis::priority::long_work();
-        }
-    }
 }
 
 /// Bound both lookahead and the number of commands that can pass a poll.
@@ -130,11 +115,8 @@ impl<S: 'static> Actor<S> {
                         }
                     };
                     while let Some((turn, job)) = queue.next().await {
-                        turn.prioritize();
                         match turn {
                             Turn::Ordered => job(&mut state).await,
-                            #[cfg(feature = "language")]
-                            Turn::Request => job(&mut state).await,
                             #[cfg(feature = "language")]
                             Turn::Background => {
                                 // A poll starts no readers until queued edits have had
@@ -143,15 +125,11 @@ impl<S: 'static> Actor<S> {
                                 let mut later = Vec::new();
                                 for _ in 0..MAX_OVERTAKES {
                                     match queue.try_recv() {
+                                        Ok((Turn::Ordered, command)) => command(&mut state).await,
                                         Ok((Turn::Background, poll)) => later.push(poll),
-                                        Ok((turn, command)) => {
-                                            turn.prioritize();
-                                            command(&mut state).await;
-                                        }
                                         Err(_) => break,
                                     }
                                 }
-                                turn.prioritize();
                                 job(&mut state).await;
                                 for poll in later {
                                     poll(&mut state).await;
@@ -300,46 +278,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(order, [2, 3, 4, 0, 1, 5, 6, 7, 8]);
-    }
-
-    #[cfg(all(feature = "language", target_os = "macos"))]
-    #[tokio::test]
-    async fn only_requests_of_the_editor_run_under_the_time_constraint() {
-        fn priority() -> i32 {
-            // SAFETY: every field is an integer, and `count` is their number.
-            unsafe {
-                let mut info = std::mem::zeroed::<libc::thread_extended_info>();
-                let mut count = (size_of_val(&info) / 4) as _;
-                let thread = libc::pthread_mach_thread_np(libc::pthread_self());
-                let read = libc::thread_info(
-                    thread,
-                    libc::THREAD_EXTENDED_INFO as _,
-                    std::ptr::from_mut(&mut info).cast(),
-                    &mut count,
-                );
-                assert_eq!(read, 0);
-                info.pth_priority
-            }
-        }
-        let host = MemHost::new(&[]);
-        let (actor, ()) = Actor::<()>::spawn(&host, "priority", || {
-            Box::pin(async {
-                salp_analysis::priority::enter();
-                Ok(((), ()))
-            })
-        })
-        .await
-        .unwrap();
-        for (turn, real_time) in [
-            (Turn::Request, true),
-            (Turn::Ordered, false),
-            (Turn::Request, true),
-            (Turn::Background, false),
-            (Turn::Request, true),
-        ] {
-            let run = actor.call_as(turn, |()| Box::pin(async { priority() }));
-            assert_eq!(run.await.unwrap() > 63, real_time);
-        }
     }
 
     #[cfg(feature = "language")]

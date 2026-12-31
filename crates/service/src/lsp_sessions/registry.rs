@@ -663,7 +663,7 @@ impl LanguageSessions {
                 &actor,
                 &session_id,
                 "request",
-                Turn::Request,
+                Turn::Ordered,
                 move |state| {
                     Box::pin(async move {
                         let batch = state.send_editor_batch(messages)?;
