@@ -393,7 +393,7 @@ mod tests {
         analysis.open_document(URI.into(), "json".into(), 2, SOURCE.into(), true);
         assert!(Arc::ptr_eq(&first, &models(&analysis)));
         let other = SOURCE.replace("minecraft:health", "minecraft:nothing");
-        analysis.open_document(URI.into(), "json".into(), 3, other.into(), true);
+        analysis.open_document(URI.into(), "json".into(), 3, other, true);
         assert!(!Arc::ptr_eq(&first, &models(&analysis)));
     }
     #[test]
