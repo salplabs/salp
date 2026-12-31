@@ -12,7 +12,10 @@ libfuzzer-sys = "0.4.13"
 salp_json = { path = "../crates/json" }
 salp_language_analysis = { path = "../crates/language_analysis" }
 salp_syntax = { path = "../crates/syntax" }
+salp_revision = { path = "../crates/revision" }
+salp_zstd = { path = "../crates/zstd" }
 salp_molang = { path = "../crates/molang" }
+zstd = { version = "0.14.6", default-features = false }
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [[bin]]
@@ -41,6 +44,20 @@ bench = false
 [[bin]]
 name = "reparse"
 path = "fuzz_targets/reparse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "revision"
+path = "fuzz_targets/revision.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zstd"
+path = "fuzz_targets/zstd.rs"
 test = false
 doc = false
 bench = false
