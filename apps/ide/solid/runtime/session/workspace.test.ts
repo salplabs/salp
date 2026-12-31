@@ -8,7 +8,7 @@ import { singleSelection, Text } from '@salpland/pegea'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
 import type { CodeEditorHost } from '~/workbench/codeEditor/types'
-import { restorePlanFromEditor } from './restorePlan'
+import { restoreLayoutOf, restoreSelectionOf } from './restorePlan'
 import { createWorkbenchWorkspace } from './workspace'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
@@ -31,6 +31,7 @@ vi.mock('~/utils/bedrockFileTypes', () => ({
 const geometry = rangeGeometry()
 beforeEach(geometry.install)
 
+const project = { id: 'one', name: 'One' }
 const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
@@ -215,6 +216,7 @@ describe('the editor workspace', () => {
     ).toEqual(['two.txt.selected', 'three.txt.selected'])
     expect(await changed(() => documents.unpinTab(third.id))).toEqual(['three.txt.preview'])
   })
+
   it('reaches only the tabs that a selection, a new file or an edit is about, however many there are', async () => {
     const { documents, group } = await setup()
     const open = (path: string) => documents.open({ path, content: '1', preview: false }).tab
@@ -283,6 +285,18 @@ describe('the editor workspace', () => {
     expect(await open('many.txt')).toBe(few)
   })
 
+  it('saves only the selection when another tab is selected', async () => {
+    const { documents, first, second, workspace } = await setup()
+    const saved = await followChanges({
+      layout: () => restoreLayoutOf(project, workspace),
+      selection: () => restoreSelectionOf(project, workspace)
+    })
+    const select = (id: string) => () => documents.setActiveTab(documents.focusedGroupId(), id)
+    await saved(select(first.id))
+    expect(await saved(select(second.id))).toEqual(['selection'])
+    expect(await saved(() => documents.pinTab(second.id))).not.toContain('selection')
+  })
+
   it('reaches only the unsaved mark of a tab that someone types in, once', async () => {
     const { documents, revision, first, workspace, group } = await setup()
     const [tab, other] = group()
@@ -308,7 +322,8 @@ describe('the editor workspace', () => {
           return other!.dirty()
         }
       },
-      session: () => restorePlanFromEditor({ id: 'one', name: 'One' }, workspace)
+      layout: () => restoreLayoutOf(project, workspace),
+      selection: () => restoreSelectionOf(project, workspace)
     })
     const type = (text: string) => async () => {
       await documents.getResource(first.path)!.commitSource(text)

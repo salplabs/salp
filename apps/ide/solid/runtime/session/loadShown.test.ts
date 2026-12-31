@@ -2,23 +2,24 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { testEditorWorkspace } from '../../../test/editorGroup'
 import { loadShown } from './loadShown'
-import { restorePlanFromEditor, saveRestorePlan } from './restorePlan'
+import {
+  restoreLayoutOf,
+  restoreSelectionOf,
+  saveRestoreLayout,
+  saveRestoreSelection
+} from './restorePlan'
 
 const preloadPanel = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('../../panels/NativePanels', () => ({ preloadPanel }))
 afterEach(() => localStorage.clear())
 
 function load(projectId: string | null, editor: string, panes: (string | null)[]) {
-  saveRestorePlan(
-    restorePlanFromEditor(
-      { id: 'saved', name: 'Saved' },
-      testEditorWorkspace(() => ({
-        groups: [
-          { id: 'main', activeTabId: 'a', editor, sections: [{ id: 's', tabs: [{ id: 'a' }] }] }
-        ]
-      }))
-    )
-  )
+  const project = { id: 'saved', name: 'Saved' }
+  const workspace = testEditorWorkspace(() => ({
+    groups: [{ id: 'main', activeTabId: 'a', editor, sections: [{ id: 's', tabs: [{ id: 'a' }] }] }]
+  }))
+  saveRestoreLayout(restoreLayoutOf(project, workspace))
+  saveRestoreSelection(restoreSelectionOf(project, workspace))
   preloadPanel.mockClear()
   const agent = { load: vi.fn(async () => ({}) as never) }
   const threads = { load: vi.fn(async () => ({}) as never) }

@@ -9,6 +9,8 @@ import type { EditorGroup, EditorSection, EditorTab, EditorWorkspace } from '../
  * workspace recovery journal, which replaces this layout in place.
  */
 export const RESTORE_PLAN_KEY = 'salp-workbench-restore-plan'
+/** What shows of it, apart from the layout: it changes with every click and is a few bytes. */
+export const RESTORE_SELECTION_KEY = 'salp-workbench-restore-selection'
 /** Written by an earlier startup build; cleared on the next save. */
 const RETIRED_KEYS = ['salp-shell-paint-snapshot']
 const VERSION = 1
@@ -31,21 +33,33 @@ type RestorePlanSection = {
 }
 type RestorePlanGroup = {
   id: string
+  sections: RestorePlanSection[]
+}
+/** What shows in a group, which changes with its active tab. */
+type RestorePlanActive = {
   activeTabId: string | null
   /** What the active tab opens in, so that its code loads at once. */
   editor: string | null
-  /** What takes room beside its tabs and under them. */
+  /** What takes room beside the tabs and under them. */
   canSplit: boolean
   toolbar: boolean
-  sections: RestorePlanSection[]
 }
-type WorkbenchRestorePlan = {
+type WorkbenchRestoreLayout = {
   version: typeof VERSION
   projectId: string
   projectName: string
-  focusedGroupId: string
   widths: string[]
   groups: RestorePlanGroup[]
+}
+type WorkbenchRestoreSelection = {
+  projectId: string
+  focusedGroupId: string
+  /** By group. */
+  active: Record<string, RestorePlanActive>
+}
+type WorkbenchRestorePlan = Omit<WorkbenchRestoreLayout, 'groups'> & {
+  focusedGroupId: string
+  groups: (RestorePlanGroup & RestorePlanActive)[]
 }
 
 type PlanStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -103,43 +117,53 @@ function readSection(value: unknown): RestorePlanSection | null {
   }
 }
 
-/** Parse a stored plan; anything unexpected is discarded rather than repaired. */
-export function parseRestorePlan(raw: string | null): WorkbenchRestorePlan | null {
-  if (!raw) return null
+const parseObject = (value: unknown) =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : null
+
+function parse(raw: string | null): Record<string, unknown> | null {
   try {
-    const value = JSON.parse(raw) as Record<string, unknown> | null
-    if (!value || value.version !== VERSION) return null
-    const projectId = text(value.projectId, 512),
-      projectName = text(value.projectName, 200)
-    if (!projectId || projectName === null || !Array.isArray(value.groups)) return null
-    const groups = value.groups.slice(0, MAX_GROUPS).flatMap(entry => {
-      if (!entry || typeof entry !== 'object') return []
-      const group = entry as Record<string, unknown>
-      const id = text(group.id, 512)
-      if (!id || !Array.isArray(group.sections)) return []
-      return [
-        {
-          id,
-          activeTabId: text(group.activeTabId, 512),
-          editor: text(group.editor, 64),
-          canSplit: group.canSplit === true,
-          toolbar: group.toolbar === true,
-          sections: group.sections.flatMap(section => readSection(section) ?? [])
-        }
-      ]
-    })
-    return {
-      version: VERSION,
-      projectId,
-      projectName,
-      focusedGroupId: text(value.focusedGroupId, 512) ?? groups[0]?.id ?? '',
-      widths: Array.isArray(value.widths)
-        ? value.widths.flatMap(width => text(width, 32) ?? [])
-        : [],
-      groups
-    }
+    return raw ? parseObject(JSON.parse(raw)) : null
   } catch {
     return null
+  }
+}
+
+/** Reads what was stored. An unexpected layout is discarded rather than repaired. */
+export function parseRestorePlan(
+  layout: string | null,
+  selection: string | null = null
+): WorkbenchRestorePlan | null {
+  const value = parse(layout)
+  if (value?.version !== VERSION) return null
+  const projectId = text(value.projectId, 512),
+    projectName = text(value.projectName, 200)
+  if (!projectId || projectName === null || !Array.isArray(value.groups)) return null
+  const selected = parse(selection)
+  const isCurrent = selected?.projectId === projectId
+  const active = isCurrent ? parseObject(selected.active) : null
+  const groups = value.groups.slice(0, MAX_GROUPS).flatMap(entry => {
+    const group = parseObject(entry)
+    const id = text(group?.id, 512)
+    if (!group || !id || !Array.isArray(group.sections)) return []
+    const shown = parseObject(active?.[id])
+    return [
+      {
+        id,
+        activeTabId: text(shown?.activeTabId, 512),
+        editor: text(shown?.editor, 64),
+        canSplit: shown?.canSplit === true,
+        toolbar: shown?.toolbar === true,
+        sections: group.sections.flatMap(section => readSection(section) ?? [])
+      }
+    ]
+  })
+  return {
+    version: VERSION,
+    projectId,
+    projectName,
+    focusedGroupId: (isCurrent && text(selected.focusedGroupId, 512)) || (groups[0]?.id ?? ''),
+    widths: Array.isArray(value.widths) ? value.widths.flatMap(width => text(width, 32) ?? []) : [],
+    groups
   }
 }
 
@@ -149,34 +173,42 @@ export function loadRestorePlan(
   storage: PlanStorage | null = defaultStorage()
 ): WorkbenchRestorePlan | null {
   if (!projectId || !storage) return null
-  let raw: string | null = null
   try {
-    raw = storage.getItem(RESTORE_PLAN_KEY)
+    const plan = parseRestorePlan(
+      storage.getItem(RESTORE_PLAN_KEY),
+      storage.getItem(RESTORE_SELECTION_KEY)
+    )
+    return plan?.projectId === projectId ? plan : null
   } catch {
     return null
   }
-  const plan = parseRestorePlan(raw)
-  return plan?.projectId === projectId ? plan : null
 }
 
-export function saveRestorePlan(
-  plan: WorkbenchRestorePlan,
-  storage: PlanStorage | null = defaultStorage()
-): void {
-  if (!storage) return
+function write(storage: PlanStorage | null, change: (storage: PlanStorage) => void) {
   try {
-    storage.setItem(RESTORE_PLAN_KEY, JSON.stringify(plan))
-    for (const key of RETIRED_KEYS) storage.removeItem(key)
+    if (storage) change(storage)
   } catch {
     // Quota and private-storage failures only lose the restoring placeholder.
   }
 }
+export function saveRestoreLayout(layout: WorkbenchRestoreLayout, storage = defaultStorage()) {
+  write(storage, target => {
+    target.setItem(RESTORE_PLAN_KEY, JSON.stringify(layout))
+    for (const key of RETIRED_KEYS) target.removeItem(key)
+  })
+}
+export function saveRestoreSelection(
+  selection: WorkbenchRestoreSelection,
+  storage = defaultStorage()
+) {
+  write(storage, target => target.setItem(RESTORE_SELECTION_KEY, JSON.stringify(selection)))
+}
 
 /** Capture what the editor shows now; transient state (dirty, menus, drops) is left out. */
-export function restorePlanFromEditor(
+export function restoreLayoutOf(
   project: { id: string; name: string },
   editor: EditorWorkspace | null
-): WorkbenchRestorePlan {
+): WorkbenchRestoreLayout {
   const groups = (editor?.groups() ?? []).slice(0, MAX_GROUPS).map(group => {
     let remaining = MAX_TABS_PER_GROUP
     const sections = group.sections().flatMap(section => {
@@ -207,22 +239,37 @@ export function restorePlanFromEditor(
         tabs
       }
     })
-    return {
-      id: group.id,
-      activeTabId: group.activeTabId(),
-      editor: group.editor(),
-      canSplit: group.canSplit(),
-      toolbar: toolbarRows(group).length > 0 || group.controls().length > 0,
-      sections
-    }
+    return { id: group.id, sections }
   })
   return {
     version: VERSION,
     projectId: project.id,
     projectName: project.name,
-    focusedGroupId: editor?.groups().find(group => group.focused())?.id ?? groups[0]?.id ?? '',
     widths: editor ? editor.widths().slice(0, groups.length) : [],
     groups
+  }
+}
+
+/** The part of the plan that a click on a tab changes. It reads no tab. */
+export function restoreSelectionOf(
+  project: { id: string },
+  editor: EditorWorkspace | null
+): WorkbenchRestoreSelection {
+  const groups = (editor?.groups() ?? []).slice(0, MAX_GROUPS)
+  return {
+    projectId: project.id,
+    focusedGroupId: groups.find(group => group.focused())?.id ?? groups[0]?.id ?? '',
+    active: Object.fromEntries(
+      groups.map(group => [
+        group.id,
+        {
+          activeTabId: group.activeTabId(),
+          editor: group.editor(),
+          canSplit: group.canSplit(),
+          toolbar: toolbarRows(group).length > 0 || group.controls().length > 0
+        }
+      ])
+    )
   }
 }
 
