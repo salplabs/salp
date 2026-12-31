@@ -22,3 +22,11 @@ for (const file of readdirSync(workflows).filter(name => name.endsWith('.yml')))
       })
   }
 }
+
+test('retrying a nightly can reuse the release after a failed channel upload', () => {
+  const nightly = readFileSync(new URL('nightly.yml', workflows), 'utf8')
+  assert.match(
+    nightly,
+    /gh release view "\$TAG"[^]*isDraft[^]*if .*!= false[^]*gh release create "\$TAG"[^]*fi\n[^]*publish-channel\.mjs/
+  )
+})

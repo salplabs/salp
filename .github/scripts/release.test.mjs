@@ -5,7 +5,7 @@ import { temporary } from './temporary.mjs'
 import { join } from 'node:path'
 import { test } from 'vite-plus/test'
 import { desktopAssets } from './package-desktop.mjs'
-import { CHANNEL_MARKER, channelNotes, prunedTags } from './publish-channel.mjs'
+import { CHANNEL_MARKER, channelNotes, prunedTags, publishChannel } from './publish-channel.mjs'
 import {
   checkTag,
   checksums,
@@ -147,4 +147,30 @@ test('channel releases record their commit and prune only older nightlies', () =
   ]
   assert.deepEqual(prunedTags(tags, 'nightly', 2), ['v1.2.4-nightly.1'])
   assert.deepEqual(prunedTags(tags, 'nightly', 7), [])
+})
+
+test('nightlies mark a commit as delivered only after the manifest upload succeeds', () => {
+  const values = {
+    channel: 'nightly',
+    commit: 'abc',
+    data: 'def',
+    tag: 'v1.0.0-nightly.1',
+    directory: temporary('salp-channel-')
+  }
+  for (const existing of [false, true]) {
+    let notes = existing ? 'previous release' : undefined
+    let fail = true
+    const gh = (_, action, tag, ...args) => {
+      assert.equal(tag, 'channel-nightly')
+      if (action === 'view' && !notes) throw new Error('not found')
+      if (action === 'create') assert.equal(notes, undefined)
+      if (action === 'create' || action === 'edit') notes = args[args.indexOf('--notes') + 1]
+      if (action === 'upload' && fail) throw new Error('upload failed')
+    }
+    assert.throws(() => publishChannel(values, gh), /upload failed/)
+    assert.ok(!notes?.includes(CHANNEL_MARKER))
+    fail = false
+    publishChannel(values, gh)
+    assert.equal(notes, channelNotes('nightly', values.tag, 'abc', 'def'))
+  }
 })

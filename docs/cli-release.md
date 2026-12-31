@@ -25,7 +25,7 @@ Each archive holds the program and its matching data file, `salp-bedrock-<versio
 1. Make sure `.github/workflows/cli.yml` passes on all platforms for this commit.
 2. If the phone page changed, check a [preview](web-deployment.md#preview-on-cloudflare) of it: `/phone` opens without a redirect, the QR codes work and no analytics or third-party scripts are injected. It must still read older links.
 3. Try the archive on a clean Windows or macOS computer: follow the [quick start](../README.md#quick-start) and open the `.mcaddon` in Minecraft.
-4. Update `CHANGELOG.md` and set the version in `Cargo.toml`, `apps/desktop/src-tauri/tauri.conf.json` and `apps/vscode/package.json`.
+4. Update `CHANGELOG.md` and set the version in `Cargo.toml`, `apps/desktop/src-tauri/tauri.conf.json` and `apps/vscode/package.json`. Run `cargo update --workspace` and include `Cargo.lock` in the same commit. The builds use `--locked`.
 5. Commit, then push the tag `v<version>`. Only a tag starts a release.
 6. Install the published version with the installer, and update an older one with `salp upgrade`.
 
@@ -54,7 +54,7 @@ If the data already has that tag, the release uses the tagged commit. This keeps
 
 A patch for an older version uses the commit in its own `data.json` instead, because the newest data may need a newer Salp. Before you tag such a patch, run `cargo bedrock-data --pin v0.14.2` on its branch, with the version you are patching. The pin is often older than the data of that release.
 
-Nightlies also use the newest data, but don't tag it.
+Nightlies also use the newest data, but don't tag it. If the channel update fails, rerun the failed job. It reuses the published nightly and records the two commits in the channel notes only after uploading `latest.json`.
 
 ## What a release updates
 

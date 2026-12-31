@@ -43,11 +43,14 @@ main(import.meta.url, async () => {
     throw new Error('--tag, --commit and --data are required')
   const gh = (...args) =>
     run('gh', [...args, '--repo', values.repository], { stdio: 'pipe', encoding: 'utf8' })
+  publishChannel(values, gh)
+})
+
+export function publishChannel(values, gh) {
   const release = `channel-${values.channel}`
   const notes = channelNotes(values.channel, values.tag, values.commit, values.data)
   try {
     gh('release', 'view', release, '--json', 'tagName')
-    gh('release', 'edit', release, '--notes', notes)
   } catch {
     gh(
       'release',
@@ -60,10 +63,11 @@ main(import.meta.url, async () => {
       '--title',
       `${values.channel[0].toUpperCase()}${values.channel.slice(1)} update channel`,
       '--notes',
-      notes
+      'Waiting for the first update manifest.'
     )
   }
   gh('release', 'upload', release, join(values.directory, 'latest.json'), '--clobber')
+  gh('release', 'edit', release, '--notes', notes)
   if (values.keep) {
     const tags = gh('release', 'list', '--limit', '200', '--json', 'tagName', '-q', '.[].tagName')
       .stdout.split('\n')
@@ -72,4 +76,4 @@ main(import.meta.url, async () => {
       gh('release', 'delete', tag, '--cleanup-tag', '--yes')
   }
   console.log(`${release} → ${values.tag}`)
-})
+}
