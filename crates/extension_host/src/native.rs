@@ -23,6 +23,9 @@ const TICK: Duration = Duration::from_millis(10);
 const TIME_BUDGET: Duration = Duration::from_secs(5);
 /// How long one build or lint call may run: a build hook may do heavy work.
 const BUILD_TIME_BUDGET: Duration = Duration::from_secs(60);
+/// How many functions a guest's table may hold: those a program calls through
+/// pointers. The YAML extension has 48, and Salp's whole web engine 7,000.
+const TABLE_LIMIT: usize = 64 * 1024;
 
 fn time_budget(hook: u32) -> Duration {
     use salp_extension::wire::{
@@ -208,7 +211,14 @@ impl Guest {
         // A start function runs guest code too.
         let _ticking = Ticking::start();
         let state = State {
-            limits: StoreLimitsBuilder::new().memory_size(MEMORY_LIMIT).build(),
+            // The sizes are per memory and per table, so their number counts too.
+            // Compilers for `wasm32-unknown-unknown` give a guest one of each.
+            limits: StoreLimitsBuilder::new()
+                .memories(1)
+                .memory_size(MEMORY_LIMIT)
+                .tables(1)
+                .table_elements(TABLE_LIMIT)
+                .build(),
             cancelled: None,
             inputs: None,
             memory: None,
@@ -420,9 +430,24 @@ mod tests {
 
     const PAGE: usize = 64 * 1024;
 
-    /// A guest with one page of memory. Each call grows it by `hook` pages
-    /// and answers with the first four request bytes.
+    /// Grows the memory by `hook` pages and returns 0.
+    const GROW_MEMORY: [u8; 7] = [
+        0x20, 0, 0x40, 0, 0x1a, 0x41, 0, // local.get 0, memory.grow, drop, i32.const 0
+    ];
+    /// Adds `hook` functions to the table and returns how many it had, or -1.
+    const GROW_TABLE: [u8; 7] = [
+        0xd0, 0x70, 0x20, 0, 0xfc, 15, 0, // ref.null func, local.get 0, table.grow
+    ];
+
+    /// A guest with one page of memory and an empty table, whose calls grow
+    /// the memory and answer with the first four request bytes.
     fn growing_guest() -> Guest {
+        guest(1, 1, GROW_MEMORY).unwrap()
+    }
+
+    /// A guest whose calls run `grow`. They answer with the first four request
+    /// bytes if that returns 0, and fail if it returns -1.
+    fn guest(memories: u8, tables: u8, grow: [u8; 7]) -> Result<Guest, ExtensionError> {
         let mut wasm = b"\0asm\x01\0\0\0".to_vec();
         let mut section = |id: u8, body: &[u8]| {
             wasm.extend([id, body.len() as u8]);
@@ -436,7 +461,14 @@ mod tests {
             ],
         );
         section(3, &[3, 0, 1, 2]);
-        section(5, &[1, 0, 1]);
+        section(
+            4,
+            &[&[tables][..], &[0x70, 0, 0].repeat(tables.into())].concat(),
+        );
+        section(
+            5,
+            &[&[memories][..], &[0, 1].repeat(memories.into())].concat(),
+        );
         let mut exports = vec![4];
         for (name, kind, index) in [
             ("memory", 2, 0),
@@ -451,19 +483,18 @@ mod tests {
         section(7, &exports);
         let version = u8::try_from(salp_extension::wire::ABI_VERSION).unwrap();
         assert!(version < 64, "one signed LEB128 byte");
-        section(
-            10,
-            &[
-                3, // Each body: size, no locals, instructions, end.
-                4, 0, 0x41, version, 0x0b, // i32.const version
-                4, 0, 0x41, 16, 0x0b, // i32.const 16
-                // local.get 0, memory.grow, drop, i32.const 0
-                9, 0, 0x20, 0, 0x40, 0, 0x1a, 0x41, 0, 0x0b,
-            ],
-        );
+        let mut code = vec![
+            3, // Each body: size, no locals, instructions, end.
+            4, 0, 0x41, version, 0x0b, // i32.const version
+            4, 0, 0x41, 16, 0x0b, // i32.const 16
+            9, 0,
+        ];
+        code.extend(grow);
+        code.push(0x0b);
+        section(10, &code);
         // The response words at address 0: four bytes at address 16.
         section(11, &[1, 0, 0x41, 0, 0x0b, 8, 16, 0, 0, 0, 4, 0, 0, 0]);
-        Guest::new(compile(&wasm).unwrap()).unwrap()
+        Guest::new(compile(&wasm).unwrap())
     }
 
     fn call(guest: &Guest, pages: usize) {
@@ -474,6 +505,23 @@ mod tests {
             })
             .unwrap();
         assert_eq!(received, b"echo");
+    }
+
+    #[test]
+    fn a_guest_cannot_get_around_the_memory_limit() {
+        let grow = |functions: usize| {
+            guest(1, 1, GROW_TABLE).unwrap().call(
+                functions as u32,
+                b"echo",
+                None,
+                None,
+                &mut |_| (),
+            )
+        };
+        assert_eq!(grow(TABLE_LIMIT), Ok(()));
+        assert!(grow(TABLE_LIMIT + 1).is_err());
+        assert!(guest(2, 1, GROW_MEMORY).is_err());
+        assert!(guest(1, 2, GROW_MEMORY).is_err());
     }
 
     #[test]
