@@ -74,6 +74,9 @@ export type TreeRowProps = {
   onPointerLeave?: JSX.EventHandlerUnion<HTMLDivElement, PointerEvent>
 }
 
+const ROW = classes(t.row, HOVER_SCOPE_CLASS)
+const PANEL_ROW = classes(t.panelRow, HOVER_SCOPE_CLASS)
+
 /** Pure row chrome. Tree owns treeitem semantics, expansion and keyboard behavior. */
 export function TreeRow(props: TreeRowProps) {
   return (
@@ -94,11 +97,7 @@ function TreeRowContent(props: TreeRowProps) {
       onPointerDown={props.onPointerDown}
       onPointerEnter={props.onPointerEnter}
       onPointerLeave={props.onPointerLeave}
-      class={classes(
-        props.variant === 'panel' ? t.panelRow : t.row,
-        HOVER_SCOPE_CLASS,
-        props.class
-      )}
+      class={classes(props.variant === 'panel' ? PANEL_ROW : ROW, props.class)}
       data-slot="row"
       data-selected={props.selected ? '' : undefined}
       data-focused={props.focused ? '' : undefined}

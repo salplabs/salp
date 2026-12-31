@@ -228,6 +228,7 @@ export function connectButtons(run: typeof connect) {
 export type ButtonKind = {
   /** `label` is the button's accessible name, and only its icon shows. */
   iconOnly?: boolean
+  /** The same for all buttons of the kind, because their looks are kept with it. */
   class?: string
   variant?: ButtonVariant
   tone?: () => Tone
@@ -244,19 +245,24 @@ export type ButtonKind = {
   own?: Readonly<Record<string, true>>
 }
 
+type ButtonLooks = Record<
+  string,
+  Record<string, Record<string, Partial<Record<ButtonSize, string>>>>
+>
 /**
  * The classes of each look, joined once. They are long and most buttons add none of their own, so
  * those share one string instead of making a new one with every button.
  */
-const buttonLooks: Record<string, Record<string, Partial<Record<ButtonSize, string>>>> = {}
+const buttonLooks: ButtonLooks = {}
 
-function buttonLook(variant: ButtonVariant, tone: Tone, size: ButtonSize): string {
-  const sizes = ((buttonLooks[variant] ??= {})[tone] ??= {})
+function buttonLook(kind = '', variant: ButtonVariant, tone: Tone, size: ButtonSize): string {
+  const sizes = (((buttonLooks[kind] ??= {})[variant] ??= {})[tone] ??= {})
   return (sizes[size] ??= classes(
     primitiveStyles.BUTTON,
     primitiveStyles.CONTROL_SIZE[size],
     primitiveStyles.TONE[tone],
-    primitiveStyles.BUTTON_VARIANT[variant]
+    primitiveStyles.BUTTON_VARIANT[variant],
+    kind
   ))
 }
 
@@ -301,8 +307,12 @@ export function buttonElement(props: ButtonProps, kind?: ButtonKind) {
       aria-pressed={kind?.pressed ? (kind.pressed() ? 'true' : 'false') : undefined}
       data-pressed={kind?.pressed?.() ? '' : undefined}
       class={classes(
-        buttonLook(props.variant ?? kind?.variant ?? 'soft', tone(), props.size ?? 'sm'),
-        kind?.class,
+        buttonLook(
+          kind?.class,
+          props.variant ?? kind?.variant ?? 'soft',
+          tone(),
+          props.size ?? 'sm'
+        ),
         props.class
       )}
       data-variant={props.variant ?? kind?.variant ?? 'soft'}
