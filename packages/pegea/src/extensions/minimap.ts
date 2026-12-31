@@ -92,7 +92,12 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
     for (let row = dirty.indexOf(1, start); row >= 0; row = dirty.indexOf(1, row + 1)) {
       const base = row * width
       const y = (top + row) * lineHeight
-
+      // Nothing follows the last line, so a short file needs no look at each row below it.
+      if (y >= layout.height) {
+        pixels.fill(0, base)
+        changed = 1
+        break
+      }
       const line = layout.lineAt(y)
       const segment = Math.floor((y - layout.topOf(line)) / lineHeight)
       if (segment < 0 || segment >= layout.rowsOf(line)) {

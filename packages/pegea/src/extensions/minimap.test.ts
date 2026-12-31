@@ -101,6 +101,26 @@ it('bounds tokenization, storage and uploads by the window and the changed rows'
   check(2)
   model.undo()
   check(2)
+  // Below a document that ends in the window, only its own rows are looked up, and those of lines
+  // that go away are cleared.
+  top = 0
+  const { length } = model.text
+  const from = model.text.lineStart(30)
+  model.edit({ changes: [{ from, to: length, insert: model.text.create('') }] })
+  lookups.mockClear()
+  map.render(top, true)
+  expect(lookups).toHaveBeenCalledTimes(31)
+  expect(painted.subarray(0, 30 * width).some(Boolean)).toBe(true)
+  model.edit({
+    changes: [{ from: model.text.lineStart(12), to: from, insert: model.text.create('') }]
+  })
+  map.render(top, false)
+  expect(painted.subarray(0, 12 * width).some(Boolean)).toBe(true)
+  expect(painted.subarray(12 * width).some(Boolean)).toBe(false)
+  check(0)
+  model.undo()
+  model.undo()
+  check(400)
   // The next document of the view is drawn in full, and then follows its own edits.
   const next = new EditorModel(new EditorDocument('1\n'.repeat(2000), model.language))
   next.subscribe(update => layout.apply(update))
