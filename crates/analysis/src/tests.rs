@@ -311,34 +311,22 @@ fn json_diagnostics_carry_the_pointer_of_their_value() {
 
 #[test]
 fn semantic_jobs_keep_native_data_and_cancel_before_computation() {
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    };
     let mut analysis = crate::Analysis::try_new().unwrap();
     let uri = "file:///workspace/typed.molang";
     analysis.open_document(uri.into(), "molang".into(), 3, "v.x = 1;".into(), true);
     let expected: Box<[u32]> = analysis.semantic_token_data(uri, None);
     assert!(!expected.is_empty());
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let job = analysis
-        .prepare_semantic_tokens(uri, None, Arc::clone(&cancelled))
-        .unwrap();
+    let job = analysis.prepare_semantic_tokens(uri, None).unwrap();
     let result = crate::run_semantic_tokens(job);
     assert_eq!(result.version, 3);
     assert_eq!(result.tokens.as_deref(), Some(expected.as_ref()));
-    let job = analysis
-        .prepare_semantic_tokens(uri, None, Arc::clone(&cancelled))
-        .unwrap();
-    cancelled.store(true, Ordering::Release);
-    assert!(result.cancelled.load(Ordering::Acquire));
+    let job = analysis.prepare_semantic_tokens(uri, None).unwrap();
+    job.stop().cancel();
     assert!(crate::run_semantic_tokens(job).tokens.is_none());
 }
 
 #[test]
 fn script_semantic_jobs_preserve_empty_native_token_contract() {
-    use std::sync::{atomic::AtomicBool, Arc};
-
     let mut analysis = crate::Analysis::try_new().unwrap();
     let uri = "file:///workspace/BP/scripts/main.ts";
     analysis.open_document(
@@ -350,9 +338,7 @@ fn script_semantic_jobs_preserve_empty_native_token_contract() {
     );
     for range in [None, Some(((0, 0), (1, 0)))] {
         assert!(analysis.semantic_token_data(uri, range).is_empty());
-        let job = analysis
-            .prepare_semantic_tokens(uri, range, Arc::new(AtomicBool::new(false)))
-            .unwrap();
+        let job = analysis.prepare_semantic_tokens(uri, range).unwrap();
         let result = crate::run_semantic_tokens(job);
         assert_eq!(result.version, 4);
         assert_eq!(result.tokens.as_deref(), Some([].as_slice()));
@@ -880,7 +866,7 @@ fn closed_project_files_skip_open_vendored_and_unsupported_files_in_path_order()
         Some("BP/entities/open.json".into())
     );
     let job = analysis
-        .prepare_project_file_diagnostics("BP/functions/a.mcfunction", Default::default())
+        .prepare_project_file_diagnostics("BP/functions/a.mcfunction")
         .unwrap();
     assert_eq!(job.uri(), "file:///workspace/BP/functions/a.mcfunction");
 }

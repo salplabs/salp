@@ -509,9 +509,17 @@ impl Dispatcher {
     }
 
     pub(crate) fn reschedule_open_diagnostics(&mut self) {
+        let resume = self.typing_pause();
         for (uri, version) in self.analysis.open_documents() {
-            self.diagnostics.schedule(uri.to_owned(), version);
+            self.diagnostics.reschedule(uri, version, resume);
         }
+    }
+
+    /// When typing counts as paused, or now when nobody typed.
+    fn typing_pause(&self) -> Instant {
+        self.last_edit.map_or_else(Instant::now, |edit| {
+            edit + crate::schedulers::WORKSPACE_DIAGNOSTICS_IDLE
+        })
     }
 
     /// Drop what resolves the items of earlier menus. An edit keeps it: a menu
@@ -655,19 +663,19 @@ impl Dispatcher {
             .collect::<Vec<_>>();
         // Give requested highlighting the first dispatch slot before background
         // diagnostics can spend the turn's budget. Keep delivery order below.
+        let resume = self.typing_pause();
         let (errors, completed) = self.semantic_tokens.poll(&self.analysis, force, deadline);
         responses.extend(self.diagnostics.poll(
             &self.analysis,
             diagnostic_force,
             dispatch_diagnostics,
             deadline,
+            resume,
             encoding,
         ));
         // Closed files only get the budget open documents left over, and
         // only once typing has paused.
-        let typing = self
-            .last_edit
-            .is_some_and(|edit| edit.elapsed() < crate::schedulers::WORKSPACE_DIAGNOSTICS_IDLE);
+        let typing = Instant::now() < resume;
         if typing
             && dispatch_diagnostics
             && !self.diagnostics.has_work()
@@ -719,14 +727,10 @@ impl Dispatcher {
             .map(|due| gate.map_or(due, |gate| due.max(gate)));
         // Closed-file work also waits for typing to pause and for open
         // documents to start, whose own deadlines are reported above.
-        let resume = self
-            .last_edit
-            .map(|edit| edit + crate::schedulers::WORKSPACE_DIAGNOSTICS_IDLE)
+        let resume = [Some(self.typing_pause()), gate, diagnostics]
             .into_iter()
-            .chain(gate)
-            .chain(diagnostics)
-            .max()
-            .unwrap_or(now);
+            .flatten()
+            .fold(now, Instant::max);
         let wake = [
             warmup,
             commit,

@@ -4,8 +4,6 @@
 //! than every tellraw/titleraw argument in a large mcfunction.
 
 use std::hint::black_box;
-use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
 use std::time::Duration;
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion, Throughput};
@@ -52,11 +50,7 @@ fn embedded_json_semantic_range(c: &mut Criterion) {
 
     group.bench_function("full_document_scan", |b| {
         b.iter_batched(
-            || {
-                analysis
-                    .prepare_semantic_tokens(uri, None, Arc::new(AtomicBool::new(false)))
-                    .expect("job")
-            },
+            || analysis.prepare_semantic_tokens(uri, None).expect("job"),
             |job| black_box(run_semantic_tokens(job)),
             BatchSize::SmallInput,
         )
@@ -66,7 +60,7 @@ fn embedded_json_semantic_range(c: &mut Criterion) {
         b.iter_batched(
             || {
                 analysis
-                    .prepare_semantic_tokens(uri, Some(viewport), Arc::new(AtomicBool::new(false)))
+                    .prepare_semantic_tokens(uri, Some(viewport))
                     .expect("job")
             },
             |job| black_box(run_semantic_tokens(job)),
@@ -114,11 +108,7 @@ fn json_semantic_full(c: &mut Criterion) {
     group.measurement_time(Duration::from_secs(5));
     group.bench_function("full_document/2000-components", |b| {
         b.iter_batched(
-            || {
-                analysis
-                    .prepare_semantic_tokens(uri, None, Arc::new(AtomicBool::new(false)))
-                    .expect("job")
-            },
+            || analysis.prepare_semantic_tokens(uri, None).expect("job"),
             |job| black_box(run_semantic_tokens(job)),
             BatchSize::SmallInput,
         )

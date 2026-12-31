@@ -1083,7 +1083,7 @@ impl LanguageSessions {
                 },
             )
             .await??;
-        let _cancel = CancelModelOnDrop(job.cancellation());
+        let _cancel = CancelModelOnDrop(job.stop().clone());
         let job = run_editor_model_job(host, job).await?;
         let answer = self
             .call_actor(
@@ -1346,10 +1346,10 @@ impl LanguageSessions {
     }
 }
 
-struct CancelModelOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+struct CancelModelOnDrop(salp_analysis::JobStop);
 impl Drop for CancelModelOnDrop {
     fn drop(&mut self) {
-        self.0.store(true, std::sync::atomic::Ordering::Release);
+        self.0.cancel();
     }
 }
 

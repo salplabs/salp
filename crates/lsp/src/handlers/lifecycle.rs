@@ -17,14 +17,10 @@ impl Dispatcher {
         if let Some(path) = self.analysis.project_relative_path(&uri) {
             self.workspace_diagnostics.document_opened(&path);
         }
-        // Opening a tab (including restored tabs at startup) is not active typing:
-        // cancel in-flight background jobs so open_document does not block waiting for
-        // database handles, but do not arm the 400ms closed-file idle gate or debounce
-        // its first diagnostics pass.
+        // Opening a tab (including restored tabs at startup) is not typing: it
+        // keeps no closed file waiting, and its own first check starts at once.
         self.forget_completions(&uri);
-        self.diagnostics.cancel_in_flight(&uri);
         let mut responses = self.semantic_tokens.cancel_document(&uri);
-        self.workspace_diagnostics.yield_to_edit();
         self.analysis.open_document(
             uri.clone(),
             item.language_id,
@@ -93,12 +89,9 @@ impl Dispatcher {
         responses
     }
 
-    /// Stop what works on the text before the edit. The edit would wait for
-    /// the database handles of running jobs. Answers their requests.
+    /// Answer the token requests for the text before the edit.
     fn before_edit(&mut self, uri: &str) -> Vec<Value> {
         self.last_edit = Some(web_time::Instant::now());
-        self.diagnostics.cancel_in_flight(uri);
-        self.workspace_diagnostics.yield_to_edit();
         self.semantic_tokens.cancel_document(uri)
     }
     fn update_document(

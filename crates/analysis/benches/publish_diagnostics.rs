@@ -166,10 +166,9 @@ fn bench_publish(c: &mut Criterion) {
         let result = DiagnosticResult {
             uri: uri.into(),
             version: 0,
-            revision: 0,
             findings: Some(findings(&source, count)),
             source: Arc::clone(&source).into(),
-            cancelled: Default::default(),
+            stop: Default::default(),
             lines: Some(LineIndex::new(&source)),
         };
         let findings = result.findings.as_deref().unwrap();

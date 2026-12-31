@@ -142,10 +142,10 @@ fn a_write_during_builds_waits_for_none_and_leaves_no_stale_index() {
     for round in 0..20 {
         let job = analysis.prepare_index().unwrap();
         workers.push(std::thread::spawn(move || {
-            let expected = job.superseded.clone();
+            let stop = job.stop.clone();
             let result = run_index(job);
             // A build that a write overtook never claims to be complete.
-            result.complete && !expected.load(Ordering::Acquire)
+            result.complete && !stop.is_set()
         }));
         assert!(analysis.apply_workspace_file_change(
             PATH,

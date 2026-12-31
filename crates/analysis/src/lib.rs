@@ -79,7 +79,7 @@ pub use handlers::usages::{
 };
 pub use jobs::{
     run_diagnostics, run_index, run_semantic_tokens, DiagnosticJob, DiagnosticResult, IndexJob,
-    IndexResult, SemanticJob, SemanticResult,
+    IndexResult, JobStop, SemanticJob, SemanticResult,
 };
 pub use languages::Languages;
 pub use lifecycle::{DocumentChange, DocumentContentChange, SourcePosition, SourceRange};

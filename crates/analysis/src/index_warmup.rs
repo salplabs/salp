@@ -12,8 +12,11 @@
 //! read stays for the next one. Threadless hosts (WASM) advance one from their
 //! idle poll, a few milliseconds at a time, so requests run in between.
 
-use salp_bedrock::index_queries::warm_index_stage;
+use std::sync::Arc;
 
+use salp_bedrock::{index_queries::warm_index_stage, BedrockProjectIndex};
+
+use crate::live_database::JobStop;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::queries::SourceFile;
 use crate::queries::{ProjectWorkspaceInput, SalpDatabase};
@@ -198,6 +201,19 @@ impl IndexWarmup {
             }
         }
     }
+}
+
+/// The project index for a job, `None` when the job has to `stop` first. What
+/// was read by then stays for the next one.
+pub(crate) fn build_index(
+    db: &SalpDatabase,
+    input: ProjectWorkspaceInput,
+    stop: &JobStop,
+) -> Option<Arc<BedrockProjectIndex>> {
+    if stop.is_set() || IndexWarmup::default().step(db, input, &|| stop.is_set()) {
+        return None;
+    }
+    Some(Arc::clone(crate::queries::project_index(db, input)))
 }
 
 #[cfg(test)]

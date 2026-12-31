@@ -6,34 +6,98 @@ use std::sync::Arc;
 
 use crate::queries::{IndexInputs, SalpDatabase};
 
+/// Whether a job should stop. The job and whoever started it share it.
+///
+/// A stopped job has no result. Whoever still wants one starts another job,
+/// which reads what is there by then.
+#[derive(Debug, Clone, Default)]
+pub struct JobStop {
+    cancelled: Arc<AtomicBool>,
+    /// Shared with all jobs that the same write outdates.
+    outdated: Arc<AtomicBool>,
+}
+
+impl JobStop {
+    fn when(outdated: &Arc<AtomicBool>) -> Self {
+        Self {
+            cancelled: Arc::default(),
+            outdated: Arc::clone(outdated),
+        }
+    }
+
+    /// Nobody wants the result any more.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+
+    pub fn is_set(&self) -> bool {
+        #[cfg(test)]
+        tests::count_check(self);
+        self.is_cancelled() || self.outdated.load(Ordering::Acquire)
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    /// For work on the document's own text alone, which no write outdates.
+    pub(crate) fn cancelled(&self) -> &Arc<AtomicBool> {
+        &self.cancelled
+    }
+
+    /// Whether both belong to one job.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cancelled, &other.cancelled)
+    }
+}
+
 pub(crate) struct LiveDatabase {
     db: SalpDatabase,
-    /// Shared with the jobs prepared since the last write.
-    superseded: Arc<AtomicBool>,
+    /// Raised by the next write.
+    written: Arc<AtomicBool>,
+    /// Raised by the next change of the configuration.
+    reconfigured: Arc<AtomicBool>,
 }
 
 impl LiveDatabase {
     pub fn new(db: SalpDatabase) -> Self {
         Self {
             db,
-            superseded: Arc::default(),
+            written: Arc::default(),
+            reconfigured: Arc::default(),
         }
     }
 
     /// The only way to change what jobs read. It waits for none of them: those
-    /// prepared before it stop at their next check. Call it for other changes
-    /// that outdate their answers too, such as new rules.
+    /// that read the project stop at their next check.
     pub fn write(&mut self) -> &mut IndexInputs {
-        if Arc::strong_count(&self.superseded) > 1 {
-            self.superseded.store(true, Ordering::Release);
-            self.superseded = Arc::default();
-        }
+        raise(&mut self.written);
         self.db.write()
     }
 
-    /// For a job: set once a write outdates the snapshot it reads.
-    pub fn superseded(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.superseded)
+    /// Languages, rules or settings outside the database are about to change,
+    /// which outdates the answers of all jobs.
+    pub fn reconfigure(&mut self) {
+        raise(&mut self.reconfigured);
+        raise(&mut self.written);
+    }
+
+    /// For a job that reads the project.
+    pub fn stop_on_write(&self) -> JobStop {
+        JobStop::when(&self.written)
+    }
+
+    /// For a job that reads one document and the configuration.
+    pub fn stop_on_reconfigure(&self) -> JobStop {
+        JobStop::when(&self.reconfigured)
+    }
+}
+
+/// Stop the jobs that share `flag`. Later ones get another.
+fn raise(flag: &mut Arc<AtomicBool>) {
+    if Arc::strong_count(flag) > 1 {
+        flag.store(true, Ordering::Release);
+        *flag = Arc::default();
     }
 }
 
@@ -41,5 +105,43 @@ impl std::ops::Deref for LiveDatabase {
     type Target = SalpDatabase;
     fn deref(&self) -> &Self::Target {
         &self.db
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Checks a job on this thread may still make before it is cancelled.
+        static CHECKS_LEFT: Cell<usize> = const { Cell::new(usize::MAX) };
+    }
+
+    pub(super) fn count_check(stop: &JobStop) {
+        CHECKS_LEFT.with(|left| match left.get().checked_sub(1) {
+            Some(rest) => left.set(rest),
+            None => stop.cancel(),
+        });
+    }
+
+    /// Run a job that is cancelled at its check number `checks`, from zero.
+    pub(crate) fn cancelled_at_check<T>(checks: usize, job: impl FnOnce() -> T) -> T {
+        CHECKS_LEFT.with(|left| left.set(checks));
+        let result = job();
+        CHECKS_LEFT.with(|left| left.set(usize::MAX));
+        result
+    }
+
+    #[test]
+    fn writes_stop_project_jobs_and_configurations_stop_all() {
+        let mut db = LiveDatabase::new(SalpDatabase::default());
+        let (project, document) = (db.stop_on_write(), db.stop_on_reconfigure());
+        db.write();
+        assert!(project.is_set() && !document.is_set());
+        let project = db.stop_on_write();
+        assert!(!project.is_set(), "started after the write");
+        db.reconfigure();
+        assert!(project.is_set() && document.is_set());
     }
 }

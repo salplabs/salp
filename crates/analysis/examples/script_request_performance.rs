@@ -7,7 +7,6 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
 use std::time::Instant;
 
 struct MeasuredAllocator;
@@ -344,9 +343,7 @@ pub(crate) fn main() {
                         format!("{main}const bad: string = 42;"),
                         true,
                     );
-                    let job = analysis
-                        .prepare_document_diagnostics(&uri, Arc::new(AtomicBool::new(false)))
-                        .unwrap();
+                    let job = analysis.prepare_document_diagnostics(&uri).unwrap();
                     let result = salp_analysis::run_diagnostics(job);
                     let found = result.findings.unwrap();
                     assert!(found.iter().any(|f| f.code.as_deref() == Some("2322")));

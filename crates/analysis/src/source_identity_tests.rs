@@ -7,7 +7,6 @@ use crate::{
     run_diagnostics, Analysis, DocumentContentChange, WorkspaceFileEntry, WorkspaceSnapshot,
 };
 use std::collections::BTreeSet;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 const PATH: &str = "BP/entities/demo.json";
@@ -88,10 +87,7 @@ impl Probe {
     }
 
     fn diagnostics(&self, uri: &str) {
-        let job = self
-            .analysis
-            .prepare_document_diagnostics(uri, Arc::new(AtomicBool::new(false)))
-            .unwrap();
+        let job = self.analysis.prepare_document_diagnostics(uri).unwrap();
         assert!(run_diagnostics(job).findings.is_some());
     }
 
@@ -645,9 +641,7 @@ fn standalone_tokens_follow_the_requested_buffer_when_uri_aliases_diverge() {
         assert_eq!(analysis.source_file(&uri), analysis.source_file(&alias));
         assert_ne!(analysis.semantic_token_data(&alias, None), full);
         assert_eq!(analysis.semantic_token_data(&uri, None), full);
-        let job = analysis
-            .prepare_semantic_tokens(&uri, range, Default::default())
-            .unwrap();
+        let job = analysis.prepare_semantic_tokens(&uri, range).unwrap();
         assert_eq!(crate::run_semantic_tokens(job).tokens, Some(part));
     }
 }
@@ -1170,7 +1164,7 @@ fn a_file_without_an_output_gets_and_loses_a_transformer() {
     );
     let is_unused = |analysis: &Analysis| {
         let uri = format!("{root}/BP/entities/pig.json");
-        let job = analysis.prepare_project_diagnostics(&uri, Default::default());
+        let job = analysis.prepare_project_diagnostics(&uri);
         let findings = crate::run_diagnostics(job.unwrap()).findings.unwrap();
         findings
             .iter()
@@ -1207,7 +1201,7 @@ fn a_changed_config_that_is_not_open_is_checked_again() {
         .unwrap();
     let findings = |analysis: &Analysis| {
         let uri = format!("{root}/config.json");
-        let job = analysis.prepare_project_diagnostics(&uri, Default::default());
+        let job = analysis.prepare_project_diagnostics(&uri);
         let findings = crate::run_diagnostics(job.unwrap()).findings.unwrap();
         findings
             .into_iter()
@@ -1276,11 +1270,11 @@ fn a_due_membership_write_always_supersedes_its_readers() {
             Instant::now() + Duration::from_millis(2),
             true,
         );
-        let superseded = analysis.db.superseded();
+        let stop = analysis.db.stop_on_write();
         while !analysis.commit_project(None) {
             std::thread::yield_now();
         }
-        assert!(superseded.load(std::sync::atomic::Ordering::Acquire));
+        assert!(stop.is_set());
     }
 }
 

@@ -337,8 +337,7 @@ impl Analysis {
         if self.languages == languages {
             return false;
         }
-        // Jobs read the old languages.
-        self.db.write();
+        self.db.reconfigure();
         let redetect = !self.languages.same_languages(&languages);
         self.languages = languages;
         let uris = if redetect {
@@ -386,8 +385,7 @@ impl Analysis {
 
     /// Point the catalog and the language services at `config`.
     fn apply_project_config(&mut self, config: &ProjectConfig) {
-        // Jobs read the old configuration.
-        self.db.write();
+        self.db.reconfigure();
         if *self.rules != config.rules {
             self.rules = Arc::new(config.rules.clone());
         }

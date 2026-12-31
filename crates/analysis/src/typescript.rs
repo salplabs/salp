@@ -1,4 +1,5 @@
 //! Script computations shared by the editor, background diagnostics, and lint.
+use crate::live_database::JobStop;
 use crate::{Analysis, Language};
 use lsp_types::{Diagnostic, DiagnosticSeverity};
 use salp_revision::Revision;
@@ -428,17 +429,18 @@ impl ScriptSnapshot {
 
     /// The findings of one file, or `None` when it could not be checked.
     pub(crate) fn findings(&self, uri: &str, source: &str) -> Option<Vec<crate::Finding>> {
-        self.findings_with_cancel(uri, source, None, false)
+        self.findings_cancellable(uri, source, &JobStop::default(), false)
     }
 
     pub(crate) fn findings_cancellable(
         &self,
         uri: &str,
         source: &str,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        stop: &JobStop,
         background: bool,
     ) -> Option<Vec<crate::Finding>> {
-        self.findings_with_cancel(uri, source, Some(cancelled), background)
+        let diagnostics = self.diagnostics_cancellable(uri, stop, background)?;
+        Some(self.diagnostics_to_findings(source, diagnostics))
     }
 
     /// One worker round trip per sweep, with a foreground turn between
@@ -446,26 +448,18 @@ impl ScriptSnapshot {
     pub(crate) fn findings_batch(
         &self,
         files: &[(&str, &str)],
-        cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
-        abort: Option<Arc<std::sync::atomic::AtomicBool>>,
+        stop: &JobStop,
     ) -> Option<Vec<Option<Vec<crate::Finding>>>> {
-        self.check_batch(files, cancelled, abort, file_diagnostics)
+        self.check_batch(files, stop, file_diagnostics)
     }
 
     fn check_batch(
         &self,
         files: &[(&str, &str)],
-        cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
-        abort: Option<Arc<std::sync::atomic::AtomicBool>>,
+        stop: &JobStop,
         check: impl Fn(&TypeScriptProject, &str) -> Result<Vec<Diagnostic>, String> + Send + 'static,
     ) -> Option<Vec<Option<Vec<crate::Finding>>>> {
-        let stopped = move || {
-            [&cancelled, &abort]
-                .into_iter()
-                .flatten()
-                .any(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
-        };
-        if stopped() {
+        if stop.is_set() {
             return None;
         }
         if files.is_empty() {
@@ -476,7 +470,7 @@ impl ScriptSnapshot {
             .map(|(uri, _)| script_path(self, uri))
             .collect::<Vec<_>>();
         let sources = Arc::clone(&self.sources);
-        let stop = stopped.clone();
+        let batch_stop = stop.clone();
         let result = self.on_owner(true, move |cached, foreground| {
             let mut config = None;
             let mut outcomes = Vec::with_capacity(paths.len());
@@ -489,7 +483,7 @@ impl ScriptSnapshot {
                         return None;
                     }
                 }
-                if stop() {
+                if batch_stop.is_set() {
                     return None;
                 }
                 let result = cached.ask(&sources, Some(path), |project| {
@@ -528,7 +522,7 @@ impl ScriptSnapshot {
                 target.as_deref(),
             ))
         });
-        if stopped() {
+        if stop.is_set() {
             return None;
         }
         let diagnostics = match result {
@@ -553,18 +547,7 @@ impl ScriptSnapshot {
                 })
             })
             .collect();
-        (!stopped()).then_some(findings)
-    }
-
-    fn findings_with_cancel(
-        &self,
-        uri: &str,
-        source: &str,
-        cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
-        background: bool,
-    ) -> Option<Vec<crate::Finding>> {
-        let diagnostics = self.diagnostics_with_cancel(uri, cancelled, background)?;
-        Some(self.diagnostics_to_findings(source, diagnostics))
+        (!stop.is_set()).then_some(findings)
     }
 
     fn diagnostics_to_findings(
@@ -696,10 +679,10 @@ impl ScriptSnapshot {
         }
     }
 
-    fn diagnostics_with_cancel(
+    fn diagnostics_cancellable(
         &self,
         uri: &str,
-        cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
+        stop: &JobStop,
         background: bool,
     ) -> Option<Vec<Diagnostic>> {
         let path = script_path(self, uri);
@@ -708,13 +691,10 @@ impl ScriptSnapshot {
         if !self.is_relevant_script_path(&path) {
             return Some(Vec::new());
         }
-        let sources = Arc::clone(&self.sources);
+        let (sources, stop) = (Arc::clone(&self.sources), stop.clone());
         let result = self
             .on_owner(background, move |cached, _| {
-                if cancelled
-                    .as_ref()
-                    .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
-                {
+                if stop.is_set() {
                     return Err("TypeScript analysis cancelled".into());
                 }
                 cached.ask(&sources, Some(&path), |project| {
@@ -1425,9 +1405,7 @@ mod tests {
         analysis.open_document(uri.into(), "javascript".into(), 1, source.into(), false);
         let findings = diagnostics(&analysis, uri);
         assert!(findings.is_empty(), "{findings:?}");
-        let job = analysis
-            .prepare_document_diagnostics(uri, Arc::new(std::sync::atomic::AtomicBool::new(false)))
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(uri).unwrap();
         assert!(crate::run_diagnostics(job).findings.unwrap().is_empty());
         let params = json!({"textDocument":{"uri":uri}, "position":{"line":4,"character":2}});
         let hover = analysis
@@ -1485,12 +1463,7 @@ mod tests {
         analysis.open_document(manifest.into(), "json".into(), 1, source.into(), false);
         let unused = || {
             let (_, file) = analysis.findings_at(manifest, None).unwrap();
-            let job = analysis
-                .prepare_document_diagnostics(
-                    manifest,
-                    Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                )
-                .unwrap();
+            let job = analysis.prepare_document_diagnostics(manifest).unwrap();
             assert_eq!(crate::run_diagnostics(job).findings.unwrap(), file.findings);
             file.findings
                 .iter()
@@ -1536,9 +1509,7 @@ mod tests {
             diagnostic.range.start.character as usize,
             source[..finding.range.start].encode_utf16().count()
         );
-        let job = analysis
-            .prepare_document_diagnostics(uri, Arc::new(std::sync::atomic::AtomicBool::new(false)))
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(uri).unwrap();
         assert_eq!(crate::run_diagnostics(job).findings.unwrap(), file.findings);
     }
 
@@ -1813,9 +1784,7 @@ mod tests {
         assert!(diagnostics(&analysis, uri)
             .iter()
             .all(|d| d.severity != Some(DiagnosticSeverity::ERROR)));
-        let job = analysis
-            .prepare_document_diagnostics(uri, Arc::new(std::sync::atomic::AtomicBool::new(false)))
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(uri).unwrap();
         assert!(crate::run_diagnostics(job)
             .findings
             .unwrap()
@@ -1935,12 +1904,7 @@ mod tests {
         let rule = "std/typescript/check".to_owned();
         assert_eq!(finding.code, Some(lsp_types::NumberOrString::String(rule)));
         assert!(finding.message.contains("2.0.0"));
-        let job = analysis
-            .prepare_document_diagnostics(
-                manifest_uri,
-                Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            )
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(manifest_uri).unwrap();
         let found = crate::run_diagnostics(job).findings.unwrap();
         assert_eq!(
             found
@@ -1964,7 +1928,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let attempts = Arc::clone(&calls);
         let found = snapshot
-            .check_batch(&files, None, None, move |project, path| {
+            .check_batch(&files, &JobStop::default(), move |project, path| {
                 if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
                     panic!("transient checker failure");
                 }
@@ -1981,7 +1945,12 @@ mod tests {
             .unwrap()
             .iter()
             .any(|f| f.code.as_deref() == Some("2322")));
-        assert_eq!(found, snapshot.findings_batch(&files, None, None).unwrap());
+        assert_eq!(
+            found,
+            snapshot
+                .findings_batch(&files, &JobStop::default())
+                .unwrap()
+        );
     }
 
     #[test]
@@ -2016,7 +1985,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let attempts = Arc::clone(&calls);
         let found = snapshot
-            .check_batch(&files, None, None, move |project, path| {
+            .check_batch(&files, &JobStop::default(), move |project, path| {
                 if path.ends_with("helper.ts") {
                     attempts.fetch_add(1, Ordering::SeqCst);
                     panic!("persistent checker failure");
@@ -2032,7 +2001,12 @@ mod tests {
             .iter()
             .any(|f| f.code.as_deref() == Some("2322")));
         assert_eq!(found[0], found[2]);
-        assert_eq!(found, snapshot.findings_batch(&files, None, None).unwrap());
+        assert_eq!(
+            found,
+            snapshot
+                .findings_batch(&files, &JobStop::default())
+                .unwrap()
+        );
         assert_eq!(snapshot.findings(uri, fixed), None);
         analysis.open_document(
             uri.into(),
@@ -2078,9 +2052,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         let analysis = project();
         let uri = "file:///my%20project/BP/scripts/main.ts";
-        let job = analysis
-            .prepare_document_diagnostics(uri, Arc::new(AtomicBool::new(false)))
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(uri).unwrap();
         let snapshot = analysis.script_snapshot(None).unwrap();
         let worker = Arc::clone(&snapshot.cache.worker);
         let file = (uri, &*snapshot.sources.files["BP/scripts/main.ts"]);
@@ -2094,7 +2066,7 @@ mod tests {
                     .unwrap();
             });
             snapshot
-                .check_batch(&[file, file], None, None, move |project, path| {
+                .check_batch(&[file, file], &JobStop::default(), move |project, path| {
                     if first.swap(false, Ordering::Relaxed) {
                         start.send(()).unwrap();
                         worker
@@ -2139,8 +2111,7 @@ mod tests {
         let checked = Arc::clone(&calls);
         let result = old.check_batch(
             &[(uri, original), (uri, original)],
-            None,
-            None,
+            &JobStop::default(),
             move |project, path| {
                 checked.fetch_add(1, Ordering::SeqCst);
                 let next = Arc::clone(&sources);
@@ -2200,14 +2171,9 @@ mod tests {
             .iter()
             .map(|(uri, source)| (uri.as_str(), *source))
             .collect();
-        let batched = snapshot.findings_batch(&refs, None, None).unwrap();
+        let batched = snapshot.findings_batch(&refs, &JobStop::default()).unwrap();
         for ((uri, source), got) in refs.iter().zip(batched) {
-            let expected = snapshot.findings_cancellable(
-                uri,
-                source,
-                Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                true,
-            );
+            let expected = snapshot.findings_cancellable(uri, source, &JobStop::default(), true);
             assert_eq!(got, expected, "{uri}");
         }
 
@@ -2240,14 +2206,9 @@ mod tests {
             ),
             ("file:///notsc/BP/scripts/helper.ts", "export const h = 1;"),
         ];
-        let batched = snapshot.findings_batch(&refs, None, None).unwrap();
+        let batched = snapshot.findings_batch(&refs, &JobStop::default()).unwrap();
         for ((uri, source), got) in refs.iter().zip(batched) {
-            let expected = snapshot.findings_cancellable(
-                uri,
-                source,
-                Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                true,
-            );
+            let expected = snapshot.findings_cancellable(uri, source, &JobStop::default(), true);
             assert_eq!(got, expected, "{uri}");
         }
     }
@@ -2257,13 +2218,10 @@ mod tests {
         let analysis = project();
         let snapshot = analysis.script_snapshot(None).unwrap();
         let uri = "file:///my%20project/BP/scripts/main.ts";
-        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let stop = JobStop::default();
+        stop.cancel();
         assert!(snapshot
-            .findings_batch(&[(uri, "export const x = 1;")], Some(cancelled), None)
-            .is_none());
-        let abort = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        assert!(snapshot
-            .findings_batch(&[(uri, "export const x = 1;")], None, Some(abort))
+            .findings_batch(&[(uri, "export const x = 1;")], &stop)
             .is_none());
 
         // Per-file error must leave sibling diagnostics and config findings intact.

@@ -1,11 +1,9 @@
 //! Bounded editor-model computations that stop once an edit outdates them.
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, PoisonError,
-};
+use std::sync::{Arc, PoisonError};
 
 use salp_bedrock_catalog::BedrockSchemaContext;
 
+use crate::live_database::JobStop;
 use crate::queries::{
     json_editor_model, JsonEditorModel, JsonEditorModelOptions, NoModel, ProjectWorkspaceInput,
     SalpDatabase, SourceFile,
@@ -98,7 +96,6 @@ struct ModelSource {
 pub struct JsonEditorModelJob {
     db: SalpDatabase,
     workspace: Option<ProjectWorkspaceInput>,
-    superseded: Arc<AtomicBool>,
     uri: String,
     source: Option<ModelSource>,
     revision: u64,
@@ -108,7 +105,7 @@ pub struct JsonEditorModelJob {
     /// Shapes the client has already. `None` if it did not ask for shapes.
     known: Option<Vec<String>>,
     shapes: Vec<Option<String>>,
-    cancelled: Arc<AtomicBool>,
+    stop: JobStop,
 }
 
 /// Models, and a name for the shape of each if the client keeps them.
@@ -192,7 +189,6 @@ impl Analysis {
         Ok(JsonEditorModelJob {
             db: self.db.clone(),
             workspace: self.project_input(uri),
-            superseded: self.db.superseded(),
             uri: uri.into(),
             revision: self.project_revision(),
             source,
@@ -206,7 +202,7 @@ impl Analysis {
             models: Vec::new(),
             known: None,
             shapes: Vec::new(),
-            cancelled: Arc::default(),
+            stop: self.db.stop_on_write(),
         })
     }
 }
@@ -219,14 +215,14 @@ impl JsonEditorModelJob {
         self
     }
 
-    pub fn cancellation(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.cancelled)
+    pub fn stop(&self) -> &JobStop {
+        &self.stop
     }
 
     /// Compute at most one bounded pointer, so the host can yield between them.
     /// Returns false when all pointers have been computed.
     pub fn run_next(&mut self) -> Result<bool, JsonEditorModelError> {
-        if self.is_stopped() {
+        if self.stop.is_set() {
             return Err(JsonEditorModelError::Cancelled);
         }
         if self.models.len() == self.pointers.len() {
@@ -236,7 +232,7 @@ impl JsonEditorModelJob {
             Some(source) => Some(self.model(source, &self.pointers[self.models.len()])?),
             None => None,
         };
-        if self.is_stopped() {
+        if self.stop.is_set() {
             return Err(JsonEditorModelError::Cancelled);
         }
         let Some(known) = &mut self.known else {
@@ -251,10 +247,6 @@ impl JsonEditorModelJob {
         self.models.push(model.filter(|_| !is_known));
         self.shapes.push(shape);
         Ok(true)
-    }
-
-    fn is_stopped(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire) || self.superseded.load(Ordering::Acquire)
     }
 
     fn model(
@@ -285,7 +277,7 @@ impl JsonEditorModelJob {
             &lineage.validation_context(Arc::clone(&basis.schema)),
             pointer,
             self.options,
-            &|| self.is_stopped(),
+            &|| self.stop.is_set(),
         )
         .map_err(|reason| match reason {
             NoModel::TooLarge => JsonEditorModelError::ModelTooLarge,
@@ -304,7 +296,7 @@ impl JsonEditorModelJob {
 
     /// Check the exact captured buffer, including close/reopen with a reused version.
     pub fn is_current(&self, analysis: &Analysis) -> bool {
-        if self.cancelled.load(Ordering::Acquire) || self.revision != analysis.project_revision() {
+        if self.stop.is_cancelled() || self.revision != analysis.project_revision() {
             return false;
         }
         match (&self.source, analysis.document(&self.uri)) {
@@ -556,7 +548,7 @@ mod tests {
             .prepare_json_editor_models(URI, vec![String::new(); 2], false, true)
             .unwrap();
         assert_eq!(job.run_next(), Ok(true));
-        job.cancellation().store(true, Ordering::Release);
+        job.stop().cancel();
         assert_eq!(job.run_next(), Err(JsonEditorModelError::Cancelled));
         let mut job = analysis
             .prepare_json_editor_models(URI, vec![String::new()], false, true)

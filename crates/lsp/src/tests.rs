@@ -56,7 +56,7 @@ fn exhausted_budget_still_delivers_completed_semantic_requests() {
         salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 0, 0])),
-            cancelled: Default::default(),
+            stop: Default::default(),
         },
     );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
@@ -85,27 +85,21 @@ fn workspace_revision_advances_project_generation_for_stale_publish_checks() {
 }
 
 #[test]
-fn queued_diagnostics_are_checked_against_project_generation_on_delivery() {
+fn diagnostics_that_a_write_outdates_before_delivery_are_not_published() {
     let mut server = Dispatcher::try_new().expect("language server init");
     let uri = "file:///workspace/ready.molang";
     server.handle(json!({
         "method": "textDocument/didOpen",
         "params": {"textDocument": {"uri": uri, "languageId": "molang", "version": 1, "text": "1"}}
     }));
-    let stale_revision = server.analysis.project_revision();
+    let job = server.analysis.prepare_document_diagnostics(uri).unwrap();
+    let outdated = salp_analysis::run_diagnostics(job);
+    assert!(outdated.findings.is_some());
     server
         .analysis
         .install_project(workspace_with(&[]))
         .unwrap();
-    server.diagnostics.inject(salp_analysis::DiagnosticResult {
-        uri: uri.into(),
-        version: 1,
-        revision: stale_revision,
-        findings: Some(Vec::new()),
-        source: "".into(),
-        cancelled: Default::default(),
-        lines: None,
-    });
+    server.diagnostics.inject(outdated);
     assert!(server
         .poll_diagnostics_with_budget(false, Some(Duration::ZERO))
         .is_empty());
@@ -122,10 +116,9 @@ fn pending_project_updates_retain_completed_diagnostics() {
     server.diagnostics.inject(salp_analysis::DiagnosticResult {
         uri: uri.into(),
         version: 1,
-        revision: server.analysis.project_revision(),
         findings: Some(Vec::new()),
         source: "".into(),
-        cancelled: Default::default(),
+        stop: Default::default(),
         lines: None,
     });
     // While a project update is pending, finished results stay queued.
@@ -136,6 +129,7 @@ fn pending_project_updates_retain_completed_diagnostics() {
             false,
             false,
             None,
+            web_time::Instant::now(),
             crate::outbound::Encoding::Value
         )
         .is_empty());
@@ -960,7 +954,7 @@ fn closed_file_analysis_yields_to_typing() {
     server.poll_diagnostics_with_budget(false, None);
     assert_eq!(server.workspace_diagnostics.queued_and_in_flight().1, 0);
 
-    // Once idle, jobs start; the next edit cancels them and requeues the files.
+    // Once idle, jobs start; the next edit stops them and their files wait again.
     // Fast workers could finish every job within the poll that starts them.
     server.workspace_diagnostics.hold_jobs();
     server.last_edit = None;
@@ -976,9 +970,16 @@ fn closed_file_analysis_yields_to_typing() {
         "method": "textDocument/didChange",
         "params": {"textDocument": {"uri": open_uri, "version": 3}, "contentChanges": [{"text": "say b\n"}]}
     }));
-    let (queued, in_flight_after) = server.workspace_diagnostics.queued_and_in_flight();
-    assert_eq!(in_flight_after, 0);
-    assert!(queued >= in_flight);
+    let mut counts = (0, in_flight);
+    while counts.1 > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+        // Typing goes on, so what stops now does not start again yet.
+        server.last_edit = Some(web_time::Instant::now());
+        server.poll_diagnostics_with_budget(false, None);
+        counts = server.workspace_diagnostics.queued_and_in_flight();
+    }
+    assert_eq!(counts.1, 0);
+    assert!(counts.0 >= in_flight);
     // Nothing is lost: once idle again, every file is analyzed.
     server.workspace_diagnostics.release_jobs();
     server.last_edit = None;
@@ -1979,10 +1980,6 @@ fn json_editor_model_exposes_event_references_for_wiring() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn closing_cancels_overlay_jobs_and_restores_the_disk_version() {
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    };
     let path = "BP/functions/close.mcfunction";
     let uri = "file:///salp/project/BP/functions/close.mcfunction";
     let mut server = Dispatcher::with_workspace(workspace_with(&[(path, "say disk\n")])).unwrap();
@@ -1991,22 +1988,18 @@ fn closing_cancels_overlay_jobs_and_restores_the_disk_version() {
             "uri":uri,"languageId":"mcfunction","version":1,"text":"say overlay\n"
         }}}),
     );
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let job = server
-        .analysis
-        .prepare_document_diagnostics(uri, Arc::clone(&cancelled))
-        .unwrap();
+    let job = server.analysis.prepare_document_diagnostics(uri).unwrap();
+    let stop = job.stop().clone();
     server.diagnostics.inject(salp_analysis::DiagnosticResult {
         uri: uri.into(),
         version: 1,
-        revision: server.analysis.project_revision(),
         findings: None,
         source: "".into(),
-        cancelled: Arc::clone(&cancelled),
+        stop: stop.clone(),
         lines: None,
     });
     server.handle(json!({"method":"textDocument/didClose", "params":{"textDocument":{"uri":uri}}}));
-    assert!(cancelled.load(Ordering::Acquire));
+    assert!(stop.is_cancelled());
     assert!(salp_analysis::run_diagnostics(job).findings.is_none());
     assert!(!server.analysis.is_open(uri));
     assert_eq!(
@@ -2023,7 +2016,8 @@ fn closing_cancels_overlay_jobs_and_restores_the_disk_version() {
 
 #[test]
 fn cancelled_token_completion_does_not_consume_a_same_id_replacement() {
-    use std::sync::{atomic::AtomicBool, Arc};
+    let cancelled = salp_analysis::JobStop::default();
+    cancelled.cancel();
     let mut server = Dispatcher::try_new().unwrap();
     let uri = "file:///workspace/reopened.molang";
     server.handle_deferred(json!({"method":"textDocument/didOpen", "params":{
@@ -2042,7 +2036,7 @@ fn cancelled_token_completion_does_not_consume_a_same_id_replacement() {
         salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 0, 0])),
-            cancelled: Arc::new(AtomicBool::new(true)),
+            stop: cancelled,
         },
     );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
@@ -2055,7 +2049,7 @@ fn cancelled_token_completion_does_not_consume_a_same_id_replacement() {
         salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 5, 0])),
-            cancelled: Default::default(),
+            stop: Default::default(),
         },
     );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
@@ -2166,14 +2160,9 @@ fn diagnostic_results_reuse_the_analysis_line_index() {
             "uri": open_uri, "languageId": "json", "version": 1, "text": BROKEN_ENTITY
         }}
     }));
-    let cancelled = || std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let jobs = [
-        server
-            .analysis
-            .prepare_project_diagnostics(ENTITY_URI, cancelled()),
-        server
-            .analysis
-            .prepare_document_diagnostics(open_uri, cancelled()),
+        server.analysis.prepare_project_diagnostics(ENTITY_URI),
+        server.analysis.prepare_document_diagnostics(open_uri),
     ];
     for job in jobs {
         let result = salp_analysis::run_diagnostics(job.unwrap());

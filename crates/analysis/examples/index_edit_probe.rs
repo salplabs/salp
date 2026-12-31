@@ -13,7 +13,6 @@
 //! requested bytes, live and process peak live bytes. Compile separately
 //! with SALP_PERF_ALLOCATIONS=1 for counts. Normal timing builds report zero.
 use salp_analysis::{run_diagnostics, Analysis, DocumentContentChange, WorkspaceSnapshot};
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -91,16 +90,13 @@ fn main() {
     let _ = analysis.sweep_inputs();
     let diagnostics = |analysis: &Analysis| {
         let start = Instant::now();
-        let job = analysis
-            .prepare_document_diagnostics(&uri, Arc::new(AtomicBool::new(false)))
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(&uri).unwrap();
         assert!(run_diagnostics(job).findings.is_some());
         ms(start)
     };
     diagnostics(&analysis);
-    let cancelled = analysis
-        .prepare_document_diagnostics(&uri, Arc::new(AtomicBool::new(true)))
-        .unwrap();
+    let cancelled = analysis.prepare_document_diagnostics(&uri).unwrap();
+    cancelled.stop().cancel();
     let start = Instant::now();
     assert!(run_diagnostics(cancelled).findings.is_none());
     eprintln!("cancel {:.4} ms", ms(start));

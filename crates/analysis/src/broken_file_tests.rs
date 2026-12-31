@@ -1,7 +1,5 @@
 //! What the rest of the project sees of a JSON file while typing has it broken.
 
-use std::sync::{atomic::AtomicBool, Arc};
-
 use lsp_types::{
     PartialResultParams, Position, ReferenceContext, ReferenceParams, RenameParams,
     TextDocumentIdentifier, TextDocumentPositionParams, Uri, WorkDoneProgressParams,
@@ -78,9 +76,7 @@ impl Editor {
 
     /// Whether the spawn rule's entity is reported as unknown.
     fn rule_misses_the_cow(&self) -> bool {
-        let job = self
-            .analysis
-            .prepare_project_diagnostics(&uri(RULE), Arc::new(AtomicBool::new(false)));
+        let job = self.analysis.prepare_project_diagnostics(&uri(RULE));
         let findings = run_diagnostics(job.unwrap()).findings.unwrap();
         findings
             .iter()

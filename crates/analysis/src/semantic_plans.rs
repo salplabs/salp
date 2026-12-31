@@ -6,7 +6,6 @@ use lsp_types::{
 };
 use std::collections::{hash_map::DefaultHasher, BTreeMap};
 use std::hash::{Hash, Hasher};
-use std::sync::{atomic::AtomicBool, Arc};
 
 #[derive(Debug, Clone, Hash)]
 pub struct SemanticTextChange {
@@ -105,10 +104,9 @@ impl Analysis {
             ) {
                 return Ok(Vec::new());
             }
-            let cancelled = Arc::new(AtomicBool::new(false));
             let job = self
-                .prepare_document_diagnostics(uri, Arc::clone(&cancelled))
-                .or_else(|| self.prepare_project_diagnostics(uri, cancelled))
+                .prepare_document_diagnostics(uri)
+                .or_else(|| self.prepare_project_diagnostics(uri))
                 .ok_or("Diagnostics are unavailable for code actions.")?;
             let result = crate::run_diagnostics(job);
             let findings = result

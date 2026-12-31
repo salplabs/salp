@@ -5,11 +5,12 @@
 //! code path as the closed-file workspace sweep, so `salp check` and the editor
 //! report identical language findings with identical rule ids.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Mutex;
 
+use crate::index_warmup::build_index;
+use crate::live_database::JobStop;
 use crate::queries::SourceFile;
 
 use crate::analysis::Analysis;
@@ -132,7 +133,7 @@ struct PendingFile {
 /// prepare again against the new revision.
 pub struct LintJobs {
     context: JobContext,
-    superseded: Arc<AtomicBool>,
+    stop: JobStop,
     files: Vec<PendingFile>,
 }
 
@@ -167,7 +168,7 @@ pub(crate) fn prepare(analysis: &Analysis, paths: &[String]) -> LintJobs {
         .collect();
     LintJobs {
         context: JobContext::new(analysis, None, true),
-        superseded: analysis.db.superseded(),
+        stop: analysis.db.stop_on_write(),
         files,
     }
 }
@@ -181,20 +182,13 @@ impl LintJobs {
         self.files.is_empty()
     }
 
-    fn is_superseded(&self) -> bool {
-        self.superseded.load(Ordering::Acquire)
-    }
-
     /// Analyze every file, spreading them across threads on native hosts.
-    /// `None` when an edit superseded the run before all files finished.
+    /// `None` when an edit outdated the run before all files finished.
     pub fn run(mut self) -> Option<Vec<FileFindings>> {
-        let project_index = self
-            .context
-            .workspace
-            .filter(|_| !self.is_superseded())
-            .map(|workspace| {
-                Arc::clone(crate::queries::project_index(&self.context.db, workspace))
-            });
+        let project_index = match self.context.workspace {
+            Some(workspace) => Some(build_index(&self.context.db, workspace, &self.stop)?),
+            None => None,
+        };
         let files = std::mem::take(&mut self.files);
         run_files(&self, project_index.as_ref(), files)
     }
@@ -207,7 +201,7 @@ fn finish_with(
     mcfunction_schema: &crate::mcfunction::McfunctionSchemaTable,
     pending: PendingFile,
 ) -> Option<FileFindings> {
-    if jobs.is_superseded() {
+    if jobs.stop.is_set() {
         return None;
     }
     let PendingFile {
@@ -219,7 +213,7 @@ fn finish_with(
     } = pending;
     let findings = run_project_batch_file(
         &jobs.context,
-        &jobs.superseded,
+        &jobs.stop,
         project_index,
         Some(mcfunction_schema),
         &uri,
@@ -242,25 +236,18 @@ fn finish_scripts(
     jobs: &LintJobs,
     project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
     scripts: Vec<IndexedPendingFile>,
-    abort: Option<Arc<AtomicBool>>,
 ) -> Option<Vec<(usize, FileFindings)>> {
     if scripts.is_empty() {
         return Some(Vec::new());
     }
-    if jobs.is_superseded() {
+    if jobs.stop.is_set() {
         return None;
     }
     let refs: Vec<(&str, &str)> = scripts
         .iter()
         .map(|(_, pending)| (pending.uri.as_str(), pending.source.as_ref()))
         .collect();
-    let findings_batch = run_script_batch(
-        &jobs.context,
-        project_index,
-        &refs,
-        Arc::clone(&jobs.superseded),
-        abort,
-    )?;
+    let findings_batch = run_script_batch(&jobs.context, project_index, &refs, &jobs.stop)?;
     Some(
         scripts
             .into_iter()
@@ -305,8 +292,8 @@ fn run_files(
         crate::mcfunction::McfunctionSchemaTable::for_catalog(jobs.context.mcfunction.catalog());
     let (script_files, other_files) = partition_scripts(files);
     if other_files.is_empty() {
-        let mut results = finish_scripts(jobs, project_index, script_files, None)?;
-        if jobs.is_superseded() {
+        let mut results = finish_scripts(jobs, project_index, script_files)?;
+        if jobs.stop.is_set() {
             return None;
         }
         results.sort_by_key(|(index, _)| *index);
@@ -316,14 +303,14 @@ fn run_files(
         .map_or(1, |count| count.get())
         .min(total.max(1));
     if threads <= 1 {
-        let mut results = finish_scripts(jobs, project_index, script_files, None)?;
+        let mut results = finish_scripts(jobs, project_index, script_files)?;
         for (index, file) in other_files {
             results.push((
                 index,
                 finish_with(jobs, project_index, &mcfunction_schema, file)?,
             ));
         }
-        if jobs.is_superseded() {
+        if jobs.stop.is_set() {
             return None;
         }
         results.sort_by_key(|(index, _)| *index);
@@ -331,7 +318,6 @@ fn run_files(
     }
     let queue = Mutex::new(other_files.into_iter());
     let results = Mutex::new(Vec::with_capacity(total));
-    let cancelled = Arc::new(AtomicBool::new(false));
     let mut script_files = Some(script_files);
     std::thread::scope(|scope| {
         let queue_ref = &queue;
@@ -343,21 +329,18 @@ fn run_files(
             } else {
                 None
             };
-            let cancelled = Arc::clone(&cancelled);
             scope.spawn(move || {
                 if let Some(scripts) = worker_scripts {
-                    match finish_scripts(jobs, project_index, scripts, Some(Arc::clone(&cancelled)))
-                    {
+                    match finish_scripts(jobs, project_index, scripts) {
                         Some(batch) => results_ref.lock().expect("lint results").extend(batch),
                         None => {
-                            cancelled.store(true, Ordering::Release);
+                            jobs.stop.cancel();
                             return;
                         }
                     }
                 }
                 loop {
-                    if cancelled.load(Ordering::Acquire) || jobs.is_superseded() {
-                        cancelled.store(true, Ordering::Release);
+                    if jobs.stop.is_set() {
                         break;
                     }
                     let next = queue_ref.lock().expect("lint queue").next();
@@ -370,7 +353,7 @@ fn run_files(
                             .expect("lint results")
                             .push((index, result)),
                         None => {
-                            cancelled.store(true, Ordering::Release);
+                            jobs.stop.cancel();
                             break;
                         }
                     }
@@ -378,7 +361,7 @@ fn run_files(
             });
         }
     });
-    if cancelled.load(Ordering::Acquire) || jobs.is_superseded() {
+    if jobs.stop.is_set() {
         return None;
     }
     let mut results = results.into_inner().expect("lint results");
@@ -395,14 +378,14 @@ fn run_files(
     let mcfunction_schema =
         crate::mcfunction::McfunctionSchemaTable::for_catalog(jobs.context.mcfunction.catalog());
     let (script_files, other_files) = partition_scripts(files);
-    let mut results = finish_scripts(jobs, project_index, script_files, None)?;
+    let mut results = finish_scripts(jobs, project_index, script_files)?;
     for (index, file) in other_files {
         results.push((
             index,
             finish_with(jobs, project_index, &mcfunction_schema, file)?,
         ));
     }
-    if jobs.is_superseded() {
+    if jobs.stop.is_set() {
         return None;
     }
     results.sort_by_key(|(index, _)| *index);

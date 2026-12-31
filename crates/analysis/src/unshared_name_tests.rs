@@ -3,7 +3,6 @@
 
 use crate::owner_completion_tests::{controller as state, geometry, SHARED};
 use crate::{run_diagnostics, Analysis, WorkspaceSnapshot};
-use std::sync::{atomic::AtomicBool, Arc};
 
 const ROOT: &str = "file:///shared";
 
@@ -21,8 +20,7 @@ fn findings(files: &[(&str, &str)]) -> Vec<(String, String, String)> {
         })
         .unwrap();
     let (path, source) = files.last().unwrap();
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{path}"), cancelled);
+    let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{path}"));
     run_diagnostics(job.unwrap())
         .findings
         .unwrap()

@@ -3025,7 +3025,7 @@ export default files;"#
             found = sessions
                 .with_analysis(&session_id, move |analysis| {
                     analysis.commit_project_now();
-                    let job = analysis.prepare_project_diagnostics(&uri, Default::default());
+                    let job = analysis.prepare_project_diagnostics(&uri);
                     let findings = salp_analysis::run_diagnostics(job.unwrap()).findings;
                     let quoted = |finding: &salp_analysis::Finding| {
                         // `Expected …; found "name"…` or `"name" is not defined…`.

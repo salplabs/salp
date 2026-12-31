@@ -1,8 +1,6 @@
 //! `std/schema/unknown-reference`: which missing names are reported, and when
 //! the project cannot tell that a name is missing.
 
-use std::sync::{atomic::AtomicBool, Arc};
-
 use crate::jobs::run_diagnostics;
 use crate::{Analysis, WorkspaceSnapshot};
 
@@ -21,11 +19,10 @@ fn analysis(files: &[(&str, &str)]) -> Analysis {
 
 /// The name of every unknown reference in the open or project file at `uri`.
 fn unknown_in(analysis: &Analysis, uri: &str, open: bool) -> Vec<String> {
-    let cancelled = Arc::new(AtomicBool::new(false));
     let job = if open {
-        analysis.prepare_document_diagnostics(uri, cancelled)
+        analysis.prepare_document_diagnostics(uri)
     } else {
-        analysis.prepare_project_diagnostics(uri, cancelled)
+        analysis.prepare_project_diagnostics(uri)
     };
     run_diagnostics(job.unwrap())
         .findings
@@ -567,7 +564,7 @@ fn undeclared(config: &str, files: &[(&str, &str)]) -> Vec<String> {
     let mut analysis = Analysis::try_new().unwrap();
     analysis.install_project(snapshot).unwrap();
     let uri = format!("{ROOT}/{}", files.last().unwrap().0);
-    let job = analysis.prepare_project_diagnostics(&uri, Arc::new(AtomicBool::new(false)));
+    let job = analysis.prepare_project_diagnostics(&uri);
     run_diagnostics(job.unwrap())
         .findings
         .unwrap()
@@ -803,8 +800,7 @@ fn functions_have_to_exist_in_the_project() {
     let caller = ("BP/functions/run.mcfunction", calls);
     let missing = |files: &[(&str, &str)]| {
         let uri = format!("{ROOT}/{}", files.last().unwrap().0);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let job = analysis(files).prepare_project_diagnostics(&uri, cancelled);
+        let job = analysis(files).prepare_project_diagnostics(&uri);
         run_diagnostics(job.unwrap())
             .findings
             .unwrap()
@@ -829,7 +825,7 @@ fn commands_know_the_spawn_eggs_of_entities() {
     let findings = |command: &str| {
         let analysis = analysis(&[goblin, (run, command)]);
         let job = analysis
-            .prepare_project_diagnostics(&format!("{ROOT}/{run}"), Arc::new(AtomicBool::new(false)))
+            .prepare_project_diagnostics(&format!("{ROOT}/{run}"))
             .unwrap();
         run_diagnostics(job).findings.unwrap()
     };
@@ -1033,8 +1029,7 @@ fn declaring_a_reported_name_accepts_it() {
             );
             let mut analysis = Analysis::try_new().unwrap();
             analysis.install_project(snapshot).unwrap();
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{run}"), cancelled);
+            let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{run}"));
             run_diagnostics(job.unwrap())
                 .findings
                 .unwrap()
@@ -1060,8 +1055,7 @@ fn commands_may_use_names_a_failed_build_would_add() {
             (run, "give @s demo:ruby"),
         ]);
         analysis.set_build(built);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{run}"), cancelled);
+        let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{run}"));
         run_diagnostics(job.unwrap()).findings.unwrap()
     };
     assert_eq!(findings(Some(&Default::default())).len(), 1);
@@ -1092,8 +1086,7 @@ fn events_in_animations_and_controllers_are_checked() {
     };
     let report = |(path, source): (&str, String)| {
         let analysis = analysis(&[entity, (path, &source)]);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{path}"), cancelled);
+        let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{path}"));
         let findings = run_diagnostics(job.unwrap()).findings.unwrap();
         findings
             .into_iter()
