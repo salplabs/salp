@@ -147,6 +147,7 @@ Step 8 replaced what was still ui-sdk's in menus and toolbars.
 - An editor group has one text editor. It gives its elements, its buffers on the graphics card and the keyboard to one document after the other (`EditorView.open`). Selection, scroll position, folds and undo already belonged to the document or the tab.
 - What belongs to a document is still made for each: its language features and commands. They are only objects, and an answer that comes late from a language server then never lands in another document.
 - The view reads and writes the page only in the next frame, where the browser works out its layout anyway. Opening a document waits for no layout.
+- The minimap stays as well. It follows the view to the next document in the frame that shows it (`OverviewStrip`).
 - The new tab comes first. The explorer follows in the next frame (`inNextFrame`), as finding the row of a file in the tree costs as much as showing its text.
 - A tab that was open before has its session at once. It used to show an empty pane in between, which threw the editor away.
 - A new size of the editor no longer reads fonts and colors, or draws characters again.

@@ -1,4 +1,5 @@
 import { PreviewRows } from '../features/previewRows'
+import type { Update } from '../model/document'
 import type { EditorView } from '../view/editorView'
 
 export const width = 80
@@ -8,7 +9,8 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!
   canvas.style.cssText =
     'image-rendering:pixelated;opacity:.8;mask:repeating-linear-gradient(#000 0 1px,#0002 1px 2px)'
-  const { model, layout } = view
+  const { layout } = view
+  let { model } = view
   const preview = new PreviewRows()
   let first = 0,
     geometry = -1,
@@ -20,7 +22,7 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
 
   // Keep the clean suffix on Enter and Backspace. If a delimiter changes the
   // lexer state, stop invalidating as soon as the two states meet again.
-  const stop = model.subscribe(({ before, after, changes }) => {
+  const updated = ({ before, after, changes }: Update) => {
     if (!changes.length) return
     const delta = after.lines - before.lines
     const simple =
@@ -56,7 +58,8 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
       const until = Math.ceil(layout.topOf(last) / view.lineHeight) - first
       if (until > startRow) dirty.fill(1, startRow, until)
     }
-  })
+  }
+  let forget = model.subscribe(updated)
   function shift(at: number, by: number) {
     const from = Math.max(0, at, -by)
     pixels.copyWithin((from + by) * width, from * width)
@@ -66,6 +69,13 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
     moved = true
   }
   function render(top: number, reset: boolean) {
+    // The view shows another document, in the same pixels.
+    if (model !== view.model) {
+      forget()
+      model = view.model
+      forget = model.subscribe(updated)
+      geometry = -1
+    }
     const { text } = model
     const { lineHeight, tabSize } = view
     if (reset) {
@@ -110,5 +120,5 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
     dirty.fill(0)
     if (changed) ctx.putImageData(image, 0, 0, 0, start, width, end - start)
   }
-  return { render, stop }
+  return { render, stop: () => forget() }
 }

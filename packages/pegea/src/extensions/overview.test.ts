@@ -2,6 +2,8 @@
 import { beforeAll, expect, it, vi } from 'vite-plus/test'
 import { MarkSet } from '../marks/markSet'
 import type { Change } from '../model/changes'
+import { EditorDocument } from '../model/document'
+import { EditorModel } from '../model/editorModel'
 import { createEditor, stubPage } from '../testPage'
 import { defineColor, defineMark, markValue, paintOf } from '../view/palette'
 import { overview } from './overview'
@@ -146,5 +148,26 @@ it('is drawn again when one set of marks takes the place of another', async () =
   view.flush()
   await wait(50)
   expect(pixels()).toEqual(first)
+  stop()
+})
+
+it('shows the next document of the view in the same elements, from its first frame', async () => {
+  const { view, set, mount } = await open()
+  set([10, 100, 200])
+  const { pixels, stop } = await mount()
+  const strip = view.dom.parentElement!.lastElementChild
+  const next = new EditorModel(new EditorDocument(LINE.repeat(300)))
+  view.open(next)
+  const marks = new MarkSet()
+  const at = next.text.lineStart(150)
+  marks.set([at], [at + 4], [value])
+  view.showMarks(marks)
+  view.flush()
+  expect(view.dom.parentElement!.lastElementChild).toBe(strip)
+  expect(pixels()).toHaveLength(1)
+  // It follows the edits of the new document, and no longer those of the old one.
+  next.edit({ changes: [{ from: at, to: at + 4, insert: next.text.create('') }] })
+  view.flush()
+  expect(pixels()).toHaveLength(0)
   stop()
 })

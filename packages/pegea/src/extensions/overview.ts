@@ -1,6 +1,7 @@
 import { afterPaint, reserveOverview } from '../features/afterPaint'
 import { viewportOnly } from '../features/visibleMarks'
 import type { MarkSet } from '../marks/markSet'
+import type { Update } from '../model/document'
 import { mainRange, rangeFrom } from '../model/selection'
 import type { EditorView } from '../view/editorView'
 import { markStyle, paintColor, PALETTE } from '../view/palette'
@@ -21,7 +22,10 @@ const lanes = [
   'deleted'
 ]
 
-/** Keep the global ruler independent of the scrolling window of code. */
+/**
+ * Keep the global ruler independent of the scrolling window of code. It belongs to the view, and
+ * follows it from one document to the next.
+ */
 export function overview(map?: MapModule) {
   return (view: EditorView) => {
     const host = view.dom.parentElement!
@@ -34,7 +38,8 @@ export function overview(map?: MapModule) {
   }
 }
 function mount(view: EditorView, map?: MapModule) {
-  const { dom, layout, model } = view
+  const { dom, layout } = view
+  let { model } = view
   const parent = dom.parentElement!
   const width = map?.width ?? 0
   const strip = document.createElement('div')
@@ -151,6 +156,13 @@ function mount(view: EditorView, map?: MapModule) {
   const render = () => {
     const { height, lineHeight } = view
     if (!height) return
+    // Another document gets the elements of the last one, which are there from its first frame.
+    if (model !== view.model) {
+      forget()
+      model = view.model
+      forget = model.document.subscribe(updated)
+      dirty = true
+    }
     const reset = pixels.length !== height * 3 || !colors.length
     if (reset) {
       const style = getComputedStyle(dom)
@@ -238,7 +250,7 @@ function mount(view: EditorView, map?: MapModule) {
   strip.onpointermove = e => {
     if (strip.hasPointerCapture(e.pointerId)) scroll((localY(e) - grab) * rate)
   }
-  const forget = model.document.subscribe(({ before, after, changes }) => {
+  const updated = ({ before, after, changes }: Update) => {
     // One edit that keeps the number of lines moves no mark to another pixel.
     // Drawing that is under way starts again.
     dirty ||=
@@ -247,7 +259,8 @@ function mount(view: EditorView, map?: MapModule) {
       changes.length !== 1 ||
       before.lines !== after.lines ||
       layout.rowsOf(before.lineAt(changes[0]!.from)) > 1
-  })
+  }
+  let forget = model.document.subscribe(updated)
   const stop = view.onRendered(render)
   const theme = new MutationObserver(() => {
     colors.length = 0
