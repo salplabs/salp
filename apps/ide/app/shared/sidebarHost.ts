@@ -1,4 +1,5 @@
 /** Framework-neutral domain service contract shared by every sidebar renderer. */
+import type { KeySet } from '@salpland/ui/key-set'
 import type {
   FileIconAppearance,
   GitDiff,
@@ -173,6 +174,7 @@ export type SidebarHost = {
 
   readonly activePath: string | null
   readonly openEditors: readonly SidebarOpenEditor[]
+  readonly unsavedPaths: KeySet
   /** Path the explorer should reveal and select (set by "Reveal in Explorer"). */
   readonly revealRequest: { path: string; serial: number } | null
   openFile(path: string, options?: SidebarOpenOptions): void | Promise<void>

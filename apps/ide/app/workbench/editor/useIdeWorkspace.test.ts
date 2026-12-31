@@ -14,6 +14,8 @@ import { createDocumentResource, createProjectDocumentResource } from '../resour
 import type { DocumentResource } from '../resources/editorResourceTypes'
 import { EditorResourceRegistry } from '../resources/editorResourceStore'
 import { TabHost } from './tabHost'
+import { createFlowTab } from '~/features/flow/flowContracts'
+import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { hasPendingResourceWork, trackResourceWork } from '../resources/resourcePendingWork'
 import { createFileTab } from './ideTabs'
 import {
@@ -518,6 +520,98 @@ describe('useIdeWorkspace', () => {
     handle.release()
     expect(workspace.hasUnsavedChanges()).toBe(false)
     await vi.waitFor(() => expect(workspace.dirtyCount()).toBe(0))
+  })
+
+  describe('what is unsaved', () => {
+    async function twoViews() {
+      const host = new TabHost({ registry: createEditorDefinitionRegistry() })
+      const workspace = useIdeWorkspace([], { tabHost: host })
+      const text = workspace.open({ path: 'BP/a.json', content: '{}', preview: false })
+      const visual = workspace.openSourceEditor({ path: 'BP/a.json', content: '{}' }, document =>
+        createFlowTab({ path: document.path, documentId: document.id, preview: false })
+      )
+      // One view is mounted, and the other is a tab that nobody has looked at yet.
+      host.acquire(text.tab)
+      const other = workspace.open({ path: 'BP/b.json', content: '{}', preview: false })
+      const resource = workspace.getResource('BP/a.json')!
+      await resource.flush()
+      await settledTick()
+      const state = () => ({
+        files: Object.keys(workspace.resources.unsavedPaths),
+        count: workspace.dirtyCount(),
+        tabs: [text, visual, other]
+          .filter(({ tab }) => host.readDirty(tab.id))
+          .map(({ tab }) => tab.id)
+      })
+      return { workspace, resource, text: text.tab.id, visual: visual.tab.id, state }
+    }
+
+    it('marks every view of a file until it is saved or undone', async () => {
+      const { workspace, resource, text, visual, state } = await twoViews()
+      workspace.configureDocuments({ saveText: async () => true })
+      const clean = { files: [], count: 0, tabs: [] }
+      const unsaved = { files: ['BP/a.json'], count: 1, tabs: [text, visual] }
+      expect(state()).toEqual(clean)
+      await resource.commitSource('{"a":1}')
+      await settledTick()
+      expect(state()).toEqual(unsaved)
+      await resource.undo()
+      await settledTick()
+      expect(state()).toEqual(clean)
+      await resource.commitSource('{"a":2}')
+      await resource.save()
+      await settledTick()
+      expect(state()).toEqual(clean)
+    })
+
+    it('goes along when an unsaved file gets another name', async () => {
+      const { workspace, resource, state } = await twoViews()
+      await resource.commitSource('{"a":1}')
+      await settledTick()
+      const { tabs } = state()
+      workspace.remapPath('BP/a.json', 'BP/moved.json')
+      await settledTick()
+      expect(state()).toEqual({ files: ['BP/moved.json'], count: 1, tabs })
+    })
+
+    it('forgets an unsaved file with its last tab', async () => {
+      const { workspace, resource, text, visual, state } = await twoViews()
+      await resource.commitSource('{"a":1}')
+      workspace.closeTab(text)
+      await workspace.tabHost.close(text)
+      await settledTick()
+      expect(state()).toEqual({ files: ['BP/a.json'], count: 1, tabs: [visual] })
+      workspace.closeTab(visual)
+      await settledTick()
+      expect(state()).toEqual({ files: [], count: 0, tabs: [] })
+    })
+
+    it('knows a file that only a visual editor holds', async () => {
+      const { workspace, state } = await twoViews()
+      const handle = workspace.resources.acquire('texture:cow', () =>
+        createDocumentResource({
+          identity: 'texture:cow',
+          sourcePath: './RP\\textures\\cow.png',
+          parse: async source => source
+        })
+      )
+      await handle.resource.load('0', true)
+      await handle.resource.commit('1')
+      await settledTick()
+      expect(state()).toEqual({ files: ['RP/textures/cow.png'], count: 1, tabs: [] })
+      handle.release()
+      await settledTick()
+      expect(state().count).toBe(0)
+    })
+
+    it('asks no tab while everything is saved', async () => {
+      const { workspace, text } = await twoViews()
+      const sources = vi.spyOn(workspace.tabHost, 'sourcePaths')
+      const lookups = vi.spyOn(workspace.resources, 'forPath')
+      expect(workspace.tabHost.readDirty(text)).toBe(false)
+      expect(sources).not.toHaveBeenCalled()
+      expect(lookups).not.toHaveBeenCalled()
+    })
   })
 
   it('counts dirty background resources that have no open tab', async () => {

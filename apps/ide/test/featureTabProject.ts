@@ -17,7 +17,7 @@ export function installFeatureTabProject(
       files: () => documents.files().map(file => file.path),
       importsState: () => 'ready',
       packRoots: () => ({}),
-      isDirty: path => documents.hasDirtyResource(path),
+      isDirty: path => !!documents.resources.unsavedPaths[path],
       listGroups: async () => [],
       openFile: async path => documents.open({ path, content: '{}', preview: false }).tab.id
     })

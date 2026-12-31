@@ -389,7 +389,7 @@ describe('native Solid Explorer', () => {
     state.rows[0] = { ...fileRow(0), kind: 'directory', ignored: true }
     for (const index of [1, 2, 3]) state.rows[index] = { ...fileRow(index), ignored: true }
     state.decorations = {
-      dirtyPaths: {},
+      unsavedPaths: {},
       agentPaths: {},
       cut: new Set(['file-0004.json']),
       problems: new Map([['file-0002.json', { severity: 1 as const, count: 1 }]]),
@@ -599,7 +599,7 @@ describe('native Solid Explorer', () => {
       kind: 'directory'
     }
     state.decorations = {
-      dirtyPaths: {},
+      unsavedPaths: {},
       agentPaths: { 'BP/entities': true },
       cut: null,
       problems: new Map(),

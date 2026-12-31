@@ -309,10 +309,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     // Every edit changes this one, so it must not walk the layout below.
     createEffect(
       () => {
-        for (const resource of options.documents.resources.read()) {
-          void resource.revision.value
-          void resource.dirty.value
-        }
+        for (const resource of options.documents.resources.unsaved()) void resource.revision.value
         return {}
       },
       () => {
@@ -476,12 +473,10 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     const documents = options.documents
     const drafts = new Map<string | number, CapturedDraft>(retained)
     const resourceDraftGroups = await Promise.all(
-      documents.resources
-        .list()
-        .map(async (resource): Promise<Array<[string, CapturedDraft]> | null> => {
+      [...untrack(documents.resources.unsaved)].map(
+        async (resource): Promise<Array<[string, CapturedDraft]> | null> => {
           const paths = resource.sourcePaths ?? []
           if (paths.length && paths.every(path => !validRecoveryPath(path))) return []
-          if (!resource.dirty.value) return []
           if (discardedResources.get(resource.identity) === resource.revision.value) return []
           if (resource.captureSessionDraft) {
             if (paths.some(path => !validRecoveryPath(path))) return []
@@ -523,7 +518,8 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
             }
           }
           return entries
-        })
+        }
+      )
     )
     if (!current(project, token)) return null
     for (const group of resourceDraftGroups) {

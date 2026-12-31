@@ -221,6 +221,9 @@ export function useIdeSidebarHost(deps: {
     get activePath() {
       return deps.activePath()
     },
+    get unsavedPaths() {
+      return deps.documents.resources.unsavedPaths
+    },
     get openEditors() {
       return openEditors()
     },

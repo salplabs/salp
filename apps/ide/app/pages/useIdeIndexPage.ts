@@ -57,7 +57,7 @@ import { SavedTabGroupsKey, useSavedTabGroups } from '~/workbench/editor/useSave
 import { projectSavedTabGroupIo } from '~/workbench/editor/projectSavedTabGroups'
 import { viewMatchesEditor } from '~/workbench/editor/featureViewMembership'
 import { prepareSavedTabView, openTabGroupView } from '~/workbench/editor/savedTabViews'
-import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
+import { normalizeDocumentPath, sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { FooterHint } from '~/workbench/panels/footerHints'
 import { captureProjectOperation, StaleProjectOperation } from '~/utils/projectOperation'
 import { createLocalCi } from '~/composables/localCi'
@@ -1391,7 +1391,7 @@ export function useIdeIndexPage() {
     filesLoading: () => projectCommands.commandFilesLoading[0](),
     filesError: () => projectCommands.commandFilesError[0](),
     refreshFiles: projectCommands.collectCommandFiles,
-    isDirty: path => documents.hasDirtyResource(path),
+    isDirty: path => !!documents.resources.unsavedPaths[normalizeDocumentPath(path)],
     tabs: () => documents.tabs(),
     representedPaths: tab => documents.tabHost.representedPaths(tab),
     editors: fileOpeners.fileEditorChoices,

@@ -1,4 +1,5 @@
-import { createSignal, runWithOwner, type Accessor } from '@solidjs/signals'
+import { createMemo, createSignal, runWithOwner, type Accessor } from '@solidjs/signals'
+import { createKeySet, type KeySet } from '@salpland/ui/key-set'
 import { createLifetime, type Lifetime } from '~/runtime/owner'
 import {
   WorkspaceResourceRegistry,
@@ -14,21 +15,46 @@ export type EditorResourceHandle<T extends AnyEditorResource> = ResourceHandle<T
 export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorResource> {
   private readonly lifetime: Lifetime
   readonly read: Accessor<readonly AnyEditorResource[]>
+  /**
+   * What the UI marks as unsaved. A command asks `hasUnsavedResourceChanges` instead, which knows
+   * of an edit before it is published, and `hasTrackedResourceWork` for one that is on its way.
+   */
+  readonly unsaved: Accessor<ReadonlySet<AnyEditorResource>>
+  /** The files of the unsaved resources, for a row or a mark that knows only its path. */
+  readonly unsavedPaths: KeySet
+  readonly unsavedCount: Accessor<number>
+  /** Call it after resources moved to other paths, which they don't say themselves. */
+  readonly pathsChanged: () => void
 
   constructor() {
     const lifetime = createLifetime()
     const [read, publish] = lifetime.run(() => createSignal<readonly AnyEditorResource[]>([]))!
     let inventory: () => AnyEditorResource[] = () => []
-    super({
-      normalizePath: normalizeDocumentPath,
-      inventoryChanged: () => {
-        const next = inventory()
-        runWithOwner(null, () => publish(next))
-      }
-    })
+    const changed = () => {
+      const next = inventory()
+      runWithOwner(null, () => publish(next))
+    }
+    super({ normalizePath: normalizeDocumentPath, inventoryChanged: changed })
     inventory = () => super.list()
     this.lifetime = lifetime
     this.read = read
+    this.pathsChanged = changed
+    this.unsaved = lifetime.run(() =>
+      createMemo(() => new Set(read().filter(resource => resource.dirty.value)), {
+        equals: (before, next) =>
+          before.size === next.size && [...next].every(resource => before.has(resource))
+      })
+    )!
+    this.unsavedPaths = lifetime.run(() =>
+      createKeySet(() => {
+        // Moved files are the same resources.
+        read()
+        return [...this.unsaved()]
+          .flatMap(resource => resource.sourcePaths ?? [])
+          .map(normalizeDocumentPath)
+      })
+    )!
+    this.unsavedCount = lifetime.run(() => createMemo(() => Object.keys(this.unsavedPaths).length))!
   }
 
   /** How many users of a document need more than its text. */

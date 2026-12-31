@@ -166,9 +166,6 @@ export function createExplorer(options: {
     const { path } = active()
     return path ? [path] : []
   })
-  const dirtyPaths = createKeySet(() =>
-    host.openEditors.filter(editor => editor.dirty).map(editor => editor.path)
-  )
   const agentPaths = createKeySet(() => {
     const paths = new Set<string>()
     for (const path of options.touchedPaths?.() ?? []) {
@@ -186,7 +183,7 @@ export function createExplorer(options: {
     problems: host.problems,
     git: gitIndex(),
     unused: host.unusedFiles,
-    dirtyPaths,
+    unsavedPaths: host.unsavedPaths,
     agentPaths
   }))
 

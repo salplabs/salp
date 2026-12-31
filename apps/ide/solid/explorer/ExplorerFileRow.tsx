@@ -41,14 +41,14 @@ type Decorations = ReturnType<Explorer['decorations']>
 
 function readLook(
   { path, kind }: ExplorerEntryRow,
-  { problems, git, unused, cut, agentPaths, dirtyPaths }: Decorations
+  { problems, git, unused, cut, agentPaths, unsavedPaths }: Decorations
 ): Look {
   return {
     problem: problems.get(path),
     git: lookupGitDecoration(git, path, kind),
     agentChanged: !!agentPaths[path],
     unused: kind === 'file' ? unused?.get(path) : undefined,
-    dirty: !!dirtyPaths[path],
+    dirty: !!unsavedPaths[path],
     cut: !!cut?.has(path)
   }
 }

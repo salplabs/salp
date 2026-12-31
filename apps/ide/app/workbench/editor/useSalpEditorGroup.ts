@@ -233,7 +233,7 @@ export function useSalpEditorGroup(
   const actionStateRevision = createSignal(0)
   const groupActionContext = (): ActionContext => ({
     hasProject: true,
-    dirtyCount: props.tabs.filter(tab => 'dirty' in tab && tab.dirty).length,
+    dirtyCount: props.tabHost.resources.unsavedCount(),
     editorGroupId: props.group.id,
     editorFocused: true,
     actionRevision: actionStateRevision[0]()
@@ -1035,7 +1035,7 @@ export function useSalpEditorGroup(
 
     return menuSectionsFromActions(groups, {
       hasProject: true,
-      dirtyCount: groupTabs().filter(candidate => tabDirty(candidate)).length,
+      dirtyCount: props.tabHost.resources.unsavedCount(),
       editorFocused: props.focused,
       editorGroupId: props.group.id,
       target: tab

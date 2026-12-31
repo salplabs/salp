@@ -14,6 +14,7 @@ import { createExplorerClipboardStore } from '../../app/utils/explorerClipboard'
 import type { SavedTabGroups } from '../../app/workbench/editor/useSavedTabGroups'
 import type { SavedTabGroup } from '../../app/workbench/editor/savedTabGroups'
 import type { MenuItem } from '@salpland/ui'
+import { createKeySet } from '@salpland/ui/key-set'
 import { followChanges } from '../testState'
 import { createExplorer } from './explorer'
 
@@ -187,7 +188,9 @@ function fixture() {
     ])
   )
   const toast = { add: vi.fn() }
+  const unsaved = createSignal(['BP/one.json'])
   const host = {
+    unsavedPaths: createKeySet(unsaved[0]),
     featureGroups,
     vanillaImport,
     get fs() {
@@ -298,6 +301,7 @@ function fixture() {
     activePath,
     shown,
     editors,
+    unsaved,
     touched,
     problems,
     closeEditors,
@@ -413,7 +417,7 @@ describe('the Explorer', () => {
     const decorations = test.explorer.decorations()
     expect(decorations.problems.get('BP/one.json')).toEqual({ count: 2, severity: 1 })
     expect({ ...decorations.agentPaths }).toEqual({ 'BP/one.json': true, BP: true })
-    expect({ ...decorations.dirtyPaths }).toEqual({ 'BP/one.json': true })
+    expect({ ...decorations.unsavedPaths }).toEqual({ 'BP/one.json': true })
     expect(decorations.unused!.get('BP/two.json')).toBe('No file in the project references it.')
     const rows = test.explorer.rows()
     test.problems[1](() => new Map([['BP/one.json', { severity: 2, count: 5 }]]))
@@ -450,10 +454,10 @@ describe('the Explorer', () => {
     const test = fixture()
     await loaded(test)
     const { decorations } = test.explorer
-    const { dirtyPaths, agentPaths } = decorations()
+    const { unsavedPaths, agentPaths } = decorations()
     const row = (path: string) => ({
       get dirty() {
-        return dirtyPaths[path]
+        return unsavedPaths[path]
       },
       get agent() {
         return agentPaths[path]
@@ -465,11 +469,9 @@ describe('the Explorer', () => {
       folder: row('BP'),
       decorations
     })
-    expect(
-      await changed(() =>
-        test.editors[1](editors => editors.map(editor => ({ ...editor, dirty: true })))
-      )
-    ).toEqual(['two.dirty'])
+    expect(await changed(() => test.unsaved[1](['BP/one.json', 'BP/two.json']))).toEqual([
+      'two.dirty'
+    ])
     expect(await changed(() => test.touched[1](['BP/one.json', 'BP/two.json']))).toEqual([
       'two.agent'
     ])

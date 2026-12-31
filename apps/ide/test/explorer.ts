@@ -45,7 +45,7 @@ export function testExplorer(values: () => ExplorerValues, actions: Actions = {}
       error: null,
       activePaths: {},
       decorations: {
-        dirtyPaths: {},
+        unsavedPaths: {},
         agentPaths: {},
         cut: null,
         problems: new Map(),

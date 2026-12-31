@@ -701,15 +701,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       .list()
       .some(resource => hasTrackedResourceWork(resource) || hasUnsavedResourceChanges(resource))
   }
-  const dirtyCountRead = createMemo(() => {
-    const dirtyPaths = new Set<string>()
-    for (const resource of resources.read()) {
-      if (!resource.dirty.value) continue
-      for (const path of resource.sourcePaths ?? []) dirtyPaths.add(normalizeDocumentPath(path))
-    }
-    return dirtyPaths.size
-  })
-  const dirtyCount = dirtyCountRead
 
   return {
     get controller() {
@@ -725,7 +716,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     resources,
     files,
     activeId,
-    dirtyCount,
+    dirtyCount: resources.unsavedCount,
     isDirty,
     savingIds,
     groups: groupList,
