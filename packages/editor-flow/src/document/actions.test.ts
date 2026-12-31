@@ -215,6 +215,18 @@ describe('changing', () => {
     expect(actions.rename(node, 'a:two')).toBeNull()
   })
 
+  it('refuses a move or copy that would put two timers in one group', () => {
+    const { actions, flow, nodeAt } = open(
+      ENTITY.replace('"minecraft:is_baby": {}', '"minecraft:timer": { "time": 8 }')
+    )
+    const timers = [
+      nodeAt('/minecraft:entity/components/minecraft:timer'),
+      nodeAt('/minecraft:entity/component_groups/a:x/minecraft:timer')
+    ]
+    expect(actions.moveComponents(timers, flow.cardOf('a:y', true))).toBeNull()
+    expect(actions.copy(timers)).toBeNull()
+  })
+
   it('moves a component to another group with its comments', () => {
     const { actions, apply, flow, nodeAt } = open(ENTITY)
     const after = apply(
