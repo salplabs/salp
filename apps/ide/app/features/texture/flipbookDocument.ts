@@ -1,5 +1,5 @@
 import { isJsonObject } from '@salpland/json-source'
-import { ARRAY, Edits, NONE, SharedTape } from '@salpland/json-source/tape'
+import { ARRAY, Edits, NONE, SharedTape, type Lines } from '@salpland/json-source/tape'
 import type { Changes, EditorDocument } from '@salpland/pegea/document'
 import { serializeFlipbookFile, type FlipbookEntry } from '@salpland/editor-texture/flipbook-file'
 
@@ -15,31 +15,33 @@ const FLIPBOOK_FIELDS = [
 ] as const
 
 /**
- * Small text changes to update one entry in an open `flipbook_textures.json`
- * through its shared tape, preserving comments, formatting and unknown metadata.
+ * Writes fields of one entry of a `flipbook_textures.json`, open or not. One that is `undefined`
+ * goes away. All others stay, also those that Salp doesn't know, with comments and formatting.
  */
+export function updateFlipbookEntry<T extends Lines>(
+  edits: Edits<T>,
+  entryIndex: number,
+  fields: Partial<FlipbookEntry>
+): void {
+  const { tape } = edits
+  const entry = tape.find(`/${entryIndex}`)
+  if (entry === NONE) throw new Error('Flipbook entry index is out of range.')
+  const before = tape.value(entry)
+  edits.writeDifference(entry, before, { ...(isJsonObject(before) ? before : {}), ...fields })
+}
+
+/** Small text changes to make an entry of an open file the given one. */
 export function updateFlipbookEntryChanges(
   document: EditorDocument,
   entryIndex: number,
   nextEntry: FlipbookEntry
 ): Changes {
-  const tape = SharedTape.tapeOf(document)
-  if (tape.isBroken || !tape.count || tape.kind(0) !== ARRAY)
-    throw new Error('flipbook_textures.json must be a JSON array.')
-  let target = NONE
-  let index = 0
-  for (let at = 1; at < tape.after(0); at = tape.after(at), index++) {
-    if (index === entryIndex) {
-      target = at
-      break
-    }
-  }
-  if (target === NONE) throw new Error('Flipbook entry index is out of range.')
-  const before = tape.value(target)
-  const after: Record<string, unknown> = { ...(isJsonObject(before) ? before : {}) }
-  for (const key of FLIPBOOK_FIELDS) after[key] = nextEntry[key]
-  const edits = new Edits(tape)
-  edits.writeDifference(target, before, after)
+  const edits = new Edits(flipbookTape(document))
+  updateFlipbookEntry(
+    edits,
+    entryIndex,
+    Object.fromEntries(FLIPBOOK_FIELDS.map(field => [field, nextEntry[field]]))
+  )
   return edits.finish()
 }
 
@@ -58,11 +60,16 @@ export function appendFlipbookEntryChanges(
       entryIndex: 0
     }
   }
-  const tape = SharedTape.tapeOf(document)
-  if (tape.isBroken || !tape.count || tape.kind(0) !== ARRAY)
-    throw new Error('flipbook_textures.json must be a JSON array.')
+  const tape = flipbookTape(document)
   const entryIndex = tape.childCount(0)
   const edits = new Edits(tape)
   edits.append(0, null, entry)
   return { changes: edits.finish(), entryIndex }
+}
+
+function flipbookTape(document: EditorDocument) {
+  const tape = SharedTape.tapeOf(document)
+  if (tape.isBroken || !tape.count || tape.kind(0) !== ARRAY)
+    throw new Error('flipbook_textures.json must be a JSON array.')
+  return tape
 }

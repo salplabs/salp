@@ -1,10 +1,11 @@
 import { Jsonc, appendJsoncArrayItem, jsoncNodeValue } from '@salpland/json-source'
 import {
-  appendFlipbookFileEntry,
   normalizeTexturePath,
+  serializeFlipbookFile,
   type FlipbookEntry
 } from '@salpland/editor-texture/flipbook-file'
-import type { NormalizedTextureCreateInput, ParseJsonc } from '~/shared/assets/textureCreation'
+import type { NormalizedTextureCreateInput } from '~/shared/assets/textureCreation'
+import { updateFlipbookEntry } from './flipbookDocument'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -22,37 +23,55 @@ export function createFlipbookEntry(input: NormalizedTextureCreateInput): Flipbo
   }
 }
 
-export async function appendFlipbookTextureSource(
-  source: string | null,
-  entry: FlipbookEntry,
-  parseJsonc?: ParseJsonc
-): Promise<string> {
-  if (source == null) return appendFlipbookFileEntry(null, entry, parseJsonc)
+/** The source of a flipbook file with an entry for a texture that has none yet. */
+export function appendFlipbookTextureSource(source: string | null, entry: FlipbookEntry): string {
+  if (source == null) return serializeFlipbookFile([entry])
   const file = new Jsonc(source)
-  const parsed = jsoncNodeValue(file, '')
-  if (parsed === undefined) throw new Error('Invalid flipbook_textures.json.')
-  if (!Array.isArray(parsed)) throw new Error('flipbook_textures.json must contain an array.')
-  if (
-    parsed.some(
-      value =>
-        isRecord(value) &&
-        typeof value.flipbook_texture === 'string' &&
-        normalizeTexturePath(value.flipbook_texture) ===
-          normalizeTexturePath(entry.flipbook_texture)
-    )
-  ) {
+  const entries = entriesOf(file)
+  if (entryIndexOf(entries, entry) >= 0)
     throw new Error(`Flipbook entry already exists: ${entry.flipbook_texture}`)
-  }
   if (
     typeof entry.atlas_tile === 'string' &&
-    parsed.some(value => isRecord(value) && value.atlas_tile === entry.atlas_tile)
+    entries.some(value => isRecord(value) && value.atlas_tile === entry.atlas_tile)
   ) {
     throw new Error(`Flipbook atlas tile already exists: ${entry.atlas_tile}`)
   }
-  return (
-    appendJsoncArrayItem(file, '', entry) ??
-    (() => {
-      throw new Error('Could not add the flipbook entry.')
-    })()
-  ).source
+  return append(file, entry)
+}
+
+/** The same for a texture that can have an entry, which then takes the fields of the given one. */
+export function setFlipbookTextureSource(source: string | null, entry: FlipbookEntry): string {
+  if (!source) return serializeFlipbookFile([entry])
+  const file = new Jsonc(source)
+  const index = entryIndexOf(entriesOf(file), entry)
+  if (index < 0) return append(file, entry)
+  const updated = file.change((_, edits) => {
+    updateFlipbookEntry(edits, index, entry)
+    return true
+  })
+  return updated!.source
+}
+
+function append(file: Jsonc, entry: FlipbookEntry): string {
+  const appended = appendJsoncArrayItem(file, '', entry)
+  if (!appended) throw new Error('Could not add the flipbook entry.')
+  return appended.source
+}
+
+function entriesOf(file: Jsonc): unknown[] {
+  const entries = jsoncNodeValue(file, '')
+  if (entries === undefined) throw new Error('Invalid flipbook_textures.json.')
+  if (!Array.isArray(entries)) throw new Error('flipbook_textures.json must contain an array.')
+  return entries
+}
+
+/** Where the entry for the same texture is, or -1. */
+function entryIndexOf(entries: readonly unknown[], { flipbook_texture }: FlipbookEntry): number {
+  const path = normalizeTexturePath(flipbook_texture)
+  return entries.findIndex(
+    value =>
+      isRecord(value) &&
+      typeof value.flipbook_texture === 'string' &&
+      normalizeTexturePath(value.flipbook_texture) === path
+  )
 }

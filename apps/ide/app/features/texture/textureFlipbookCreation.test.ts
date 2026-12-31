@@ -3,12 +3,14 @@ import {
   normalizeTextureCreateInput,
   textureCreateTargetForDirectory
 } from '~/shared/assets/textureCreation'
-import { appendFlipbookTextureSource, createFlipbookEntry } from './textureFlipbookCreation'
-
-const parseJsonc = (source: string) => JSON.parse(source) as unknown
+import {
+  appendFlipbookTextureSource,
+  createFlipbookEntry,
+  setFlipbookTextureSource
+} from './textureFlipbookCreation'
 
 describe('flipbook texture creation', () => {
-  it('creates flipbook entries and rejects duplicate texture paths', async () => {
+  it('creates flipbook entries and rejects duplicate texture paths', () => {
     const input = normalizeTextureCreateInput(
       {
         target: textureCreateTargetForDirectory('RP/textures/astroexp/blocks'),
@@ -24,7 +26,7 @@ describe('flipbook texture creation', () => {
       'astroexp'
     )
     const entry = createFlipbookEntry(input)
-    const source = await appendFlipbookTextureSource(null, entry, parseJsonc)
+    const source = appendFlipbookTextureSource(null, entry)
     expect(JSON.parse(source)).toEqual([
       expect.objectContaining({
         flipbook_texture: 'textures/astroexp/blocks/spark',
@@ -33,20 +35,49 @@ describe('flipbook texture creation', () => {
         ticks_per_frame: 10
       })
     ])
-    await expect(appendFlipbookTextureSource(source, entry, parseJsonc)).rejects.toThrow(
-      'already exists'
+    expect(() => appendFlipbookTextureSource(source, entry)).toThrow('already exists')
+    const other = {
+      flipbook_texture: 'textures/astroexp/blocks/other',
+      atlas_tile: 'astroexp_spark'
+    }
+    expect(() => appendFlipbookTextureSource(JSON.stringify([other]), entry)).toThrow('atlas tile')
+  })
+
+  const source = `[
+  // Lava
+  {
+    "flipbook_texture": "textures/blocks/lava", // the still one
+    "atlas_tile": "lava",
+    "atlas_index": 2,
+    "ticks_per_frame": 10,
+    "future_metadata": { "keep": true }
+  }
+]
+`
+  const lava = {
+    flipbook_texture: 'textures/blocks/lava',
+    atlas_tile: 'lava',
+    frames: [0, 1],
+    ticks_per_frame: 20
+  }
+
+  it('updates the entry of a texture and keeps the rest of the file', () => {
+    expect(setFlipbookTextureSource(source, lava)).toBe(
+      source
+        .replace('"ticks_per_frame": 10', '"ticks_per_frame": 20')
+        .replace('{ "keep": true }', '{ "keep": true },\n    "frames": [0, 1]')
     )
-    await expect(
-      appendFlipbookTextureSource(
-        JSON.stringify([
-          {
-            flipbook_texture: 'textures/astroexp/blocks/other',
-            atlas_tile: 'astroexp_spark'
-          }
-        ]),
-        entry,
-        parseJsonc
-      )
-    ).rejects.toThrow('atlas tile')
+  })
+
+  it('adds a missing entry behind the others and keeps their comments', () => {
+    const water = { ...lava, flipbook_texture: 'textures/blocks/water', atlas_tile: 'water' }
+    const added = setFlipbookTextureSource(source, water)
+    expect(added.startsWith(source.slice(0, source.lastIndexOf('\n]')))).toBe(true)
+    expect(added).toContain('"textures/blocks/water"')
+    expect(JSON.parse(setFlipbookTextureSource(null, water))).toEqual([water])
+  })
+
+  it.each(['{', '{}'])('refuses to change %s', broken => {
+    expect(() => setFlipbookTextureSource(broken, lava)).toThrow('flipbook_textures.json')
   })
 })
