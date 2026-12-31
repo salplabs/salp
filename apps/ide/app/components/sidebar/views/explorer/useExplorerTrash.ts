@@ -20,9 +20,9 @@ export function useExplorerTrash(options: {
 }) {
   const { host, tree, beginPending } = options
   let active = true
-  const trashOpen = createSignal(false)
-  const trashEntries = createSignal<ProjectTrashEntry[]>([])
-  const trashError = createSignal<string | null>(null)
+  const [trashOpen, showTrash] = createSignal(false)
+  const [trashEntries, setTrashEntries] = createSignal<ProjectTrashEntry[]>([])
+  const [trashError, setTrashError] = createSignal<string | null>(null)
   let trashOwner: SidebarProjectOperation | null = null
   let acceptedTrashEntries: ProjectTrashEntry[] = []
   let trashVisible = false
@@ -32,14 +32,14 @@ export function useExplorerTrash(options: {
   function setTrashOpen(open: boolean) {
     if (!active) return
     trashVisible = open
-    trashOpen[1](() => open)
+    showTrash(open)
     if (!open) {
       trashIntent++
       trashOwner = null
       acceptedTrashEntries = []
       trashRequest++
-      trashEntries[1](() => [])
-      trashError[1](() => null)
+      setTrashEntries([])
+      setTrashError(null)
     } else {
       void sweepTrash()
       void refreshTrash()
@@ -59,11 +59,11 @@ export function useExplorerTrash(options: {
       const listing = await listProjectTrash(owner.fs, { isCurrent })
       if (request !== trashRequest || !isCurrent()) return
       acceptedTrashEntries = listing.entries
-      trashEntries[1](() => listing.entries)
-      trashError[1](() => (listing.problems.length ? listing.problems.join('\n') : null))
+      setTrashEntries(listing.entries)
+      setTrashError(listing.problems.length ? listing.problems.join('\n') : null)
     } catch (error) {
       if (request === trashRequest && isCurrent())
-        trashError[1](() => (error instanceof Error ? error.message : String(error)))
+        setTrashError(error instanceof Error ? error.message : String(error))
     }
   }
   async function restoreTrash(id: string, to?: string) {
@@ -79,7 +79,7 @@ export function useExplorerTrash(options: {
     const hasDestinationEditor = () =>
       host.openEditors.some(editor => isProjectPathEqualOrUnder(editor.path, path))
     if (hasDestinationEditor()) {
-      trashError[1](() => draftMessage)
+      setTrashError(draftMessage)
       return
     }
     trashWriting = true
@@ -120,7 +120,7 @@ export function useExplorerTrash(options: {
       if (owner.isCurrent()) task.fail(error)
       if (owner.isCurrent())
         await owner.run(() => tree.refreshDirectories([parentPath(path)])).catch(() => {})
-      if (isCurrent()) trashError[1](() => (error instanceof Error ? error.message : String(error)))
+      if (isCurrent()) setTrashError(error instanceof Error ? error.message : String(error))
     } finally {
       task.finish()
       trashWriting = false
@@ -153,7 +153,7 @@ export function useExplorerTrash(options: {
       if (isCurrent()) await refreshTrash()
     } catch (error) {
       if (owner.isCurrent()) task.fail(error)
-      if (isCurrent()) trashError[1](() => (error instanceof Error ? error.message : String(error)))
+      if (isCurrent()) setTrashError(error instanceof Error ? error.message : String(error))
     } finally {
       task.finish()
       trashWriting = false
@@ -188,7 +188,7 @@ export function useExplorerTrash(options: {
     } catch (error) {
       if (owner.isCurrent()) task.fail(error)
       if (isCurrent()) {
-        trashError[1](() => (error instanceof Error ? error.message : String(error)))
+        setTrashError(error instanceof Error ? error.message : String(error))
         await refreshTrash()
       }
     } finally {

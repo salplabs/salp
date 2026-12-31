@@ -494,7 +494,7 @@ it('refuses publication when a destination editor opens during physical restorat
   expect(f.notify).not.toHaveBeenCalled()
   expect(f.reveal).not.toHaveBeenCalled()
   await whenSettled()
-  expect(f.commands.trashError[0]()).toContain('drafts will be preserved')
+  expect(f.commands.trashError()).toContain('drafts will be preserved')
 })
 
 it('preserves open destination drafts before admitting a restore', async () => {
@@ -505,7 +505,7 @@ it('preserves open destination drafts before admitting a restore', async () => {
   await f.commands.restoreTrash('old-item', 'nested')
   expect(trashMocks.restore).not.toHaveBeenCalled()
   await whenSettled()
-  expect(f.commands.trashError[0]()).toContain('drafts will be preserved')
+  expect(f.commands.trashError()).toContain('drafts will be preserved')
 })
 
 it('respects the existing dirty guard before retaining selected saved files', async () => {

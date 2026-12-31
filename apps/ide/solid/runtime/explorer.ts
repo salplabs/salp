@@ -487,10 +487,10 @@ export function createExplorer(options: {
       confirm: safe(actions.confirmDelete)
     },
     trash: {
-      open: actions.trashOpen[0],
+      open: actions.trashOpen,
       setOpen: actions.setTrashOpen,
-      entries: actions.trashEntries[0],
-      error: actions.trashError[0],
+      entries: actions.trashEntries,
+      error: actions.trashError,
       retentionDays: () => preferenceSnapshot().trashRetentionDays,
       refresh: safe(actions.refreshTrash),
       restore: safe(actions.restoreTrash),
