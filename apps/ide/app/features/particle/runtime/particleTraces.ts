@@ -27,6 +27,7 @@ export function particleTraceInput(options: {
   fired: FiredEffect | null
   duration: number
   isCurrent(): boolean
+  follows?(id: number): boolean
 }): ParticleTraceInput {
   const { run, fired } = options
   const one = /^particle(_with_velocity)?$/i.exec(fired?.event.type ?? '')
@@ -36,6 +37,7 @@ export function particleTraceInput(options: {
     instance: run.instance(options.config, options.anchor, fired),
     duration: options.duration,
     isCurrent: options.isCurrent,
+    follows: options.follows,
     ...(one ? { emitOne: { velocity: one[1] ? fired!.event.velocity : undefined } } : {})
   }
 }
@@ -118,7 +120,7 @@ export function createParticleTraces(options: {
     const locator = options.locator()
     const settings = untrack(() => copyParticlePreviewSettings(options.settings))
     const fired = options.fired?.() ?? null
-    const input = (duration: number) =>
+    const input = (duration: number, follows?: (id: number) => boolean) =>
       particleTraceInput({
         document: { path: options.path(), source },
         config,
@@ -126,19 +128,22 @@ export function createParticleTraces(options: {
         anchor: new Group(),
         fired,
         duration,
-        isCurrent: () => token === generation
+        isCurrent: () => token === generation,
+        follows
       })
     try {
       const duration = Math.min(TRACE_LIMIT_SECONDS, inferParticleDuration(config) + 1)
-      const traced = await traceParticleEffect(input(duration))
+      const follows = (id: number) => (picked === null ? id < TYPICAL_AMONG : id === picked)
+      const { paths, ...traced } = await traceParticleEffect(input(duration, follows))
       if (token !== generation) return
-      const followed = traced.lives[picked ?? -1] ?? (picked === null ? typicalLife(traced) : null)
-      // A picked particle of a later loop is born after the trace ends.
-      const path = followed
-        ? await traceParticlePath(input(followed.bornAt + followed.lifetime + 1), followed.id)
-        : picked !== null
-          ? await traceParticlePath(input(TRACE_LIMIT_SECONDS * 3), picked)
-          : null
+      const id = picked ?? typicalLife(traced)?.id
+      let path = id === undefined ? null : (paths[id] ?? null)
+      // The trace can end before the particle does, or before a picked one of a later loop is born.
+      if (id !== undefined && (path?.diedAt ?? null) === null) {
+        const life = traced.lives[id]
+        const until = life ? life.bornAt + life.lifetime + 1 : TRACE_LIMIT_SECONDS * 3
+        path = await traceParticlePath(input(until), id)
+      }
       if (token !== generation) return
       effect[1]({ ...traced, movement: settings.movement })
       life[1](path)
@@ -193,10 +198,13 @@ export function createParticleTraces(options: {
   return { effect: effect[0], life: life[0], endsAt, settled: settled[0] }
 }
 
+/** How many particles to choose the typical one from. */
+const TYPICAL_AMONG = 200
+
 /** The particle whose lifetime is closest to the middle: neither a stray nor a survivor. */
 function typicalLife(trace: ParticleEffectTrace): ParticleLife | null {
   const complete = trace.lives.filter(life => life.diedAt !== null)
-  const lives = (complete.length ? complete : trace.lives).slice(0, 200)
+  const lives = (complete.length ? complete : trace.lives).slice(0, TYPICAL_AMONG)
   if (!lives.length) return null
   const sorted = lives.map(life => life.lifetime).sort((left, right) => left - right)
   const middle = sorted[sorted.length >> 1]!

@@ -344,6 +344,15 @@ describe('particle traces', () => {
     runtime.dispose()
   })
 
+  it('keeps the paths of the particles it is asked to follow', async () => {
+    const input = { document: document(STEADY), runtime: options, duration: 3 }
+    const { paths } = await traceParticleEffect({ ...input, follows: id => id % 2 === 1 })
+    expect(paths[2]).toBeUndefined()
+    for (const id of [1, 5, 31]) expect(paths[id]).toEqual(await traceParticlePath(input, id))
+    expect(paths[5]!.points.length).toBeGreaterThan(20)
+    expect(paths[5]!.diedAt).not.toBeNull()
+  })
+
   it('say when and how the effect starts others, as the stage does', async () => {
     const source = document({
       ...STEADY,
