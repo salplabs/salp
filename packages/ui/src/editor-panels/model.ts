@@ -31,6 +31,9 @@ export type EditorPanelDescriptor = {
   mobileOrder?: number
   /** Panels are open by default unless explicitly set to false. */
   defaultOpen?: boolean
+  /** Its content also works while the panel is closed, so it is made with the editor
+   * instead of when it first shows. */
+  worksClosed?: boolean
   /** Nothing to show yet: the panel starts closed instead of opening onto an empty state,
    * and opens once it gains content unless the reader already chose its visibility. */
   empty?: boolean
