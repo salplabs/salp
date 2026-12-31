@@ -246,7 +246,13 @@ impl VanillaLayer {
             pack: session.pack_layer(),
             translations: session.facts().translations.clone(),
             blocks: OnceLock::new(),
-            sources: Arc::new(session.into_sources().collect()),
+            sources: Arc::new(
+                session
+                    .sources()
+                    .filter(|(_, text)| !text.is_empty())
+                    .map(|(path, text)| (path.to_owned(), text.clone()))
+                    .collect(),
+            ),
         }
     }
 

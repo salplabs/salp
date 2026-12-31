@@ -1,67 +1,31 @@
-//! A standalone pack owns its sources and cross-file facts, independently of
-//! the build and analysis database. Edits replace one source revision. Only
-//! externally held views require copy-on-write of the touched kind table.
-use crate::facts::{Change, Facts, Files, Input, Outputs, Pack};
-use crate::index_facts::indexing_catalog;
+//! One pack with its own [`IndexDatabase`], for callers that have files and
+//! want answers: vanilla releases, previews in CI and tests. It adds no rules
+//! of its own, so an answer is always the one an editor would give.
+//!
+//! Names are read from the text as it is, also while it is broken: keeping the
+//! last valid ones is for files an editor has open.
+use crate::index_queries::{self as queries, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs};
 use crate::{
     BedrockProjectFile, BedrockProjectIndex, BedrockProjectSettings, DefinitionTargetPath,
     PackRoots,
 };
 use salp_json::{JsonDocument, JsonSourceIndex};
 use salp_revision::Revision;
+use salp_source::SourceInputs;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock, OnceLock};
-
-#[derive(Default)]
-pub(crate) struct Source {
-    text: Revision,
-    document: OnceLock<Arc<JsonDocument>>,
-    tokens: OnceLock<Arc<JsonSourceIndex>>,
-}
-
-impl Source {
-    fn new(text: Revision) -> Self {
-        Self {
-            text,
-            ..Self::default()
-        }
-    }
-
-    fn replace(&mut self, text: Revision) {
-        let splice = self.document.get().and_then(|document| {
-            document.reparse_revision(text.clone(), self.tokens.get().map(Arc::as_ref))
-        });
-        *self = Self::new(text);
-        if let Some((document, tokens, _)) = splice {
-            self.document = OnceLock::from(Arc::new(document));
-            if let Some(tokens) = tokens {
-                self.tokens = OnceLock::from(Arc::new(tokens));
-            }
-        }
-    }
-
-    pub(crate) fn text(&self) -> &Revision {
-        &self.text
-    }
-
-    pub(crate) fn json(&self) -> &Arc<JsonDocument> {
-        self.document
-            .get_or_init(|| Arc::new(JsonDocument::parse(self.text.clone())))
-    }
-}
+use std::sync::Arc;
 
 pub struct ProjectIndexSession {
-    settings: BedrockProjectSettings,
-    roots: PackRoots,
-    files: BTreeMap<String, Source>,
-    facts: OnceLock<Facts>,
+    db: IndexDatabase,
+    sources: SourceInputs,
+    workspace: IndexWorkspace,
 }
 
 impl std::fmt::Debug for ProjectIndexSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let paths: Vec<_> = self.sources().map(|(path, _)| path).collect();
         f.debug_struct("ProjectIndexSession")
-            .field("files", &self.files.keys())
+            .field("files", &paths)
             .finish_non_exhaustive()
     }
 }
@@ -75,90 +39,89 @@ impl ProjectIndexSession {
     pub fn new(settings: BedrockProjectSettings) -> Self {
         Self::from_files(settings, Vec::new(), Default::default())
     }
+
     pub fn from_files(
         settings: BedrockProjectSettings,
         files: Vec<BedrockProjectFile>,
         roots: PackRoots,
     ) -> Self {
-        let files = files
-            .into_iter()
-            .map(|file| {
-                (
-                    salp_fs::normalize_slashes(&file.path),
-                    Source::new(file.source),
-                )
-            })
-            .collect();
+        let mut db = IndexDatabase::new();
+        let mut sources = SourceInputs::new();
+        let inputs = db.write();
+        let files = files.into_iter();
+        sources.sync_effective(
+            inputs,
+            files.map(|file| (salp_fs::normalize_slashes(&file.path), file.source, false)),
+        );
+        let workspace = IndexWorkspace::new(
+            inputs,
+            IndexWorkspaceInputs {
+                namespace: settings.namespace,
+                target_version: settings.target_version,
+                experimental_gameplay: settings.experimental_gameplay.into_iter().collect(),
+                bds_project: settings.bds_project,
+                declared: settings.declared,
+                behavior_pack: roots.behavior_pack,
+                resource_pack: roots.resource_pack,
+                skin_pack: roots.skin_pack,
+                world_template: roots.world_template,
+                files: sources.members().map(|(_, file)| file).collect(),
+                ..Default::default()
+            },
+        );
         Self {
-            settings,
-            roots,
-            files,
-            facts: OnceLock::new(),
+            db,
+            sources,
+            workspace,
         }
     }
 
-    pub(crate) fn into_sources(self) -> impl Iterator<Item = (String, salp_revision::Revision)> {
-        let files = self.files.into_iter().map(|(path, file)| (path, file.text));
-        files.filter(|(_, text)| !text.is_empty())
+    pub fn settings(&self) -> &BedrockProjectSettings {
+        self.workspace.settings(&self.db)
     }
 
-    pub(crate) fn facts(&self) -> &Facts {
-        self.facts.get_or_init(|| {
-            let paths = Arc::new(self.files.keys().cloned().collect());
-            Facts::build(
-                &self.pack(),
-                Arc::clone(&paths),
-                |_, path, file, languages| file.extract(path, &self.roots, &paths, languages),
-            )
-        })
+    fn roots(&self) -> &PackRoots {
+        self.workspace.pack_roots(&self.db)
     }
 
-    fn pack(&self) -> Pack<'_> {
-        Pack {
-            settings: &self.settings,
-            roots: &self.roots,
-            files: Files::Session(&self.files),
-            build: None,
-        }
+    /// Texts by path.
+    pub(crate) fn sources(&self) -> impl Iterator<Item = (&str, &Revision)> {
+        let files = self.sources.members();
+        files.map(|(path, file)| (path, file.revision(&self.db)))
+    }
+
+    pub(crate) fn facts(&self) -> &crate::facts::Facts {
+        &self.workspace.state(&self.db).facts
     }
 
     pub fn index(&self) -> &BedrockProjectIndex {
-        static NO_OUTPUTS: LazyLock<Outputs> = LazyLock::new(Outputs::default);
-        let facts = self.facts();
-        &facts
-            .index(&self.pack(), &Arc::default(), || &NO_OUTPUTS)
-            .index
+        &queries::index_snapshot(&self.db, self.workspace).index
     }
 
     pub fn into_index(self) -> BedrockProjectIndex {
-        self.index();
-        let mut facts = self.facts.into_inner().unwrap();
-        let snapshot = Arc::unwrap_or_clone(facts.derived.index.take().unwrap());
-        drop(facts);
-        Arc::unwrap_or_clone(snapshot.index)
+        let index = Arc::clone(&queries::index_snapshot(&self.db, self.workspace).index);
+        drop(self);
+        Arc::unwrap_or_clone(index)
     }
 
     pub fn file(&self, path: &str) -> Option<BedrockProjectFile> {
         let path = salp_fs::normalize_slashes(path);
-        let source = self.files.get(&path)?.text.clone();
+        let source = self.sources.effective(&path)?.clone();
         Some(BedrockProjectFile { path, source })
     }
 
-    /// The arena used by indexing, with editor tokens only on demand.
+    /// The parse and its editor tokens, kept until the text changes.
     pub fn parsed_json(&self, path: &str) -> Option<(Arc<JsonDocument>, Arc<JsonSourceIndex>)> {
-        let file = self.files.get(&salp_fs::normalize_slashes(path))?;
-        let tokens = file
-            .tokens
-            .get_or_init(|| Arc::new(JsonSourceIndex::lazy(file.text.clone())));
-        Some((file.json().clone(), tokens.clone()))
+        let file = self.sources.file(&salp_fs::normalize_slashes(path))?;
+        let parsed = queries::parsed_document(&self.db, file);
+        Some((parsed.document.clone(), parsed.json_index.clone()))
     }
 
     pub fn files(&self) -> Vec<BedrockProjectFile> {
-        self.files
-            .iter()
-            .map(|(path, file)| BedrockProjectFile {
-                path: path.clone(),
-                source: file.text.clone(),
+        self.sources()
+            .map(|(path, text)| BedrockProjectFile {
+                path: path.to_owned(),
+                source: text.clone(),
             })
             .collect()
     }
@@ -166,25 +129,10 @@ impl ProjectIndexSession {
     pub fn jigsaw_pack_for_path(
         &self,
         source_path: &str,
-    ) -> Result<crate::JigsawPackIndex, crate::JigsawPackIndexError> {
-        let typed = self
-            .files
-            .iter()
-            .map(|(path, file)| (path.clone(), Input::Session(file).kind(path, &self.roots)));
-        let pack = crate::JigsawPackIndex::from_typed_files(
-            &self.roots,
-            self.roots.behavior_pack.as_deref().unwrap_or_default(),
-            typed,
-            |path| {
-                let doc = self.files.get(path).ok_or_else(String::new)?.json();
-                if !doc.is_tolerant() {
-                    return Err(salp_json::JsonParseError::from_document(doc, Some(path))
-                        .map(|error| error.to_string())
-                        .unwrap_or_default());
-                }
-                Ok(doc.clone())
-            },
-        )?;
+    ) -> Result<Arc<crate::JigsawPackIndex>, crate::JigsawPackIndexError> {
+        let pack = queries::jigsaw_pack(&self.db, self.workspace)
+            .pack
+            .clone()?;
         pack.check_source_path(source_path)?;
         Ok(pack)
     }
@@ -195,94 +143,64 @@ impl ProjectIndexSession {
         source_pointer: &str,
     ) -> Vec<DefinitionTargetPath> {
         let path = salp_fs::normalize_slashes(source_path);
-        self.facts()
-            .definition_paths(&self.pack(), &path, source_pointer)
+        queries::definition_targets(&self.db, self.workspace, &path, source_pointer).targets
     }
 
-    fn member_kind(&self, path: &str) -> String {
-        self.files.get(path).map_or_else(
-            || crate::pack_spider::classify_member_kind(path),
-            |file| {
-                let kind = Input::Session(file).kind(path, &self.roots);
-                kind.unwrap_or("file").to_owned()
-            },
-        )
-    }
     pub fn feature_groups(&self) -> Vec<crate::FeatureGroup> {
-        let store = &self.facts().store;
-        crate::pack_spider::feature_groups_with_graph_and_classification(
-            store,
-            &crate::PackSpiderGraph::build(store),
-            &indexing_catalog()
-                .map(|catalog| catalog.pack_spider_seed_types())
-                .unwrap_or_default(),
-            &|path| self.member_kind(path),
-        )
-    }
-    pub fn feature_group_for_path(&self, path: &str) -> crate::FeatureGroup {
-        crate::pack_spider::feature_group_for_path_with_classification(
-            &*self.facts().store,
-            path,
-            &|member| self.member_kind(member),
-        )
-    }
-    pub fn model_assets_for_path(&self, path: &str) -> crate::ModelAssets {
-        crate::model_assets::model_assets(&crate::Layers::project(self.layer(), self), path)
-    }
-    pub fn feature_visual_for_path(&self, path: &str) -> crate::FeatureVisual {
-        crate::feature_visual(&crate::Layers::project(self.layer(), self), path)
+        let groups = &queries::pack_feature_groups(&self.db, self.workspace).groups;
+        groups.clone()
     }
 
-    fn layer(&self) -> &crate::PackLayer {
-        self.facts().layer(&self.pack())
+    pub fn feature_group_for_path(&self, path: &str) -> crate::FeatureGroup {
+        let mut answer = queries::pack_feature_group(&self.db, self.workspace, path);
+        answer.groups.swap_remove(0)
+    }
+
+    pub fn model_assets_for_path(&self, path: &str) -> crate::ModelAssets {
+        queries::pack_model_assets(&self.db, self.workspace, path).assets
+    }
+
+    pub fn feature_visual_for_path(&self, path: &str) -> crate::FeatureVisual {
+        queries::pack_feature_visual(&self.db, self.workspace, path).visual
     }
 
     pub fn pack_layer(&self) -> crate::PackLayer {
-        self.layer().clone()
+        queries::pack_layer(&self.db, self.workspace).layer
     }
+
     pub fn feature_catalog(&self, kind: &str) -> Vec<crate::FeatureCatalogEntry> {
-        self.facts().feature_catalog(&self.roots, kind)
+        queries::pack_feature_catalog(&self.db, self.workspace, kind).entries
     }
+
     pub fn rebuild_from_files(
         &mut self,
         settings: BedrockProjectSettings,
         files: Vec<BedrockProjectFile>,
     ) {
-        *self = Self::from_files(settings, files, self.roots.clone());
+        *self = Self::from_files(settings, files, self.roots().clone());
     }
+
+    /// Set the text of `path`, or remove the file.
     pub fn apply_file_change(&mut self, path: impl Into<String>, source: Option<Revision>) {
         let path = salp_fs::normalize_slashes(&path.into());
-        let previous = match (self.files.get_mut(&path), source) {
-            (Some(file), Some(text)) => {
-                if file.text == text {
-                    return;
-                }
-                let previous = file.text.clone();
-                file.replace(text);
-                Some(previous)
-            }
-            (None, Some(text)) => {
-                self.files.insert(path.clone(), Source::new(text));
-                None
-            }
-            (Some(_), None) => self.files.remove(&path).map(|file| file.text),
-            (None, None) => return,
-        };
-        if let Some(mut facts) = self.facts.take() {
-            let change = Change {
-                path,
-                existed: previous.is_some(),
-                previous: previous.as_ref(),
-                file: None,
-            };
-            facts.apply(&self.pack(), &[change]);
-            self.facts = OnceLock::from(facts);
+        let is_removal = source.is_none();
+        let inputs = self.db.write();
+        let update = self.sources.set_disk(inputs, &path, source);
+        if !update.membership {
+            return;
         }
+        if let (true, Some(file)) = (is_removal, self.sources.retained(&path)) {
+            // Its handle stays for a later file at this path, its text goes.
+            file.set_revision(inputs, Revision::default());
+        }
+        let files = self.sources.members().map(|(_, file)| file).collect();
+        self.workspace.set_files(inputs, files);
     }
+
     pub fn set_pack_roots(&mut self, roots: PackRoots) {
-        if roots != self.roots {
-            self.roots = roots;
-            self.facts.take();
+        if roots != *self.roots() {
+            let settings = self.settings().clone();
+            *self = Self::from_files(settings, self.files(), roots);
         }
     }
 }
@@ -307,9 +225,9 @@ struct StoredSession {
 impl Serialize for ProjectIndexSession {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         StoredSession {
-            settings: self.settings.clone(),
+            settings: self.settings().clone(),
             files: self.files(),
-            pack_roots: self.roots.clone(),
+            pack_roots: self.roots().clone(),
         }
         .serialize(serializer)
     }

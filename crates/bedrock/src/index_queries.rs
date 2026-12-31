@@ -3,12 +3,12 @@
 //!
 //! Nothing is recorded about who reads what. A file's own results go when it
 //! changes (see `files`), and a project's facts are updated from the files
-//! changed since they were last read (see `workspace`), by the same rules a
-//! standalone [`crate::ProjectIndexSession`] uses.
+//! changed since they were last read (see `workspace`).
 
 mod files;
 mod workspace;
 
+use crate::file_facts;
 use crate::index_facts::indexing_catalog;
 use crate::jigsaw_assembly::JigsawTemplate;
 use crate::name_words::NameWords;
@@ -16,7 +16,7 @@ use crate::pack_spider::SharedLightningEntry;
 use crate::{BedrockProjectIndex, PackRoots};
 use files::{FileTable, Node};
 use salp_bedrock_catalog::FileClassification;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock};
 
@@ -365,7 +365,7 @@ pub fn lang_analysis(db: &IndexDatabase, file: SourceFile) -> &Arc<crate::LangDo
 /// The names `file`'s text writes, with the `plain` ones if it can name assets
 /// ([`crate::unused_files::mentions_names`]).
 fn name_words(db: &IndexDatabase, file: SourceFile, plain: bool) -> Arc<NameWords> {
-    let text = crate::facts::Input::Database(db, file).text();
+    let text = file_facts::text(db, file);
     let read = || Arc::new(NameWords::of(text, plain));
     let words = db.node(file).words.get_or_init(read);
     if words.has_plain() == plain {
@@ -374,24 +374,6 @@ fn name_words(db: &IndexDatabase, file: SourceFile, plain: bool) -> Arc<NameWord
         // Read for other pack roots, in which the file has another place.
         read()
     }
-}
-
-/// Read one file's rows ahead of the project's first index, on any thread
-/// holding a clone of the database.
-pub fn warm_file(db: &IndexDatabase, workspace: IndexWorkspace, file: SourceFile) {
-    workspace.warm(db, file);
-}
-
-/// [`warm_file`] for all files in path order, from the one at `from` until
-/// `is_enough`. Returns where to go on, `None` when nothing is left to read
-/// ahead.
-pub fn warm_files(
-    db: &IndexDatabase,
-    workspace: IndexWorkspace,
-    from: usize,
-    is_enough: &dyn Fn() -> bool,
-) -> Option<usize> {
-    workspace.warm_from(db, from, is_enough)
 }
 
 /// Derive one part of the project index, in dependency order, so threadless
@@ -506,7 +488,7 @@ pub fn jigsaw_pack(db: &IndexDatabase, workspace: IndexWorkspace) -> &JigsawPack
         let behavior_pack = roots.behavior_pack.as_deref().unwrap_or_default();
         let pack = crate::JigsawPackIndex::from_typed_files(roots, behavior_pack, typed, |path| {
             let file = state.file(db, path).ok_or_else(String::new)?;
-            let document = crate::facts::Input::Database(db, file).json();
+            let document = file_facts::json(db, file);
             // Like `JsonDocument::parse_tolerant`, so a broken source is
             // reported instead of indexed from its recovered parts.
             if !document.is_tolerant() {
@@ -810,7 +792,7 @@ pub fn file_definition(
     file: SourceFile,
     roots: &PackRoots,
 ) -> Option<&'static str> {
-    crate::facts::Input::Database(db, file).kind(file.path(db), roots)
+    file_facts::kind_with(file.path(db), roots, || file_facts::json(db, file))
 }
 
 /// A schema context, compared by identity. An edit that changes none of what
@@ -1032,12 +1014,7 @@ pub fn unscoped_schema_context(db: &IndexDatabase, active: SourceFile) -> Schema
     let node = db.node(active);
     node.unscoped
         .get_or_init(|| {
-            let rows = crate::facts::Input::Database(db, active).extract(
-                active.path(db),
-                &PackRoots::default(),
-                &Default::default(),
-                &Default::default(),
-            );
+            let rows = file_facts::extract(db, active, &PackRoots::default(), &BTreeSet::new());
             let held = node.previous_unscoped.clone();
             ActiveContext::new(db, held, &UNSCOPED, active, vec![rows], false)
         })

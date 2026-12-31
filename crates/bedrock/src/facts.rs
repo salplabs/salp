@@ -1,18 +1,18 @@
-//! The project's cross-file facts, kept for standalone sessions and for the
-//! workspace database alike. Paths and declaration rows have independent
+//! What is known about a project across its files: which there are, and the
+//! names each one declares and uses. The two have independent
 //! lifetimes: a new file can satisfy an existing reference, whereas an edit
 //! only changes the rows of that file (or the atlas records it defines).
 //!
 //! Every table is behind an `Arc`, so a copy of [`Facts`] costs its pointers
 //! and an edit copies only the tables a snapshot still holds.
 use crate::derived::{Derived, Effect};
+use crate::file_facts;
 use crate::index_facts::{
-    custom_components, feature_catalog_for, indexes_json, indexing_catalog, inventory_need,
-    is_lang_path, is_language_catalog_path, is_pack_script_path,
+    custom_components, feature_catalog_for, indexing_catalog, inventory_need, is_lang_path,
+    is_language_catalog_path, is_pack_script_path,
 };
 use crate::index_queries::{
-    json_parse, json_read, lang_analysis, last_valid_json, mcfunction_read,
-    shared_embedded_commands, ActiveContext, EmbeddedCommands, IndexDatabase, IndexSnapshot,
+    file_definition, json_parse, lang_analysis, ActiveContext, IndexDatabase, IndexSnapshot,
     IndexWorkspaceInputs, SchemaContextView, SourceFile,
 };
 use crate::lightning_cache::{path_has_file_extension, IMAGE_SUFFIXES, TEXTURE_SET_SUFFIX};
@@ -22,16 +22,15 @@ use crate::pack_spider::{
     EVENT_USES, GROUP_USES,
 };
 use crate::project_index::{
-    edited_lightning_entry, ends_with_ignore_ascii_case, file_contribution,
-    lightning_entry_for_file, BedrockLanguageInputs, BedrockProjectIndexParts, ProjectTranslations,
+    ends_with_ignore_ascii_case, file_contribution, BedrockLanguageInputs,
+    BedrockProjectIndexParts, ProjectTranslations,
 };
-use crate::project_index_session::Source;
 use crate::translation_uses::{
     names_translations, AuthoredKey, ContentIdentifiers, ContentKind, KeyUses,
 };
 use crate::{
-    BedrockProjectIndex, BedrockProjectSettings, BedrockSchemaContext, LangDocument,
-    LightningFileEntry, LightningStore, PackRoots, SortedNames, WorldBlockSources,
+    BedrockProjectIndex, BedrockProjectSettings, BedrockSchemaContext, LightningFileEntry,
+    LightningStore, PackRoots, SortedNames, WorldBlockSources,
 };
 use salp_bedrock_catalog::{BuildState, FileClassification, TRANSFORMED_KEY};
 use salp_json::JsonDocument;
@@ -40,28 +39,15 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-/// One file, as its owner holds it.
-#[derive(Clone, Copy)]
-pub(crate) enum Input<'a> {
-    Session(&'a Source),
-    Database(&'a IndexDatabase, SourceFile),
-}
-
 /// What facts are derived from.
 #[derive(Clone, Copy)]
 pub(crate) struct Pack<'a> {
+    pub db: &'a IndexDatabase,
+    pub inputs: &'a IndexWorkspaceInputs,
     pub settings: &'a BedrockProjectSettings,
     pub roots: &'a PackRoots,
-    pub files: Files<'a>,
-    /// Build state and outputs, which only the workspace database has.
-    pub build: Option<&'a IndexWorkspaceInputs>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Files<'a> {
-    Session(&'a BTreeMap<String, Source>),
     /// Unique files in path order.
-    Database(&'a IndexDatabase, &'a [SourceFile]),
+    pub files: &'a [SourceFile],
 }
 
 /// Where `path` is in `files`, which are in path order.
@@ -71,226 +57,17 @@ pub(crate) fn position(db: &IndexDatabase, files: &[SourceFile], path: &str) -> 
         .ok()
 }
 
-impl<'a> Files<'a> {
-    pub fn get(self, path: &str) -> Option<Input<'a>> {
-        match self {
-            Self::Session(files) => files.get(path).map(Input::Session),
-            Self::Database(db, files) => {
-                Some(Input::Database(db, files[position(db, files, path)?]))
-            }
-        }
+impl<'a> Pack<'a> {
+    pub fn file(&self, path: &str) -> Option<SourceFile> {
+        Some(self.files[position(self.db, self.files, path)?])
     }
-
-    pub fn for_each(self, mut visit: impl FnMut(&'a str, Input<'a>)) {
-        match self {
-            Self::Session(files) => {
-                for (path, file) in files {
-                    visit(path, Input::Session(file));
-                }
-            }
-            Self::Database(db, files) => {
-                for &file in files {
-                    visit(file.path(db), Input::Database(db, file));
-                }
-            }
-        }
-    }
-}
-
-impl<'a> Input<'a> {
-    /// The text facts are read from: the last valid version of a file that is
-    /// broken while someone types in it, so its names stay until it is valid
-    /// again.
-    pub fn text(self) -> &'a Revision {
-        match self {
-            Self::Session(source) => source.text(),
-            Self::Database(db, file) => match last_valid_json(db, file) {
-                Some(valid) => valid.revision(),
-                None => file.revision(db),
-            },
-        }
-    }
-
-    /// The document of [`Self::text`].
-    pub fn json(self) -> &'a Arc<JsonDocument> {
-        match self {
-            Self::Session(source) => source.json(),
-            Self::Database(db, file) => {
-                last_valid_json(db, file).unwrap_or_else(|| self.json_now())
-            }
-        }
-    }
-
-    /// The document of the text now, for what looks something up at a caret.
-    fn json_now(self) -> &'a Arc<JsonDocument> {
-        match self {
-            Self::Session(source) => source.json(),
-            Self::Database(db, file) => json_parse(db, file).document(),
-        }
-    }
-
-    /// [`Self::json`] for one read. Extraction visits every file once, so
-    /// the parses of those nothing else reads go with it.
-    fn read_json(self) -> Arc<JsonDocument> {
-        match self {
-            Self::Session(source) => Arc::clone(source.json()),
-            Self::Database(db, file) => match last_valid_json(db, file) {
-                Some(valid) => Arc::clone(valid),
-                None => json_read(db, file),
-            },
-        }
-    }
-
-    fn bytes(self) -> Option<&'a [u8]> {
-        match self {
-            Self::Session(_) => None,
-            Self::Database(db, file) => file.bytes(db).as_deref(),
-        }
-    }
-
-    pub fn kind(self, path: &str, roots: &PackRoots) -> Option<&'static str> {
-        kind_with(path, roots, || self.json())
-    }
-
-    /// The rows of this file, without textures its catalogs name.
-    pub fn extract(
-        self,
-        path: &str,
-        roots: &PackRoots,
-        paths: &BTreeSet<String>,
-        languages: &BedrockLanguageInputs,
-    ) -> Option<SharedLightningEntry> {
-        let document = OnceCell::new();
-        self.extract_edit(path, roots, paths, languages, None, &document)
-    }
-
-    /// [`Self::extract`], starting from the rows of the document before an
-    /// edit. Those are returned themselves when none changed.
-    fn extract_edit(
-        self,
-        path: &str,
-        roots: &PackRoots,
-        paths: &BTreeSet<String>,
-        languages: &BedrockLanguageInputs,
-        held: Option<(&SharedLightningEntry, &JsonDocument)>,
-        document: &OnceCell<Arc<JsonDocument>>,
-    ) -> Option<SharedLightningEntry> {
-        let text = self.text();
-        if text.is_empty() && self.bytes().is_none() {
-            return None;
-        }
-        let json = || document.get_or_init(|| self.read_json());
-        let kind = kind_with(path, roots, json)?;
-        let parsed = indexes_json(path, text)
-            .then(json)
-            .filter(|doc| doc.is_tolerant());
-        // Only files whose rules read commands look them up.
-        let embedded = OnceCell::<Option<Arc<EmbeddedCommands>>>::new();
-        let commands = |node: Option<salp_json::NodeId>, source: &str| match (self, node) {
-            (Self::Session(_), None) => {
-                Arc::new(salp_language_analysis::CommandDocument::parse(text.clone()))
-            }
-            (Self::Database(db, file), None) => mcfunction_read(db, file),
-            (input, Some(node)) => {
-                let shared = match input {
-                    Self::Session(_) => None,
-                    Self::Database(db, file) => embedded
-                        .get_or_init(|| shared_embedded_commands(db, file, kind))
-                        .as_ref()
-                        .and_then(|commands| commands.at_node(node))
-                        .cloned(),
-                };
-                shared.unwrap_or_else(|| {
-                    Arc::new(salp_language_analysis::CommandDocument::new(
-                        salp_language_analysis::embedded_command_source(source).0,
-                    ))
-                })
-            }
-        };
-        if let (Some((held, old)), true) = (held, self.bytes().is_none()) {
-            let edited = (indexes_json(path, text) && held.file_type == kind).then(|| {
-                let catalog = indexing_catalog()?;
-                edited_lightning_entry(path, held, old, json(), catalog, roots, paths, &commands)
-                    .ok()
-            });
-            #[cfg(test)]
-            EDITS.with_borrow_mut(|edits| {
-                edits[match edited.as_ref().and_then(Option::as_ref) {
-                    Some(None) => 0,
-                    Some(Some(_)) => 1,
-                    None => 2,
-                }] += 1;
-            });
-            match edited.flatten() {
-                Some(Some(entry)) => return Some(SharedLightningEntry::new(entry)),
-                Some(None) => return Some(held.clone()),
-                None => {}
-            }
-        }
-        let lang = match self {
-            Self::Session(_) => languages.documents.get(path).map(Arc::as_ref),
-            Self::Database(db, file) => {
-                is_lang_path(path).then(|| lang_analysis(db, file).as_ref())
-            }
-        };
-        lightning_entry_for_file(
-            path,
-            text,
-            indexing_catalog()?,
-            kind,
-            roots,
-            paths,
-            parsed.and_then(|doc| doc.root()),
-            lang,
-            &commands,
-            self.bytes(),
-        )
-        .map(SharedLightningEntry::new)
-    }
-
-    fn lang(self, old: Option<Arc<LangDocument>>) -> Arc<LangDocument> {
-        match self {
-            Self::Database(db, file) => Arc::clone(lang_analysis(db, file)),
-            Self::Session(source) => {
-                let text = source.text();
-                let spliced = old.and_then(|doc| {
-                    let change = doc.revision().change_to(text)?;
-                    doc.reparse(text.clone(), change)
-                });
-                Arc::new(spliced.unwrap_or_else(|| LangDocument::parse(text.clone())))
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Edits on this thread that kept all rows, replaced some, and read the
-    /// file in full.
-    pub(crate) static EDITS: std::cell::RefCell<[usize; 3]> = const { std::cell::RefCell::new([0; 3]) };
-}
-
-/// The definition of the file at `path`, whose content is read only when its
-/// path leaves a choice.
-fn kind_with<'d>(
-    path: &str,
-    roots: &PackRoots,
-    json: impl FnOnce() -> &'d Arc<JsonDocument>,
-) -> Option<&'static str> {
-    let catalog = indexing_catalog()?;
-    catalog.classify_with_content(catalog.classify_pack_path(path, roots), || {
-        Some(json().as_ref())
-    })
 }
 
 /// A file that was added, removed or edited.
-pub(crate) struct Change<'a> {
+pub(crate) struct Change {
     pub path: String,
-    pub existed: bool,
-    /// Its text before, from an owner that has it.
-    pub previous: Option<&'a Revision>,
-    /// Its handle before, to look that text up with.
-    pub file: Option<SourceFile>,
+    /// What was at the path before.
+    pub before: Option<SourceFile>,
 }
 
 /// What the index reads of build outputs it does not hold.
@@ -334,8 +111,7 @@ impl SchemaContexts {
 #[derive(Clone, Default)]
 pub(crate) struct Words {
     pub counts: WordCounts,
-    /// The counted texts of database files, by handle. A session passes the
-    /// previous text with each change instead.
+    /// The counted texts, by file handle.
     texts: Vec<Arc<[Option<Revision>; 64]>>,
 }
 
@@ -350,26 +126,32 @@ impl Words {
     }
 
     /// Count the texts `changes` left instead of those before.
-    fn change(&mut self, files: Files<'_>, changes: &[&Change<'_>]) -> bool {
+    fn change(&mut self, pack: &Pack<'_>, changes: &[&Change]) -> bool {
         // A file may have moved from one changed path to another, so every
         // previous text is taken before any new one is put in its place.
         let held: Vec<_> = changes
             .iter()
-            .map(|change| change.file.and_then(|file| self.text(file).take()))
+            .map(|change| change.before.and_then(|file| self.text(file).take()))
             .collect();
         let mut changed = false;
         for (change, held) in changes.iter().zip(held) {
-            let next = files.get(&change.path);
-            changed |= self.replace(change.previous.or(held.as_ref()), next);
+            changed |= self.replace(held.as_ref(), pack.db, pack.file(&change.path));
         }
         changed
     }
 
-    fn replace(&mut self, before: Option<&Revision>, next: Option<Input<'_>>) -> bool {
-        if let Some(Input::Database(db, file)) = next {
-            *self.text(file) = Some(Input::Database(db, file).text().clone());
-        }
-        self.counts.change(before, next.map(Input::text))
+    fn replace(
+        &mut self,
+        before: Option<&Revision>,
+        db: &IndexDatabase,
+        next: Option<SourceFile>,
+    ) -> bool {
+        let next = next.map(|file| {
+            let text = file_facts::text(db, file);
+            *self.text(file) = Some(text.clone());
+            text
+        });
+        self.counts.change(before, next)
     }
 }
 
@@ -466,22 +248,21 @@ impl Facts {
     pub fn build(
         pack: &Pack<'_>,
         paths: Arc<BTreeSet<String>>,
-        extract: impl Fn(usize, &str, Input<'_>, &BedrockLanguageInputs) -> Option<SharedLightningEntry>,
+        extract: impl Fn(usize) -> Option<SharedLightningEntry>,
     ) -> Self {
         let mut facts = Self {
             paths,
             ..Default::default()
         };
         let mut store = LightningStore::default();
-        let mut position = 0;
-        pack.files.for_each(|path, file| {
+        for (at, &file) in pack.files.iter().enumerate() {
+            let path = file.path(pack.db);
             facts.scripts += usize::from(runtime_script(path, pack.roots));
-            facts.set_language(path, Some(file));
-            if let Some(entry) = extract(position, path, file, &facts.languages) {
+            facts.set_language(pack.db, path, Some(file));
+            if let Some(entry) = extract(at) {
                 store.set(path, Some(entry));
             }
-            position += 1;
-        });
+        }
         facts.collect_translations();
         let catalogs = store.texture_catalogs();
         store.refresh_textures(&catalogs, pack.roots, &facts.paths);
@@ -507,17 +288,18 @@ impl Facts {
             .filter_map(move |entry| Some((entry.key, AuthoredKey::new(entry.key, namespace)?)))
     }
 
-    fn set_language(&mut self, path: &str, source: Option<Input<'_>>) {
+    fn set_language(&mut self, db: &IndexDatabase, path: &str, file: Option<SourceFile>) {
         if is_lang_path(path) {
             let docs = &mut Arc::make_mut(&mut self.languages).documents;
-            let old = docs.remove(path);
-            if let Some(file) = source {
-                docs.insert(path.into(), file.lang(old));
+            if let Some(file) = file {
+                docs.insert(path.into(), Arc::clone(lang_analysis(db, file)));
+            } else {
+                docs.remove(path);
             }
         } else if is_language_catalog_path(path) {
             let catalogs = &mut Arc::make_mut(&mut self.languages).catalogs;
-            if let Some(file) = source {
-                catalogs.insert(path.into(), file.text().clone());
+            if let Some(file) = file {
+                catalogs.insert(path.into(), file_facts::text(db, file).clone());
             } else {
                 catalogs.remove(path);
             }
@@ -536,23 +318,23 @@ impl Facts {
     /// Take over `changes`. Each step first drops what it makes stale
     /// ([`Derived::forget`]), then changes the tables, which are copied only
     /// if a snapshot holds them.
-    pub fn apply(&mut self, pack: &Pack<'_>, changes: &[Change<'_>]) {
+    pub fn apply(&mut self, pack: &Pack<'_>, changes: &[Change]) {
         let roots = pack.roots;
         if !changes.is_empty() {
             self.derived.forget(Effect::Text);
         }
         let mut added_or_removed = Vec::new();
         for change in changes {
-            let file = pack.files.get(&change.path);
+            let file = pack.file(&change.path);
             let path = change.path.as_str();
-            if change.existed != file.is_some() {
+            if change.before.is_some() != file.is_some() {
                 if added_or_removed.is_empty() {
                     self.derived.forget(Effect::Files);
                 }
                 added_or_removed.push(path);
                 let paths = Arc::make_mut(&mut self.paths);
                 let script = usize::from(runtime_script(path, roots));
-                if change.existed {
+                if change.before.is_some() {
                     paths.remove(path);
                     self.scripts -= script;
                 } else {
@@ -566,7 +348,7 @@ impl Facts {
             let path = change.path.as_str();
             if is_lang_path(path) || is_language_catalog_path(path) {
                 self.derived.forget(Effect::Languages);
-                self.set_language(path, pack.files.get(path));
+                self.set_language(pack.db, path, pack.file(path));
                 lang |= is_lang_path(path);
             }
         }
@@ -583,7 +365,7 @@ impl Facts {
                 .iter()
                 .filter(|change| names_translations(&change.path))
                 .collect();
-            if words.change(pack.files, &texts) {
+            if words.change(pack, &texts) {
                 // Text can mention a translation without emitting a lightning row.
                 self.derived.forget(Effect::Words);
                 if let Some(index) = self.derived.index.take() {
@@ -598,7 +380,7 @@ impl Facts {
         let (mut catalog, mut names, mut scripts) = (false, false, false);
         for change in changes {
             let path = change.path.as_str();
-            let file = pack.files.get(path);
+            let file = pack.file(path);
             let held = self.store.shared(path);
             let old = held.map(SharedLightningEntry::value);
             let document = OnceCell::new();
@@ -607,7 +389,7 @@ impl Facts {
                 .filter(|(last, _)| last == path)
                 .and_then(|(_, document)| Some((held?, &**document)));
             let mut next = file.and_then(|file| {
-                file.extract_edit(path, roots, &self.paths, &self.languages, from, &document)
+                file_facts::extract_edit(pack.db, file, roots, &self.paths, from, &document)
             });
             let same = held
                 .zip(next.as_ref())
@@ -665,9 +447,8 @@ impl Facts {
                         continue;
                     }
                     let Some(mut entry) = pack
-                        .files
-                        .get(other)
-                        .and_then(|file| file.extract(other, roots, &self.paths, &self.languages))
+                        .file(other)
+                        .and_then(|file| file_facts::extract(pack.db, file, roots, &self.paths))
                     else {
                         continue;
                     };
@@ -726,17 +507,14 @@ impl Facts {
                 Some(self.store.clone()),
                 self.components.clone(),
             );
-            let Some(build) = pack.build else {
-                return SchemaContexts::new(context);
-            };
             let context = context
-                .with_build(match build.built {
+                .with_build(match pack.inputs.built {
                     None => BuildState::Unknown,
                     Some(false) => BuildState::Failed,
                     Some(true) => BuildState::Complete,
                 })
-                .with_custom_sources(build.custom_sources);
-            SchemaContexts::new(if build.config_only {
+                .with_custom_sources(pack.inputs.custom_sources);
+            SchemaContexts::new(if pack.inputs.config_only {
                 context.without_index()
             } else {
                 context
@@ -752,17 +530,10 @@ impl Facts {
     pub fn unbuilt(&self, pack: &Pack<'_>) -> crate::unbuilt::UnbuiltFiles {
         // Stale output content can classify differently from the authored
         // file currently in the index. Only the indexed entry contributes a kind.
-        let changed = match (pack.files, pack.build) {
-            (Files::Database(db, _), Some(build)) => Some((db, build)),
-            _ => None,
-        }
-        .into_iter()
-        .flat_map(|(db, build)| {
-            build.built_outputs.iter().map(move |output| {
-                let path = output.path(db).as_str();
-                let kind = self.store.get(path).map(|entry| &*entry.file_type);
-                (path, kind)
-            })
+        let changed = pack.inputs.built_outputs.iter().map(|output| {
+            let path = output.path(pack.db).as_str();
+            let kind = self.store.get(path).map(|entry| &*entry.file_type);
+            (path, kind)
         });
         crate::unbuilt::UnbuiltFiles::new(
             self.context(pack),
@@ -773,7 +544,6 @@ impl Facts {
         )
     }
 
-    /// `keep` and `outputs` are only the workspace database's.
     pub fn index<'o>(
         &self,
         pack: &Pack<'_>,
@@ -818,9 +588,12 @@ impl Facts {
     pub fn layer(&self, pack: &Pack<'_>) -> &crate::PackLayer {
         self.derived.layer.get_or_init(|| {
             let mut sources = WorldBlockSources::default();
-            pack.files.for_each(|path, file| {
-                sources.push(file.kind(path, pack.roots), path, || file.json().clone());
-            });
+            for &file in pack.files {
+                let kind = file_definition(pack.db, file, pack.roots);
+                sources.push(kind, file.path(pack.db), || {
+                    file_facts::json(pack.db, file).clone()
+                });
+            }
             Arc::new(crate::PackLayer::new(
                 self.store.clone(),
                 self.paths.clone(),
@@ -847,9 +620,9 @@ impl Facts {
     ) -> Vec<crate::DefinitionTargetPath> {
         // Reference resolution walks catalog schemas over an owned value.
         let instance = pack
-            .files
-            .get(path)
-            .map(Input::json_now)
+            .file(path)
+            // The text now, broken or not: the caret is in it.
+            .map(|file| json_parse(pack.db, file).document())
             .filter(|doc| doc.is_tolerant())
             .and_then(|doc| doc.root())
             .map(salp_json::JsonNode::to_value);
@@ -891,14 +664,13 @@ impl Facts {
         }
         let context = self.context(pack);
         let read_by_build = |path: &str| {
-            pack.build.is_some_and(|build| {
-                build.built == Some(true)
-                    && (!(path.ends_with(".json") || path.ends_with(".jsonc"))
-                        || build
-                            .fragments
-                            .binary_search_by(|(fragment, _)| fragment.as_str().cmp(path))
-                            .is_ok())
-            })
+            pack.inputs.built == Some(true)
+                && (!(path.ends_with(".json") || path.ends_with(".jsonc"))
+                    || pack
+                        .inputs
+                        .fragments
+                        .binary_search_by(|(fragment, _)| fragment.as_str().cmp(path))
+                        .is_ok())
         };
         let identifiers = |kind: ContentKind| {
             let mut tables = Vec::new();
@@ -932,11 +704,11 @@ impl Facts {
         };
         let words = self.words.get_or_init(|| {
             let mut words = Words::default();
-            pack.files.for_each(|path, file| {
-                if names_translations(path) {
-                    words.replace(None, Some(file));
+            for &file in pack.files {
+                if names_translations(file.path(pack.db)) {
+                    words.replace(None, pack.db, Some(file));
                 }
-            });
+            }
             words
         });
         let uses = KeyUses {

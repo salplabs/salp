@@ -12,9 +12,7 @@
 //! read stays for the next one. Threadless hosts (WASM) advance one from their
 //! idle poll, a few milliseconds at a time, so requests run in between.
 
-#[cfg(not(target_arch = "wasm32"))]
-use salp_bedrock::index_queries::warm_file;
-use salp_bedrock::index_queries::{warm_files, warm_index_stage};
+use salp_bedrock::index_queries::warm_index_stage;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::queries::SourceFile;
@@ -112,7 +110,7 @@ fn warm_with(
                 if stop.load(Ordering::Acquire) {
                     return;
                 }
-                warm_file(&db, input, *file);
+                input.read_ahead(&db, *file);
             }
             drop(db);
             done.fetch_add(1, Ordering::Release);
@@ -185,7 +183,7 @@ impl IndexWarmup {
         input: ProjectWorkspaceInput,
         is_enough: &dyn Fn() -> bool,
     ) -> bool {
-        if let Some(next) = warm_files(db, input, self.next, is_enough) {
+        if let Some(next) = input.read_ahead_from(db, self.next, is_enough) {
             self.next = next;
             return true;
         }

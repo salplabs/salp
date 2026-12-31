@@ -8,7 +8,8 @@
 
 use super::{IndexDatabase, IndexInputs, IndexSnapshot};
 use crate::derived::Effect;
-use crate::facts::{position, Change, Facts, Files, Input, Outputs, Pack};
+use crate::facts::{position, Change, Facts, Outputs, Pack};
+use crate::file_facts;
 use crate::pack_spider::SharedLightningEntry;
 use crate::{BedrockProjectSettings, PackRoots};
 use salp_source::SourceFile;
@@ -218,14 +219,7 @@ impl WarmRows {
 
     fn row(&self, db: &IndexDatabase, at: usize) -> Option<SharedLightningEntry> {
         let file = self.files[at];
-        let extract = || {
-            Input::Database(db, file).extract(
-                file.path(db),
-                &self.data.roots,
-                &self.paths,
-                &Default::default(),
-            )
-        };
+        let extract = || file_facts::extract(db, file, &self.data.roots, &self.paths);
         let generation = file.generation(db);
         let (read, row) = self.rows[at].get_or_init(|| (generation, extract()));
         if *read == generation {
@@ -277,7 +271,7 @@ const RESEED: usize = 64;
 /// Everything derived from one project at one generation. A write under a
 /// snapshot clones it, so whatever grows with the project is behind an `Arc`.
 #[derive(Clone)]
-pub(super) struct State {
+pub(crate) struct State {
     data: Arc<Data>,
     generation: u64,
     /// In path order, parallel to `facts.paths`.
@@ -303,10 +297,11 @@ impl State {
 
     fn pack_of<'a>(db: &'a IndexDatabase, data: &'a Data, files: &'a [SourceFile]) -> Pack<'a> {
         Pack {
+            db,
+            inputs: &data.inputs,
             settings: &data.settings,
             roots: &data.roots,
-            files: Files::Database(db, files),
-            build: Some(&data.inputs),
+            files,
         }
     }
 
@@ -347,7 +342,7 @@ impl State {
         let facts = Facts::build(
             &Self::pack_of(db, data, &files),
             Arc::clone(&rows.paths),
-            |at, _, _, _| rows.row(db, at),
+            |at| rows.row(db, at),
         );
         Self {
             data: Arc::clone(data),
@@ -421,9 +416,7 @@ impl State {
                 .iter()
                 .map(|file| Change {
                     path: file.path(db).clone(),
-                    existed: true,
-                    previous: None,
-                    file: Some(*file),
+                    before: Some(*file),
                 })
                 .collect()
         };
@@ -438,15 +431,13 @@ impl State {
     }
 
     /// Take over the files of `data`; what became of each path.
-    fn relist(&mut self, db: &IndexDatabase, data: &Data) -> Vec<Change<'static>> {
+    fn relist(&mut self, db: &IndexDatabase, data: &Data) -> Vec<Change> {
         let files = sorted(db, &data.inputs.files);
         let mut changes = Vec::new();
-        let mut change = |path: &str, file: Option<SourceFile>| {
+        let mut change = |path: &str, before: Option<SourceFile>| {
             changes.push(Change {
                 path: path.to_owned(),
-                existed: file.is_some(),
-                previous: None,
-                file,
+                before,
             });
         };
         let mut old = self.facts.paths.iter().zip(self.files.iter()).peekable();
@@ -484,12 +475,7 @@ impl State {
                 return rows.clone();
             }
         }
-        let rows = Input::Database(db, file).extract(
-            path,
-            self.roots(),
-            &self.facts.paths,
-            &Default::default(),
-        );
+        let rows = file_facts::extract(db, file, self.roots(), &self.facts.paths);
         let mut others = self.facts.derived.others.lock();
         others.insert(file, (generation, rows.clone()));
         drop(others);
@@ -595,7 +581,7 @@ impl IndexWorkspace {
             .filter(|file| file.path(db) == path)
     }
 
-    pub(super) fn state(self, db: &IndexDatabase) -> &State {
+    pub(crate) fn state(self, db: &IndexDatabase) -> &State {
         let Workspace {
             data,
             cell,
@@ -633,7 +619,7 @@ impl IndexWorkspace {
 
     /// The rows to read ahead of the first state. Later states update an
     /// earlier one and need none.
-    fn warm_rows(self, db: &IndexDatabase) -> Option<Arc<WarmRows>> {
+    fn rows_to_fill(self, db: &IndexDatabase) -> Option<Arc<WarmRows>> {
         let Workspace {
             data, cell, warmup, ..
         } = self.get(db);
@@ -643,8 +629,10 @@ impl IndexWorkspace {
         warmup.as_ref()?.rows(db, data)
     }
 
-    pub(super) fn warm(self, db: &IndexDatabase, file: SourceFile) {
-        let Some(rows) = self.warm_rows(db) else {
+    /// Read the rows of `file` ahead of the first index, on any thread that
+    /// holds a clone of the database.
+    pub fn read_ahead(self, db: &IndexDatabase, file: SourceFile) {
+        let Some(rows) = self.rows_to_fill(db) else {
             return;
         };
         if let Some(at) = position(db, &rows.files, file.path(db)) {
@@ -654,13 +642,15 @@ impl IndexWorkspace {
         }
     }
 
-    pub(super) fn warm_from(
+    /// [`Self::read_ahead`] for all files in path order, from the one at `from`
+    /// until `is_enough`. Returns where to go on, `None` when nothing is left.
+    pub fn read_ahead_from(
         self,
         db: &IndexDatabase,
         from: usize,
         is_enough: &dyn Fn() -> bool,
     ) -> Option<usize> {
-        let rows = self.warm_rows(db)?;
+        let rows = self.rows_to_fill(db)?;
         for at in from..rows.files.len() {
             rows.row(db, at);
             if is_enough() {
@@ -814,12 +804,12 @@ mod tests {
         let (mut db, workspace, files) = project();
         let reader = db.clone();
         for &file in &files[..3] {
-            workspace.warm(&reader, file);
+            workspace.read_ahead(&reader, file);
         }
         let rows: Vec<_> = (0..3).map(|at| warmed(&reader, workspace, at)).collect();
         // Reading ahead goes on across an edit; only that row is made again.
         files[1].set_revision(db.write(), "tag @s add edited".into());
-        workspace.warm(&db, files[3]);
+        workspace.read_ahead(&db, files[3]);
         let last = warmed(&db, workspace, 3);
         let state = workspace.state(&db);
         let same = |at: usize, held: &SharedLightningEntry| {
@@ -836,13 +826,13 @@ mod tests {
     fn an_old_snapshot_does_not_warm_again_after_the_first_state() {
         let (mut db, workspace, files) = project();
         let old = db.clone();
-        workspace.warm(&old, files[0]);
+        workspace.read_ahead(&old, files[0]);
         let held = Arc::downgrade(&rows(&old, workspace).unwrap());
         files[1].set_revision(db.write(), "say 1".into());
         workspace.state(&db);
         // The rows went into the state, and a late warmup makes no others.
         assert!(held.upgrade().is_none());
-        workspace.warm(&old, files[2]);
+        workspace.read_ahead(&old, files[2]);
         assert!(rows(&old, workspace).is_none());
         // The snapshot can still be read.
         assert_eq!(workspace.state(&old).files(), files);

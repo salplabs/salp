@@ -194,7 +194,7 @@ fn assert_matches_fresh(db: &IndexDatabase, workspace: IndexWorkspace) {
     }
     for (&file, &other) in workspace.files(db).iter().zip(copied.files(&fresh)) {
         let path = file.path(db).as_str();
-        let text = |db, file| crate::facts::Input::Database(db, file).text();
+        let text = |db, file| crate::file_facts::text(db, file);
         assert_eq!(
             built_output(db, workspace, file).map(|file| text(db, file)),
             built_output(&fresh, copied, other).map(|file| text(&fresh, file)),
@@ -627,12 +627,7 @@ fn facts_reuse_path_classification_and_keep_content_guessing_live() {
         false,
     );
     let facts = |db: &IndexDatabase| {
-        crate::facts::Input::Database(db, file).extract(
-            file.path(db),
-            &PackRoots::default(),
-            &BTreeSet::new(),
-            &Default::default(),
-        )
+        crate::file_facts::extract(db, file, &PackRoots::default(), &BTreeSet::new())
     };
     assert_eq!(classify_file(&db, file).kind(), None);
     let first = facts(&db).unwrap();
@@ -2047,7 +2042,7 @@ fn unsorted_projects_with_empty_files_match_and_warm_nothing_project_wide() {
         .collect();
     let workspace = workspace(db.write(), files.clone());
     for &file in &files {
-        warm_file(&db, workspace, file);
+        workspace.read_ahead(&db, file);
     }
     pack_file_references(&db, workspace, "BP/entities/e001.json");
     let state = workspace.state(&db);

@@ -1,7 +1,5 @@
 use super::*;
-use crate::index_queries::{
-    self as bridge, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, SourceFile,
-};
+use crate::index_queries::SourceFile;
 
 fn project() -> ProjectIndexSession {
     let mut session = ProjectIndexSession::new(BedrockProjectSettings {
@@ -20,57 +18,38 @@ const BLOCK: &str = "BP/blocks/lamp.json";
 const ATLAS: &str = "RP/textures/terrain_texture.json";
 const POINTER: &str = "/minecraft:block/components/minecraft:material_instances/*/texture";
 
-fn compare(session: &ProjectIndexSession) {
-    // A database that never held anything else is the oracle, including for
-    // projections that BedrockProjectIndex equality deliberately skips.
-    let mut db = IndexDatabase::new();
-    let roots = &session.roots;
-    let files = session
-        .files()
-        .into_iter()
-        .map(|file| SourceFile::new(db.write(), file.path, file.source, false))
-        .collect();
-    let workspace = IndexWorkspace::new(
-        db.write(),
-        IndexWorkspaceInputs {
-            namespace: session.settings.namespace.clone(),
-            behavior_pack: roots.behavior_pack.clone(),
-            resource_pack: roots.resource_pack.clone(),
-            files,
-            ..Default::default()
-        },
+/// A session that never held anything else is the oracle, including for
+/// answers that `BedrockProjectIndex` equality deliberately skips.
+fn assert_matches_fresh(session: &ProjectIndexSession) {
+    let fresh = ProjectIndexSession::from_files(
+        session.settings().clone(),
+        session.files(),
+        session.roots().clone(),
     );
-    let expected = &bridge::index_snapshot(&db, workspace).index;
-    assert_eq!(session.index(), expected.as_ref());
+    assert_eq!(session.index(), fresh.index());
     assert_eq!(
         session.declarations_fingerprint(),
-        expected.declarations_fingerprint()
+        fresh.declarations_fingerprint()
     );
-    assert_eq!(session.has_scripts(), expected.has_scripts());
+    assert_eq!(session.has_scripts(), fresh.has_scripts());
     assert_eq!(
         session.entity_event_use("demo:wake"),
-        expected.entity_event_use("demo:wake")
+        fresh.entity_event_use("demo:wake")
     );
     assert_eq!(
         session.transformation_adds_group("demo:cow", "g1"),
-        expected.transformation_adds_group("demo:cow", "g1")
+        fresh.transformation_adds_group("demo:cow", "g1")
     );
-    assert_eq!(
-        session.pack_layer(),
-        bridge::pack_layer(&db, workspace).layer
-    );
-    assert_eq!(
-        session.feature_groups(),
-        bridge::pack_feature_groups(&db, workspace).groups
-    );
+    assert_eq!(session.pack_layer(), fresh.pack_layer());
+    assert_eq!(session.feature_groups(), fresh.feature_groups());
     assert_eq!(
         session.definition_paths_for(BLOCK, POINTER),
-        bridge::definition_targets(&db, workspace, BLOCK, POINTER).targets
+        fresh.definition_paths_for(BLOCK, POINTER)
     );
 }
 
 #[test]
-fn edits_and_replaced_outputs_match_the_database() {
+fn edits_match_a_fresh_session() {
     let mut session = project();
     let block = r#"{"minecraft:block":{"description":{"identifier":"demo:lamp"},"components":{"minecraft:material_instances":{"*":{"texture":"glow"}}}}}"#;
     let atlas = r#"{"texture_data":{"glow":{"textures":"textures/blocks/gold"}}}"#;
@@ -78,7 +57,7 @@ fn edits_and_replaced_outputs_match_the_database() {
     let entity = r#"{"minecraft:entity":{"description":{"identifier":"demo:bee"}}}"#;
     let lang = "RP/texts/en_US.lang";
     let script = "BP/scripts/main.ts";
-    compare(&session);
+    assert_matches_fresh(&session);
     for (path, text) in [
         (BLOCK, Some(block)),
         (ATLAS, Some(atlas)),
@@ -118,10 +97,10 @@ fn edits_and_replaced_outputs_match_the_database() {
         (BLOCK, None),
     ] {
         session.apply_file_change(path, text.map(Revision::from));
-        compare(&session);
+        assert_matches_fresh(&session);
     }
     session.set_pack_roots(Default::default());
-    compare(&session);
+    assert_matches_fresh(&session);
     let wire = serde_json::to_string(&session).unwrap();
     let restored: ProjectIndexSession = serde_json::from_str(&wire).unwrap();
     assert_eq!(restored.files(), session.files());
@@ -140,19 +119,19 @@ fn held_views_are_immutable_and_deleted_sources_are_released() {
     let old_layer = session.pack_layer();
     let parsed = session.parsed_json(path).unwrap().0;
     assert!(parsed.revision().same(&original));
-    assert!(Arc::ptr_eq(&parsed, session.files[path].json()));
     let released = Arc::downgrade(&parsed);
     drop(parsed);
     let block = session.parsed_json(BLOCK).unwrap().0;
     let revision = first.replace("first", "later");
     session.apply_file_change(path, Some(revision.into()));
-    assert!(released.upgrade().is_none());
     assert_ne!(session.index(), &old);
     assert!(std::ptr::eq(
         old_layer.store().get(BLOCK).unwrap(),
         session.pack_layer().store().get(BLOCK).unwrap()
     ));
     assert!(Arc::ptr_eq(&block, &session.parsed_json(BLOCK).unwrap().0));
+    // The parses of old texts go when the table is read again.
+    assert!(released.upgrade().is_none());
     for n in 0..96 {
         let path = format!("BP/entities/folder{n}/file.json");
         let text: Arc<str> = first.into();
@@ -160,13 +139,14 @@ fn held_views_are_immutable_and_deleted_sources_are_released() {
         session.apply_file_change(&path, Some(text.into()));
         session.index();
         session.apply_file_change(&path, None);
+        session.index();
         assert!(held.upgrade().is_none());
     }
     session.apply_file_change(path, None);
     assert!(old.contains_file(path));
     assert!(!session.contains_file(path));
-    assert_eq!(session.files.len(), 1);
-    compare(&session);
+    assert_eq!(session.files().len(), 1);
+    assert_matches_fresh(&session);
 }
 
 #[test]
@@ -191,7 +171,7 @@ fn a_reader_of_an_old_build_output_cannot_publish_its_rows() {
             ..Default::default()
         },
     );
-    let index = |db: &IndexDatabase| Arc::clone(&bridge::index_snapshot(db, workspace).index);
+    let index = |db: &IndexDatabase| Arc::clone(&queries::index_snapshot(db, workspace).index);
     let declares = |index: &BedrockProjectIndex| index.declares_entity_property("demo:old");
     let first = index(&db);
     let mut session = project();
@@ -374,46 +354,6 @@ pub(crate) fn edit_pool() -> Vec<(&'static str, Vec<String>)> {
     ]
 }
 
-#[test]
-fn random_edits_match_the_database() {
-    let pool = edit_pool();
-    for seed in seeds(4) {
-        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        let mut random = |n: usize| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            (x >> 20) as usize % n
-        };
-        let mut session = project();
-        for step in 0..60 {
-            if random(25) == 0 {
-                let mut roots = project().roots;
-                match random(3) {
-                    0 => roots.behavior_pack = None,
-                    1 => roots.resource_pack = None,
-                    _ => {}
-                }
-                session.set_pack_roots(roots);
-            } else {
-                let (path, texts) = &pool[random(pool.len())];
-                let text = (random(4) != 0).then(|| texts[random(texts.len())].clone());
-                eprintln!("seed {seed} step {step}: {path} {text:?}");
-                let before = session.files.get(*path).map(|file| file.text().clone());
-                let text = text.map(|text| match &before {
-                    Some(before) => typed(before, &text),
-                    None => text.as_str().into(),
-                });
-                session.apply_file_change(*path, text);
-            }
-            // Some edits land before anything reads the previous one.
-            if random(3) != 0 {
-                compare(&session);
-            }
-        }
-    }
-}
-
 /// The rows of an edited document are those a full extraction finds, in the
 /// same order and at the same places.
 #[test]
@@ -453,7 +393,7 @@ fn edit_inside_documents(seed: u32) {
         ("RP/ui/hud.json", ui),
     ];
     let atlas = r#"{"texture_data":{"glow":{"textures":"textures/blocks/gold"},"glow2":{"textures":["textures/blocks/a","textures/blocks/b"]}}}"#;
-    super::super::facts::EDITS.take();
+    crate::file_facts::EDITS.take();
     let mut seed = 0x6b8b_4567_u32.wrapping_mul(2 * seed - 1);
     let mut next = move |bound: usize| {
         seed ^= seed << 13;
@@ -559,7 +499,7 @@ fn edit_inside_documents(seed: u32) {
                 }
             }
             // Edits come as replacements in the open document.
-            let before = session.files[path].text().clone();
+            let before = session.file(path).unwrap().source;
             let change = salp_syntax::TextChange::between(&text, &edited);
             if let Some(change) = change {
                 let range = change.start as usize..change.old_end as usize;
@@ -587,9 +527,9 @@ fn edit_inside_documents(seed: u32) {
                 session.apply_file_change(path, Some(revision));
             }
             let fresh = ProjectIndexSession::from_files(
-                session.settings.clone(),
+                session.settings().clone(),
                 session.files(),
-                session.roots.clone(),
+                session.roots().clone(),
             );
             let [held, full] = [&session, &fresh].map(|s| s.facts().store.get(path).cloned());
             assert_eq!(held, full, "{path} step {step}\n{text}\n{edited}");
@@ -600,9 +540,9 @@ fn edit_inside_documents(seed: u32) {
                 session.apply_file_change(path, Some(original.into()));
             }
         }
-        compare(&session);
+        assert_matches_fresh(&session);
     }
-    let [kept, replaced, full] = super::super::facts::EDITS.take();
+    let [kept, replaced, full] = crate::file_facts::EDITS.take();
     eprintln!("{kept} kept, {replaced} replaced, {full} in full, {several} at several places");
     assert!(several > 20, "{several}");
     assert!(
@@ -630,10 +570,12 @@ fn typing_reads_one_value_at_any_document_size() {
         session.facts();
         let mut values = Vec::new();
         for (from, to) in [("demo:bee", "demo:bees"), ("\"f7\"", "\"f7x\""), (":17}", ":187}"), ("demo:bees", "demo:bee")] {
-            let at = session.files[path].text().find(from).unwrap();
-            let next = session.files[path].text().replace(at..at + from.len(), to).unwrap();
+            let text = session.file(path).unwrap().source;
+            let at = text.find(from).unwrap();
+            let next = text.replace(at..at + from.len(), to).unwrap();
             crate::lightning_cache::VALUES_READ.take();
             session.apply_file_change(path, Some(next));
+            session.facts();
             values.push(crate::lightning_cache::VALUES_READ.take());
         }
         values
@@ -658,7 +600,7 @@ fn image_rules_ignore_other_files_of_the_exact_name() {
             entry.data("texturePath").unwrap().to_vec(),
             ["RP/textures/blocks/data.json.png"]
         );
-        compare(&session);
+        assert_matches_fresh(&session);
     }
 }
 
@@ -669,10 +611,10 @@ fn words_are_released_with_the_last_authored_key() {
     session.apply_file_change("RP/ui/hud.json", Some(r#"{"a":"demo.quest.used"}"#.into()));
     for text in [Some("## none"), None] {
         session.apply_file_change(lang, Some("demo.quest.used=A\ndemo.quest.free=B".into()));
-        compare(&session);
+        assert_matches_fresh(&session);
         assert!(session.facts().words.get().is_some());
         session.apply_file_change(lang, text.map(Revision::from));
-        compare(&session);
+        assert_matches_fresh(&session);
         assert!(session.facts().words.get().is_none());
     }
 }
@@ -685,5 +627,5 @@ fn a_new_generator_may_use_every_translation() {
     assert_eq!(unused(&session), 1);
     session.apply_file_change("BP/entities/made.gen.ts", Some("".into()));
     assert_eq!(unused(&session), 0);
-    compare(&session);
+    assert_matches_fresh(&session);
 }

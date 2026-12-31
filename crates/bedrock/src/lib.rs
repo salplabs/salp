@@ -4,6 +4,7 @@
 pub mod compiled;
 mod derived;
 mod facts;
+mod file_facts;
 mod index_facts;
 pub mod index_queries;
 mod project_index;
