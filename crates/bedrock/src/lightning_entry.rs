@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use salp_bedrock_catalog::SchemaIndexValue;
+use salp_bedrock_catalog::{SchemaIndexValue, PARENT_KEY};
 use salp_syntax::Span;
 use serde_json::Value;
 
@@ -390,8 +390,28 @@ impl LightningFileEntry {
             .map(|(key, name)| (self.text(*name), self.key_values(key)))
     }
 
-    /// Whether `other` has the same file type and cache data; rows and
-    /// derived texture paths are not compared.
+    /// What the file's definitions of `identifier` inherit from. A definition
+    /// writes its name and its parent in one place, `name:parent`.
+    pub(crate) fn parents(&self, identifier: &str) -> Vec<&str> {
+        if self.data(PARENT_KEY).is_none() {
+            return Vec::new();
+        }
+        let text = |row: u32, texts: &[Span]| self.text(texts[row as usize]);
+        let definitions = self.rows_with_value("identifier", identifier).iter();
+        definitions
+            .flat_map(|&row| self.rows_under(PARENT_KEY, text(row, self.row_paths()))[0])
+            .map(|&row| text(row, self.row_values()))
+            .collect()
+    }
+
+    /// Where each parent is written, and its name.
+    pub(crate) fn parent_rows(&self) -> impl Iterator<Item = (&str, &str)> + '_ {
+        self.rows_for_key(PARENT_KEY)
+            .map(|row| (row.path, row.value))
+    }
+
+    /// Whether `other` has the same file type, cache data and parents; other
+    /// rows and derived texture paths are not compared.
     pub fn same_data(&self, other: &Self) -> bool {
         self.file_type == other.file_type
             && self.keys == other.keys
@@ -402,6 +422,7 @@ impl LightningFileEntry {
                         && values.iter().eq(other_values.iter())
                 },
             )
+            && self.parent_rows().eq(other.parent_rows())
     }
 
     /// The cache data as owned lists, for consumers outside the index.

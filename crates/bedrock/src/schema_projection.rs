@@ -1,8 +1,9 @@
 //! Catalog semantic projection over immutable project index facts.
 use crate::pack_spider::{LightningFileEntry, LightningStore};
-use salp_bedrock_catalog::{Names, SchemaDocumentReferences, SchemaReferenceSource};
+use salp_bedrock_catalog::{Names, SchemaDocumentReferences, SchemaReferenceSource, PARENT_KEY};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 impl LightningFileEntry {
     pub(crate) fn schema_references(&self) -> SchemaDocumentReferences {
@@ -37,13 +38,29 @@ impl SchemaReferenceSource for LightningStore {
         }
         self.kind_values(kind, key)
     }
-    fn owned_values(&self, kind: &str, identifier: &str, key: &str) -> Option<Vec<String>> {
-        let mut found = None;
-        for (_, entry) in self.entries_with_value(kind, "identifier", identifier) {
-            let values: &mut Vec<String> = found.get_or_insert_default();
-            values.extend(entry.data(key).into_iter().flatten().map(str::to_owned));
+    fn parents(&self, kind: &str, identifier: &str) -> Vec<String> {
+        let files = self.entries_with_value(kind, "identifier", identifier);
+        let parents = files
+            .iter()
+            .flat_map(|(_, entry)| entry.parents(identifier));
+        parents.map(str::to_owned).collect()
+    }
+    fn inheritance(&self, kind: &str) -> u64 {
+        // The table has which files name a parent, but not for which definition.
+        let names = self.names_in(kind, PARENT_KEY);
+        let files: BTreeSet<&str> = names.entries().flat_map(|(_, files)| files).collect();
+        let mut hasher = DefaultHasher::new();
+        for path in files {
+            path.hash(&mut hasher);
+            for parent in self
+                .get(path)
+                .into_iter()
+                .flat_map(|entry| entry.parent_rows())
+            {
+                parent.hash(&mut hasher);
+            }
         }
-        found
+        hasher.finish()
     }
     fn names(&self, kind: &str, key: &str) -> Names {
         if key == "texturePath" {

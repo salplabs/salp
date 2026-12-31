@@ -21,7 +21,7 @@ pub(crate) const COMPLETION_SET_KEYWORD: &str = "x-salp-completion-set";
 /// A sibling `deprecationMessage` names the replacement.
 pub(crate) const REMOVED_KEYWORD: &str = "x-salp-removed";
 /// The lightning-cache key of the names a definition inherits from.
-const PARENT_KEY: &str = "parentIdentifier";
+pub const PARENT_KEY: &str = "parentIdentifier";
 
 use salp_json::{JsonPathSegment, JsonRead};
 use serde::{Deserialize, Serialize};
@@ -1685,8 +1685,11 @@ impl BedrockSchemaContext {
         let mut lineage = vec![identifier.to_owned()];
         let mut at = 0;
         while let Some(name) = lineage.get(at) {
-            let parents = self.own_members(kind, name, PARENT_KEY);
-            for parent in parents.unwrap_or_default() {
+            let parents = match self.defining(kind, name) {
+                Some((references, _)) => references.parents(kind, name),
+                None => vanilla_members(kind, name, PARENT_KEY).unwrap_or_default(),
+            };
+            for parent in parents {
                 // Models may inherit from each other in a circle.
                 if !lineage.contains(&parent) {
                     lineage.push(parent);
@@ -1701,25 +1704,32 @@ impl BedrockSchemaContext {
     /// neither the project nor vanilla defines it or one of its parents.
     pub fn members(&self, kind: &str, identifier: &str, key: &str) -> Option<Vec<String>> {
         let mut members = Vec::new();
+        // One file may define several of them.
+        let mut read = BTreeSet::new();
         for name in self.lineage(kind, identifier) {
-            members.extend(self.own_members(kind, &name, key)?);
+            let Some((references, names)) = self.defining(kind, &name) else {
+                members.extend(vanilla_members(kind, &name, key)?);
+                continue;
+            };
+            for path in names.paths(&name) {
+                if read.insert(path.to_owned()) {
+                    members.extend(references.reference_values(kind, Some(path), key));
+                }
+            }
         }
         Some(members)
     }
 
-    /// The `key` values of `identifier`'s files, or of vanilla's definition;
-    /// `None` when neither has it.
-    fn own_members(&self, kind: &str, identifier: &str, key: &str) -> Option<Vec<String>> {
-        self.references
-            .as_ref()
-            .and_then(|references| references.owned_values(kind, identifier, key))
-            .or_else(|| {
-                let members = vanilla_definitions(kind)?.get(identifier)?;
-                Some(match key {
-                    "identifier" => vec![identifier.to_owned()],
-                    key => members.get(key).cloned().unwrap_or_default(),
-                })
-            })
+    /// The project's references and identifiers of `kind`, when `identifier`
+    /// is one of them.
+    fn defining(
+        &self,
+        kind: &str,
+        identifier: &str,
+    ) -> Option<(&dyn SchemaReferenceSource, Names)> {
+        let references = self.references.as_deref()?;
+        let names = references.names(kind, "identifier");
+        names.contains(identifier).then_some((references, names))
     }
 
     /// The names of `query` the users of `definition` have, or `None` when
@@ -1809,7 +1819,7 @@ impl BedrockSchemaContext {
                                 let files = owners.paths(&owner);
                                 if files.len() == 0 {
                                     user.vanilla.extend(
-                                        self.own_members(&query.kind, &owner, &query.key)
+                                        vanilla_members(&query.kind, &owner, &query.key)
                                             .unwrap_or_default(),
                                     );
                                 }
@@ -1928,7 +1938,6 @@ impl BedrockSchemaContext {
         read(&query.kind, &query.key);
         if query.owned_by.is_some() {
             read(&query.kind, "identifier");
-            read(&query.kind, PARENT_KEY);
             if let Some(used_by) = &query.used_by {
                 read(&query.kind, TRANSFORMED_KEY);
                 for kind in &used_by.kinds {
@@ -1939,6 +1948,9 @@ impl BedrockSchemaContext {
                         read(kind, through);
                     }
                 }
+            }
+            if let Some(references) = &self.references {
+                epochs.push(references.inheritance(&query.kind));
             }
         }
         epochs.into()
@@ -2660,6 +2672,15 @@ fn vanilla_definitions(kind: &str) -> Option<&'static Definitions> {
                 .unwrap_or_default()
         })
         .get(kind)
+}
+
+/// The `key` values of vanilla's definition of `identifier`, if it has one.
+fn vanilla_members(kind: &str, identifier: &str, key: &str) -> Option<Vec<String>> {
+    let members = vanilla_definitions(kind)?.get(identifier)?;
+    Some(match key {
+        "identifier" => vec![identifier.to_owned()],
+        key => members.get(key).cloned().unwrap_or_default(),
+    })
 }
 
 /// Object keys from an indexed cache, with each name's stored value schema.

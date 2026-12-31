@@ -144,11 +144,15 @@ pub struct SchemaDocumentReferences {
 /// data for the life of this value; callbacks into a mutable live index are invalid.
 /// The catalog never owns indexing, invalidation, source parsing or scheduling.
 pub trait SchemaReferenceSource: Debug + Send + Sync {
-    /// The `key` values of the files of `kind` that define `identifier`, or
-    /// `None` when no file does.
-    fn owned_values(&self, kind: &str, identifier: &str, key: &str) -> Option<Vec<String>> {
-        let _ = (kind, identifier, key);
-        None
+    /// What the project's `identifier` of `kind` inherits from.
+    fn parents(&self, kind: &str, identifier: &str) -> Vec<String> {
+        let _ = (kind, identifier);
+        Vec::new()
+    }
+    /// A number that changes with the parents of any definition of `kind`.
+    fn inheritance(&self, kind: &str) -> u64 {
+        let _ = kind;
+        0
     }
     fn reference_values(&self, kind: &str, path: Option<&str>, key: &str) -> Vec<String>;
     /// Project-wide names for `kind` and `key`, each with the files that have

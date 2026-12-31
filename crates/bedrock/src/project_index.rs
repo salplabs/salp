@@ -529,6 +529,9 @@ impl BedrockProjectIndex {
                     value.hash(&mut hasher);
                 }
             }
+            for parent in entry.parent_rows() {
+                parent.hash(&mut hasher);
+            }
         }
         self.custom_components.hash(&mut hasher);
         for entry in self.translations.entries() {
