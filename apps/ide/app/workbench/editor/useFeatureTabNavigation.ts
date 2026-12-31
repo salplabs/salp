@@ -86,7 +86,7 @@ export function useFeatureTabNavigation(options: {
     if (!popup.browsingFeatures || !active) return undefined
     const candidates = commandCandidates()
     return (
-      features().find(feature => feature.key === popup.featureKey) ??
+      featuresByKey().get(popup.featureKey ?? '') ??
       anchored(active) ??
       (candidates.length === 1 ? candidates[0] : undefined)
     )
@@ -115,6 +115,7 @@ export function useFeatureTabNavigation(options: {
   const canBrowse = (item: IdeTab) => available(item) || !!state?.().groupForTab(item.id)
   const workspaceTabs = () => project?.tabs?.() ?? options.tabs()
   const features = createMemo(() => project?.groups[0]() ?? [])
+  const featuresByKey = createMemo(() => new Map(features().map(feature => [feature.key, feature])))
   const featuresOf = (item: IdeTab): readonly FeatureGroupView[] => {
     const found = new Set<FeatureGroupView>()
     for (const path of pathsOf(item))
@@ -126,7 +127,7 @@ export function useFeatureTabNavigation(options: {
   )
   const anchored = (item: IdeTab): FeatureGroupView | undefined => {
     const key = available(item) ? state?.().groupKey(item.id) : null
-    return key == null ? undefined : features().find(feature => feature.key === key)
+    return featuresByKey().get(key ?? '')
   }
   const selected = createMemo(() => {
     const active = browsingFeatures() && tab()
@@ -134,8 +135,8 @@ export function useFeatureTabNavigation(options: {
     const opening = openingFeatureKey()
     const anchor = readGroupKey(active.id)
     return (
-      features().find(feature => feature.key === opening) ??
-      features().find(feature => feature.key === anchor) ??
+      featuresByKey().get(opening ?? '') ??
+      featuresByKey().get(anchor ?? '') ??
       (candidates().length === 1 ? candidates()[0] : undefined)
     )
   })
