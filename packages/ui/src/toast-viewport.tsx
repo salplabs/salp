@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { Button, Icon, type Tone } from './primitives'
 import { ToolbarButton } from './toolbar'
 import { announce } from './announce'
+import { bindPersistentLayer } from './layer'
 import { motionTokens, prefersReducedMotion } from './motion'
 import { classes } from './classes'
 
@@ -244,6 +245,11 @@ export function ToastViewport<TId extends ToastId>(props: ToastViewportProps<TId
         })
     })
   })
+  // Without toasts, a menu or dialog that opens has nothing to do for them.
+  createEffect(
+    createMemo(() => rows().length > 0),
+    hasToasts => (hasToasts ? bindPersistentLayer(region) : undefined)
+  )
   return (
     <section
       ref={element => {

@@ -3,6 +3,7 @@ import { isOwnershipError } from '../test/diagnostics'
 import { createSignal, createStore, flush, OBSERVE } from 'solid-js'
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 import { settled } from '../test/settled'
+import { Dialog } from './overlays'
 import { ToastViewport, type ToastView } from './toast-viewport'
 
 beforeEach(() => {
@@ -185,4 +186,50 @@ it('lets a toast leave on time while others report their progress', async () => 
     view.unmount()
     vi.useRealTimers()
   }
+})
+
+it('takes presses over an open dialog without closing it', async () => {
+  const close = vi.fn()
+  const dismiss = vi.fn()
+  const view = render(() => (
+    <>
+      <Dialog open onOpenChange={close} title="Settings">
+        Content
+      </Dialog>
+      <ToastViewport items={[{ id: 'saved', title: 'Saved' }]} onDismiss={dismiss} />
+    </>
+  ))
+  await settled()
+  const button = view.getByRole('button', { name: 'Dismiss Saved' })
+  const press = { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', detail: 1 }
+  button.dispatchEvent(new PointerEvent('pointerdown', press))
+  button.dispatchEvent(new MouseEvent('click', press))
+  await settled()
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith('saved')
+  expect(close).not.toHaveBeenCalled()
+  view.unmount()
+})
+
+it('comes back above a dialog that opens after it', async () => {
+  const [open, setOpen] = createSignal(false)
+  const view = render(() => (
+    <>
+      <ToastViewport items={[{ id: 'saved', title: 'Saved' }]} onDismiss={() => {}} />
+      <Dialog open={open()} onOpenChange={setOpen} title="Settings">
+        Content
+      </Dialog>
+    </>
+  ))
+  await settled()
+  setOpen(true)
+  await settled()
+  const region = view.getByRole('region', { name: 'Notifications' })
+  // jsdom has no top layer: what is in it, and that something else joined it, is told here.
+  vi.spyOn(region, 'matches').mockImplementation(selector => selector === ':popover-open')
+  const raised = vi.spyOn(region, 'showPopover')
+  const opened = new Event('toggle')
+  Object.assign(opened, { newState: 'open' })
+  view.getByRole('dialog').parentElement!.dispatchEvent(opened)
+  expect(raised).toHaveBeenCalledOnce()
+  view.unmount()
 })
