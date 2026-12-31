@@ -160,7 +160,12 @@ async function measure(browser, url) {
   const panelButton = await centerOf('[aria-label="Toggle Bottom Panel"]')
   const views = [await centerOf('[aria-label="Search"]'), await centerOf('[aria-label="Explorer"]')]
   const menu = await centerOf('button, [role=menuitem]', 'File')
-  const rows = await evaluate(centers('[role=treeitem]'))
+  // Only rows that the pointer can reach: a tree keeps some more, which lie behind other sections.
+  const rows = await evaluate(
+    `${centers('[role=treeitem]')}
+      .filter(([x, y]) => document.elementFromPoint(x, y)?.closest('[role=treeitem]'))
+      .sort((left, right) => left[1] - right[1])`
+  )
   const row = rows[rows.length >> 1]
   const code = await centerOf('.salp-code')
 
