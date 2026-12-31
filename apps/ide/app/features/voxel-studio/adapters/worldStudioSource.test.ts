@@ -941,6 +941,76 @@ describe('world edit history', () => {
     source.dispose?.()
   })
 
+  it('allocates the leash across x=63/64 once per 65 × 32 × 32 paste and redo', async () => {
+    const { source, applyEdits } = fixture()
+    await settledTick()
+    const transform = { xx: 1, xz: 0, zx: 0, zz: 1, x: 0, y: 0, z: 0 }
+    const long = (name: string, value: number) => [
+      4,
+      name.length,
+      0,
+      ...new TextEncoder().encode(name),
+      value,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+    const actorAt = (x: number) => [
+      10,
+      0,
+      0,
+      9,
+      3,
+      0,
+      ...new TextEncoder().encode('Pos'),
+      3,
+      3,
+      0,
+      0,
+      0,
+      x,
+      ...new Uint8Array(11)
+    ]
+    const holder = [...actorAt(63), ...long('UniqueID', 1), 0]
+    const leashed = [...actorAt(64), ...long('UniqueID', 2), ...long('LeasherID', 1), 0]
+    const edits = Array.from({ length: 65 * 32 * 32 }, (_, i) => {
+      const x = Math.floor(i / 1024)
+      const y = Math.floor(i / 32) % 32
+      const z = i % 32
+      const actor = x >= 63 && !y && !z ? (x === 63 ? holder : leashed) : null
+      return { x, y, z, block: GOLD, voxelData: actor ? { entities: [actor], transform } : {} }
+    })
+    await source.apply(edits)
+    for (const step of ['paste', 'redo']) {
+      if (step === 'redo') {
+        await source.undo()
+        applyEdits.mockClear()
+        await source.redo()
+      }
+      const batches = applyEdits.mock.calls.map(([batch]) => batch)
+      expect(batches.map(batch => batch.length)).toEqual([MAX_WORLD_EDITS_PER_REQUEST, 1024])
+      const actors = batches.map(batch => batch.flatMap(edit => edit.voxelData?.entities ?? []))
+      expect(actors.filter(group => group.length)).toEqual([[holder, leashed]])
+    }
+    source.dispose?.()
+  })
+
+  it('refuses a paste before writing if the actor cells alone exceed one request', async () => {
+    const { source, applyEdits } = fixture()
+    await settledTick()
+    const transform = { xx: 1, xz: 0, zx: 0, zz: 1, x: 0, y: 0, z: 0 }
+    const voxelData = { entities: [[10, 0, 0, 0]], transform }
+    const edits = twoBatches().map(cell => ({ ...cell, voxelData }))
+    await expect(source.apply(edits)).rejects.toThrow('Too many cells contain entities')
+    expect(applyEdits).not.toHaveBeenCalled()
+    expect(source.canUndo()).toBe(false)
+    source.dispose?.()
+  })
+
   it('keeps only staged cells in history when a later batch fails', async () => {
     const { source, applyEdits, resource } = fixture()
     await settledTick()

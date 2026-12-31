@@ -1242,6 +1242,23 @@ function createWorldStudioSourceController(
       } else continue
       inverse.push(before)
     }
+    if (forward.length > EDIT_BATCH) {
+      // Rust allocates identities for one request. Keep every transformed actor
+      // in the first request, including on redo, without copying the selection.
+      let actors = 0
+      for (let i = 0; i < forward.length; i++) {
+        const data = forward[i]!.voxelData
+        if (!data?.transform || !data.entities?.length) continue
+        if (actors === EDIT_BATCH)
+          throw new Error('Too many cells contain entities to paste their links together.')
+        for (const cells of [forward, inverse]) {
+          const earlier = cells[actors]!
+          cells[actors] = cells[i]!
+          cells[i] = earlier
+        }
+        actors++
+      }
+    }
     const changed = await write(forward, context, operation && inverse, accepted => {
       forward.length = inverse.length = accepted
       undoStack.push({ dimension: context.dimension, forward, inverse, operation })
