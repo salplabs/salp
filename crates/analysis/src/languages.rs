@@ -102,7 +102,7 @@ impl Languages {
     /// The bundled languages and those of the project's extensions. Guests
     /// compile through the user cache; a language that fails to load is
     /// recorded in [`Languages::errors`] and left out.
-    pub async fn load(fs: &(impl ProjectFs + ?Sized)) -> Self {
+    pub async fn load(fs: &dyn ProjectFs) -> Self {
         Self::load_reporting(fs, &mut |extension| {
             salp_extension_host::notify_compiling(extension)
         })
@@ -112,7 +112,7 @@ impl Languages {
     /// [`Languages::load`], calling `compiling` with an extension's id before
     /// its guest compiles instead of the process-wide observer.
     pub(crate) async fn load_reporting(
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         compiling: &mut (dyn FnMut(&str) + Send),
     ) -> Self {
         let manifests = ExtensionManifests::load(fs).await;

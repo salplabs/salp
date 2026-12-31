@@ -26,7 +26,7 @@ pub use dispatcher::{
     escape_non_ascii_uri, Dispatcher, IndexingProgress, BUILT_NOTIFICATION, LANGUAGES_NOTIFICATION,
 };
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub use native_workspace::{load_watched_file_batch, NativeWorkspace};
+pub use native_workspace::{changes_installed_packages, load_watched_file_batch, NativeWorkspace};
 pub use outbound::Outbound;
 pub use salp_analysis::{
     capture, capture_config_only, classify_workspace_path, file_uri, join_workspace_uri,

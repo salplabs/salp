@@ -628,6 +628,9 @@ pub enum LanguageRequest {
     /// Long-poll: resolves once background analysis has messages to deliver,
     /// or immediately with `pending: false` when nothing is left.
     AwaitMessages(SessionIdRequest),
+    /// Resolves once other programs changed files of the project. The desktop
+    /// app keeps one of these waiting; browsers have no watcher.
+    NextOutsideChanges(SessionIdRequest),
     Query(LspQueryRequest),
     ApplyWorkspaceFileChange(LspFileChangeRequest),
     ApplyWorkspaceFileChanges(LspFileChangesRequest),
@@ -655,6 +658,7 @@ pub enum LanguageResponse {
     SessionOpened(LspSessionOpen),
     Empty,
     Messages(LspMessageBatch),
+    OutsideChanges(LspOutsideChanges),
     Diagnostics(LspMessageBatch),
     QueryResult {
         result: LanguageQueryResult,
@@ -911,6 +915,7 @@ routes!(LanguageRequest => LanguageResponse {
     SendMessages => Messages,
     PollDiagnostics => Diagnostics,
     AwaitMessages => Messages,
+    NextOutsideChanges => OutsideChanges,
     Query => QueryResult,
     ApplyWorkspaceFileChange => Messages,
     ApplyWorkspaceFileChanges => Messages,

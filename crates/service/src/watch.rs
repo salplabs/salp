@@ -1,4 +1,4 @@
-//! File system watching shared by the CLI's watch commands and build sessions.
+//! File system watching shared by the CLI's watch commands and open projects.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -84,10 +84,14 @@ impl ProjectWatcher {
         let watched = sources
             .clone()
             .zip(registration.as_ref())
-            .map(|(sources, registration)| (sources, cwd.clone(), Arc::downgrade(registration)));
+            .map(|(sources, registration)| (sources, Arc::downgrade(registration)));
+        let root = cwd.clone();
         let mut watcher: RecommendedWatcher = notify::recommended_watcher(move |event| {
-            if let Some((sources, cwd, registration)) = &watched {
-                report_event(&event, cwd, sources, registration);
+            if matches!(&event, Ok(event) if spares_the_files(event, &root)) {
+                return;
+            }
+            if let Some((sources, registration)) = &watched {
+                report_event(&event, &root, sources, registration);
             }
             let _ = sender.send(event);
         })
@@ -121,7 +125,7 @@ impl ProjectWatcher {
         &self,
         excluded_roots: &[Utf8PathBuf],
     ) -> Result<Vec<WatchedPath>, HostError> {
-        self.events.next_paths(|| excluded_roots.to_vec())
+        self.events.next_paths(|| vec![excluded_roots.to_vec()])
     }
 
     /// The watcher and its events, which end when the watcher is dropped.
@@ -138,11 +142,12 @@ pub(crate) struct ProjectEvents {
 }
 
 impl ProjectEvents {
-    /// Wait for a debounced batch of project-relative paths outside
-    /// `excluded_roots`, which is asked once the batch is complete.
+    /// Wait for a debounced batch of project-relative paths that somebody
+    /// follows. `excluded_roots` tells the folders each of them ignores, and is
+    /// asked once the batch is complete.
     pub(crate) fn next_paths(
         &self,
-        excluded_roots: impl Fn() -> Vec<Utf8PathBuf>,
+        excluded_roots: impl Fn() -> Vec<Vec<Utf8PathBuf>>,
     ) -> Result<Vec<WatchedPath>, HostError> {
         let stopped = || error::closed("filesystem watcher stopped");
         loop {
@@ -176,7 +181,8 @@ impl ProjectEvents {
             let mut relevant = paths
                 .iter()
                 .filter(|path| {
-                    is_relevant(path, &self.cwd, &excluded_roots) && !self.only_internal(path)
+                    let followed = |roots: &Vec<_>| is_relevant(path, &self.cwd, roots);
+                    excluded_roots.iter().any(followed) && !self.only_internal(path)
                         || self.in_draft(path)
                 })
                 .filter_map(|path| {
@@ -363,6 +369,18 @@ fn is_local(folder: &Path) -> bool {
     }
 }
 
+/// Whether an event is only about the folder `root` itself: its permissions, or
+/// that it was made, which macOS can tell long after. Its files have events of
+/// their own. Taken for lost events, this would read the whole project again.
+fn spares_the_files(event: &notify::Event, root: &Path) -> bool {
+    use notify::event::{CreateKind, EventKind, ModifyKind};
+    let harmless = matches!(
+        event.kind,
+        EventKind::Create(CreateKind::Folder) | EventKind::Modify(ModifyKind::Metadata(_))
+    );
+    harmless && !event.need_rescan() && event.paths == [root]
+}
+
 /// Tell `sources` what an event changed below `root`, or that events were lost.
 fn report_event(
     event: &notify::Result<notify::Event>,
@@ -513,14 +531,14 @@ mod tests {
             send("BP/a.json".into());
         }
         let started = Instant::now();
-        assert_eq!(events.next_paths(Vec::new).unwrap().len(), 1);
+        assert_eq!(events.next_paths(|| vec![Vec::new()]).unwrap().len(), 1);
         assert!(started.elapsed() >= SAVE_DEBOUNCE);
 
         for index in 0..=SAVE_PATHS {
             send(format!("BP/{index}.json"));
         }
         let started = Instant::now();
-        let paths = events.next_paths(Vec::new).unwrap();
+        let paths = events.next_paths(|| vec![Vec::new()]).unwrap();
         assert_eq!(paths.len(), SAVE_PATHS + 1);
         assert!(started.elapsed() >= DEBOUNCE);
     }
@@ -537,6 +555,31 @@ mod tests {
         let relative = relative_utf8_path(&paths[0], root).unwrap();
         assert!(is_relevant(&paths[0], root, &[]));
         assert_eq!(relative, "");
+    }
+
+    #[test]
+    fn only_harmless_events_of_the_projects_folder_are_ignored() {
+        use notify::event::{
+            CreateKind, EventKind, Flag, MetadataKind, ModifyKind, RemoveKind, RenameMode,
+        };
+        let root = Path::new("/project");
+        let event = |kind, path: &str| notify::Event::new(kind).add_path(path.into());
+        let created = EventKind::Create(CreateKind::Folder);
+        let touched = EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any));
+        for kind in [created, touched] {
+            assert!(spares_the_files(&event(kind, "/project"), root));
+            assert!(!spares_the_files(&event(kind, "/project/BP"), root));
+            let lost = event(kind, "/project").set_flag(Flag::Rescan);
+            assert!(!spares_the_files(&lost, root));
+        }
+        // Deleted, moved, or another volume in its place.
+        for kind in [
+            EventKind::Remove(RemoveKind::Folder),
+            EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+            EventKind::Create(CreateKind::Other),
+        ] {
+            assert!(!spares_the_files(&event(kind, "/project"), root));
+        }
     }
 
     /// Such as a new folder on Linux once the limit of watched folders is

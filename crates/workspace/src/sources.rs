@@ -360,7 +360,7 @@ impl WorkspaceSources {
         }
     }
 
-    pub async fn exclusions(&self, fs: &(impl ProjectFs + ?Sized)) -> Arc<SourceExclusions> {
+    pub async fn exclusions(&self, fs: &dyn ProjectFs) -> Arc<SourceExclusions> {
         let config = {
             let state = self.lock();
             if let Some(exclusions) = &state.exclusions {
@@ -378,7 +378,7 @@ impl WorkspaceSources {
 
     /// [`Self::exclusions`] as they are now: a changed `.gitignore` is not
     /// reported to every host.
-    pub async fn current_exclusions(&self, fs: &(impl ProjectFs + ?Sized)) -> SourceExclusions {
+    pub async fn current_exclusions(&self, fs: &dyn ProjectFs) -> SourceExclusions {
         // The build may have selected a different configuration. Otherwise
         // read the saved one even when the query does not include config.json.
         let custom = {
@@ -427,7 +427,7 @@ impl WorkspaceSources {
     /// owner while its path ticket still belongs to that operation.
     pub async fn read_shared(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         path: &Utf8Path,
     ) -> Result<SourceContent, FsError> {
         self.read_shared_with_metadata(fs, path)
@@ -437,7 +437,7 @@ impl WorkspaceSources {
 
     async fn read_shared_with_metadata(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         path: &Utf8Path,
     ) -> Result<(SourceContent, FsMetadata), FsError> {
         let tickets = self.admit([path]);
@@ -465,7 +465,7 @@ impl WorkspaceSources {
     /// batch of exclusion checks, metadata reads and file reads.
     pub async fn read_shared_batch(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         paths: &[Utf8PathBuf],
     ) -> Result<Vec<Result<(SourceContent, FsMetadata), FsError>>, FsError> {
         self.read_batch(fs, paths, None).await
@@ -475,7 +475,7 @@ impl WorkspaceSources {
     /// [`Self::current_exclusions`] contain, so they need not be resolved again.
     pub async fn read_shared_found(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         paths: &[Utf8PathBuf],
     ) -> Result<Vec<Result<(SourceContent, FsMetadata), FsError>>, FsError> {
         self.read_batch(fs, paths, Some(vec![false; paths.len()]))
@@ -487,7 +487,7 @@ impl WorkspaceSources {
     /// themselves are checked, without asking the file system about each.
     pub async fn read_shared_listed(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         paths: &[Utf8PathBuf],
     ) -> Result<Vec<Result<(SourceContent, FsMetadata), FsError>>, FsError> {
         let exclusions = self.exclusions(fs).await;
@@ -497,7 +497,7 @@ impl WorkspaceSources {
 
     async fn read_batch(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         paths: &[Utf8PathBuf],
         excluded: Option<Vec<bool>>,
     ) -> Result<Vec<Result<(SourceContent, FsMetadata), FsError>>, FsError> {

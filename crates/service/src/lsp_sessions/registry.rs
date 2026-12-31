@@ -87,12 +87,15 @@ pub(super) async fn extensions_key(
     key
 }
 
-struct SessionHandles {
-    actor: Actor<LspSessionState>,
+pub(super) struct SessionHandles {
+    pub(super) actor: Actor<LspSessionState>,
     /// The project files, for loading extension languages again.
-    fs: Arc<dyn salp_fs::ProjectFs>,
+    pub(super) fs: Arc<dyn salp_fs::ProjectFs>,
     /// Sources to recapture when the language extension files change.
-    sources: Arc<salp_workspace::WorkspaceSources>,
+    pub(super) sources: Arc<salp_workspace::WorkspaceSources>,
+    /// What other programs change, on hosts that can watch the project.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) outside: Arc<super::outside::Outside>,
     seed: Option<Shared<oneshot::Receiver<Result<(), HostError>>>>,
     seed_abort: AbortHandle,
     /// Different registered projects may share one language server root URI.
@@ -100,17 +103,17 @@ struct SessionHandles {
     source_id: String,
     /// What the root's speculative host opens from, and the host once open.
     #[cfg(feature = "build")]
-    speculation: Option<SpeculationSeed>,
+    pub(super) speculation: Option<SpeculationSeed>,
 }
 
 #[cfg(feature = "build")]
-struct SpeculationSeed {
+pub(super) struct SpeculationSeed {
     /// The session, which names its editor lane.
     editor: String,
     path: String,
     source_id: String,
     sources: Arc<salp_workspace::WorkspaceSources>,
-    artifacts: Arc<salp_source::ArtifactStore>,
+    pub(super) artifacts: Arc<salp_source::ArtifactStore>,
     opened: Mutex<Option<Arc<crate::speculation::Speculation>>>,
 }
 
@@ -135,7 +138,7 @@ impl Drop for SessionHandles {
 /// Open language sessions, owned by one [`crate::Service`].
 #[derive(Default)]
 pub(crate) struct LanguageSessions {
-    sessions: SessionRegistry<String, SessionHandles>,
+    pub(super) sessions: SessionRegistry<String, SessionHandles>,
     sources: Arc<crate::workspace_sources::WorkspaceRoots>,
     artifacts: Arc<crate::workspace_sources::ArtifactRoots>,
     #[cfg(feature = "build")]
@@ -168,12 +171,14 @@ impl LanguageSessions {
 
     /// Reload languages after an extension change or a potential fix to a
     /// failed capture. The client polls for progress and the new languages.
-    async fn reload_languages<H: Host + ?Sized>(
+    /// The receiver resolves once they are installed.
+    pub(super) async fn reload_languages<H: Host + ?Sized>(
         &self,
         host: &H,
         session_id: &str,
         batch: &mut LspMessageBatch,
-    ) -> Result<(), HostError> {
+        recapture: bool,
+    ) -> Result<oneshot::Receiver<()>, HostError> {
         let handles = self
             .sessions
             .lease(session_id)?
@@ -182,9 +187,17 @@ impl LanguageSessions {
         let actor = handles.actor.clone();
         let sources = Arc::clone(&handles.sources);
         let reload = actor
-            .call(|state| Box::pin(async move { state.begin_reload() }))
+            .call(move |state| {
+                Box::pin(async move {
+                    match recapture {
+                        true => state.begin_recapture(),
+                        false => state.begin_reload(),
+                    }
+                })
+            })
             .await??;
         batch.pending = true;
+        let (installed, reloaded) = oneshot::channel();
         let worker_actor = actor.clone();
         let spawned = host.spawn_worker(
             "salp-lsp-languages",
@@ -222,6 +235,7 @@ impl LanguageSessions {
                             })
                         })
                         .await;
+                    let _ = installed.send(());
                 })
             }),
         );
@@ -231,7 +245,7 @@ impl LanguageSessions {
                 .await?;
             return Err(error);
         }
-        Ok(())
+        Ok(reloaded)
     }
 
     fn lookup_actor(&self, session_id: &str) -> Result<Actor<LspSessionState>, HostError> {
@@ -255,7 +269,7 @@ impl LanguageSessions {
         }
     }
 
-    async fn call_session<R, F>(
+    pub(super) async fn call_session<R, F>(
         &self,
         session_id: &str,
         operation: &str,
@@ -371,12 +385,18 @@ impl LanguageSessions {
             })
             .await?;
 
+        #[cfg(not(target_arch = "wasm32"))]
+        let outside = Arc::<super::outside::Outside>::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        let (roots, watch_id) = (Arc::clone(&self.sources), source_identity.clone());
         let (seed_tx, seed_rx) = oneshot::channel();
         let (seed_abort, seed_registration) = AbortHandle::new_pair();
         let handles = SessionHandles {
             actor: actor.clone(),
             fs: Arc::clone(&fs),
             sources: Arc::clone(&sources),
+            #[cfg(not(target_arch = "wasm32"))]
+            outside: Arc::clone(&outside),
             seed: Some(seed_rx.shared()),
             seed_abort,
             #[cfg(feature = "lint")]
@@ -393,6 +413,11 @@ impl LanguageSessions {
             Box::new(move || {
                 let seed = async move {
                     let result = async {
+                        // Before anything is read, so that no change is missed.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        outside
+                            .follow(&roots, &watch_id, seed_fs.as_ref(), &config_source)
+                            .await;
                         let manifests =
                             ExtensionManifests::capture(seed_fs.as_ref(), Some(&sources)).await;
                         let bedrock_digest = salp_bedrock_data::bedrock_data()
@@ -734,7 +759,11 @@ impl LanguageSessions {
     /// Tell the index, before a session takes `changes` in, that the outputs
     /// it reads miss them.
     #[cfg(feature = "build")]
-    fn outdate_outputs(&self, session_id: &str, changes: &crate::speculation::SavedChanges) {
+    pub(super) fn outdate_outputs(
+        &self,
+        session_id: &str,
+        changes: &crate::speculation::SavedChanges,
+    ) {
         if let Ok(Some(handles)) = self.sessions.lease(session_id) {
             if let Some(seed) = handles.speculation.as_ref() {
                 changes.note(&seed.artifacts);
@@ -753,7 +782,7 @@ impl LanguageSessions {
 
     /// Tell the root's speculative host, if one is open, what changed on disk.
     #[cfg(feature = "build")]
-    fn note_saved(
+    pub(super) fn note_saved(
         &self,
         session_id: &str,
         changes: crate::speculation::SavedChanges,
@@ -1130,6 +1159,8 @@ impl LanguageSessions {
             })
             .await??;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.note_own_saves(&session_id, &changes).await;
         let reload = changes.iter().any(|change| is_extension_path(&change.path));
         let (mut batch, retry) = self
             .call_session(&session_id, "workspace batch update", move |state| {
@@ -1143,7 +1174,8 @@ impl LanguageSessions {
         #[cfg(feature = "build")]
         self.note_saved(&session_id, saved, &mut batch);
         if reload || retry {
-            self.reload_languages(host, &session_id, &mut batch).await?;
+            let reload = self.reload_languages(host, &session_id, &mut batch, false);
+            drop(reload.await?);
         }
         Ok(batch)
     }
@@ -1170,6 +1202,9 @@ impl LanguageSessions {
             self.note_saved(&session_id, saved, &mut batch);
             return Ok(batch);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.note_own_saves(&session_id, std::slice::from_ref(&change))
+            .await;
         let reload = is_extension_path(&change.path);
         let (mut batch, retry) = self
             .call_session(&session_id, "workspace update", move |state| {
@@ -1183,7 +1218,8 @@ impl LanguageSessions {
         #[cfg(feature = "build")]
         self.note_saved(&session_id, saved, &mut batch);
         if reload || retry {
-            self.reload_languages(host, &session_id, &mut batch).await?;
+            let reload = self.reload_languages(host, &session_id, &mut batch, false);
+            drop(reload.await?);
         }
         Ok(batch)
     }
@@ -1328,6 +1364,7 @@ impl LanguageSessions {
             actor,
             fs: Arc::new(salp_fs::MemFs::new()),
             sources: Default::default(),
+            outside: Default::default(),
             seed: None,
             seed_abort: AbortHandle::new_pair().0,
             #[cfg(feature = "lint")]

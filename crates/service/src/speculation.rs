@@ -87,14 +87,16 @@ pub(crate) struct SavedChanges {
 
 impl SavedChanges {
     pub(crate) fn files(changes: &[WorkspaceFileChange]) -> Self {
+        let changes = changes.iter();
+        Self::paths(changes.map(|change| (change.path.as_str(), change.source.is_none())))
+    }
+
+    /// Changes of each path, and whether it was removed.
+    pub(crate) fn paths<'a>(changes: impl Iterator<Item = (&'a str, bool)>) -> Self {
         let paths = changes
-            .iter()
-            .map(|change| {
-                let path = salp_fs::normalize_slashes(change.path.trim_start_matches('/'));
-                (
-                    PathKey::from(Utf8PathBuf::from(path)),
-                    change.source.is_none(),
-                )
+            .map(|(path, removed)| {
+                let path = salp_fs::normalize_slashes(path.trim_start_matches('/'));
+                (PathKey::from(Utf8PathBuf::from(path)), removed)
             })
             .collect::<BTreeMap<_, _>>();
         Self {

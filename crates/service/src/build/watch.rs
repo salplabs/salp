@@ -1,101 +1,13 @@
 //! Following the file system for a build session.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
 
-use camino::{Utf8Path, Utf8PathBuf};
-use futures_channel::mpsc;
-use futures_util::StreamExt;
+use camino::Utf8Path;
 use salp_fs::{is_within, remove_subtree, FsError, PathKey, PathMapExt, ProjectFs};
 use salp_project::BuildChange;
-use salp_project_config::ProjectConfig;
-use salp_protocol::HostError;
 use salp_workspace::{SourceContent, WorkspaceSources};
 
-use crate::error;
-use crate::watch::{ProjectWatcher, WatchedPath, Watching};
-
-type Batches = mpsc::UnboundedReceiver<Vec<WatchedPath>>;
-
-/// The running watcher of a session. Dropping it ends [`Self::batches`].
-pub(super) struct SessionWatch {
-    excluded: Arc<Mutex<Vec<Utf8PathBuf>>>,
-    batches: Arc<tokio::sync::Mutex<Batches>>,
-    _watcher: Watching,
-}
-
-impl SessionWatch {
-    pub(super) fn start(
-        root: &str,
-        excluded: Vec<Utf8PathBuf>,
-        sources: &Arc<WorkspaceSources>,
-    ) -> Result<Self, HostError> {
-        // Events name files by their real path.
-        let root = std::fs::canonicalize(root).map_err(error::internal)?;
-        let (watcher, events) = ProjectWatcher::for_sources(root, sources)?.split();
-        let excluded = Arc::new(Mutex::new(excluded));
-        let (sender, batches) = mpsc::unbounded();
-        let current = Arc::clone(&excluded);
-        std::thread::Builder::new()
-            .name("salp-build-watch".into())
-            .spawn(move || {
-                let excluded = || {
-                    let roots = current.lock().unwrap_or_else(PoisonError::into_inner);
-                    roots.clone()
-                };
-                while let Ok(paths) = events.next_paths(excluded) {
-                    if sender.unbounded_send(paths).is_err() {
-                        break;
-                    }
-                }
-            })
-            .map_err(error::internal)?;
-        Ok(Self {
-            excluded,
-            batches: Arc::new(tokio::sync::Mutex::new(batches)),
-            _watcher: watcher,
-        })
-    }
-
-    /// Ignore other folders from now on.
-    pub(super) fn exclude(&self, roots: Vec<Utf8PathBuf>) {
-        *self.excluded.lock().unwrap_or_else(PoisonError::into_inner) = roots;
-    }
-
-    /// Waits for the next changed paths, without keeping the watcher alive.
-    /// `None` once it stopped.
-    pub(super) fn next(
-        &self,
-    ) -> impl std::future::Future<Output = Option<Vec<WatchedPath>>> + Send + 'static {
-        let batches = Arc::clone(&self.batches);
-        async move { batches.lock().await.next().await }
-    }
-}
-
-/// Project folders whose changes never need a build: those in `outputs`, the
-/// outputs of every profile, and worlds, whose databases change all the time.
-pub(super) fn excluded_roots(
-    root: &str,
-    config: &ProjectConfig,
-    outputs: Vec<Utf8PathBuf>,
-) -> Vec<Utf8PathBuf> {
-    let mut roots = salp_project_config::output::project_output_roots(config);
-    roots.extend(outputs.into_iter().map(|output| {
-        // Events carry real paths, which the root may not be.
-        match output.strip_prefix(root) {
-            Ok(relative) if !relative.as_str().is_empty() => relative.to_owned(),
-            _ => output,
-        }
-    }));
-    roots.push("worlds".into());
-    let worlds = config.worlds.iter().flatten();
-    roots.extend(worlds.filter_map(|world| {
-        let world = world.trim_start_matches("./");
-        let folder = world.split('*').next()?.trim_end_matches('/');
-        (!folder.is_empty()).then(|| folder.into())
-    }));
-    roots
-}
+use crate::watch::WatchedPath;
 
 /// The saved contents a watched session was told about, `None` for a removed
 /// file. The IDE reports its own saves right away, so their events are no news.
@@ -213,12 +125,14 @@ async fn gone(fs: &dyn ProjectFs, path: &Utf8Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
+    use camino::Utf8PathBuf;
     use salp_protocol::{
         BuildOptions, BuildRequest, BuildResponse, BuildRunRequest, BuildSessionId,
         BuildSessionOpenRequest, BuildSessionRequest, BuildStats, BuildWatchRequest, ErrorCode,
-        Request, Response, SessionChange, SourceDelta,
+        HostError, Request, Response, SessionChange, SourceDelta,
     };
 
     use super::*;
@@ -722,19 +636,5 @@ mod tests {
             .service
             .handle(Request::Build(BuildRequest::WatchSession(request)));
         assert_eq!(watched.await.unwrap_err().code, ErrorCode::InvalidInput);
-    }
-
-    #[test]
-    fn outputs_and_worlds_are_not_watched() {
-        let config = salp_project_config::parse_project_config(
-            r#"{"name":"Demo","packs":{"behavior":"BP"},"worlds":["./saves/*","./*"]}"#,
-        )
-        .unwrap();
-        let outputs = vec!["/project/out".into(), "/games/packs".into()];
-        let roots = excluded_roots("/project", &config, outputs);
-        for root in ["out", "/games/packs", "worlds", "saves"] {
-            assert!(roots.contains(&root.into()), "{roots:?}");
-        }
-        assert!(!roots.contains(&"".into()));
     }
 }

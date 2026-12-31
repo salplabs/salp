@@ -1076,7 +1076,7 @@ pub struct ExtensionFiles {
 }
 
 impl ExtensionFiles {
-    pub async fn load(fs: &(impl ProjectFs + ?Sized)) -> Self {
+    pub async fn load(fs: &dyn ProjectFs) -> Self {
         ExtensionManifests::load(fs).await.files
     }
 
@@ -1291,15 +1291,12 @@ impl ExtensionManifests {
         out
     }
 
-    pub async fn load(fs: &(impl ProjectFs + ?Sized)) -> Self {
+    pub async fn load(fs: &dyn ProjectFs) -> Self {
         Self::capture(fs, None).await
     }
 
     /// Read through the source owner when building a workspace snapshot.
-    pub async fn capture(
-        fs: &(impl ProjectFs + ?Sized),
-        sources: Option<&crate::WorkspaceSources>,
-    ) -> Self {
+    pub async fn capture(fs: &dyn ProjectFs, sources: Option<&crate::WorkspaceSources>) -> Self {
         use crate::SourceContent;
         use salp_project_config::extension::{project_manifests, ExtensionManifest};
 

@@ -132,6 +132,17 @@ pub(crate) async fn handle<H: Host>(
             .await_messages(&service.host, req.session_id)
             .await
             .map(LanguageResponse::Messages),
+        #[cfg(all(feature = "language", not(target_arch = "wasm32")))]
+        LanguageRequest::NextOutsideChanges(req) => service
+            .state
+            .languages
+            .next_outside_changes(&service.host, &req.session_id)
+            .await
+            .map(LanguageResponse::OutsideChanges),
+        #[cfg(all(feature = "language", target_arch = "wasm32"))]
+        LanguageRequest::NextOutsideChanges(_) => {
+            Err(HostError::unsupported("Browsers cannot follow files"))
+        }
         #[cfg(feature = "language")]
         LanguageRequest::Query(req) => {
             if let salp_protocol::LanguageQuery::BlockTextures { .. } = &req.query {
@@ -244,6 +255,7 @@ pub(crate) async fn handle<H: Host>(
         | LanguageRequest::SendMessages(_)
         | LanguageRequest::PollDiagnostics(_)
         | LanguageRequest::AwaitMessages(_)
+        | LanguageRequest::NextOutsideChanges(_)
         | LanguageRequest::Query(_)
         | LanguageRequest::ApplyWorkspaceFileChange(_)
         | LanguageRequest::ApplyWorkspaceFileChanges(_)
