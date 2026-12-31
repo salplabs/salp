@@ -24,23 +24,15 @@ export type TooltipProps = Omit<HintProps, 'described'> & {
 export function Tooltip(props: TooltipProps) {
   const type = untrack(() => props.type)
   const ref = hintRef(type ? merge(props, { described: true }) : props)
-  // With `Object.defineProperty`, Chrome would never free the first getter and all that it reaches.
-  const attributes: JSX.ButtonHTMLAttributes<HTMLButtonElement> =
-    type === 'label'
-      ? {
-          ref,
-          get 'aria-label'() {
-            return props.content
-          }
+  const name = type === 'label' ? 'aria-label' : 'aria-description'
+  const attributes: JSX.ButtonHTMLAttributes<HTMLButtonElement> = type
+    ? ({
+        ref,
+        get [name]() {
+          return props.content
         }
-      : type === 'description'
-        ? {
-            ref,
-            get 'aria-description'() {
-              return props.content
-            }
-          }
-        : { ref }
+      } as JSX.ButtonHTMLAttributes<HTMLButtonElement>)
+    : { ref }
   if (untrack(() => !props.trigger))
     return (
       <Button

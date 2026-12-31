@@ -77,7 +77,7 @@ export type EditorResourceBase<T> = {
   /** Canonical source paths represented by this resource for workspace queries. */
   readonly sourcePaths?: readonly string[]
   /** Files presented together by this editor, without acquiring save/history ownership. */
-  readonly navigationPaths?: readonly string[]
+  navigationPaths?(): readonly string[]
   /** Files whose drafts this resource owns too, but which another editor represents. */
   readonly heldPaths?: readonly string[]
   /** Admit a rename before disk effects; an optional reservation releases after remap or failure. */

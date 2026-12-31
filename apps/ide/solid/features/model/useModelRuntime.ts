@@ -190,7 +190,8 @@ function createModelRuntime(source: ModelPaneModel) {
             ? untrack(() => Reflect.apply(command, value, args))
             : undefined
       }
-    return Object.defineProperties({}, entries) as T
+    // Without a prototype, as Chrome may never free a getter that is added to a plain object.
+    return Object.defineProperties(Object.create(null), entries) as T
   }
   const handle = api
     ? guard({

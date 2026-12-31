@@ -841,31 +841,29 @@ export function acquireJigsawPreviewResource(
           paths: readonly string[]
         }
       | undefined
-    Object.defineProperty(resource, 'navigationPaths', {
-      get() {
-        const assembly = resource.value.value?.jigsaw
-        if (
-          !navigation ||
-          navigation.assembly !== assembly ||
-          navigation.path !== path ||
-          navigation.generation !== pathGeneration
-        ) {
-          navigation = {
-            assembly,
-            path,
-            generation: pathGeneration,
-            paths: [
-              ...new Set(
-                [path, ...(assembly?.relatedPaths ?? [])].map(entry =>
-                  resolvePath(normalizeDocumentPath(entry))
-                )
+    resource.navigationPaths = () => {
+      const assembly = resource.value.value?.jigsaw
+      if (
+        !navigation ||
+        navigation.assembly !== assembly ||
+        navigation.path !== path ||
+        navigation.generation !== pathGeneration
+      ) {
+        navigation = {
+          assembly,
+          path,
+          generation: pathGeneration,
+          paths: [
+            ...new Set(
+              [path, ...(assembly?.relatedPaths ?? [])].map(entry =>
+                resolvePath(normalizeDocumentPath(entry))
               )
-            ]
-          }
+            )
+          ]
         }
-        return navigation.paths
       }
-    })
+      return navigation.paths
+    }
     const load = resource.load
     resource.load = async bytes => {
       if (!active) return false

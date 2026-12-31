@@ -295,8 +295,9 @@ export class TabHost {
   /** Navigation can represent related files without changing canonical save ownership. */
   representedPaths(tab: IdeTab): readonly string[] {
     const related =
-      this.instances.get(tab.id)?.resources.flatMap(resource => resource.navigationPaths ?? []) ??
-      []
+      this.instances
+        .get(tab.id)
+        ?.resources.flatMap(resource => resource.navigationPaths?.() ?? []) ?? []
     return [
       ...new Set(
         [
