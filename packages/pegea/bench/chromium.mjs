@@ -142,11 +142,8 @@ export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
   }
   const insertText = text => send('Input.insertText', { text })
-  /**
-   * Records what the main thread does during `step`, in milliseconds: its tasks, the events that
-   * the page got and when each frame was handed over.
-   */
-  const trace = async step => {
+  /** The raw events of the browser during `step`. */
+  const record = async (step, categories) => {
     const recorded = []
     const complete = new Promise(resolve => {
       page.onevent = ({ method, params }) => {
@@ -154,11 +151,19 @@ export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
         else if (method === 'Tracing.tracingComplete') resolve()
       }
     })
-    await send('Tracing.start', { transferMode: 'ReportEvents', categories: CATEGORIES })
+    await send('Tracing.start', { transferMode: 'ReportEvents', categories })
     await step()
     await send('Tracing.end')
     await complete
     page.onevent = undefined
+    return recorded
+  }
+  /**
+   * What the main thread does during `step`, in milliseconds: its tasks, the events that the page
+   * got and when each frame was handed over.
+   */
+  const trace = async step => {
+    const recorded = await record(step, CATEGORIES)
     const main = recorded.find(
       event => event.name === 'thread_name' && event.args.name === 'CrRendererMain'
     )
@@ -187,6 +192,7 @@ export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
     wheel,
     press,
     insertText,
+    record,
     trace,
     close
   })
