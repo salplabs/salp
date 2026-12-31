@@ -15,7 +15,7 @@ import type { SearchRow } from '../runtime/panels/search'
 import type { WorldRow } from '../runtime/panels/worlds'
 import { testModel } from '../testState'
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
-import { lazyPanel, NativePanels, preloadNativePanels } from './NativePanels'
+import { lazyPanel, NativePanels, preloadPanel } from './NativePanels'
 import { ScmBranchPicker } from './ScmBranchPicker'
 import type { NativePanelId } from './contracts'
 
@@ -23,7 +23,9 @@ vi.mock('../runtime/agent/projection', async original => ({
   ...(await original<object>()),
   projectReview: () => ({ title: 'Cow', verification: { label: 'No new problems' } })
 }))
-beforeAll(preloadNativePanels)
+beforeAll(async () => {
+  await Promise.all(['search', 'sourceControl', 'agent', 'worlds', 'extensions'].map(preloadPanel))
+})
 
 const base = { revision: 1, loading: false, error: null }
 const status: GitStatus = {
@@ -55,8 +57,8 @@ const node = (patch: Partial<AgentThread> = {}, level = 0, children = 0) => ({
   level,
   children
 })
-type Status = Panels['agent']['state']['statuses'][string]
-type Run = Panels['agent']['state']['runs'][string]
+type Status = AgentThreads['state']['statuses'][string]
+type Run = AgentThreads['state']['runs'][string]
 
 /** What the panels show, as plain values. */
 const initial = () => ({
@@ -99,7 +101,7 @@ const initial = () => ({
       snoozed: [],
       archived: [],
       done: [node()]
-    } as ReturnType<Panels['agent']['sections']>,
+    } as ReturnType<AgentThreads['sections']>,
     changes: {} as Record<string, TurnChangeset>,
     state: {
       description: 'Codex',
@@ -207,6 +209,8 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
     rowMenu: vi.fn(() => [])
   } satisfies Partial<SourceControl> as unknown as SourceControl
   const agent = {
+    nativeAgent: true,
+    state: { reviewLoading: false },
     requestSummon: vi.fn(),
     newThread: vi.fn(),
     openThread: vi.fn(),
@@ -237,27 +241,29 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
       },
       ['settings']
     ),
-    agent: testModel<Panels['agent']>(
-      () => state().agent,
-      {
-        agent,
-        run: (work: () => unknown) => void work(),
-        expand: vi.fn(),
-        expanded: () => true,
-        summary: (thread: Accessor<AgentThread>) =>
-          createThreadSummary(
-            {
-              get state() {
-                return state().agent.state as unknown as AgentThreads['state']
+    agent: latePart(
+      testModel<AgentThreads>(
+        () => state().agent,
+        {
+          agent,
+          run: (work: () => unknown) => void work(),
+          expand: vi.fn(),
+          expanded: () => true,
+          summary: (thread: Accessor<AgentThread>) =>
+            createThreadSummary(
+              {
+                get state() {
+                  return state().agent.state as unknown as AgentThreads['state']
+                },
+                changesOf: id => state().agent.changes[id],
+                titleOf: () => undefined
               },
-              changesOf: id => state().agent.changes[id],
-              titleOf: () => undefined
-            },
-            thread
-          ),
-        rowMenu: menu()
-      },
-      ['state']
+              thread
+            ),
+          rowMenu: menu()
+        },
+        ['state']
+      )
     ),
     worlds: testModel<Panels['worlds']>(() => state().worlds, {
       act: vi.fn(),
@@ -274,6 +280,7 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
   }
   return { panels, sourceControl, agent, update }
 }
+const latePart = <T,>(part: T) => Object.assign(() => part, { load: async () => part })
 function mount(pane: NativePanelId, configure?: Parameters<typeof fixture>[0]) {
   const test = fixture(configure)
   const [request, focus] = createSignal<SidebarHost['focusRequest']>(null)
@@ -717,7 +724,7 @@ describe('native activity panels', () => {
     const child = test.view.getByRole('treeitem', { name: /^Started thread/ })
     expect(child.getAttribute('aria-level')).toBe('2')
     fireEvent.click(test.view.getByRole('button', { name: 'Hide threads of My thread' }))
-    expect(test.panels.agent.expand).toHaveBeenCalledExactlyOnceWith('one', false)
+    expect(test.panels.agent().expand).toHaveBeenCalledExactlyOnceWith('one', false)
     expect(test.agent.openThread).not.toHaveBeenCalled()
     finish(test)
   })

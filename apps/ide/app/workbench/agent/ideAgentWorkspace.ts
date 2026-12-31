@@ -30,7 +30,7 @@ import type { AgentProject } from './workspace'
 import { createAgentDraft, draftIdOf, type AgentDraft } from './drafts'
 import { renderImage, renderTexturePreview } from './textureRender'
 
-type AgentWorkspaceOptions = {
+export type IdeAgentWorkspaceOptions = {
   captureOperation: (ownsRequest?: () => boolean) => ProjectOperation | null
   documents: IdeDocuments
   sidebarHost: Pick<SidebarHost, 'readText'>
@@ -46,7 +46,7 @@ type AgentWorkspaceOptions = {
 const DRAFT_ANALYSIS_IDLE = 60_000
 
 /** The agent adapts captured project operations to its tool contract. */
-export function createIdeAgentWorkspace(options: AgentWorkspaceOptions): AgentProject {
+export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): AgentProject {
   const { documents, sidebarHost, languageService, featurePlanner } = options
   /**
    * Layered geometry lookups, as previews resolve them: identifier finds

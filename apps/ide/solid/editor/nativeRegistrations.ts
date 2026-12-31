@@ -2,7 +2,10 @@ import type { Component } from 'solid-js'
 import type { NativeEditorModel } from './nativePane'
 import type { NativeEditorAdapter } from '../runtime/editor/nativeAdapterRegistry'
 
-export type NativeEditorRenderer = Component<{ model: NativeEditorModel }>
+export type NativeEditorRenderer = Component<{ model: NativeEditorModel }> & {
+  /** Fetches its code before it shows. */
+  preload?: () => Promise<unknown>
+}
 export type NativeEditorContribution = {
   adapters?: Readonly<Record<string, NativeEditorAdapter>>
   renderers?: Readonly<Record<string, NativeEditorRenderer>>

@@ -175,7 +175,7 @@ export type WorkbenchHost = {
 
 export type WorkbenchSessionServices = {
   notifications?: Notifications
-  agent?: AgentView
+  agent?: () => AgentView | null
   windows?: Windows
 }
 

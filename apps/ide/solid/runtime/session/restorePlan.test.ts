@@ -45,6 +45,7 @@ describe('workbench restore plan', () => {
     const plan = loadRestorePlan('p1', storage)!
     expect(plan.projectName).toBe('Pack')
     expect(plan.focusedGroupId).toBe('right')
+    expect(plan.groups.map(group => group.editor)).toEqual(['file', 'file'])
     expect(plan.groups.map(group => group.sections[0]!.tabs.map(entry => entry.id))).toEqual([
       ['left-a', 'left-b'],
       ['right-a', 'right-b']

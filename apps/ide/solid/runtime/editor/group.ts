@@ -16,7 +16,7 @@ import type { CodeEditorSnapshot } from '../../../app/workbench/codeEditor/types
 import { shallowEqual } from '~/utils/shallowEqual'
 import { ideContributions } from '~/workbench/editor/ideCompositionStore'
 import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
-import { AgentControllerKey } from '~/workbench/agent/useAgentSidebar'
+import { AgentControllerKey } from '~/workbench/agent/agentKey'
 import type { NativePane } from '../../editor/nativePane'
 import { THREAD_TONES } from '../../agent/threadTone'
 import type { GroupBinding, GroupStudio } from './groupPanes'
@@ -80,7 +80,7 @@ export function createEditorGroup(
       /** What an agent thread needs. */
       status: createMemo(() => {
         const tab = entry()
-        const status = tab.kind === 'agent' && agent?.state.statuses[tab.threadId]
+        const status = tab.kind === 'agent' && agent?.()?.state.statuses[tab.threadId]
         return status
           ? {
               label: status.label,
@@ -175,6 +175,8 @@ export function createEditorGroup(
       if (current.kind === 'file') return 'file'
       return registrations().hasAdapter(current.kind) ? 'feature' : 'unsupported'
     },
+    /** What its active tab opens in, such as `file` or `agent`. */
+    editor: () => api.activeTab()?.kind ?? null,
     pane,
     studios,
     code,

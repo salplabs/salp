@@ -28,6 +28,7 @@ The installed `solid-js` package explains Solid itself: `CHEATSHEET.md` lists ev
 ## Loading
 
 - Studios load when someone opens one. `apps/ide/build/checkWebBuild.mjs` fails the build if one ends up in the startup code.
+- A service that startup doesn't need is a `createLatePart`, like the agent. It is null until its code is there, and a command waits for `load()`, so its first press works.
 - Show a loading state only where something is loading, not over the whole app.
 
 ## Components

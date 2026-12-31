@@ -1,4 +1,3 @@
-import { createContext } from '@solidjs/signals'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import type { ToolImageStore } from './toolImageStore'
 import type { ThreadStore } from './threadStore'
@@ -15,8 +14,6 @@ export { NEW_THREAD_KEY }
 
 /** Solid-facing agent controller: session ops + memoized UI projections. */
 export type AgentController = ReturnType<typeof createAgentController>
-
-export const AgentControllerKey = createContext<AgentController | null>(null, 'AgentController')
 
 /**
  * Wire {@link createAgentSession} into Solid signals for the sidebar / native agent UI.

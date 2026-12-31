@@ -170,7 +170,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     },
     agent: {
       get running() {
-        return shell.agent.running()
+        return shell.agent()?.running() ?? false
       }
     },
     get shortcuts() {

@@ -1,6 +1,16 @@
-import { createComponent, createSignal, Match, Show, Switch, type Component } from 'solid-js'
+import {
+  createComponent,
+  createMemo,
+  createSignal,
+  Match,
+  Show,
+  Switch,
+  type Component
+} from 'solid-js'
 import { Button, Empty } from '@salpland/ui'
 import type { Panels } from '../runtime/panels'
+import { agentSettled } from '../runtime/agent/agentSettled'
+import type { AgentThreads } from '../runtime/panels/agentThreads'
 import type { NativePanelId } from './contracts'
 
 /** Loads a panel on first render; a failed chunk shows a retry instead of a blank pane. */
@@ -73,17 +83,23 @@ const SourceControlPanel = lazyPanel(() =>
 )
 const WorldsPanel = lazyPanel(() => import('./WorldsPanel').then(m => m.WorldsPanel))
 
-export const preloadNativePanels = () =>
-  Promise.all([
-    AgentPanel.preload(),
-    ExtensionsPanel.preload(),
-    SearchPanel.preload(),
-    SourceControlPanel.preload(),
-    WorldsPanel.preload()
-  ]).then(() => undefined)
+const PANELS: Record<NativePanelId, { preload(): Promise<unknown> }> = {
+  search: SearchPanel,
+  sourceControl: SourceControlPanel,
+  agent: AgentPanel,
+  worlds: WorldsPanel,
+  extensions: ExtensionsPanel
+}
+/** Fetches the code of a panel; undefined for a pane that is none of them. */
+export const preloadPanel = (pane: string) => PANELS[pane as NativePanelId]?.preload()
 
 /** The session owns the models; either sidebar region may show one. */
 export function NativePanels(props: { pane: NativePanelId; panels: Panels }) {
+  // It opens in its final shape, and stays when it loads its changes again later.
+  const settledAgent = createMemo<AgentThreads | null>(shown => {
+    const threads = props.panels.agent()
+    return threads && (shown === threads || agentSettled(threads.agent)) ? threads : null
+  })
   return (
     <Switch>
       <Match when={props.pane === 'search'}>
@@ -93,7 +109,7 @@ export function NativePanels(props: { pane: NativePanelId; panels: Panels }) {
         <SourceControlPanel scm={props.panels.sourceControl} />
       </Match>
       <Match when={props.pane === 'agent'}>
-        <AgentPanel threads={props.panels.agent} />
+        <Show when={settledAgent()}>{threads => <AgentPanel threads={threads()} />}</Show>
       </Match>
       <Match when={props.pane === 'worlds'}>
         <WorldsPanel worlds={props.panels.worlds} />

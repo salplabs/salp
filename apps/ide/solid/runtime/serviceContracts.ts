@@ -4,7 +4,6 @@ import type { ProfileSummary } from '~/shared/buildProfiles'
 import type { MinecraftSyncController } from '~/composables/useMinecraftSync'
 import type { Accessor, Signal } from '@solidjs/signals'
 import type { FileIconAppearance, ThemeDocument } from '@salpland/ide-runtime/protocol'
-import type { AgentController } from '~/workbench/agent/useAgentSidebar'
 import type { CommandBarMode, CommandBarSymbol } from '~/components/commandBarItems'
 import type { PanelHost } from '~/components/panel/panelHost'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
@@ -43,7 +42,6 @@ type EventHandler<K extends keyof SalpEditorWorkspaceEmits> = (
   ...args: SalpEditorWorkspaceEmits[K]
 ) => void
 
-export type AgentDependencies = { shell: { readonly agent: AgentController } }
 export type ApplicationDependencies = {
   editor: {
     readonly colorMode: 'light' | 'dark'

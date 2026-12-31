@@ -31,6 +31,8 @@ type RestorePlanSection = {
 type RestorePlanGroup = {
   id: string
   activeTabId: string | null
+  /** What the active tab opens in, so that its code loads at once. */
+  editor: string | null
   sections: RestorePlanSection[]
 }
 type WorkbenchRestorePlan = {
@@ -115,6 +117,7 @@ export function parseRestorePlan(raw: string | null): WorkbenchRestorePlan | nul
         {
           id,
           activeTabId: text(group.activeTabId, 512),
+          editor: text(group.editor, 64),
           sections: group.sections.flatMap(section => readSection(section) ?? [])
         }
       ]
@@ -198,7 +201,7 @@ export function restorePlanFromEditor(
         tabs
       }
     })
-    return { id: group.id, activeTabId: group.activeTabId(), sections }
+    return { id: group.id, activeTabId: group.activeTabId(), editor: group.editor(), sections }
   })
   return {
     version: VERSION,
@@ -230,6 +233,7 @@ const RESTORING: Omit<EditorGroup, 'id' | 'activeTabId' | 'focused' | 'sections'
   split: nothing,
   fontSize: () => 13,
   kind: () => 'restoring',
+  editor: none,
   pane: none,
   studios: empty,
   code: none,

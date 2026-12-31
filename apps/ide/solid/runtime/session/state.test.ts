@@ -59,7 +59,7 @@ function fixture(
           return options.restorePhase?.() ?? 'idle'
         },
         initialProjectId: 'current',
-        agent: { running: () => false },
+        agent: () => null,
         mobileViewport: false
       },
       library: {

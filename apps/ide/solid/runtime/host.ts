@@ -134,7 +134,7 @@ export function createWorkbenchHost(): WorkbenchHostController {
       uiExtensions = runtime
     },
     getWindows: () => activeServices.windows ?? null,
-    getAgent: () => activeServices.agent ?? null,
+    getAgent: () => activeServices.agent?.() ?? null,
     getNotifications: () => activeServices.notifications ?? null,
     commands: {
       resolveWorkflow: (id, choice) => call('resolveWorkflow', id, choice),

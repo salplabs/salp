@@ -105,8 +105,7 @@ export function createAgentThreads(options: PanelDependencies & { agent: AgentCo
       const { activeId, threads } = agent.snapshot()
       const id = activeId ?? threads.find(thread => !thread.desk)?.id
       if (id) agent.openThread(id)
-    },
-    { defer: true }
+    }
   )
 
   /** What the thread changed and waits to be kept or rejected. */

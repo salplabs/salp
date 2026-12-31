@@ -16,6 +16,7 @@ import type { ShellRegionId } from '@salpland/ide-core/layout'
 import type { WorkbenchHost, WorkbenchOutlets } from '../runtime/host'
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
 import { NativeSidebarPanels } from '../sidebar/NativeSidebarPanels'
+import { SummonShortcut } from '../agent/summonShortcut'
 import { ActivityBar, NavigationButton } from './ActivityBar'
 import { ShellTitlebar } from './ShellTitlebar'
 import { ShellStatusBar } from './ShellStatusBar'
@@ -109,6 +110,9 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
       if (timer !== undefined) clearTimeout(timer)
     }
   })
+  const summonShortcut = () => (
+    <SummonShortcut enabled={snapshot().hasProject} onSummon={() => commands.summonAgent()} />
+  )
   const { leftWidth, rightWidth, changeWidth, finishWidth } = useSidebarWidths(state, commands)
   // Theme switches skip their cross-fade until the workspace has restored (applyIdeTheme).
   createEffect(
@@ -335,12 +339,14 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
               </Loading>
             )}
           </Show>
-          <Show when={deferredChrome() && snapshot().ready && props.host.getAgent?.()}>
-            {model => (
-              <Loading>
-                <NativeAgent model={model()} dock={agentDock()} />
-              </Loading>
-            )}
+          <Show when={deferredChrome() && snapshot().ready}>
+            <Show when={props.host.getAgent?.()} fallback={summonShortcut()}>
+              {model => (
+                <Loading fallback={summonShortcut()}>
+                  <NativeAgent model={model()} dock={agentDock()} />
+                </Loading>
+              )}
+            </Show>
           </Show>
           <Show when={deferredChrome() && snapshot().ready && props.host.getNotifications?.()}>
             {notifications => (

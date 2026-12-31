@@ -51,6 +51,7 @@ const GROUP = {
   canSplit: true,
   fontSize: 13,
   kind: 'unsupported',
+  editor: 'file',
   pane: null,
   code: null,
   dropHint: null,

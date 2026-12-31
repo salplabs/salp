@@ -110,10 +110,8 @@ import { useGitChangesSource } from '~/composables/useGitChangesSource'
 import { useIdeSidebarLayout } from '../composables/useIdeSidebarLayout'
 import { useIdeSidebarHost } from '../composables/useIdeSidebarHost'
 import type { SidebarClipboardTarget } from '~/shared/sidebarHost'
-import { agentActions, draftTestActions } from '~/workbench/agent/agentActions'
-import { AgentControllerKey, createAgentController } from '~/workbench/agent/useAgentSidebar'
 import type { DraftTests } from '~/workbench/agent/agentSession'
-import { createIdeAgentWorkspace } from '~/workbench/agent/ideAgentWorkspace'
+import { useIdeAgent } from '~/workbench/agent/useIdeAgent'
 import { useContentLogDiagnostics } from '../composables/useContentLogDiagnostics'
 import { useMinecraftSync } from '~/composables/useMinecraftSync'
 import { useExportStatus } from '~/composables/useExportStatus'
@@ -2846,19 +2844,20 @@ export function useIdeIndexPage() {
     replace: (query, replacement, paths) => onProjectReplace(query, replacement, paths)
   })
   const sidebarHost = sidebarHostApi.host
-  const agentWorkspace = createIdeAgentWorkspace({
-    captureOperation: ownsRequest =>
-      captureProjectOperation(workspace.currentProject, documents, ownsRequest),
-    documents,
+  const { agent, actions: threadActions } = useIdeAgent({
+    ready: () => hasProject() && !initialRestore.pending(),
     sidebarHost,
-    languageService,
-    listProjectFiles: opened => previewServices.listProjectFilesCached(opened),
-    findProjectMatches: projectCommands.findProjectMatches,
-    featurePlanner: featureStudio.planner
-  })
-  const agentController = createAgentController(
-    sidebarHost,
-    {
+    workspace: {
+      captureOperation: ownsRequest =>
+        captureProjectOperation(workspace.currentProject, documents, ownsRequest),
+      documents,
+      sidebarHost,
+      languageService,
+      listProjectFiles: opened => previewServices.listProjectFilesCached(opened),
+      findProjectMatches: projectCommands.findProjectMatches,
+      featurePlanner: featureStudio.planner
+    },
+    bridge: {
       openThreadTab(threadId, title) {
         panels.showPanel('editor')
         documents.openAgentThread({ threadId, title })
@@ -2874,15 +2873,9 @@ export function useIdeIndexPage() {
         documents.openAgentReview({ threadId, file })
       },
       drafts: draftTests
-    },
-    agentWorkspace
-  )
-  const threadCommands = agentActions(agentController)
-  createEffect(draftTestActions(agentController), tests => {
-    agentCommands[1]([...threadCommands, ...tests])
+    }
   })
-  setContext(AgentControllerKey, agentController)
-  onCleanup(() => agentController.stop())
+  createEffect(threadActions, actions => void agentCommands[1](actions))
   /** Panel tabs decorated with live counts and activity. */
   const panelTabs = createMemo<BottomPanelDescriptor[]>(() => {
     const { errors, warnings, infos } = projectDiagnostics.counts()
@@ -3079,7 +3072,7 @@ export function useIdeIndexPage() {
       set settingsSection(value) {
         runWithOwner(null, () => settingsSection[1](() => value))
       },
-      agent: agentController
+      agent
     },
     library: {
       workspace: workspace,
