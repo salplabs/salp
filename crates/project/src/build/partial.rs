@@ -55,8 +55,8 @@ mod native {
         pub(crate) scope: ColdScope,
         recorded: TrustedSources,
         graph: GraphRecord,
-        /// Every source of the project.
-        discovered: BTreeSet<PathKey>,
+        /// Every source of the project, by its place in `recorded`.
+        discovered: BTreeMap<PathKey, usize>,
     }
 
     /// One module of the last build: its direct imports and the outputs it wrote,
@@ -337,7 +337,8 @@ mod native {
                 discovered: recorded
                     .files
                     .iter()
-                    .map(|file| PathKey::from(Utf8Path::new(&file.path)))
+                    .enumerate()
+                    .map(|(at, file)| (PathKey::from(Utf8Path::new(&file.path)), at))
                     .collect(),
                 recorded,
             },
@@ -365,7 +366,7 @@ mod native {
                 return false;
             };
             let unloaded = |dependency: &PathKey| {
-                !plan.scope.load.contains(dependency) && plan.discovered.contains(dependency)
+                !plan.scope.load.contains(dependency) && plan.discovered.contains_key(dependency)
             };
             host.graph
                 .node_at(id)
@@ -376,6 +377,20 @@ mod native {
                     .iter()
                     .any(|&dependency| unloaded(&host.graph.key_of(dependency)))
         })
+    }
+
+    /// Whether a source the partial build only read, without rebuilding its
+    /// outputs, was saved since the changed sources were found. Its other
+    /// dependents would keep what they have from the old one.
+    pub(crate) fn outdated(host: &BuildHost, plan: &PartialPlan) -> bool {
+        let sources = host.capture.file_states().as_map().iter();
+        sources
+            .filter(|(path, _)| !plan.scope.emit.contains(*path))
+            .any(|(path, read)| {
+                plan.discovered
+                    .get(path)
+                    .is_some_and(|&at| plan.recorded.files[at].fingerprint != read.fingerprint)
+            })
     }
 
     /// Whether the partial build `host` prepared writes an output where a
