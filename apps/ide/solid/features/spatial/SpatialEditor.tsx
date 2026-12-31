@@ -48,6 +48,7 @@ import { StudioNavigation } from './StudioNavigation'
 import { StudioStatus } from './StudioStatus'
 import { JigsawControls } from './jigsaw/JigsawControls'
 import type { JigsawRuntime } from './jigsaw/createJigsawRuntime'
+import { lacksVanillaPacks } from '../../../app/shared/vanillaPacks'
 import { VanillaPacksNotice } from '../../vanillaPacks/VanillaPacksNotice'
 import {
   JigsawInspectorActions,
@@ -260,12 +261,8 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
   onSettled(() => r.attach(viewport, canvas))
   const conflict = () =>
     r.kind === 'structure' ? (r.resource() as StructureResource | undefined)?.conflict.value : null
-  // No usable vanilla release (nor one installing or failed): most blocks
-  // draw untextured. Quiet while the first check runs.
-  const vanillaNotice = () => {
-    const { status, install } = r.vanilla.state()
-    return install.kind !== 'idle' || status.kind === 'missing' || status.kind === 'error'
-  }
+  // Without a vanilla release most blocks draw untextured.
+  const vanillaNotice = () => lacksVanillaPacks(r.vanilla.state())
   return (
     <div
       ref={element => {

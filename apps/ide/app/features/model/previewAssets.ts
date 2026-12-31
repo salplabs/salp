@@ -10,6 +10,7 @@ import type {
   AnimationOwner,
   AttachablePreviewContext,
   GroupedGeometryEntry,
+  MissingModelAssets,
   ResolvedAnimationAssets,
   ResolvedGroupedPreviewAssets,
   ResolvedPreviewAssets
@@ -273,6 +274,24 @@ function groupedOwner(owner: ResolvedOwner): AnimationOwner | null {
   return geometries.length > 0 ? { clientEntityPath: owner.path, geometries } : null
 }
 
+function missingAssets(
+  kind: string,
+  identifiers: string[],
+  owners: ResolvedOwner[]
+): MissingModelAssets | null {
+  if (kind === 'entity' && !owners.length && identifiers.length)
+    return { clientEntity: identifiers[0], geometries: [] }
+  // The game itself has the built-in block shapes.
+  const geometries = uniquePaths(
+    owners.flatMap(owner =>
+      owner.geometryIds.filter(
+        (id, index) => !owner.geometryPaths[index] && !isBuiltinBlockGeometryId(id)
+      )
+    )
+  )
+  return geometries.length ? { geometries } : null
+}
+
 /**
  * Owners that bind `geometryId`, with their textures and animations combined.
  * A fallback owner counts only for the identifiers it was looked up for.
@@ -484,13 +503,15 @@ export async function resolveGroupedPreviewAssets(
         }))
       : owners.map(groupedOwner).filter((owner): owner is AnimationOwner => !!owner)
   const geometries = mergeGroupedGeometries(grouped)
-  if (geometries.length === 0) return null
+  const missing = kind === 'geometry' ? null : missingAssets(kind, identifiers, owners)
+  if (geometries.length === 0 && !missing) return null
   const attachableContext = geometries.find(entry => entry.attachableContext)?.attachableContext
   return {
     seedPath: path,
     seedKind: kind,
     owners: grouped,
     geometries,
+    ...(missing ? { missing } : {}),
     ...(attachableContext ? { attachableContext } : {})
   }
 }

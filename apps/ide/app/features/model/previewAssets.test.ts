@@ -521,6 +521,44 @@ describe('resolveGroupedPreviewAssets', () => {
     const assets = await resolveGroupedPreviewAssets(query, 'BP/entities/cow.json')
     expect(assets?.owners.map(entry => entry.clientEntityPath)).toEqual(['vanilla/cow.entity.json'])
   })
+
+  it('names the geometries of an owner that no pack has', async () => {
+    const skeleton = owner('RP/entity/jungle_skeleton.entity.json', {
+      geometries: [
+        { identifier: 'geometry.skeleton.stray', path: null },
+        { identifier: 'minecraft:geometry.full_block', path: null },
+        { identifier: 'geometry.hat', path: 'RP/models/entity/hat.geo.json' }
+      ]
+    })
+    const path = 'BP/entities/jungle_skeleton.json'
+    const query = mockQuery({ assets: { [path]: { owners: [skeleton] } } })
+
+    const assets = await resolveGroupedPreviewAssets(query, path)
+    expect(assets?.geometries.map(entry => entry.geometryId)).toEqual(['geometry.hat'])
+    expect(assets?.missing).toEqual({ geometries: ['geometry.skeleton.stray'] })
+  })
+
+  it('names the missing geometry of an owner that has no other', async () => {
+    const skeleton = owner('RP/entity/jungle_skeleton.entity.json', {
+      geometries: [{ identifier: 'geometry.skeleton.stray', path: null }]
+    })
+    const query = mockQuery({ assets: { [skeleton.path]: { owners: [skeleton] } } })
+
+    await expect(resolveGroupedPreviewAssets(query, skeleton.path)).resolves.toMatchObject({
+      geometries: [],
+      missing: { geometries: ['geometry.skeleton.stray'] }
+    })
+  })
+
+  it('names the entity that no client entity draws', async () => {
+    const path = 'BP/entities/purple_turtle.json'
+    const query = mockQuery({ assets: { [path]: { seedIdentifiers: ['demo:red_turtle'] } } })
+
+    await expect(resolveGroupedPreviewAssets(query, path)).resolves.toMatchObject({
+      geometries: [],
+      missing: { clientEntity: 'demo:red_turtle' }
+    })
+  })
 })
 
 describe('ownerPreviewAssets', () => {

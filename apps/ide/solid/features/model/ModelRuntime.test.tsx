@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
+import { resolveGroupedPreviewAssets } from '../../../app/features/model/previewAssets'
 import { ModelStudioView } from './ModelEditor'
 import { createSignal, flush, Loading, OBSERVE } from 'solid-js'
 import { ViewShown } from '@salplabs/ui'
@@ -134,7 +135,7 @@ vi.mock('../../../app/features/model/loadModelViewer', () => ({
 }))
 vi.mock('../../../app/features/model/previewAssets', () => ({
   resolvePreviewAssetsFromCache: async () => null,
-  resolveGroupedPreviewAssets: async () => null
+  resolveGroupedPreviewAssets: vi.fn(async () => null)
 }))
 vi.mock('../../../app/utils/bedrockFileTypes', () => ({
   resolveBedrockFileType: async () => 'geometry',
@@ -507,6 +508,29 @@ async function fixture(
     handle: () => handle
   }
 }
+it('names a missing geometry and opens the model once a vanilla release brings it', async () => {
+  const [revision, setRevision] = createSignal(0)
+  const missing = { geometries: ['geometry.test'] }
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({ geometries: [], missing } as never)
+  cleanups.push(() => vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue(null))
+  const f = await fixture(true, { block: {}, context: { revision } })
+  const api = f.runtime().api!
+  await api.exposed.reload()
+  // The fixture's own geometry; a file that names a missing one has none.
+  api.document[1](null)
+  flush()
+  expect(await f.result.findByText('Missing geometry: geometry.test')).toBeTruthy()
+
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: [{ geometryId: 'geometry.test', geometryPath, texturePaths: [] }]
+  } as never)
+  setRevision(1)
+  await vi.waitFor(() => {
+    flush()
+    expect(api.missingAssets[0]()).toBeNull()
+    expect(api.missingGeometry[0]()).toBe(false)
+  })
+})
 it('owns one native viewer/controller and preserves canonical geometry gesture undo, redo, and save', async () => {
   const f = await fixture(),
     api = f.runtime().api!

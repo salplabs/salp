@@ -1119,7 +1119,7 @@ export function useModelEditPanel(
         }
         // Retry failed seed-to-geometry discovery after the Rust index changes,
         // without replacing a successfully loaded or dirty editing session.
-        if (documentValue11 || !error[0]()) return
+        if (documentValue11 || !(error[0]() || session.missingAssets[0]())) return
         if (indexRetryTimer) clearTimeout(indexRetryTimer)
         indexRetryTimer = setTimeout(() => {
           indexRetryTimer = null
@@ -1410,6 +1410,7 @@ export function useModelEditPanel(
     retryLinkedAssets,
     /** The entity draws no geometry yet: Model Studio offers to set one up. */
     missingGeometry: session.missingGeometry,
+    missingAssets: session.missingAssets,
     /** Edit the geometry the studio just gave the entity. */
     useGeometry: (geometryPath: string, geometryId: string) =>
       session.useGeometry(geometryPath, geometryId),

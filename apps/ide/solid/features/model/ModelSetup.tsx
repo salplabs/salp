@@ -354,7 +354,13 @@ export function ModelGeometrySetupCard(props: {
     <SetupFrame
       label="Set up geometry"
       icon="box"
-      title={block ? 'This block draws the default cube' : 'This entity draws no geometry'}
+      title={
+        props.api.missingAssets[0]()
+          ? 'Its geometry is missing'
+          : block
+            ? 'This block draws the default cube'
+            : 'This entity draws no geometry'
+      }
       description={
         block
           ? 'Give it a model of its own, or use one your project or vanilla has.'

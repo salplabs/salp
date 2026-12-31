@@ -26,6 +26,7 @@ import {
 import type { ModelPaneModel } from './contracts'
 import { StudioOpening } from '../studio/StudioOpening'
 import { useModelRuntime } from './useModelRuntime'
+import { MissingAssetsNotice } from './MissingAssetsNotice'
 import { ModelViewport } from './ModelViewport'
 import { ModelAnimationDialogs } from './ModelAnimationDialogs'
 import { ModelCodeContext } from './ModelCodeContext'
@@ -359,7 +360,8 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
                     when={!api.missingGeometry[0]()}
                     fallback={
                       <div class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4">
-                        <div class="w-full max-w-sm">
+                        <div class="flex w-full max-w-sm flex-col gap-2">
+                          <MissingAssetsNotice missing={api.missingAssets[0]()} />
                           <ModelGeometrySetupCard api={api} preview={studio.preview} />
                         </div>
                       </div>

@@ -54,10 +54,18 @@ export type ResolvedAnimationAssets = {
 /** Seed kinds that can resolve into a grouped model preview. */
 export type GroupedPreviewSeedKind = 'geometry' | 'clientEntity' | 'block' | 'entity' | 'attachable'
 
+/** What a model needs that neither the project nor vanilla has. */
+export type MissingModelAssets = {
+  /** The entity no client entity draws. */
+  clientEntity?: string
+  geometries: string[]
+}
+
 export type ResolvedGroupedPreviewAssets = {
   seedPath: string
   seedKind: GroupedPreviewSeedKind
   owners: AnimationOwner[]
   geometries: GroupedGeometryEntry[]
+  missing?: MissingModelAssets
   attachableContext?: AttachablePreviewContext
 }

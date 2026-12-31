@@ -6,6 +6,8 @@ import {
   Select,
   ToolbarButton,
   ToolbarToggleButton,
+  ViewportNotice,
+  ViewportSlot,
   ViewportStatus,
   ViewportToolbar,
   ViewportToolRail
@@ -14,6 +16,7 @@ import {
   MODEL_ROTATION_SNAP_STEPS,
   MODEL_SNAP_STEPS
 } from '../../../app/features/model/runtime/useModelSelectionState'
+import { MissingAssetsNotice } from './MissingAssetsNotice'
 import { ModelPlayBar, type ScenarioPanel } from './ModelPlayBar'
 import { ModelItemDisplayMenu, ModelItemDisplayStatus } from './ModelItemDisplay'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
@@ -245,6 +248,19 @@ export function ModelViewport(
             />
           </Show>
         </div>
+      </Show>
+      <Show when={!props.preview.loading[0]()}>
+        {/* Above the play bar of the studio. */}
+        <ViewportSlot position="bottom-center" class={props.api ? 'bottom-24!' : undefined}>
+          <Show when={props.preview.undrawnReason[0]()}>
+            {reason => (
+              <ViewportNotice role="status" icon="info">
+                {reason()}
+              </ViewportNotice>
+            )}
+          </Show>
+          <MissingAssetsNotice missing={props.preview.missingAssets[0]()} />
+        </ViewportSlot>
       </Show>
       <Show when={props.preview.loading[0]()}>
         <div

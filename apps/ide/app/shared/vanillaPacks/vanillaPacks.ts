@@ -100,6 +100,13 @@ type VanillaPacksOptions = {
   releaseChanged?(): void
 }
 
+/**
+ * Whether what vanilla draws is missing: no usable release, or one installing
+ * or failed. Quiet while the first check runs.
+ */
+export const lacksVanillaPacks = ({ status, install }: VanillaPacksState) =>
+  install.kind !== 'idle' || status.kind === 'missing' || status.kind === 'error'
+
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 const sameRelease = (left: VanillaVersion, right: VanillaVersion) =>

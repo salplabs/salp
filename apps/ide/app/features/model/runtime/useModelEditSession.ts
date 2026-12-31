@@ -22,7 +22,7 @@ import {
 import { modelPreviewSeedKindForPath } from '../modelKinds'
 import { canonicalModelSource as canonicalResourceSource } from '../modelResourceSources'
 import { resolveGroupedPreviewAssets, resolvePreviewAssetsFromCache } from '../previewAssets'
-import type { AttachablePreviewContext, GroupedGeometryEntry } from '../types'
+import type { AttachablePreviewContext, GroupedGeometryEntry, MissingModelAssets } from '../types'
 import { useModelResourceCapture } from './useModelResourceCapture'
 import type { ModelSidePanel } from './useModelSelectionState'
 import { assertPhase } from '@salplabs/task-queue'
@@ -134,6 +134,8 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   const seedGroupedGeometries = ref<GroupedGeometryEntry[]>([])
   /** The entity or attachable draws no geometry yet: the studio offers to set one up. */
   const missingGeometry = ref(false)
+  /** Why it draws none although it names one. */
+  const missingAssets = ref<MissingModelAssets | null>(null)
   /** A geometry the studio just made or linked for the file at `path`, before the index knows it. */
   let geometryHint: { path: string; entry: GroupedGeometryEntry } | null = null
   const attachableContext = ref<AttachablePreviewContext | null>(null)
@@ -601,6 +603,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     options.animateStatus[1](null)
     options.stopAnimateTransport()
     missingGeometry[1](false)
+    missingAssets[1](null)
     let loadError: string | null = null
     let acceptedAnimationPaths: string[] = []
     let discoveredTexturePaths: string[] = []
@@ -647,6 +650,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
             (seedKind === 'block' && !options.props.path.startsWith('__vanilla__/'))
           if (!settable) throw new Error('No editable geometry found for this file.')
           missingGeometry[1](true)
+          missingAssets[1](grouped?.missing ?? null)
           return
         }
         missingGeometry[1](false)
@@ -997,6 +1001,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     activeGeometryPath,
     seedGroupedGeometries,
     missingGeometry,
+    missingAssets,
     useGeometry,
     attachableContext,
     selectedSeedGeometryId,

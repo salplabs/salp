@@ -1,4 +1,4 @@
-import { render } from '@solidjs/testing-library'
+import { fireEvent, render } from '@solidjs/testing-library'
 import { OBSERVE, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { whenSettled as settledTick } from '~/runtime/settled'
@@ -6,6 +6,8 @@ import { extractServerBlockOverlays } from '../../../app/features/serverPreview/
 import { extractServerEntityOverlays } from '../../../app/features/serverPreview/serverEntityPreview'
 import type { ViewerHandle } from '../../../app/features/model/runtime/useModelPreviewPanel'
 import type { ServerCoordinatePreviewData } from '../../../app/features/serverPreview/types'
+import { resolveGroupedPreviewAssets } from '../../../app/features/model/previewAssets'
+import { vanillaPacks } from '../../../app/shared/vanillaPacks'
 import { createPreviewResource } from '../../../app/workbench/resources/editorResources'
 import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'
 import { ServerCoordinateEditor } from './ServerCoordinateEditor'
@@ -38,7 +40,7 @@ vi.mock('../../../app/features/model/loadModelViewer', () => ({
 }))
 vi.mock('../../../app/features/model/previewAssets', () => ({
   resolvePreviewAssetsFromCache: async () => null,
-  resolveGroupedPreviewAssets: async () => null
+  resolveGroupedPreviewAssets: vi.fn(async () => null)
 }))
 vi.mock('../../../app/utils/bedrockFileTypes', () => ({
   resolveBedrockFileType: async () => 'server_entity',
@@ -51,6 +53,7 @@ afterEach(() => {
     .reverse()
     .forEach(dispose => dispose())
   views.length = 0
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 it.each([
@@ -132,5 +135,51 @@ it.each([
     ).toEqual([])
     view.unmount()
     expect(views[0]!.dispose).toHaveBeenCalledTimes(1)
+  }
+)
+
+it.each([
+  [{ geometries: ['geometry.skeleton.stray'] }, 'Missing geometry: geometry.skeleton.stray', true],
+  [{ clientEntity: 'minecraft:bat', geometries: [] }, 'No client entity for minecraft:bat', true],
+  [{ clientEntity: 'demo:turtle', geometries: [] }, 'No client entity for demo:turtle', false]
+])(
+  'names what is missing and offers vanilla if it may have it: %o',
+  async (missing, text, offered) => {
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+      geometries: [],
+      missing
+    } as never)
+    vi.spyOn(vanillaPacks, 'state').mockReturnValue({
+      status: { kind: 'missing' },
+      install: { kind: 'idle' }
+    })
+    const request = vi.spyOn(vanillaPacks, 'request').mockResolvedValue('cancelled')
+    const source = '{}'
+    const data = createPreviewResource<ServerCoordinatePreviewData>('server:data', () => {})
+    const viewer = createPreviewResource<ViewerHandle>('server:viewer', view => view.dispose())
+    const f = await canonicalFeatureFixture('server-entity-preview', source, () => ({
+      path: 'BP/entities/jungle_skeleton.json',
+      context: {
+        readText: async () => source,
+        parseJsonc: async (text: string) => JSON.parse(text)
+      },
+      previewResource: data,
+      viewerResource: viewer,
+      extractor: extractServerEntityOverlays,
+      title: 'Coordinates',
+      description: 'Source overlays'
+    }))
+    const view = render(() => <ServerCoordinateEditor model={f.model()} />)
+    cleanups.push(() => {
+      view.unmount()
+      f.dispose()
+      data.dispose()
+      viewer.dispose()
+    })
+    expect(await view.findByText(text)).toBeTruthy()
+    const install = view.queryByRole('button', { name: 'Install ZIP…' })
+    expect(!!install).toBe(offered)
+    if (install) fireEvent.click(install)
+    expect(request).toHaveBeenCalledTimes(offered ? 1 : 0)
   }
 )

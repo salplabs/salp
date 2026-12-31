@@ -149,6 +149,7 @@ import { resolveBuiltinBlockPreviewAssets, resolveGroupedPreviewAssets } from '.
 import type {
   AttachablePreviewContext,
   GroupedGeometryEntry,
+  MissingModelAssets,
   ModelPreviewSelection
 } from '../types'
 import type { ModelViewportSettings } from './useModelSelectionState'
@@ -428,6 +429,9 @@ export function useModelPreviewPanel(
   const loading = ref(true)
   const error = ref<string | null>(null)
   const status = ref<string | null>(null)
+  /** Why a preview that may stay empty (`allowEmptyModel`) draws no model. */
+  const undrawnReason = ref<string | null>(null)
+  const missingAssets = shallowRef<MissingModelAssets | null>(null)
   const geometry = shallowRef<GeometryEntry | null>(null)
   const groupedGeometries = ref<GroupedGeometryEntry[]>([])
   const connectedGeometries = ref<string[]>([])
@@ -955,7 +959,7 @@ export function useModelPreviewPanel(
     instance.setEditing(props.editSelection ?? null, mode, props.editExtraSelections ?? [])
   }
 
-  async function showOverlayOnly(generation: number) {
+  async function showOverlayOnly(generation: number, reason: string | null) {
     if (!runtimeSession.isCurrent(generation)) return
     groupedGeometries[1]([])
     connectedGeometries[1]([])
@@ -963,7 +967,7 @@ export function useModelPreviewPanel(
     connectedTextures[1]([])
     selectedTexture[1](null)
     error[1](null)
-    status[1]('No connected client entity — showing coordinate overlays only.')
+    undrawnReason[1](reason)
     await applyGeometry(EMPTY_GEOMETRY, null, generation)
   }
 
@@ -1574,6 +1578,8 @@ export function useModelPreviewPanel(
     loading[1](true)
     error[1](null)
     status[1](null)
+    undrawnReason[1](null)
+    missingAssets[1](null)
     const early = awaitsIndex()
     // Wait a frame so the host has layout; never put <canvas> in the template
     // (replacing it would discard the imperative WebGL context).
@@ -1603,11 +1609,10 @@ export function useModelPreviewPanel(
     void openBlock()
 
     try {
-      if (!ctx && props.allowEmptyModel) {
-        await showOverlayOnly(generation)
+      if (!ctx) {
+        await showOverlayOnly(generation, null)
         return
       }
-      if (!ctx) return
       // The editor's own geometry: an empty one (a new file) is a model to start building.
       if (props.geometryOverride) {
         connectedGeometries[1]([
@@ -1633,18 +1638,18 @@ export function useModelPreviewPanel(
         return
       }
       status[1]('Resolving connected assets…')
-      let grouped: Awaited<ReturnType<typeof resolveGroupedPreviewAssets>> = null
-      try {
-        grouped = await (() =>
-          resolveGroupedPreviewAssets(ctx, props.path, modelPreviewSeedKindForPath(props.path)))()
-      } catch (cause) {
-        if (!props.allowEmptyModel) throw cause
-      }
+      const seedKind = modelPreviewSeedKindForPath(props.path)
+      const grouped = await resolveGroupedPreviewAssets(ctx, props.path, seedKind)
       if (!runtimeSession.isCurrent(generation)) {
         return
       }
+      missingAssets[1](grouped?.missing ?? null)
+      const showNoModel = async (reason: string) => {
+        if (props.allowEmptyModel) await showOverlayOnly(generation, reason)
+        else error[1](reason)
+      }
       const applyBuiltinBlock = async (): Promise<boolean> => {
-        if (modelPreviewSeedKindForPath(props.path) !== 'block') return false
+        if (seedKind !== 'block') return false
         const builtin = await resolveBuiltinBlockPreviewAssets(ctx, props.path).catch(() => null)
         if (!runtimeSession.isCurrent(generation) || !builtin) return false
         const previousSelectedTexture = selectedTexture[0]()
@@ -1673,13 +1678,12 @@ export function useModelPreviewPanel(
         void resting.then(state => {
           if (runtimeSession.isCurrent(generation)) entityState[1](state)
         })
-        if (props.allowEmptyModel) {
-          await showOverlayOnly(generation)
+        if (grouped?.missing) {
+          // `missingAssets` says why; only the overlays are left to draw.
+          if (props.allowEmptyModel) await showOverlayOnly(generation, null)
           return
         }
-        error[1](
-          'No geometry found for this file. Try again after the language server indexes the project.'
-        )
+        await showNoModel('No geometry found for this file.')
         return
       }
 
@@ -1722,24 +1726,23 @@ export function useModelPreviewPanel(
       }
       if (!parsed) {
         if (isBuiltinBlockGeometryId(geometryId) && (await applyBuiltinBlock())) return
-        if (props.allowEmptyModel) {
-          await showOverlayOnly(generation)
-          return
-        }
-        error[1](
+        await showNoModel(
           geometryId
             ? `Geometry "${geometryId}" not found in ${entry.geometryPath}`
             : `Could not parse geometry in ${entry.geometryPath}`
         )
         return
       }
-      if (!props.allowEmptyModel && !hasPreviewableGeometry(parsed)) {
-        error[1](`Geometry "${geometryId ?? 'unknown'}" has no renderable cubes or meshes.`)
-        return
-      }
-      if (props.allowEmptyModel && !hasPreviewableGeometry(parsed)) {
-        if (isBuiltinBlockGeometryId(geometryId) && (await applyBuiltinBlock())) return
-        await showOverlayOnly(generation)
+      if (!hasPreviewableGeometry(parsed)) {
+        if (
+          props.allowEmptyModel &&
+          isBuiltinBlockGeometryId(geometryId) &&
+          (await applyBuiltinBlock())
+        )
+          return
+        await showNoModel(
+          `Geometry "${geometryId ?? 'unknown'}" has no renderable cubes or meshes.`
+        )
         return
       }
 
@@ -1773,11 +1776,12 @@ export function useModelPreviewPanel(
       status[1](locatorOnlyWarning(parsed))
     } catch (err) {
       if (runtimeSession.isCurrent(generation)) {
+        const reason = err instanceof Error ? err.message : String(err)
         if (props.allowEmptyModel) {
-          await showOverlayOnly(generation)
+          await showOverlayOnly(generation, reason)
         } else {
           drawnGeometry = null
-          error[1](err instanceof Error ? err.message : String(err))
+          error[1](reason)
         }
       }
     } finally {
@@ -3479,6 +3483,8 @@ export function useModelPreviewPanel(
     loading,
     error,
     status,
+    undrawnReason,
+    missingAssets,
     selectedBiomeTintId,
     biomeTintEnabled,
     biomeTintLayerSelection,

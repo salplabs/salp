@@ -398,6 +398,42 @@ describe('model texture lifecycle', () => {
     }
   )
 
+  it('says why a preview shows only its overlays', async () => {
+    const f = fixture(true, { allowEmptyModel: true })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    expect(f.api.undrawnReason[0]()).toBe('No geometry found for this file.')
+
+    vi.mocked(resolveGroupedPreviewAssets).mockRejectedValueOnce(new Error('Lookup failed'))
+    await f.api.exposed.reload()
+    expect(f.api.undrawnReason[0]()).toBe('Lookup failed')
+  })
+
+  it.each([true, false])(
+    'reports what is missing until a reload finds it (overlays: %s)',
+    async allowEmptyModel => {
+      vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
+        geometries: [],
+        missing: { geometries: ['geometry.test'] }
+      } as never)
+      const [revision, setRevision] = createSignal(0)
+      const f = fixture(true, { allowEmptyModel, context: { revision } })
+      await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+      expect(f.api.missingAssets[0]()).toEqual({ geometries: ['geometry.test'] })
+      expect(f.api.undrawnReason[0]()).toBeNull()
+      expect(f.api.error[0]()).toBeNull()
+
+      // Installing a vanilla release advances the revision.
+      vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
+        geometries: [
+          { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [] }
+        ]
+      } as never)
+      setRevision(1)
+      await vi.waitFor(() => expect(f.api.missingAssets[0]()).toBeNull())
+      await vi.waitFor(() => expect(viewers.at(-1)?.viewport).toBe('framed geometry.test'))
+    }
+  )
+
   it('keeps loading without a project and loads once it is there', async () => {
     const f = fixture(true, { allowEmptyModel: true })
     await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
