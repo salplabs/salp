@@ -34,7 +34,7 @@ function setup() {
     upsertAnimation: vi.fn(),
     removeAnimation: vi.fn(() => true),
     stopAnimation: vi.fn(),
-    setEffectLayer: vi.fn(),
+    setEffectLayer: vi.fn((_layer: string, _parts: { player?: unknown }) => true),
     listAnimationIds: () => ['walk']
   }
   const context = {

@@ -1,9 +1,6 @@
 import type { AnimationDocument } from '@salpland/editor-model'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
-import { resolvePreviewTextureSource } from '~/shared/preview/assetStore'
-import { ParticleRuntime } from '@salpland/particle-renderer'
 import type { ParticleDocument } from '@salpland/particle-renderer/core'
-import { resolveParticleDocument } from '../shared/particleDocuments'
 
 /** Collect unique particle effect short names referenced by clip particle_effects stamps. */
 export function collectParticleEffectNames(document: AnimationDocument): string[] {
@@ -23,27 +20,10 @@ export function collectParticleEffectNames(document: AnimationDocument): string[
   return [...names]
 }
 
-type ParticleEffectsContext = Pick<
+export type ParticleEffectsContext = Pick<
   ModelPreviewContext,
   'requestLightningFind' | 'readText' | 'readBytes' | 'parseJsonc' | 'assetStore'
 >
-
-/** A particle runtime resolving its documents and textures through the project. */
-export function createParticleRuntime(context: ParticleEffectsContext): ParticleRuntime {
-  return new ParticleRuntime({
-    fixedStep: 1 / 60,
-    maxSubSteps: 8,
-    maxParticles: 1000,
-    assets: {
-      resolveParticle: (reference, sourcePath) =>
-        resolveParticleDocument(context, reference, sourcePath),
-      resolveTexture: (reference, sourcePath) =>
-        context.assetStore
-          ? context.assetStore.resolveAssetReference(reference, sourcePath)
-          : resolvePreviewTextureSource(context, reference, sourcePath)
-    }
-  })
-}
 
 /**
  * Resolve one short name through the owners' `particle_effects` mappings and

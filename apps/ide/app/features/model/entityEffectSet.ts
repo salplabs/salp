@@ -15,7 +15,6 @@ import { assetPathsMatch } from '~/shared/preview/assetStore'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import {
-  createParticleRuntime,
   particleIdentifierFromJson,
   particleTexturePath,
   readParticleEffect
@@ -55,8 +54,11 @@ export type EffectLayer = 'editor' | 'entity'
 export type EffectLayerViewer = {
   setParticleEffects?: (effects: ReadonlyMap<string, ParticleDocument>) => void
   particleEffectsLoaded?: (names: readonly string[]) => void
-  /** Spawn `layer`'s particles into `runtime` and play its sounds through `player`; the viewer owns both. */
-  setEffectLayer?: (layer: EffectLayer, effects: EffectLayerParts) => void
+  /**
+   * Spawn `layer`'s particles into `runtime` and play its sounds through
+   * `player`; the viewer owns both. False when the viewer is gone.
+   */
+  setEffectLayer?: (layer: EffectLayer, effects: EffectLayerParts) => boolean
   /** Detach `layer`'s parts while they are still these; reports which it detached and disposed. */
   clearEffectLayer?: (
     layer: EffectLayer,
@@ -116,6 +118,8 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
   const sources = new Map<EffectSource, EffectNames>()
   const ownersBySource = new Map<EffectSource, EffectOwners>()
   let owners: EffectOwners = { paths: [] }
+  /** The simulation, loaded with the first particle: most entities have none. */
+  let particleRuntime: typeof import('./particleEffectRuntime') | undefined
 
   const particles = new Map<string, ParticleDocument>()
   /**
@@ -242,13 +246,18 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
 
     const started = epoch
     const { paths, seed } = owners
-    const [particleResults, soundResult] = await Promise.all([
+    const [particleResults, soundResult, simulation] = await Promise.all([
       Promise.all(particleTodo.map(name => readParticleEffect(context, name, paths))),
       soundTodo.length
         ? resolveSoundEffects(context, soundTodo, paths, seed).catch(() => null)
-        : Promise.resolve(null)
+        : Promise.resolve(null),
+      neededParticles.size ? import('./particleEffectRuntime') : undefined
     ])
     if (!lifetime.isCurrent()) return false
+    if (simulation && !particleRuntime) {
+      particleRuntime = simulation
+      addMissingRuntimes()
+    }
     // Owners changed meanwhile: callers wait for the pass that uses the new ones.
     if (started !== epoch) return true
 
@@ -403,7 +412,7 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     }
   }
 
-  function createRuntime(): ParticleRuntime {
+  function createRuntime({ createParticleRuntime }: NonNullable<typeof particleRuntime>) {
     const runtime = createParticleRuntime(context)
     const dispose = runtime.dispose.bind(runtime)
     let released = false
@@ -415,6 +424,16 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     }
     runtimes.add(runtime)
     return runtime
+  }
+
+  /** Give the layers that were attached before the simulation loaded a runtime. */
+  function addMissingRuntimes() {
+    for (const [viewer, layers] of attachments)
+      for (const [layer, { parts }] of layers) {
+        if (!viewer.setEffectLayer || !particleRuntime) continue
+        parts.runtime = createRuntime(particleRuntime)
+        viewer.setEffectLayer(layer, { runtime: parts.runtime })
+      }
   }
 
   function attach(
@@ -440,7 +459,7 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     }
     if (viewer.setEffectLayer) {
       const create = options.createSoundPlayer ?? createAnimationSoundPlayer
-      const runtime = createRuntime()
+      const runtime = particleRuntime && createRuntime(particleRuntime)
       attachment.parts = {
         runtime,
         player: create(sounds, {
@@ -448,12 +467,9 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
           onError: message => attachment.onSoundError?.(message)
         })
       }
-      viewer.setEffectLayer(layer, attachment.parts)
+      const isTaken = viewer.setEffectLayer(layer, attachment.parts)
       // A viewer that is already gone disposes what it was handed: keep nothing for it.
-      if (!runtimes.has(runtime)) {
-        attachment.parts.player?.dispose()
-        return () => {}
-      }
+      if (!isTaken) return () => {}
     }
     const parts = attachment.parts
     // Only the entity layer has controller states, which start their particles as they load.

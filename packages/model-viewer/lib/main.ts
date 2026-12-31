@@ -1583,12 +1583,12 @@ export class ModelEditorViewport {
   /**
    * Spawn `layer`'s particles into `runtime` and play its sounds through
    * `player`: the editor clips' (timeline) or the entity's (Play), each on its
-   * own clock. The viewer owns both from now.
+   * own clock. The viewer owns both from now. False when it is disposed.
    */
   setEffectLayer(
     layer: EffectLayer,
     effects: { runtime?: ParticleRuntime; player?: AnimationSoundPlayer }
-  ) {
+  ): boolean {
     const { runtime, player } = effects
     if (this.disposed) {
       try {
@@ -1596,7 +1596,7 @@ export class ModelEditorViewport {
       } finally {
         player?.dispose()
       }
-      return
+      return false
     }
     const animator = this.model.animator
     if (runtime) {
@@ -1608,6 +1608,7 @@ export class ModelEditorViewport {
       else animator.setEntitySoundPlayer(player)
     }
     this.requestRendering()
+    return true
   }
 
   /**

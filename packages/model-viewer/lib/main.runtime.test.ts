@@ -374,7 +374,7 @@ it('clears a failed particle runtime without touching its replacement', () => {
     model: { animator: Animator }
     scene: Scene
     requestRendering(): void
-    setEffectLayer(layer: 'editor', effects: { runtime: ParticleRuntime }): void
+    setEffectLayer(layer: 'editor', effects: { runtime: ParticleRuntime }): boolean
     clearEffectLayer(
       layer: 'editor',
       expected: { runtime: ParticleRuntime }
