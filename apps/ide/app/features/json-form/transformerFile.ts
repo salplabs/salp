@@ -1,12 +1,10 @@
 import { requestJsonTransformers } from '@salpland/ide-runtime/browser'
 import type { JsonTransformers, LanguageServerConnection } from '@salpland/ide-runtime/protocol'
 import {
-  applyStructuredTransformerEdit,
-  applyTransformerEdit,
+  planTransformerEdit,
   type FormDocument,
   type TransformerEdit
 } from '@salpland/editor-json-form'
-import { changesTo } from '@salpland/pegea/document'
 import { Cell } from '~/utils/cell'
 
 const PAUSE_MS = 120
@@ -97,19 +95,26 @@ export class TransformerFile {
     const { now } = this.state
     if (!now || form.isReadonly) return false
     const { document } = form
-    const source = document.text.toString()
-    const structured =
-      edit.kind === 'comment' ? null : applyStructuredTransformerEdit(source, now.comment, edit)
-    const next = structured?.source ?? applyTransformerEdit(source, now.comment, edit)
-    if (next === null) {
+    const change = planTransformerEdit(document.text, now.comment, edit)
+    if (!change) {
       this.load(0)
       return false
     }
-    const changes = changesTo(document.text, next)
+    const { from, to, insert, comment } = change
+    if (from === to && !insert) return false
+    if (to - from === insert.length && document.text.slice(from, to) === insert) return false
+    const previousHead = this.head
     // The places in the comment are known already, so the next edit doesn't wait for the server.
-    if (structured) this.head = next.slice(0, this.end + next.length - source.length)
-    if (!changes.length || !document.edit({ changes })) return false
-    if (structured) this.state.set({ ...now, comment: structured.comment })
+    if (comment !== undefined) {
+      const head = this.readHead()
+      if (to <= head.length) this.head = head.slice(0, from) + insert + head.slice(to)
+    }
+    const changes = [{ from, to, insert: document.text.create(insert) }]
+    if (!document.edit({ changes })) {
+      this.head = previousHead
+      return false
+    }
+    if (comment !== undefined) this.state.set({ ...now, comment })
     else this.load(0)
     return true
   }
