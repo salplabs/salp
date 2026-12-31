@@ -345,6 +345,23 @@ it('asks once for a word that the server knows nothing for', async () => {
   expect(requests()).toBe(4)
 })
 
+it('asks again on the next line after a word that the server knows nothing for', async () => {
+  const { type, answer, model, requests } = await open('', { languageId: 'mcfunction' })
+  type('zz')
+  await answer([])
+  typeText(model, '\n')
+  type('s')
+  expect(requests()).toBe(2)
+})
+
+it('takes an empty answer at the end of the text', async () => {
+  const { type, answer, features, requests } = await open('', { languageId: 'mcfunction' })
+  features.completion.open()
+  await answer([])
+  type('s')
+  expect(requests()).toBe(2)
+})
+
 it('asks again for a word if a request failed, or if an extension decides', async () => {
   const { type, server, requests } = await open('{ "" }', { caret: 3 })
   type('m')

@@ -179,8 +179,12 @@ export class Completion {
   readonly #updated = ({ changes }: Update): void => {
     if (this.#nothingAt >= 0 && changes.length) {
       const [{ from, to, insert }] = changes as [Change]
-      const isTyped = changes.length === 1 && from === this.#nothingAt && to === from
-      this.#nothingAt = isTyped ? to + insert.length : -1
+      const isLonger =
+        changes.length === 1 &&
+        from === this.#nothingAt &&
+        to === from &&
+        continuesList(this.file.languageId, insert.toString(), false)
+      this.#nothingAt = isLonger ? to + insert.length : -1
     }
     if ((!this.#list && !this.#call) || this.#isAccepting) return
     const { selection } = this.view.model
@@ -449,6 +453,7 @@ function rangeOfItem(
 function wordStart(text: Snapshot['text'], position: number): number {
   const { anchor, head } = wordAt(text, position)
   const start = Math.min(anchor, head)
+  if (start >= position) return position
   return /^[\p{L}\p{N}_]/u.test(text.slice(start, start + 1)) ? start : position
 }
 
