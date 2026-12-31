@@ -29,6 +29,7 @@ mod schema_graph;
 #[cfg(any(test, feature = "compile"))]
 mod schema_reach;
 
+mod spelling;
 mod validation;
 mod validator;
 #[cfg(test)]

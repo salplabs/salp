@@ -138,8 +138,8 @@ impl<'d> Walk<'_, 'd> {
         value: salp_syntax::Span,
     ) {
         let known = self.automaton.labels(state).filter(|label| *label != ITEMS);
-        let suggestion = validator::suggest(name, known);
-        let message = validator::did_you_mean(format!("Unknown property `{name}`."), suggestion);
+        let suggestion = spelling::suggest(name, known);
+        let message = spelling::did_you_mean(format!("Unknown property `{name}`."), suggestion);
         let pointer = pointer_of(&self.path);
         // The member may be a new one: never offer to delete it.
         let fixes = suggestion
