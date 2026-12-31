@@ -18,6 +18,21 @@ it('evaluates only finite arithmetic', () => {
   expect(formatStudioNumber(1 / 3)).toBe('0.3333')
 })
 
+it.each([
+  ['en-US', '1,000', 1000],
+  ['en-US', '1,000*2 + 0,5', 2000.5],
+  ['en-US', '1,000,000.5', 1000000.5],
+  ['en-US', '0.0000001e7+1', 2],
+  ['de-DE', '1.000,5', 1000.5],
+  ['de-DE', '1,125', 1.125],
+  // The field itself writes fractions with a point.
+  ['de-DE', '1.125', 1.125]
+])('reads numbers like the plain number field: %s %s', (language, typed, value) => {
+  const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue(language)
+  expect(evaluateNumberExpression(typed)).toBe(value)
+  locale.mockRestore()
+})
+
 it('commits typed arithmetic once on Enter, steps with arrows and reverts on Escape', () => {
   const change = vi.fn()
   function Fixture() {

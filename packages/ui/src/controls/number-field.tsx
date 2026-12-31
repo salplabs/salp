@@ -10,6 +10,7 @@ import {
   resolveControlSlots,
   type ControlChrome
 } from './shared'
+import { parseNumber, readDecimalMark } from './number-text'
 
 export type NumberFieldProps = ControlChrome & {
   /** An empty field is represented by null, never NaN. */
@@ -32,30 +33,6 @@ export type NumberFieldProps = ControlChrome & {
 const HOLD_DELAY = 400
 const HOLD_REPEAT = 60
 
-type DecimalMark = '.' | ','
-let decimalMark: { language: string; mark: DecimalMark } | undefined
-/** The decimal mark of the browser's language. Kept, as asking for it takes longer than a key. */
-function readDecimalMark(): DecimalMark {
-  const { language } = navigator
-  if (decimalMark?.language !== language) {
-    const parts = new Intl.NumberFormat(language, { numberingSystem: 'latn' }).formatToParts(0.5)
-    const isComma = parts.some(part => part.type === 'decimal' && part.value === ',')
-    decimalMark = { language, mark: isComma ? ',' : '.' }
-  }
-  return decimalMark!.mark
-}
-/**
- * Numbers in groups, by the decimal mark of their language: 1,000,000.5 or 1.000.000,5, and with
- * spaces or apostrophes in both, but one of them per number. India also has groups of two. No number
- * in groups starts with a zero, so 0,125 is a fraction everywhere.
- */
-const GROUPED: Record<DecimalMark, RegExp> = {
-  '.': /^[+-]?[1-9]\d{0,2}([,\s'’])(\d{2,3}\1)*\d{3}(\.\d*)?(e[+-]?\d+)?$/i,
-  ',': /^[+-]?[1-9]\d{0,2}([.\s'’])(\d{2,3}\1)*\d{3}(,\d*)?(e[+-]?\d+)?$/i
-}
-/** A thousand and more in one language and a fraction in another, like 1.125. */
-const AMBIGUOUS = /^[+-]?[1-9]\d{0,2}\.\d{3}(e[+-]?\d+)?$/i
-
 /** Rounds away what binary fractions add, like 0.30000000000000004. */
 const exact = (value: number) => (Number.isInteger(value) ? value : Number(value.toPrecision(12)))
 /** With the decimal mark of the browser's language, so that an edited 1.125 is read as it was meant. */
@@ -67,23 +44,6 @@ const format = (value: number | null) => {
     : plain
   return text.includes('.') ? text.replace('.', readDecimalMark()) : text
 }
-/**
- * Undefined while the text isn't a number yet, like a lone minus sign. A comma and a point both
- * start a fraction, except where the browser's language would write the text with groups. There a
- * lone point is refused if it could be either, as a wrong guess would be a thousand times off.
- */
-const parse = (text: string): number | null | undefined => {
-  const typed = text.normalize('NFKC').trim()
-  if (!typed) return null
-  const mark = readDecimalMark()
-  if (mark === ',' && AMBIGUOUS.test(typed)) return undefined
-  const ungrouped = GROUPED[mark].test(typed)
-    ? typed.replace(mark === '.' ? /[,\s'’]/g : /[.\s'’]/g, '')
-    : typed
-  const value = Number(ungrouped.replace(',', '.'))
-  return Number.isFinite(value) ? value : undefined
-}
-
 /**
  * A number with steppers. Typing reports each number within the bounds; leaving the field or Enter
  * brings the rest into them. Arrow and Page keys step, with Shift ten times and with Alt a tenth.
@@ -121,13 +81,13 @@ export function NumberField(source: NumberFieldProps) {
       if (text === null) before = props.value
       lastSeen = props.value
       setDraft(input.value)
-      const value = parse(input.value)
+      const value = parseNumber(input.value)
       if (value === null || (value !== undefined && clamp(value) === exact(value))) report(value)
     })
   const commit = () =>
     untrack(() => {
       if (text === null) return
-      const value = parse(text)
+      const value = parseNumber(text)
       setDraft(null)
       if (locked()) return
       if (value === undefined) report(valueWithoutEdit())
@@ -136,7 +96,7 @@ export function NumberField(source: NumberFieldProps) {
   const stepBy = (amount: number) =>
     untrack(() => {
       if (locked()) return
-      const typed = text === null ? props.value : parse(text)
+      const typed = text === null ? props.value : parseNumber(text)
       // Some owners ignore that the field was emptied, and keep their value.
       const from = typed === undefined ? valueWithoutEdit() : (typed ?? props.value)
       setDraft(null)
