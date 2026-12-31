@@ -67,10 +67,10 @@ function create<T extends Lines>(
  * so `Edits` never overlaps ranges or strands commas.
  */
 export class TapeEditor<T extends Lines = Text> {
-  private readonly removed = new Map<number, Set<number>>()
-  private readonly addedObjects = new Map<number, Map<string, unknown>>()
-  private readonly addedItems = new Map<number, unknown[]>()
-  private readonly replaced = new Map<number, unknown>()
+  private removed: Map<number, Set<number>> | undefined
+  private addedObjects: Map<number, Map<string, unknown>> | undefined
+  private addedItems: Map<number, unknown[]> | undefined
+  private replaced: Map<number, unknown> | undefined
 
   constructor(
     readonly tape: Tape<T>,
@@ -78,7 +78,7 @@ export class TapeEditor<T extends Lines = Text> {
   ) {}
 
   replace(entry: number, value: unknown): void {
-    this.replaced.set(entry, value)
+    ;(this.replaced ??= new Map()).set(entry, value)
   }
 
   rename(entry: number, key: string): void {
@@ -88,8 +88,9 @@ export class TapeEditor<T extends Lines = Text> {
   remove(entry: number): boolean {
     if (entry <= 0) return false
     const parent = this.tape.parent(entry)
-    let set = this.removed.get(parent)
-    if (!set) this.removed.set(parent, (set = new Set()))
+    const map = (this.removed ??= new Map())
+    let set = map.get(parent)
+    if (!set) map.set(parent, (set = new Set()))
     set.add(entry)
     return true
   }
@@ -98,27 +99,23 @@ export class TapeEditor<T extends Lines = Text> {
     const kind = this.tape.kind(container)
     if (key === null) {
       if (kind !== ARRAY) return false
-      let items = this.addedItems.get(container)
-      if (!items) this.addedItems.set(container, (items = []))
+      const map = (this.addedItems ??= new Map())
+      let items = map.get(container)
+      if (!items) map.set(container, (items = []))
       items.push(value)
       return true
     }
     if (kind !== OBJECT) return false
-    let members = this.addedObjects.get(container)
-    if (!members) this.addedObjects.set(container, (members = new Map()))
+    const map = (this.addedObjects ??= new Map())
+    let members = map.get(container)
+    if (!members) map.set(container, (members = new Map()))
     members.set(key, value)
     return true
   }
 
-  /** Sets a value at `segments`, creating missing intermediate containers, or removes when `undefined`. */
-  setPath(segments: readonly (string | number)[], value: unknown): boolean {
+  private walk(segments: readonly (string | number)[]): { entry: number; depth: number } | null {
     const { tape } = this
-    if (tape.isBroken || !tape.count) return false
-    if (!segments.length) {
-      if (value === undefined) return false
-      this.replace(0, value)
-      return true
-    }
+    if (tape.isBroken || !tape.count) return null
     let entry = 0
     let depth = 0
     while (depth < segments.length) {
@@ -139,12 +136,25 @@ export class TapeEditor<T extends Lines = Text> {
           for (let i = 0; at < end && i < index; i++) at = tape.after(at)
           if (at < end) child = at
         }
-      } else return false
+      } else return null
       if (child === NONE) break
       entry = child
       depth++
     }
-    if (depth < segments.length && this.replaced.has(entry)) {
+    return { entry, depth }
+  }
+
+  /** Sets a value at `segments`, creating missing intermediate containers, or removes when `undefined`. */
+  setPath(segments: readonly (string | number)[], value: unknown): boolean {
+    if (!segments.length) {
+      if (value === undefined || this.tape.isBroken || !this.tape.count) return false
+      this.replace(0, value)
+      return true
+    }
+    const found = this.walk(segments)
+    if (!found) return false
+    const { entry, depth } = found
+    if (depth < segments.length && this.replaced?.has(entry)) {
       return mergeInto(this.replaced.get(entry), segments, depth, value)
     }
     if (depth === segments.length) {
@@ -153,26 +163,23 @@ export class TapeEditor<T extends Lines = Text> {
       return true
     }
     if (value === undefined) return true
-    const parentKind = tape.kind(entry)
+    const parentKind = this.tape.kind(entry)
     if (parentKind > ARRAY) return false
     const first = segments[depth]!
     if (parentKind === ARRAY) {
       if (typeof first !== 'number' && !/^\d+$/.test(first)) return false
-      const nested = buildNested(segments, depth + 1, value)
-      return this.append(entry, null, nested)
+      return this.append(entry, null, buildNested(segments, depth + 1, value))
     }
     const key = String(first)
-    let members = this.addedObjects.get(entry)
-    if (!members) this.addedObjects.set(entry, (members = new Map()))
+    const map = (this.addedObjects ??= new Map())
+    let members = map.get(entry)
+    if (!members) map.set(entry, (members = new Map()))
     if (depth === segments.length - 1) {
       members.set(key, value)
       return true
     }
     const existing = members.get(key)
-    if (existing !== undefined) {
-      if (!mergeInto(existing, segments, depth + 1, value)) return false
-      return true
-    }
+    if (existing !== undefined) return mergeInto(existing, segments, depth + 1, value)
     members.set(key, buildNested(segments, depth + 1, value))
     return true
   }
@@ -193,82 +200,69 @@ export class TapeEditor<T extends Lines = Text> {
 
   /** Finds an entry by path segments, or {@link NONE}. */
   findPath(segments: readonly (string | number)[]): number {
-    const { tape } = this
-    if (tape.isBroken || !tape.count) return NONE
-    let entry = 0
-    for (let depth = 0; depth < segments.length; depth++) {
-      const segment = segments[depth]!
-      const kind = tape.kind(entry)
-      if (kind === OBJECT) entry = tape.named(entry, String(segment))
-      else if (kind === ARRAY) {
-        const index =
-          typeof segment === 'number'
-            ? segment
-            : /^\d+$/.test(segment)
-              ? Number(segment)
-              : -1
-        if (index < 0) return NONE
-        let at = entry + 1
-        const end = tape.after(entry)
-        for (let i = 0; at < end && i < index; i++) at = tape.after(at)
-        entry = at < end ? at : NONE
-      } else return NONE
-      if (entry === NONE) return NONE
-    }
-    return entry
+    const found = this.walk(segments)
+    return found && found.depth === segments.length ? found.entry : NONE
   }
 
   /** Commits collected changes into `this.edits`. */
   flush(): void {
-    const { tape, edits } = this
-    for (const [entry, value] of this.replaced) {
-      if (this.isRemoved(entry) || this.hasReplacedAncestor(entry)) continue
-      edits.replace(entry, value)
-    }
-    for (const [container, added] of this.addedObjects) {
-      if (this.isRemoved(container) || this.replaced.has(container) || this.hasReplacedAncestor(container))
-        continue
-      const removedSet = this.removed.get(container)
-      const pairs = [...added]
-      if (removedSet?.size) {
-        const removed = [...removedSet].sort((a, b) => a - b)
-        removedSet.clear()
-        // Reuse vacated slots so removeAll and appendAll never collide on one container.
-        while (removed.length && pairs.length) {
-          const old = removed.pop()!
-          const [key, value] = pairs.pop()!
-          edits.rename(old, key)
-          edits.replace(old, value)
-        }
-        if (removed.length) edits.removeAll(container, removed)
+    const { edits, replaced, addedObjects, addedItems, removed } = this
+    if (replaced) {
+      for (const [entry, value] of replaced) {
+        if (this.isRemoved(entry) || this.hasReplacedAncestor(entry)) continue
+        edits.replace(entry, value)
       }
-      if (pairs.length) edits.appendAll(container, pairs)
     }
-    this.addedObjects.clear()
-    for (const [container, items] of this.addedItems) {
-      if (this.isRemoved(container) || this.replaced.has(container) || this.hasReplacedAncestor(container))
-        continue
-      edits.appendAll(
-        container,
-        items.map(value => [null, value] as const)
-      )
+    if (addedObjects) {
+      for (const [container, added] of addedObjects) {
+        if (this.isRemoved(container) || replaced?.has(container) || this.hasReplacedAncestor(container))
+          continue
+        const removedSet = removed?.get(container)
+        const pairs = [...added]
+        if (removedSet?.size) {
+          const indices = [...removedSet].sort((a, b) => a - b)
+          removedSet.clear()
+          // Reuse vacated slots so removeAll and appendAll never collide on one container.
+          while (indices.length && pairs.length) {
+            const old = indices.pop()!
+            const [key, value] = pairs.pop()!
+            edits.rename(old, key)
+            edits.replace(old, value)
+          }
+          if (indices.length) edits.removeAll(container, indices)
+        }
+        if (pairs.length) edits.appendAll(container, pairs)
+      }
+      addedObjects.clear()
     }
-    this.addedItems.clear()
-    for (const [container, removedSet] of this.removed) {
-      if (
-        !removedSet.size ||
-        this.isRemoved(container) ||
-        this.replaced.has(container) ||
-        this.hasReplacedAncestor(container)
-      )
-        continue
-      edits.removeAll(
-        container,
-        [...removedSet].sort((a, b) => a - b)
-      )
+    if (addedItems) {
+      for (const [container, items] of addedItems) {
+        if (this.isRemoved(container) || replaced?.has(container) || this.hasReplacedAncestor(container))
+          continue
+        edits.appendAll(
+          container,
+          items.map(value => [null, value] as const)
+        )
+      }
+      addedItems.clear()
     }
-    this.removed.clear()
-    this.replaced.clear()
+    if (removed) {
+      for (const [container, removedSet] of removed) {
+        if (
+          !removedSet.size ||
+          this.isRemoved(container) ||
+          replaced?.has(container) ||
+          this.hasReplacedAncestor(container)
+        )
+          continue
+        edits.removeAll(
+          container,
+          [...removedSet].sort((a, b) => a - b)
+        )
+      }
+      removed.clear()
+    }
+    replaced?.clear()
   }
 
   finish(this: TapeEditor<Text>): Changes {
@@ -277,6 +271,7 @@ export class TapeEditor<T extends Lines = Text> {
   }
 
   private hasReplacedAncestor(entry: number): boolean {
+    if (!this.replaced) return false
     const { tape } = this
     for (let at = tape.parent(entry); at !== NONE; at = tape.parent(at))
       if (this.replaced.has(at)) return true
@@ -284,6 +279,7 @@ export class TapeEditor<T extends Lines = Text> {
   }
 
   private isRemoved(entry: number): boolean {
+    if (!this.removed) return false
     const { tape } = this
     for (let at = entry; at > 0; at = tape.parent(at))
       if (this.removed.get(tape.parent(at))?.has(at)) return true

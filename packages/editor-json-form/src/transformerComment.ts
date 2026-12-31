@@ -193,20 +193,12 @@ export function planTransformerEdit(
     let from = close
     let insert: string
     let statementStart: number
-    if (body.includes('\n')) {
-      const closeLine = lineStartOf(source, close)
-      const indent = source.slice(closeLine, close)
-      if (!indent.trim()) {
-        from = closeLine
-        insert = `${indent}* ${text}\n`
-        statementStart = closeLine + indent.length + 2
-      } else {
-        const before = source.slice(Math.max(0, close - 1), close)
-        const ignores = /^[\s/*]*salp-ignore/m.test(body)
-        const space = ignores ? '\n' : /\s$/.test(before) ? '' : ' '
-        insert = `${space}${text} `
-        statementStart = close + space.length
-      }
+    const closeLine = body.includes('\n') ? lineStartOf(source, close) : -1
+    const indent = closeLine >= 0 ? source.slice(closeLine, close) : ''
+    if (closeLine >= 0 && !indent.trim()) {
+      from = closeLine
+      insert = `${indent}* ${text}\n`
+      statementStart = closeLine + indent.length + 2
     } else {
       const before = source.slice(Math.max(0, close - 1), close)
       const ignores = /^[\s/*]*salp-ignore/m.test(body)
@@ -298,37 +290,5 @@ export function planTransformerEdit(
     to,
     insert: '',
     comment: end < comment.start + 4 ? null : { start: comment.start, end, statements }
-  }
-}
-
-/**
- * Apply an edit to the comment. Returns `null` when the offsets no longer
- * match the source (refresh the comment and try again).
- */
-export function applyTransformerEdit(
-  source: string,
-  comment: TransformerCommentSource | null,
-  edit: TransformerEdit
-): string | null {
-  const change = planTransformerEdit(source, comment, edit)
-  if (!change) return null
-  return `${source.slice(0, change.from)}${change.insert}${source.slice(change.to)}`
-}
-
-/**
- * Structured controls know exactly what they wrote. Advance their source
- * ranges locally instead of waiting for a language-server round trip between
- * edits. Free-form comment edits still use the server parser.
- */
-export function applyStructuredTransformerEdit(
-  source: string,
-  comment: TransformerCommentSource | null,
-  edit: Exclude<TransformerEdit, { kind: 'comment' }>
-): { source: string; comment: TransformerCommentSource | null } | null {
-  const change = planTransformerEdit(source, comment, edit)
-  if (!change) return null
-  return {
-    source: `${source.slice(0, change.from)}${change.insert}${source.slice(change.to)}`,
-    comment: change.comment ?? null
   }
 }

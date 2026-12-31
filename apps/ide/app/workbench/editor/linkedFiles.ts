@@ -82,7 +82,7 @@ export type LinkedTextEdit =
  * with this tab.
  */
 export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
-  const { acquire, sourceResource, readExternalText, parseJson } = createSessionTools(context)
+  const { acquire, sourceResource, readExternalText } = createSessionTools(context)
   const identity = `${LINKED_FILES}${context.tab.id}`
   return acquire(identity, () => {
     let linked: { path: string; handle: EditorResourceHandle<Member> }[] = []
@@ -310,14 +310,7 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
             throw cause
           }
         }
-        return sourceResource(
-          path,
-          json ? 'json' : 'text',
-          json ? parseJson : undefined,
-          load,
-          load,
-          optional
-        )
+        return sourceResource(path, json ? 'json' : 'text', { load, revert: load, optional })
       })
     }
 

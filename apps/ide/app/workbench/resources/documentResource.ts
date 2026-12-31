@@ -419,27 +419,7 @@ function createOwnedDocumentResource<T>(
     return { ok: true }
   }
 
-  async function parseDraft(): Promise<void> {
-    if (options.readValue) {
-      if (lifecycle.isDisposed()) return
-      const result = readSharedValue()
-      isParsedOutdated = false
-      if (result.ok) {
-        draft.parsed = result.value
-        draft.sourceError = null
-        if (!lifecycle.failed) draft.editError = null
-      } else {
-        draft.sourceError = result.error
-        draft.editError = result.error
-      }
-      draft.loading = false
-      publish()
-      return
-    }
-    const { revision, source } = draft
-    const result = await parseSource(source.toString())
-    if (lifecycle.isDisposed() || draft.revision !== revision || (!result.ok && result.aborted))
-      return
+  function applyParseResult(result: { ok: true; value: T } | { ok: false; error: string }): void {
     isParsedOutdated = false
     if (result.ok) {
       draft.parsed = result.value
@@ -451,6 +431,18 @@ function createOwnedDocumentResource<T>(
     }
     draft.loading = false
     publish()
+  }
+
+  async function parseDraft(): Promise<void> {
+    if (options.readValue) {
+      if (!lifecycle.isDisposed()) applyParseResult(readSharedValue())
+      return
+    }
+    const { revision, source } = draft
+    const result = await parseSource(source.toString())
+    if (lifecycle.isDisposed() || draft.revision !== revision || (!result.ok && result.aborted))
+      return
+    applyParseResult(result)
   }
 
   function useParsed(isUsed: boolean): void {
@@ -732,8 +724,8 @@ function createOwnedDocumentResource<T>(
     })
   }
 
-  async function commitNow(
-    sourceValue: string,
+  async function commitInput(
+    input: string | Changes,
     commitOptions: DocumentCommitOptions = {},
     allowInvalid = false
   ): Promise<boolean> {
@@ -741,9 +733,11 @@ function createOwnedDocumentResource<T>(
     const deferred = commitOptions.deferParse === true
     if (!deferred && deferredParseTail) await flushParse()
     if (lifecycle.isDisposed()) return false
+    const next = typeof input === 'string' ? input : orderedChanges(input)
+    const overlayText = () => (typeof next === 'string' ? next : draft.source.toString())
     if (options.readValue) {
-      if (!deferred && !allowInvalid) {
-        const valid = validateSharedSource(sourceValue)
+      if (typeof next === 'string' && !deferred && !allowInvalid) {
+        const valid = validateSharedSource(next)
         if (!valid.ok) {
           draft.editError = valid.error
           publish()
@@ -754,19 +748,26 @@ function createOwnedDocumentResource<T>(
         return false
       if (!isParsedUsed) isParsedOutdated = true
       writeSource(
-        sourceValue,
+        next,
         commitOptions,
         { ok: true, value: draft.parsed },
         deferred,
-        !deferred && isParsedUsed ? () => readSharedValue() : undefined
+        !deferred && isParsedUsed
+          ? () => readSharedValue(typeof next === 'string' ? undefined : next)
+          : undefined
       )
-      await emitOverlay(() => sourceValue, snapshot().dirty)
+      await emitOverlay(overlayText, snapshot().dirty)
       return true
     }
     const { revision } = draft
-    const result = deferred
-      ? { ok: true as const, value: draft.parsed as T }
-      : await parseSource(sourceValue)
+    const needsParse = !deferred && (typeof next === 'string' || isParsedUsed)
+    const result = needsParse
+      ? await parseSource(
+          typeof next === 'string'
+            ? next
+            : new SourceText(document.text.edit(next), draft.source.ending).toString()
+        )
+      : { ok: true as const, value: draft.parsed as T }
     // An editor may have changed the text that this commit was made for.
     if (lifecycle.isDisposed() || draft.revision !== revision) return false
     if (!result.ok && result.aborted) return false
@@ -777,56 +778,9 @@ function createOwnedDocumentResource<T>(
     }
     if (options.readonly?.() || (commitOptions.isCurrent && !commitOptions.isCurrent()))
       return false
-
-    writeSource(sourceValue, commitOptions, result, deferred)
-    await emitOverlay(() => sourceValue, snapshot().dirty)
-    return true
-  }
-
-  async function commitChangesNow(
-    rawChanges: Changes,
-    commitOptions: DocumentCommitOptions = {},
-    allowInvalid = false
-  ): Promise<boolean> {
-    if (lifecycle.isDisposed() || options.readonly?.()) return false
-    const deferred = commitOptions.deferParse === true
-    if (!deferred && deferredParseTail) await flushParse()
-    if (lifecycle.isDisposed()) return false
-    const changes = orderedChanges(rawChanges)
-    if (options.readValue) {
-      if (options.readonly?.() || (commitOptions.isCurrent && !commitOptions.isCurrent()))
-        return false
-      if (!isParsedUsed) isParsedOutdated = true
-      writeSource(
-        changes,
-        commitOptions,
-        { ok: true, value: draft.parsed },
-        deferred,
-        !deferred && isParsedUsed ? () => readSharedValue(changes) : undefined
-      )
-      await emitOverlay(() => draft.source.toString(), snapshot().dirty)
-      return true
-    }
-    const { revision } = draft
-    const needsParse = !deferred && isParsedUsed
-    const result = needsParse
-      ? await parseSource(
-          new SourceText(document.text.edit(changes), draft.source.ending).toString()
-        )
-      : { ok: true as const, value: draft.parsed as T }
-    if (lifecycle.isDisposed() || draft.revision !== revision) return false
-    if (!result.ok && result.aborted) return false
-    if (!result.ok && !allowInvalid) {
-      draft.editError = result.error
-      publish()
-      return false
-    }
-    if (options.readonly?.() || (commitOptions.isCurrent && !commitOptions.isCurrent()))
-      return false
-
     if (!isParsedUsed) isParsedOutdated = true
-    writeSource(changes, commitOptions, result, deferred)
-    await emitOverlay(() => draft.source.toString(), snapshot().dirty)
+    writeSource(next, commitOptions, result, deferred)
+    await emitOverlay(overlayText, snapshot().dirty)
     return true
   }
 
@@ -961,14 +915,14 @@ function createOwnedDocumentResource<T>(
     sourceValue: string,
     commitOptions: DocumentCommitOptions = {}
   ): Promise<boolean> {
-    return enqueueSource(() => commitNow(sourceValue, commitOptions), false, true)
+    return enqueueSource(() => commitInput(sourceValue, commitOptions), false, true)
   }
 
   function commitSource(
     sourceValue: string,
     commitOptions: DocumentCommitOptions = {}
   ): Promise<boolean> {
-    return enqueueSource(() => commitNow(sourceValue, commitOptions, true), false, true)
+    return enqueueSource(() => commitInput(sourceValue, commitOptions, true), false, true)
   }
 
   function transform(
@@ -999,7 +953,7 @@ function createOwnedDocumentResource<T>(
         )
         if (next === null || !isCurrent()) return false
         if (next === before) return true
-        return commitNow(next, { ...options, isCurrent }, options.allowInvalid === true)
+        return commitInput(next, { ...options, isCurrent }, options.allowInvalid === true)
       },
       false,
       true
@@ -1028,7 +982,7 @@ function createOwnedDocumentResource<T>(
         const changes = await lifecycle.prepare(() => collect(document))
         if (changes === null || !isCurrent()) return false
         if (!changes.length) return true
-        return commitChangesNow(changes, { ...options, isCurrent }, options.allowInvalid === true)
+        return commitInput(changes, { ...options, isCurrent }, options.allowInvalid === true)
       },
       false,
       true
@@ -1239,7 +1193,7 @@ function createOwnedDocumentResource<T>(
           await loadNow(baseline ?? '', true)
           if (lifecycle.isDisposed()) return false
           draft.recovered = true
-          if (!(await commitNow(draftSource, {}, true)) || lifecycle.isDisposed()) return false
+          if (!(await commitInput(draftSource, {}, true)) || lifecycle.isDisposed()) return false
           observedDiskSource = baseline ?? null
           // A draft of a file that never existed, which still does not, has no
           // newer project version; an unreadable file or unknown baseline does.
