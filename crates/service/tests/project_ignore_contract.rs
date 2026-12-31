@@ -117,6 +117,7 @@ async fn admitted(fixture: &Fixture) -> Vec<(&'static str, BTreeSet<String>)> {
             salp_workspace::discover_search_files(fs)
                 .await
                 .unwrap()
+                .files
                 .into_iter()
                 .map(|file| file.path)
                 .collect(),

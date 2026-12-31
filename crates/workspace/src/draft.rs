@@ -2022,11 +2022,8 @@ impl ProjectFs for DraftFs {
                 return self.base.walk_files_with_identity(root, ignored).await;
             }
             self.ready().await?;
-            let mut files = self
-                .base
-                .walk_files_with_identity(root, ignored)
-                .await?
-                .files;
+            let walk = self.base.walk_files_with_identity(root, ignored).await?;
+            let mut files = walk.files;
             let fresh = self.overlay_walk(root, ignored, &mut files, |file| &file.path);
             if !fresh.is_empty() {
                 // A draft's new files can live under a link to generated output.
@@ -2051,6 +2048,7 @@ impl ProjectFs for DraftFs {
             Ok(Walk {
                 files,
                 folders: None,
+                links: walk.links,
             })
         })
     }

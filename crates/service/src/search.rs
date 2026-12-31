@@ -190,12 +190,12 @@ impl SearchState {
                 .unwrap_or(false);
         let insensitive = ignores_case.then_some(self.fs.as_ref());
         // Changes behind a link have the name of its target, if any.
-        let mut linked = false;
+        let has_links = (discovered.links.iter()).any(|link| !exclusions.contains_path(link));
         let paths = discovered
+            .files
             .into_iter()
             .filter(|file| !exclusions.contains_search_file(file, insensitive))
             .map(|file| {
-                linked |= file.physical.as_ref() != Some(&file.path);
                 // Use the editor's slash spelling for saved keys as well.
                 #[cfg(windows)]
                 if file.path.as_str().contains('\\') {
@@ -234,7 +234,7 @@ impl SearchState {
             }
         }
         cancellation.check()?;
-        if !linked {
+        if !has_links {
             let read = captured.iter().map(|(path, text)| (path.as_path(), text));
             self.sources
                 .trust_walk(start, exclusions, read, unread.into_iter());
@@ -281,16 +281,22 @@ impl SearchState {
             for (path, reason) in paths {
                 if reason != Unverified::Unread {
                     match metadata.next().flatten() {
-                        Some(metadata) if !metadata.is_dir => {}
-                        // Walk what a folder brought along.
+                        Some(metadata)
+                            if !metadata.is_dir && !self.sources.has_files_below(&path) => {}
+                        // Walk what a folder brought along, or took with it
+                        // when a file replaced it.
                         Some(_) => return Ok(self.distrust()),
-                        None => match cancellation.run(fs.metadata(&path)).await? {
-                            Err(FsError::NotFound { .. }) => {
-                                found.push((path, reason, Found::Nothing));
-                                continue;
+                        None => {
+                            let metadata = cancellation.run(fs.metadata(&path)).await?;
+                            let is_gone = matches!(metadata, Err(FsError::NotFound { .. }));
+                            // No event tells when a broken link gets its target.
+                            let is_link = cancellation.run(fs.is_link(&path)).await?;
+                            if !is_gone || is_link.unwrap_or(true) {
+                                return Ok(self.distrust());
                             }
-                            _ => return Ok(self.distrust()),
-                        },
+                            found.push((path, reason, Found::Nothing));
+                            continue;
+                        }
                     }
                     // Its events have another name, as for links in a walk.
                     if cancellation

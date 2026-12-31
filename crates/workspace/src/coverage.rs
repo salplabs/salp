@@ -4,10 +4,11 @@
 //! Whatever may have been missed ends the trust until the next walk.
 
 use std::collections::BTreeMap;
+use std::ops::Bound;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{PathKey, PathMapExt};
+use salp_fs::{is_within, PathKey, PathMapExt};
 use salp_revision::Revision;
 
 use crate::discover::is_search_source_path;
@@ -224,6 +225,16 @@ impl WorkspaceSources {
         let key = PathKey::from(path);
         state.saved.is_searched(key.as_path_str())
             || state.coverage.unverified.get(&key) == Some(&Unverified::Unread)
+    }
+
+    /// Whether files below this path are held or wait to be read.
+    pub fn has_files_below(&self, path: &Utf8Path) -> bool {
+        let state = self.lock();
+        let key = PathKey::from(path);
+        let after = (Bound::Excluded(&key), Bound::Unbounded);
+        let mut waiting = state.coverage.unverified.range::<PathKey, _>(after);
+        (waiting.next()).is_some_and(|(next, _)| is_within(next.as_str(), key.as_str()))
+            || state.saved.has_below(&key)
     }
 
     /// Forget what is held of these paths besides their text, so the next read

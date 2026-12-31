@@ -506,12 +506,15 @@ pub trait ProjectFs: Send + Sync {
                 .walk_files_filtered(root, ignored_directory_names)
                 .await?;
             let physicals = self.canonicalize_batch(&paths).await?;
-            let files = paths
+            let files: Vec<_> = paths
                 .into_iter()
                 .zip(physicals)
                 .map(|(path, physical)| WalkFile { path, physical })
                 .collect();
+            let is_linked = |file: &&WalkFile| file.physical.as_ref() != Some(&file.path);
+            let linked = files.iter().filter(is_linked);
             Ok(Walk {
+                links: linked.map(|file| file.path.clone()).collect(),
                 files,
                 folders: None,
             })
@@ -528,6 +531,9 @@ pub struct Walk {
     /// `None` where that isn't so: some time is unknown, or there is a link,
     /// whose folder keeps its time when something changes behind it.
     pub folders: Option<Vec<(Utf8PathBuf, u128)>>,
+    /// The links it met, also broken ones. What changes behind them has
+    /// another name.
+    pub links: Vec<Utf8PathBuf>,
 }
 
 /// An authored file path and its physical location at discovery time.

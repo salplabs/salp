@@ -7,7 +7,7 @@
 //! offset instead of an allocation, and copying them copies no strings.
 use crate::SourceContent;
 use camino::Utf8Path;
-use salp_fs::{canonical_path_str, is_within, FsMetadata, PathKey, PathStr};
+use salp_fs::{canonical_path_str, is_below, is_within, FsMetadata, PathKey, PathStr};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -487,6 +487,11 @@ impl SavedSources {
                 }
             }
         }
+    }
+
+    pub(crate) fn has_below(&self, root: &PathKey) -> bool {
+        let mut pages = self.scope(root).map(|i| &self.view.pages[i]);
+        pages.any(|page| (page.keys.iter()).any(|key| is_below(key.as_str(), root.as_str())))
     }
 
     pub fn forget(&mut self, root: &PathKey) -> bool {

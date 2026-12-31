@@ -435,10 +435,12 @@ impl NativeFs {
             return Ok(Walk {
                 files: vec![file],
                 folders: None,
+                links: Vec::new(),
             });
         }
         let mut files = Vec::new();
         let mut folders = identities.then(Vec::new);
+        let mut links = Vec::new();
         let mut level = vec![WalkDirectory {
             path: root.to_owned(),
             physical: None,
@@ -465,12 +467,17 @@ impl NativeFs {
                     _ => folders = None,
                 }
                 files.extend(visit.files);
+                links.extend(visit.links);
                 next.extend(visit.directories);
             }
             level = next;
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(Walk { files, folders })
+        Ok(Walk {
+            files,
+            folders,
+            links,
+        })
     }
 
     /// The files and directories directly in one directory of a walk.
@@ -537,6 +544,7 @@ impl NativeFs {
             let is_symlink = kind.is_symlink();
             if is_symlink {
                 visit.modified_ns = None;
+                visit.links.push(path.clone());
             }
             let is_dir = if is_symlink {
                 match std::fs::metadata(entry.path()) {
@@ -625,6 +633,7 @@ struct WalkDirectory {
 struct Visit {
     files: Vec<WalkFile>,
     directories: Vec<WalkDirectory>,
+    links: Vec<Utf8PathBuf>,
     /// `None` if the time doesn't tell whether a walk would find the same here.
     modified_ns: Option<u128>,
 }

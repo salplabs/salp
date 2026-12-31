@@ -1148,6 +1148,22 @@ async fn watched_changes_reach_the_next_search() {
 }
 
 #[tokio::test]
+async fn a_file_in_place_of_a_folder_hides_what_the_folder_had() {
+    // The first search leaves the folder's file unread.
+    for first in ["RP/**", "**"] {
+        let mut project = Watched::new(WATCHED);
+        project.find(first, vec![]).await;
+        let folder = Utf8Path::new("BP/sub");
+        project.fs.inner.remove_dir_all(folder).await.unwrap();
+        project.fs.put("BP/sub", "needle").await;
+        project.saw("BP/sub");
+        let found = project.all().await;
+        assert_eq!(found.paths, ["BP/a.json", "BP/sub", "RP/d.txt"], "{first}");
+        assert_eq!(project.all().await.calls, 0);
+    }
+}
+
+#[tokio::test]
 async fn lost_events_cost_one_walk() {
     let mut project = Watched::new(WATCHED);
     project.all().await;
@@ -1305,5 +1321,19 @@ async fn a_real_watcher_keeps_searches_right() {
     let cancel = SearchCancellation::default();
     let found = state.find(request(0, vec![]), &cancel).await.unwrap();
     assert!(found.is_empty());
+
+    // Nor does one tell that the target of a broken link is there now.
+    std::fs::remove_file(root.join("BP/c.json")).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    settles(&mut state, &[]).await;
+    let target = outside.path().join("later");
+    std::os::unix::fs::symlink(&target, root.join("BP/later")).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    settles(&mut state, &[]).await;
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("d.json"), "needle").unwrap();
+    let cancel = SearchCancellation::default();
+    let found = state.find(request(0, vec![]), &cancel).await.unwrap();
+    assert_eq!(found[0].path, "BP/later/d.json");
     drop(watcher);
 }

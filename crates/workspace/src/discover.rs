@@ -7,7 +7,7 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use salp_fs::{
     canonical_path_str, normalize_pack_path, normalize_slashes, FsError, PathStr, ProjectFs,
-    ProjectFsExt, WalkFile,
+    ProjectFsExt, Walk, WalkFile,
 };
 use thiserror::Error;
 
@@ -953,9 +953,7 @@ pub(crate) fn selected_paths<'a>(
 
 /// Enumerate searchable files, and where they physically are, without reading
 /// contents.
-pub async fn discover_search_files(
-    fs: &(impl ProjectFs + ?Sized),
-) -> Result<Vec<WalkFile>, FsError> {
+pub async fn discover_search_files(fs: &(impl ProjectFs + ?Sized)) -> Result<Walk, FsError> {
     let ignore = ProjectIgnore::load_project(fs).await;
     discover_search_files_with_ignore(fs, &ignore).await
 }
@@ -964,13 +962,14 @@ pub async fn discover_search_files(
 pub async fn discover_search_files_with_ignore(
     fs: &(impl ProjectFs + ?Sized),
     ignore: &ProjectIgnore,
-) -> Result<Vec<WalkFile>, FsError> {
-    let mut files = fs
+) -> Result<Walk, FsError> {
+    let mut walk = fs
         .walk_files_with_identity(Utf8Path::new(""), &ignore.prune_rules())
-        .await?
-        .files;
-    files.retain(|file| !has_ignored_component(&file.path) && !ignore.excludes(&file.path));
-    Ok(files)
+        .await?;
+    let is_searched = |path: &Utf8Path| !has_ignored_component(path) && !ignore.excludes(path);
+    walk.files.retain(|file| is_searched(&file.path));
+    walk.links.retain(|link| is_searched(link));
+    Ok(walk)
 }
 
 /// Whether a path belongs to authored project-wide search (including binary files).
@@ -1468,8 +1467,8 @@ mod tests {
     }
 
     async fn search_paths(fs: &MemFs) -> Vec<Utf8PathBuf> {
-        let files = discover_search_files(fs).await.unwrap();
-        files.into_iter().map(|file| file.path).collect()
+        let walk = discover_search_files(fs).await.unwrap();
+        walk.files.into_iter().map(|file| file.path).collect()
     }
 
     #[tokio::test]
@@ -1791,7 +1790,7 @@ mod tests {
         );
         let excluded = SourceExclusions::new(&native, Some(&config)).await;
         // What a walk found out about its files answers as resolving each does.
-        for file in discover_search_files(&native).await.unwrap() {
+        for file in discover_search_files(&native).await.unwrap().files {
             let resolved = excluded.contains(&native, &file.path).await;
             assert_eq!(excluded.contains_file(&file), resolved, "{file:?}");
         }
