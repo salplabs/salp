@@ -372,9 +372,7 @@ export class Snippets {
         this.choose(select.selectedIndex - index)
         this.view.focus()
       }
-      picker.element.classList.add('salp-popup-text')
-      picker.element.replaceChildren(select)
-      picker.show(anchor, false)
+      picker.explain(anchor, false, select)
     }
     // Empty stops and the last one are not visible.
     const shown = session.from

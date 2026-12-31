@@ -5,7 +5,6 @@ import { LspConnection, type ConnectionOptions, type Transport } from './connect
 import { Diagnostics } from './diagnostics'
 import { renderDocumentation, type DocumentationHost } from './documentation'
 import { LspDocuments, type OpenDocument } from './documents'
-import { positionOf } from './positions'
 import { FileCommands, requestFormat, type FormatOptions } from './edits'
 import { Hover, ServerHover, type HoverHost } from './hover'
 import type { Local } from './local'
@@ -107,10 +106,7 @@ export class LanguageClient {
     signal?: AbortSignal
   ): Promise<readonly FoundLocation[]> {
     if (signal?.aborted) return []
-    const call = this.connection.request('textDocument/definition', {
-      textDocument: { uri: file.uri },
-      position: positionOf(file.document.text, position)
-    })
+    const call = this.connection.request('textDocument/definition', file.placeOf(position))
     const answer = await call.orUndefined(signal)
     const list = answer ? (Array.isArray(answer) ? answer : [answer]) : []
     return list.map(found =>

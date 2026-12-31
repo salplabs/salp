@@ -2,12 +2,10 @@ import { LabelSet, type EditorView, type Label } from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { AfterPause } from './afterPause'
 import type { LspConnection } from './connection'
-import type { OpenDocument } from './documents'
+import { LONGEST_EXAMINED, type OpenDocument } from './documents'
 import { offsetOf, rangeOf } from './positions'
 
 const DELAY = 400
-/** Longer files have no labels, because the server would have to read all of it for them. */
-export const LONGEST_EXAMINED = 4_000_000
 
 /** Shows hints and the colors of values between the characters. */
 export class ServerLabels {

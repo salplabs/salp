@@ -203,7 +203,7 @@ export class Completion {
   }
 
   #ask(context: lsp.CompletionContext = { triggerKind: INVOKED }): void {
-    const { selection, text } = this.view.model
+    const { selection } = this.view.model
     const main = mainRange(selection)
     if (selection.ranges.length > 1 && !selection.ranges.every(isCaret)) return
     const about = this.file.snapshot()
@@ -214,8 +214,7 @@ export class Completion {
     if (extra) return this.#show(extra, about, main.head)
     this.#call?.cancel()
     this.#call = this.connection.request('textDocument/completion', {
-      textDocument: { uri: this.file.uri },
-      position: positionOf(text, main.head),
+      ...this.file.placeOf(main.head),
       context
     })
     void this.#receive(this.#call, about, main.head)
@@ -368,9 +367,7 @@ export class Completion {
     const content = await this.options.renderMarkup!(documentation)
     if (!this.isShown || this.#list!.matcher !== matcher) return
     if (matcher.at(this.#rows.selected) !== index) return
-    content.classList.add('salp-popup-text')
-    this.#details.element.replaceChildren(content)
-    this.#details.show(this.#from, false)
+    this.#details.explain(this.#from, false, content)
   }
 
   /** Beside the menu if there is room, and else above or below it. */

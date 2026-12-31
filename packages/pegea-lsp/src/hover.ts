@@ -4,7 +4,7 @@ import type { Call, LspConnection } from './connection'
 import type { FileDiagnostics } from './diagnostics'
 import type { OpenDocument } from './documents'
 import { Popup } from './popup'
-import { offsetOf, positionOf, textAt } from './positions'
+import { offsetOf, textAt } from './positions'
 
 /** How long the pointer has to rest. */
 const REST = 300
@@ -195,12 +195,10 @@ export class Hover {
     const question = ++this.#question
     const found = await this.source.ask(position)
     if (!found?.parts.length || question !== this.#question) return
-    for (const part of found.parts) part.classList.add('salp-popup-text')
     this.#from = found.from
     this.#to = found.to
-    this.#popup.element.replaceChildren(...found.parts)
     this.#distance = Infinity
-    this.#popup.show(this.#from, true)
+    this.#popup.explain(this.#from, true, ...found.parts)
   }
 }
 
@@ -225,10 +223,7 @@ export class ServerHover implements HoverSource {
     const { text } = this.file.document
     const problems = this.diagnostics.at(position, position)
     const call = (this.#call = this.connection.capabilities?.hoverProvider
-      ? this.connection.request('textDocument/hover', {
-          textDocument: { uri: this.file.uri },
-          position: positionOf(text, position)
-        })
+      ? this.connection.request('textDocument/hover', this.file.placeOf(position))
       : null)
     const [answer, sections = [], details] = await Promise.all([
       call?.orUndefined(),

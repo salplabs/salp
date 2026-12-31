@@ -10,6 +10,8 @@ import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspConnection } from './connection'
 import { offsetOf, positionOf } from './positions'
 
+/** In longer files, the server is not asked for what it has to read all of the text for. */
+export const LONGEST_EXAMINED = 4_000_000
 /** Edits that are kept so that an answer about an older text can still be used. They are small. */
 const LONGEST_LOG = 1024
 /** Texts that are kept until the server has examined them. Each may hold on to a chunk. */
@@ -66,6 +68,14 @@ export class OpenDocument {
   /** What a request is about. Take it at the same time as the request is made. */
   snapshot(): Snapshot {
     return { version: this.document.version, text: this.document.text }
+  }
+
+  /** What a request about a position in the current text says. */
+  placeOf(offset: number): lsp.TextDocumentPositionParams {
+    return {
+      textDocument: { uri: this.uri },
+      position: positionOf(this.document.text, offset)
+    }
   }
 
   /** The text of a version that the server knew, or else null. Older ones are forgotten. */

@@ -3,7 +3,6 @@ import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call, LspConnection } from './connection'
 import type { OpenDocument } from './documents'
 import { Popup } from './popup'
-import { positionOf } from './positions'
 
 const TRIGGER_CHARACTER = 2
 const CONTENT_CHANGE = 3
@@ -92,11 +91,9 @@ export class SignatureHelp {
   #ask(context: lsp.SignatureHelpContext): void {
     clearTimeout(this.#timer)
     this.#call?.cancel()
-    const { text, selection } = this.view.model
-    const { head } = mainRange(selection)
+    const { head } = mainRange(this.view.model.selection)
     const call = this.connection.request('textDocument/signatureHelp', {
-      textDocument: { uri: this.file.uri },
-      position: positionOf(text, head),
+      ...this.file.placeOf(head),
       context
     })
     this.#call = call
@@ -137,8 +134,6 @@ export class SignatureHelp {
     const parts: HTMLElement[] = [element]
     if (documentation) parts.push(await this.renderMarkup(documentation))
     if (this.#shown !== shown || this.#active !== active) return
-    for (const part of parts) part.classList.add('salp-popup-text')
-    this.#popup.element.replaceChildren(...parts)
-    this.#popup.show(mainRange(this.view.model.selection).head, true)
+    this.#popup.explain(mainRange(this.view.model.selection).head, true, ...parts)
   }
 }

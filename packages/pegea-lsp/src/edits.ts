@@ -11,7 +11,7 @@ import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspConnection } from './connection'
 import type { FileDiagnostics } from './diagnostics'
 import type { OpenDocument, Snapshot } from './documents'
-import { offsetOf, positionOf, rangeOf } from './positions'
+import { offsetOf, rangeOf } from './positions'
 
 /** Turns edits for a text into changes of the current one, or null if they do not fit any more. */
 export function changesFrom(
@@ -72,10 +72,6 @@ export class FileCommands {
     private readonly diagnostics: FileDiagnostics
   ) {}
 
-  private get textDocument(): lsp.TextDocumentIdentifier {
-    return { uri: this.file.uri }
-  }
-
   /** Formats the file or the selected part. Returns false if nothing was done. */
   async format(view: EditorView, onlySelection: boolean): Promise<boolean> {
     const { file, connection } = this
@@ -109,10 +105,8 @@ export class FileCommands {
     const provider = this.connection.capabilities?.renameProvider
     if (!provider) return null
     if (typeof provider !== 'object' || !provider.prepareProvider) return nameAt(text, position)
-    const answer = await this.connection.request('textDocument/prepareRename', {
-      textDocument: this.textDocument,
-      position: positionOf(text, position)
-    }).answer
+    const place = this.file.placeOf(position)
+    const answer = await this.connection.request('textDocument/prepareRename', place).answer
     if (!answer) return null
     if ('defaultBehavior' in answer) return nameAt(text, position)
     const range = 'range' in answer ? answer.range : answer
@@ -123,15 +117,14 @@ export class FileCommands {
 
   references(position: number): Promise<lsp.Location[] | null> {
     return this.connection.request('textDocument/references', {
-      textDocument: this.textDocument,
-      position: positionOf(this.file.document.text, position),
+      ...this.file.placeOf(position),
       context: { includeDeclaration: true }
     }).answer
   }
 
   codeActions(from: number, to: number): Promise<(lsp.CodeAction | lsp.Command)[] | null> {
     return this.connection.request('textDocument/codeAction', {
-      textDocument: this.textDocument,
+      textDocument: { uri: this.file.uri },
       range: rangeOf(this.file.document.text, from, to),
       context: { diagnostics: this.diagnostics.forServer(from, to) }
     }).answer

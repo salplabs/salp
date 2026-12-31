@@ -82,6 +82,13 @@ export class Popup {
     this.view.requestRender()
   }
 
+  /** Shows texts below each other. */
+  explain(position: number, above: boolean, ...parts: readonly HTMLElement[]): void {
+    for (const part of parts) part.classList.add('salp-popup-text')
+    this.element.replaceChildren(...parts)
+    this.show(position, above)
+  }
+
   hide(): void {
     if (!this.isShown) return
     this.#position = -1
