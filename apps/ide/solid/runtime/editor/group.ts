@@ -237,7 +237,9 @@ export function createEditorGroup(
     toolbar: api.localActionGroups,
     /** Its tab still loads, so the place of the toolbar that was there stays. */
     keepsToolbar: () => {
-      const shown = pane()
+      // A studio has its own pane, and that of the group is empty meanwhile.
+      const studio = studios().find(studio => studio.isShown())
+      const shown = studio ? studio.pane() : pane()
       return !!api.activeTab() && (!shown || shown.type === 'loading')
     },
     controls: api.toolbarControls,
