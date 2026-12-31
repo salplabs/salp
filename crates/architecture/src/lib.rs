@@ -181,7 +181,7 @@ pub const ALLOWED_DEV_DOMAIN_DEPS: &[&str] = &["salp_std:salp_project", "salp_bd
 pub fn foundation_allowed_domain_deps(krate: &str) -> Option<Names> {
     Some(match krate {
         "salp_protocol" => set(&[&["salp_editor_types"]]),
-        // The one JSON parse per source revision lives with the source input,
+        // The JSON parse of an open file lives with its source input,
         // below Bedrock semantics; the parser has no Bedrock dependency.
         "salp_source" => set(&[&["salp_json", "salp_revision"]]),
         "salp_editor_types" | "salp_syntax" | "salp_zstd" | "salp_host" | "salp_image_codec" => {

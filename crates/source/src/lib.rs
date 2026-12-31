@@ -4,10 +4,10 @@
 //! [`SourceInputs`] owns those identities for one host: the saved (disk) and
 //! overlay lanes of every path, resolved into the input's effective text
 //! through one update path; [`GeneratedInputs`] owns those of generated
-//! text. [`json_parse`] is the one JSON parse per source
-//! revision that build, index and language queries read. The crate has no
-//! Bedrock, build, filesystem, or transport dependency, so any engine database
-//! can compose it.
+//! text. [`json_parse`] is the one parse of an open JSON file, which the
+//! editor and the index share. Builds share the texts, not the parses. The
+//! crate has no Bedrock, build, filesystem, or transport dependency, so any
+//! engine database can compose it.
 
 mod artifacts;
 mod database;
@@ -20,7 +20,7 @@ pub use artifacts::{
     OutputProvenance, OutputState, SourceChanges,
 };
 pub use database::{set_parse_base, Database, SourceFile};
-pub use json::{json_document, json_parse, json_read, last_valid_json, JsonParse, ParseBase};
+pub use json::{json_parse, json_read, last_valid_json, JsonParse, ParseBase};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -669,7 +669,7 @@ mod tests {
         let edit = |db: &mut Database, inputs: &mut SourceInputs, next: &str, parsed: bool| {
             let base = parsed.then(|| {
                 let parse = json_parse(db, file);
-                ParseBase::json(parse.document().clone(), parse.tokens().cloned())
+                ParseBase::json(parse.document().clone(), Some(parse.tokens().clone()))
             });
             inputs.set_revision_after(db, path, next.into(), base);
         };
@@ -1028,7 +1028,7 @@ mod tests {
 
     #[test]
     fn removing_a_file_releases_its_parse() {
-        let mut db = Database::new().with_editor_tokens();
+        let mut db = Database::new();
         let mut inputs = SourceInputs::new();
         inputs.set_disk(&mut db, "a.json", text("{}"));
         let file = inputs.file("a.json").unwrap();

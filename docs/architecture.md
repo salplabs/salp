@@ -32,6 +32,7 @@ One thread owns the analysis of a project. It applies edits and hands out work. 
 
 - A snapshot is a clone. It costs a few pointers and shares everything until one side writes. The writer then copies only the page of files it changes.
 - Memory follows snapshots: a text and its parse go away with the last snapshot that holds them. Nobody has to clean up.
+- Only an open file keeps its JSON tree, which the editor and the index share. The index reads closed files without keeping theirs. Builds share the texts, not the trees: a text remembers that it is valid JSON, so a debug build copies it without parsing.
 - A clone may be edited too. It becomes a branch of its own. Stamps come from one counter for the whole process, so branches never mix up their versions.
 
 ### Rules

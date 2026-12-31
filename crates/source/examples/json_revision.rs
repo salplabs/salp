@@ -14,23 +14,23 @@ fn main() {
         for warm in [false, true] {
             let mut elapsed = 0;
             for i in 0..6 {
-                let mut db = Database::new().with_editor_tokens();
+                let mut db = Database::new();
                 let mut inputs = SourceInputs::new();
                 inputs.set_disk(&mut db, "bench.json", Some(old.clone().into()));
                 let file = inputs.file("bench.json").unwrap();
 
                 let parse = json_parse(&db, file);
                 if warm {
-                    black_box(parse.tokens().unwrap().tokens());
+                    black_box(parse.tokens().tokens());
                 }
                 let next = &new;
                 let start = Instant::now();
-                let base = ParseBase::json(parse.document().clone(), parse.tokens().cloned());
+                let base = ParseBase::json(parse.document().clone(), Some(parse.tokens().clone()));
                 inputs.set_revision_after(&mut db, "bench.json", next.clone().into(), Some(base));
                 let result = json_parse(&db, file);
                 black_box(result.reparsed_bytes().unwrap());
                 if warm {
-                    black_box(result.tokens().unwrap().tokens());
+                    black_box(result.tokens().tokens());
                 }
                 if i > 0 {
                     elapsed += start.elapsed().as_nanos();

@@ -38,7 +38,7 @@ fn read_all(db: &IndexDatabase, file: SourceFile) -> Arc<salp_json::JsonDocument
 
 #[test]
 fn edits_replace_only_the_changed_parse() {
-    let mut db = IndexDatabase::new().with_editor_tokens();
+    let mut db = IndexDatabase::new();
     let file = SourceFile::new(
         &mut db,
         "BP/entities/demo.json".into(),
@@ -63,7 +63,7 @@ fn edits_replace_only_the_changed_parse() {
 
 #[test]
 fn held_reader_shares_the_parse_and_never_blocks_an_edit() {
-    let mut db = IndexDatabase::new().with_editor_tokens();
+    let mut db = IndexDatabase::new();
     let file = SourceFile::new(
         &mut db,
         "BP/entities/demo.json".into(),
@@ -92,7 +92,7 @@ fn held_reader_shares_the_parse_and_never_blocks_an_edit() {
 
 #[test]
 fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
-    let mut db = IndexDatabase::new().with_editor_tokens();
+    let mut db = IndexDatabase::new();
     let file = SourceFile::new(
         &mut db,
         "BP/entities/demo.json".into(),

@@ -192,9 +192,8 @@ impl Analysis {
                 .as_ref()
                 .is_none_or(|state| state.json_index.is_none())
         {
-            let tokens = salp_source::json_parse(&self.db, input.file)
-                .tokens()
-                .cloned();
+            let tokens = salp_source::json_parse(&self.db, input.file).tokens();
+            let tokens = Some(tokens.clone());
             match incremental.as_mut() {
                 Some(state) => state.json_index = tokens,
                 None => {

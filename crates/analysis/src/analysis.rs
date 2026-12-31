@@ -118,7 +118,7 @@ impl std::fmt::Debug for Analysis {
 
 impl Analysis {
     pub fn try_new() -> Result<Self, AnalysisError> {
-        Self::try_with_database(SalpDatabase::new().with_editor_tokens())
+        Self::try_with_database(SalpDatabase::new())
     }
 
     /// Tell the engine the project's filesystem ignores path case, so an
@@ -128,7 +128,7 @@ impl Analysis {
         self.case_insensitive_paths = case_insensitive;
     }
 
-    /// Share JSON parses and receive effective outputs for this editor lane.
+    /// Receive the outputs of builds of this project, for this editor lane.
     pub fn share_artifacts(
         &mut self,
         store: Arc<salp_source::ArtifactStore>,

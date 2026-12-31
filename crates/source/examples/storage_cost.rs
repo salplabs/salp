@@ -53,7 +53,7 @@ fn main() {
         let mut inputs = SourceInputs::new();
         let before = LIVE.load(Relaxed);
         let start = Instant::now();
-        let mut db = Database::new().with_editor_tokens();
+        let mut db = Database::new();
         inputs.sync_effective(&mut db, rows);
         let elapsed = start.elapsed().as_micros();
         let live = LIVE.load(Relaxed) as isize - before as isize;

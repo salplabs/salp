@@ -1032,7 +1032,7 @@ fn an_editor_edit_splices_into_the_previous_parse() {
     let snapshot = probe.analysis.document(&uri).unwrap().effective_snapshot();
     assert_eq!(
         snapshot.json_index().unwrap().tokens(),
-        parse.tokens().unwrap().tokens()
+        parse.tokens().tokens()
     );
     assert!(probe.shares_its_parse(&uri));
 }

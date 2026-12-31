@@ -1,17 +1,21 @@
-//! The one JSON parse per source revision.
+//! Who owns the parse of a JSON file.
 //!
-//! Build loading, project indexing and editor analysis read the same
-//! [`JsonParse`] of a [`SourceFile`]: one arena document whose source is the
-//! input's own allocation. The parser always recovers; strict and tolerant
-//! consumers decide acceptance from the recorded issues instead of parsing
-//! again. The editor token stream is scanned on first use, and only in a
-//! database made [`Database::with_editor_tokens`], so a build-only database
-//! never pays for tokens.
+//! - **An open file keeps its parse.** Editor views and the index read the one
+//!   [`json_parse`] of its text. An edit splices into the parse before it.
+//! - **A closed file keeps none.** The index reads it with [`json_read`] and
+//!   lets it go: thousands of trees would need several times the memory of the
+//!   texts, and nobody would read them again.
+//! - **A build shares only the text.** The text remembers that it parsed
+//!   cleanly ([`salp_revision::Revision::json_syntax`]), so a debug build
+//!   copies it without a parse. A production build parses each file once,
+//!   because it writes from the tree.
 //!
-//! A file holds at most the parse of its current text, shared by every
-//! snapshot of that revision and dropped with the last of them. An edited file
-//! also holds the parse the edit started from and, while it is broken, that of
-//! its last valid version.
+//! `crates/service/tests/index_then_build.rs` counts the parses.
+//!
+//! The parser always recovers. Strict and tolerant readers decide from the
+//! recorded issues instead of parsing again. A parse goes with the last
+//! snapshot of its text. An edited file also holds the parse the edit started
+//! from and, while it is broken, that of its last valid version.
 
 use std::sync::{Arc, OnceLock};
 
@@ -95,7 +99,7 @@ impl Eq for ParseBase {}
 #[derive(Debug, Clone)]
 pub struct JsonParse {
     document: Arc<JsonDocument>,
-    tokens: Option<OnceLock<JsonSourceIndex>>,
+    tokens: OnceLock<JsonSourceIndex>,
     /// Bytes parsed for this revision when it was spliced into the previous
     /// parse; `None` for a full parse.
     reparsed_bytes: Option<usize>,
@@ -114,15 +118,11 @@ impl JsonParse {
         &self.document
     }
 
-    /// The editor token index, when this database records tokens.
-    pub fn tokens(&self) -> Option<&JsonSourceIndex> {
-        // The workspace index reads the arena alone. Leave the token
-        // stream and the two editor metadata allocations out of that path.
-        Some(
-            self.tokens
-                .as_ref()?
-                .get_or_init(|| JsonSourceIndex::lazy(self.document.revision().clone())),
-        )
+    /// The editor token index. The project index never asks for it, so it is
+    /// made on first use.
+    pub fn tokens(&self) -> &JsonSourceIndex {
+        self.tokens
+            .get_or_init(|| JsonSourceIndex::lazy(self.document.revision().clone()))
     }
 }
 
@@ -130,9 +130,8 @@ impl JsonParse {
 /// derived from unchanged text. Pointer equality answers the common case without a scan.
 impl PartialEq for JsonParse {
     fn eq(&self, other: &Self) -> bool {
-        self.tokens.is_some() == other.tokens.is_some()
-            && (Arc::ptr_eq(&self.document, &other.document)
-                || self.document.revision() == other.document.revision())
+        Arc::ptr_eq(&self.document, &other.document)
+            || self.document.revision() == other.document.revision()
     }
 }
 impl Eq for JsonParse {}
@@ -142,14 +141,13 @@ impl Eq for JsonParse {}
 pub fn json_parse(db: &Database, file: SourceFile) -> &JsonParse {
     file.parse(db, || {
         let source = file.revision(db);
-        let tokens = db.editor_tokens();
         let spliced = file
             .parse_base(db)
             .as_ref()
-            .and_then(|base| splice(base, source, tokens));
+            .and_then(|base| splice(base, source));
         spliced.unwrap_or_else(|| JsonParse {
             document: Arc::new(JsonDocument::parse(source.clone())),
-            tokens: tokens.then(OnceLock::new),
+            tokens: OnceLock::new(),
             reparsed_bytes: None,
         })
     })
@@ -161,15 +159,6 @@ pub fn json_parse(db: &Database, file: SourceFile) -> &JsonParse {
 pub fn last_valid_json(db: &Database, file: SourceFile) -> Option<&Arc<JsonDocument>> {
     let valid = file.parse_base(db).as_ref()?.0.valid.as_ref()?;
     (!json_parse(db, file).document().is_tolerant()).then_some(valid)
-}
-
-/// The document of `file`: the shared [`json_parse`] when editors read it too,
-/// else a parse that leaves nothing in the database.
-pub fn json_document(db: &Database, file: SourceFile) -> Arc<JsonDocument> {
-    if db.editor_tokens() {
-        return Arc::clone(json_parse(db, file).document());
-    }
-    Arc::new(JsonDocument::parse(file.revision(db).clone()))
 }
 
 /// The document of `file` for a reader that takes what it needs and moves on,
@@ -188,19 +177,14 @@ pub fn json_read(db: &Database, file: SourceFile) -> Arc<JsonDocument> {
 }
 
 /// The new revision as a splice of the change into the base parse; `None`
-/// when the change needs a full parse (or tokens are wanted but the base has
-/// none).
-fn splice(base: &ParseBase, source: &salp_revision::Revision, tokens: bool) -> Option<JsonParse> {
+/// when the change needs a full parse or the base has no tokens.
+fn splice(base: &ParseBase, source: &salp_revision::Revision) -> Option<JsonParse> {
     let document = base.downcast::<JsonDocument>()?;
-    let index = if tokens {
-        Some(base.0.tokens.as_ref()?)
-    } else {
-        None
-    };
-    let (document, tokens, bytes) = document.reparse_revision(source.clone(), index)?;
+    let index = base.0.tokens.as_ref()?;
+    let (document, tokens, bytes) = document.reparse_revision(source.clone(), Some(index))?;
     Some(JsonParse {
         document: Arc::new(document),
-        tokens: tokens.map(OnceLock::from),
+        tokens: tokens.map_or_else(OnceLock::new, OnceLock::from),
         reparsed_bytes: Some(bytes),
     })
 }
@@ -211,7 +195,7 @@ mod tests {
 
     #[test]
     fn saved_json_and_its_parse_keep_the_editor_revision() {
-        let mut db = crate::Database::new().with_editor_tokens();
+        let mut db = crate::Database::new();
         let mut inputs = crate::SourceInputs::new();
         let source = salp_revision::Revision::editable(format!(r#"["{}"]"#, "a".repeat(90_000)));
         let rev = source.replace(3..3, "雪").unwrap();
@@ -226,13 +210,13 @@ mod tests {
         assert_eq!(chunks, 3);
         let parsed = json_parse(&db, file);
         assert!(parsed.document().revision().same(&rev));
-        assert_eq!(parsed.tokens().unwrap().tokens().len(), 3);
+        assert_eq!(parsed.tokens().tokens().len(), 3);
         assert_eq!(parsed.document().source().as_ptr(), rev.as_ptr());
     }
 
     #[test]
     fn reading_a_closed_file_keeps_no_parse() {
-        let mut db = crate::Database::new().with_editor_tokens();
+        let mut db = crate::Database::new();
         let file = SourceFile::new(&mut db, "a.json".into(), "[42]".into(), false);
         let read = json_read(&db, file);
         assert!(file.held_parse(&db).is_none());
@@ -245,7 +229,7 @@ mod tests {
         assert!(Arc::ptr_eq(&held, &json_read(&db, file)));
 
         // An edited file keeps its parse, so it is spliced once.
-        let base = ParseBase::json(held, json_parse(&db, file).tokens().cloned());
+        let base = ParseBase::json(held, Some(json_parse(&db, file).tokens().clone()));
         file.set_revision(&mut db, "[43]".into());
         crate::set_parse_base(&mut db, file, Some(base));
         let spliced = json_read(&db, file);
@@ -260,14 +244,13 @@ mod tests {
 
     #[test]
     fn reading_an_arena_does_not_allocate_editor_indexes() {
-        let mut db = crate::Database::new().with_editor_tokens();
+        let mut db = crate::Database::new();
         let file = SourceFile::new(&mut db, "a.json".into(), "[42]".into(), false);
-        let document = json_document(&db, file);
         let parsed = json_parse(&db, file);
-        assert!(Arc::ptr_eq(&document, parsed.document()));
-        assert!(parsed.tokens.as_ref().unwrap().get().is_none());
-        let index = parsed.tokens().unwrap();
+        assert_eq!(parsed.document().issues().len(), 0);
+        assert!(parsed.tokens.get().is_none());
+        let index = parsed.tokens();
         assert_eq!(index.tokens().len(), 3);
-        assert!(std::ptr::eq(index, json_parse(&db, file).tokens().unwrap()));
+        assert!(std::ptr::eq(index, json_parse(&db, file).tokens()));
     }
 }

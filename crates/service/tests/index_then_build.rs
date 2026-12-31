@@ -1,6 +1,8 @@
-//! An index over a project's files tells the build after it which of them are
-//! clean, so that build parses none of them again.
-//! One that writes production files parses each of them once.
+//! How often a file is parsed while it is open, indexed and built.
+//!
+//! The editor and the index share one parse of an open file. The index then
+//! tells the debug build which texts are clean, so it parses none of them. A
+//! production build writes from the parse and makes one of each file.
 #![cfg(all(feature = "build", feature = "language"))]
 
 use salp_fs::{MemFs, ProjectFs};
@@ -13,9 +15,10 @@ const CONFIG: &str =
 
 /// The only test of this binary: the parser counts every parse of the process.
 #[tokio::test]
-async fn builds_parse_an_untransformed_file_only_to_reformat_it() {
+async fn an_open_indexed_and_built_file_is_parsed_once_and_once_more_for_production() {
     let native: Arc<dyn ProjectFs> = Arc::new(MemFs::new());
-    let paths = (0..100)
+    // Few enough that no thread reads ahead, which would parse during the count.
+    let paths = (0..20)
         .map(|index| camino::Utf8PathBuf::from(format!("BP/entities/e{index}.json")))
         .collect::<Vec<_>>();
     for (index, path) in paths.iter().enumerate() {
@@ -29,26 +32,37 @@ async fn builds_parse_an_untransformed_file_only_to_reformat_it() {
         .read_shared_batch(native.as_ref(), &paths)
         .await
         .unwrap();
-    let mut analysis = salp_analysis::Analysis::try_new().unwrap();
-    analysis
-        .install_project(salp_analysis::WorkspaceSnapshot {
-            root_uri: "file:///workspace".into(),
-            config_source: CONFIG.into(),
-            files: paths
-                .iter()
-                .zip(saved)
-                .map(|(path, saved)| salp_analysis::WorkspaceFileEntry {
-                    bytes: None,
-                    path: path.to_string(),
-                    source: saved.unwrap().0.revision().unwrap().clone(),
-                })
-                .collect(),
-            revision: 0,
-        })
-        .unwrap();
+    let saved = saved
+        .into_iter()
+        .map(|saved| saved.unwrap().0.revision().unwrap().clone())
+        .collect::<Vec<_>>();
+    let install = || {
+        let mut analysis = salp_analysis::Analysis::try_new().unwrap();
+        let files = paths.iter().zip(&saved);
+        let files = files.map(|(path, text)| salp_analysis::WorkspaceFileEntry {
+            bytes: None,
+            path: path.to_string(),
+            source: text.clone(),
+        });
+        analysis
+            .install_project(salp_analysis::WorkspaceSnapshot {
+                root_uri: "file:///workspace".into(),
+                config_source: CONFIG.into(),
+                files: files.collect(),
+                revision: 0,
+            })
+            .unwrap();
+        analysis
+    };
+    // The first index of a process also parses rules of the bundled data.
+    install().project_index().unwrap();
+
+    let mut analysis = install();
+    let parses = salp_json::JsonDocument::parses();
+    let uri = format!("file:///workspace/{}", paths[0]);
+    analysis.open_document(uri, "json".into(), 1, saved[0].to_string(), false);
     analysis.project_index().unwrap();
-    let indexed = salp_json::JsonDocument::parses();
-    assert!(indexed >= paths.len(), "the index parsed {indexed} files");
+    assert_eq!(salp_json::JsonDocument::parses() - parses, paths.len());
 
     let config = salp_project_config::parse_project_config(CONFIG).unwrap();
     let options = BuildOptions {

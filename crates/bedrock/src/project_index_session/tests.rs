@@ -23,7 +23,7 @@ const POINTER: &str = "/minecraft:block/components/minecraft:material_instances/
 fn compare(session: &ProjectIndexSession) {
     // A database that never held anything else is the oracle, including for
     // projections that BedrockProjectIndex equality deliberately skips.
-    let mut db = IndexDatabase::new().with_editor_tokens();
+    let mut db = IndexDatabase::new();
     let roots = &session.roots;
     let files = session
         .files()

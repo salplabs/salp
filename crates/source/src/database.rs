@@ -51,7 +51,6 @@ struct State {
     artifacts: Option<Arc<ArtifactStore>>,
     /// Only edited files have one, so a page copy does not carry them.
     parse_bases: Sparse<SourceFile, ParseBase>,
-    editor_tokens: bool,
 }
 
 /// The latest generation of a page's files sits beside its pointer, so finding
@@ -125,26 +124,6 @@ impl std::fmt::Debug for Database {
 impl Database {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Record the editor token stream with each JSON parse, for databases
-    /// whose views read tokens (language and index).
-    pub fn with_editor_tokens(mut self) -> Self {
-        if !self.state.editor_tokens {
-            let state = Arc::make_mut(&mut self.state);
-            state.editor_tokens = true;
-            // Parses made without tokens do not answer for this database.
-            for entry in &mut state.pages {
-                for slot in &mut Arc::make_mut(&mut entry.page).slots {
-                    slot.forget_parse();
-                }
-            }
-        }
-        self
-    }
-
-    pub(crate) fn editor_tokens(&self) -> bool {
-        self.state.editor_tokens
     }
 
     /// Advances whenever a file is added or its path, text, bytes or unsaved
@@ -422,7 +401,7 @@ mod tests {
     use crate::json_parse;
 
     fn filled(count: usize) -> (Database, Vec<SourceFile>) {
-        let mut db = Database::new().with_editor_tokens();
+        let mut db = Database::new();
         let files = (0..count)
             .map(|i| SourceFile::new(&mut db, format!("{i}.json"), "[1]".into(), false))
             .collect();
@@ -509,15 +488,6 @@ mod tests {
         assert!(files[1].held_parse(&db).is_none());
         let held = files[1].held_parse(&snapshot).unwrap();
         assert!(Arc::ptr_eq(&parse, held.document()));
-    }
-
-    #[test]
-    fn a_clone_that_records_tokens_does_not_take_parses_without_them() {
-        let mut plain = Database::new();
-        let file = SourceFile::new(&mut plain, "a.json".into(), "[1]".into(), false);
-        let tokens = plain.clone().with_editor_tokens();
-        assert!(json_parse(&plain, file).tokens().is_none());
-        assert!(json_parse(&tokens, file).tokens().is_some());
     }
 
     #[test]

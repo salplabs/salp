@@ -73,13 +73,6 @@ impl IndexDatabase {
         Self::default()
     }
 
-    /// See [`salp_source::Database::with_editor_tokens`].
-    pub fn with_editor_tokens(mut self) -> Self {
-        let source = std::mem::take(&mut *self);
-        self.source = source.with_editor_tokens();
-        self
-    }
-
     fn before_write(&mut self) {
         self.files.park(self.source.generation());
         for workspace in &mut self.workspaces {
@@ -157,14 +150,9 @@ impl ParsedDocument {
 }
 pub fn parsed_document(db: &IndexDatabase, file: SourceFile) -> &ParsedDocument {
     db.node(file).parsed(|| {
-        // The shared parse of this revision (also read by the build loader). Its
-        // token stream, also for malformed input, is scanned when first read.
+        // The token stream, also for malformed input, is scanned when first read.
         let parse = json_parse(db, file);
         let document = Arc::clone(parse.document());
-        let index = parse
-            .tokens()
-            .cloned()
-            .unwrap_or_else(|| salp_json::JsonSourceIndex::lazy(document.revision().clone()));
         let diagnostics = document
             .first_error()
             .map(|issue| JsonDiagnosticEntry {
@@ -179,7 +167,7 @@ pub fn parsed_document(db: &IndexDatabase, file: SourceFile) -> &ParsedDocument 
             .collect();
         Box::new(ParsedDocument {
             path: file.path(db).clone(),
-            json_index: Arc::new(index),
+            json_index: Arc::new(parse.tokens().clone()),
             document,
             diagnostics,
         })

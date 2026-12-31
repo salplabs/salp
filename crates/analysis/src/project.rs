@@ -806,7 +806,7 @@ impl Project {
         built.transformed
             && crate::queries::analysis_file_kind(db, output)
                 == crate::queries::AnalysisFileKind::Json
-            && !salp_source::json_document(db, output).is_tolerant()
+            && !salp_source::json_parse(db, output).document().is_tolerant()
     }
 
     /// The latest build can still be available to diagnostics after the
