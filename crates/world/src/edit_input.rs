@@ -1,5 +1,6 @@
 //! Shared conversion for native and browser voxel-edit transport.
 
+use crate::world_edit::WorldPaletteEntry;
 use crate::WorldBlockEdit;
 use salp_bedrock_formats::McStructureBlock;
 use salp_bedrock_formats::NbtStateJsonError;
@@ -14,19 +15,34 @@ impl TryFrom<&WorldBlockEditInput> for WorldBlockEdit {
         let block = input
             .block
             .as_ref()
-            .map(McStructureBlock::try_from)
+            .map(WorldPaletteEntry::try_from)
             .transpose()?;
         let mut edit = Self::new(input.x, input.y, input.z);
         edit.voxel_data = input.voxel_data.clone();
         if input.erase {
             return Ok(edit.erase());
         }
-        if let Some(bytes) = input.block.as_ref().and_then(|block| block.palette_nbt.as_ref()) {
+        Ok(match (block, input.palette_index) {
+            (Some(block), _) => {
+                edit.block = Some(block);
+                edit
+            }
+            (None, Some(index)) => edit.with_index(index),
+            (None, None) => edit,
+        })
+    }
+}
+
+impl TryFrom<&salp_protocol::BlockDefinition> for WorldPaletteEntry {
+    type Error = NbtStateJsonError;
+
+    fn try_from(input: &salp_protocol::BlockDefinition) -> Result<Self, Self::Error> {
+        let block = McStructureBlock::try_from(input)?;
+        if let Some(bytes) = &input.palette_nbt {
             use salp_bedrock_formats::{read_nbt, NbtTag, PaletteDecodeMode};
             let mut compound = read_nbt(bytes).map_err(|error| NbtStateJsonError::Json(error.to_string()))?;
             let original = McStructureBlock::from_palette_compound(&compound, PaletteDecodeMode::Lenient)
                 .map_err(|error| NbtStateJsonError::Json(error.to_string()))?;
-            let block = block.unwrap();
             if original.name != block.name || original.version != block.version {
                 return Err(NbtStateJsonError::Json("world palette entry does not match the block".into()));
             }
@@ -36,14 +52,9 @@ impl TryFrom<&WorldBlockEditInput> for WorldBlockEdit {
             {
                 compound.insert("states".into(), NbtTag::Compound(block.states));
             }
-            edit.block = Some(crate::world_edit::WorldPaletteEntry { compound });
-            return Ok(edit);
+            return Ok(Self { compound });
         }
-        Ok(match (block, input.palette_index) {
-            (Some(block), _) => edit.with_block(&block.name, block.version, block.states),
-            (None, Some(index)) => edit.with_index(index),
-            (None, None) => edit,
-        })
+        Ok(Self::new(&block.name, block.version, block.states))
     }
 }
 

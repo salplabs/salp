@@ -255,6 +255,7 @@ fn structure_block_read_wire(
     Ok(salp_protocol::WorldBlockReadResult {
         palette,
         indices: read.indices,
+        secondary_indices: Vec::new(),
         voxel_data: read.voxel_data,
     })
 }

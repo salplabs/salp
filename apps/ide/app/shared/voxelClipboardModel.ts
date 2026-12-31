@@ -61,6 +61,7 @@ export function transformVoxelData(
   if (!data) return undefined
   const current = data.transform ?? { xx: 1, xz: 0, zx: 0, zz: 1, x: 0, y: 0, z: 0 }
   return {
+    ...(data.secondaryBlock ? { secondaryBlock: data.secondaryBlock } : {}),
     ...(data.positionData ? { positionData: [...data.positionData] } : {}),
     ...(data.entities ? { entities: data.entities.map(bytes => [...bytes]) } : {}),
     transform: {

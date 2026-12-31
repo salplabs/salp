@@ -11,6 +11,7 @@ import type {
 import type { WorldPreviewResource } from '~/features/world/worldResource'
 import { AIR, type StudioBlock, type StudioEdit } from '../engine/studioTypes'
 import type { RegionUpload } from '../engine/voxelRenderer'
+import { clipboardFromCells, placementEdits } from '../engine/selectionOps'
 import { createRegionUploadQueue } from '../engine/regionUploadQueue'
 import { createWorldStudioSource, sectionsForCells } from './worldStudioSourceModel'
 
@@ -778,6 +779,36 @@ describe('world edit history', () => {
     await source.undo()
     await source.apply([{ ...CELL, x: CELL.x + 1, block: GOLD }])
     expect(applyEdits.mock.calls[1]![0]).toEqual([{ ...CELL, block: wool }])
+    source.dispose?.()
+  })
+
+  it('moves a waterlogged fence across columns and puts both layers back on undo', async () => {
+    const { source, readBlocks, applyEdits } = fixture()
+    await settledTick()
+    const fence = { name: 'minecraft:oak_fence', states: {}, version: 1 }
+    const water = { name: 'minecraft:water', states: { liquid_depth: 0 }, version: 1 }
+    const origin = { ...CELL, x: 15 }
+    const target = { ...CELL, x: 16 }
+    const box = { min: origin, max: origin }
+    const wet = { palette: [AIR, fence, water], indices: [1], secondaryIndices: [2] }
+    readBlocks
+      .mockResolvedValueOnce(wet)
+      .mockResolvedValueOnce(wet)
+      .mockResolvedValueOnce({ palette: [AIR], indices: [0] })
+    const clip = clipboardFromCells(await source.readBox(box), box)
+    await source.apply(
+      [{ ...origin, block: null, voxelData: {} }, ...placementEdits(clip, target, false)],
+      'move'
+    )
+    expect(applyEdits.mock.calls[0]![0]).toMatchObject([
+      { ...origin, erase: true, voxelData: {} },
+      { ...target, block: fence, voxelData: { secondaryBlock: water } }
+    ])
+    await source.undo()
+    expect(applyEdits.mock.calls[1]![0]).toMatchObject([
+      { ...origin, block: fence, voxelData: { secondaryBlock: water } },
+      { ...target, erase: true, voxelData: {} }
+    ])
     source.dispose?.()
   })
 

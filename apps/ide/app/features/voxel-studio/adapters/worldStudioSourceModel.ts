@@ -18,6 +18,7 @@ import type {
   WorldRegionMesh,
   WorldRegionOutcome
 } from '@salplabs/ide-runtime/protocol'
+import { worldVoxelData } from '~/features/world/worldDraft'
 import type { WorldLoadEpoch, WorldPreviewResource } from '~/features/world/worldResource'
 import {
   createPackedWorldPickTable,
@@ -1066,7 +1067,7 @@ function createWorldStudioSourceController(
       for (const index of members) {
         const edit = edits[index]!
         const offset = ((edit.x - min.x) * size.y + (edit.y - min.y)) * size.z + (edit.z - min.z)
-        const voxelData = read.voxelData?.[offset]
+        const voxelData = worldVoxelData(read, offset)
         result[index] = {
           x: edit.x,
           y: edit.y,
@@ -1228,8 +1229,14 @@ function createWorldStudioSourceController(
         before.voxelData?.positionData &&
         before.block?.name !== edit.block?.name
       ) {
-        const { entities } = before.voxelData
-        forward.push({ ...edit, voxelData: entities ? { entities } : {} })
+        const { entities, secondaryBlock } = before.voxelData
+        forward.push({
+          ...edit,
+          voxelData: {
+            ...(entities ? { entities } : {}),
+            ...(secondaryBlock ? { secondaryBlock } : {})
+          }
+        })
       } else if (edit.voxelData !== undefined || !sameBlock(before.block, edit.block)) {
         forward.push(edit)
       } else continue
@@ -1313,7 +1320,7 @@ function createWorldStudioSourceController(
       for (let y = box.min.y; y <= box.max.y; y++) {
         for (let z = box.min.z; z <= box.max.z; z++) {
           const block = palette[read.indices[offset] ?? 0]
-          const voxelData = read.voxelData?.[offset]
+          const voxelData = worldVoxelData(read, offset)
           offset++
           cells.push({
             x,

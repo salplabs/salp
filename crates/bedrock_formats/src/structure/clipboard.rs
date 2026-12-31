@@ -412,7 +412,7 @@ mod tests {
         let initial = VoxelCellData {
             position_data: Some(write_nbt(&position).unwrap()),
             entities: vec![write_nbt(&entity).unwrap()],
-            transform: None,
+            ..Default::default()
         };
         document
             .apply_edits(&[StructureEdit {
