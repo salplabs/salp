@@ -150,6 +150,14 @@ pub enum ProjectAuthor {
     },
 }
 
+impl ProjectAuthor {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Name(name) | Self::WithLogo { name, .. } => name,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]

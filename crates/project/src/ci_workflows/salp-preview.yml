@@ -29,4 +29,4 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: salpland/actions/preview@main
+      - uses: salplabs/actions/preview@main

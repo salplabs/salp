@@ -1,0 +1,32 @@
+# Keeps one comment on each pull request with its Minecraft downloads.
+# It never checks out or runs code of the pull request. See https://salp.app/docs/cli/ci
+name: Salp Preview
+
+on:
+  workflow_run:
+    workflows: [Salp Build]
+    types: [requested, in_progress, completed]
+  pull_request_target:
+    types: [closed]
+  # Once a day, marks downloads that GitHub deleted. Remove it to save the run.
+  schedule:
+    - cron: "23 4 * * *"
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  preview:
+    name: Publish preview
+    # The first attempt was announced by `requested`, so only reruns need `in_progress`.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+      (github.event.action != 'in_progress' || github.event.workflow_run.run_attempt > 1))
+    concurrency:
+      group: salp-preview-${{ github.event.workflow_run.head_repository.full_name || github.event.pull_request.head.repo.full_name }}-${{ github.event.workflow_run.head_branch || github.event.pull_request.head.ref }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: salpland/actions/preview@main

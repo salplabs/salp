@@ -724,18 +724,7 @@ pub(crate) fn author_names(authors: Option<&[ProjectAuthor]>) -> Vec<String> {
     authors
         .unwrap_or(&[])
         .iter()
-        .filter_map(|author| {
-            let name = match author {
-                ProjectAuthor::Name(name) => name.as_str(),
-                ProjectAuthor::WithLogo { name, .. } => name.as_str(),
-            };
-            let name = name.trim();
-            if name.is_empty() {
-                None
-            } else {
-                Some(name.to_owned())
-            }
-        })
+        .map(|author| author.name().trim().to_owned())
         .collect()
 }
 
@@ -1400,7 +1389,7 @@ mod tests {
             r#"{
               "name": "demo",
               "description": "A world",
-              "authors": ["Ada"],
+              "authors": ["", "Ada", { "name": " " }],
               "targetVersion": "1.21.0",
               "packs": { "behaviorPack": "BP" },
               "worlds": ["./worlds/*"]
@@ -1453,7 +1442,12 @@ mod tests {
             .map(|(path, _)| path.to_string())
             .collect::<Vec<_>>();
         assert!(names.iter().any(|path| path == "level.dat"));
-        assert!(names.iter().any(|path| path == "manifest.json"));
+        let (_, manifest) = files
+            .iter()
+            .find(|(path, _)| path.as_str() == "manifest.json")
+            .unwrap();
+        let manifest: serde_json::Value = serde_json::from_slice(manifest).unwrap();
+        assert_eq!(manifest["metadata"]["authors"], serde_json::json!(["Ada"]));
         assert!(names
             .iter()
             .any(|path| path == "behavior_packs/BP/manifest.json"));

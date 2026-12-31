@@ -592,14 +592,8 @@ fn ensure_manifest(files: &mut BTreeMap<String, Vec<u8>>, metadata: &MctemplateM
             "version": version,
         }],
     });
-    let authors: Vec<&str> = metadata
-        .authors
-        .iter()
-        .map(String::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .collect();
-    if !authors.is_empty() {
-        manifest["metadata"] = serde_json::json!({ "authors": authors });
+    if !metadata.authors.is_empty() {
+        manifest["metadata"] = serde_json::json!({ "authors": metadata.authors });
     }
     if let Ok(mut bytes) = serde_json::to_vec_pretty(&manifest) {
         bytes.push(b'\n');
