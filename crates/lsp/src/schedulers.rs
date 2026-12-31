@@ -557,6 +557,8 @@ pub(crate) struct WorkspaceDiagnosticScheduler {
     index_wait: Option<Instant>,
     /// [`Analysis::sweep_inputs`] of the last planned sweep.
     swept: Option<salp_analysis::SweepInputs>,
+    /// The last project revision whose inputs were compared with `swept`.
+    compared: Option<u64>,
     /// Compare once after the open documents finish. A real sweep still
     /// waits for its ordinary deadline.
     check_after_edit: bool,
@@ -624,14 +626,14 @@ impl WorkspaceDiagnosticScheduler {
         let sweep = self
             .sweep
             .filter(|_| !self.files.has_queued() && self.in_flight.is_empty())
-            .map(|(due, _)| {
-                let due = due.max(resume);
-                // A sweep waiting for the index worker plans anyway once the
-                // wait expires; the worker's completion wakes it sooner.
-                self.index_wait
-                    .map_or(due, |waiting| due.max(waiting + WORKSPACE_INDEX_MAX_WAIT))
-            });
-        queued.into_iter().chain(sweep).min()
+            .map(|(due, _)| due.max(resume));
+        let due = queued.into_iter().chain(sweep).min()?;
+        // Work waiting for the index worker goes on anyway once the wait
+        // expires; the worker's completion wakes it sooner.
+        let waited = self
+            .index_wait
+            .map(|since| since + WORKSPACE_INDEX_MAX_WAIT);
+        Some(waited.map_or(due, |waited| due.max(waited)))
     }
 
     /// Relative paths can be reused by the new project. Clear the old
@@ -848,14 +850,35 @@ impl WorkspaceDiagnosticScheduler {
                 .zip(self.swept.as_ref())
                 .is_some_and(|(inputs, swept)| inputs.same_bedrock_inputs(swept));
             self.swept = inputs;
+            self.compared = Some(analysis.project_revision());
             self.sweep_started = true;
             self.plan_sweep(analysis, scripts_only, encoding, &mut responses);
         }
-        if dispatch {
+        if dispatch && self.compare_inputs(analysis, now) {
             self.dispatch(analysis, deadline, encoding, &mut responses);
         }
         self.collect(analysis, &mut responses, encoding);
         responses
+    }
+
+    /// Queued files are checked in the project as it is now. When that has
+    /// other inputs than the last sweep, the next one has to check all files,
+    /// even if an undo brings the old inputs back. `false` while the index for
+    /// the comparison is being built, which those checks need as well.
+    fn compare_inputs(&mut self, analysis: &Analysis, now: Instant) -> bool {
+        let revision = Some(analysis.project_revision());
+        if !self.files.has_queued() || self.swept.is_none() || self.compared == revision {
+            return true;
+        }
+        if !self.index_ready(analysis, now) {
+            return false;
+        }
+        self.index_wait = None;
+        self.compared = revision;
+        if analysis.sweep_inputs() != self.swept {
+            self.swept = None;
+        }
+        true
     }
 
     /// Whether the sweep may plan: the current revision's project index is
@@ -1778,6 +1801,30 @@ mod tests {
         drain(&mut scheduler, &analysis);
         assert_eq!(scheduler.take_submitted().len(), 1);
         assert_eq!(scheduler.indexed, None);
+    }
+
+    #[test]
+    fn an_undo_during_a_sweep_checks_all_files_again() {
+        let mut analysis = entity_project();
+        let other = "BP/functions/a.mcfunction";
+        analysis.apply_workspace_file_change(other, Some("say a"), None);
+        analysis.commit_project(None);
+        let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.enable_with_workers(1);
+        drain(&mut scheduler, &analysis);
+        scheduler.take_submitted();
+        // A file still queued is checked against the renamed entity.
+        scheduler.file_changed(other);
+        redeclare(&mut analysis, &mut scheduler, "b");
+        let limit = Instant::now() + Duration::from_secs(10);
+        while scheduler.queued_and_in_flight() != (0, 0) && Instant::now() < limit {
+            scheduler.poll(&analysis, false, true, None, Encoding::Value);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(scheduler.take_submitted().len(), 1);
+        redeclare(&mut analysis, &mut scheduler, "a");
+        drain(&mut scheduler, &analysis);
+        assert_eq!(scheduler.take_submitted().len(), 2);
     }
 
     /// Poll until nothing is left to do, or for five seconds.
