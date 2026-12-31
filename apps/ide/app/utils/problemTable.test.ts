@@ -30,6 +30,15 @@ describe('ProblemTable', () => {
     expect(table.totals).toEqual({ errors: 2, warnings: 2, infos: 2 })
   })
 
+  it('counts in a new folder also when the table has to grow for it', () => {
+    for (let files = 60; files < 66; files++) {
+      const table = new ProblemTable()
+      for (let at = 0; at < files; at++) table.set('language', `${at}.json`, [problem(1)])
+      table.set('language', 'new/bad.json', [problem(1)])
+      expect(table.summary('new')).toEqual({ severity: 1, count: 1 })
+    }
+  })
+
   it('leaves findings from earlier loads out of every number', () => {
     const table = new ProblemTable()
     table.set('minecraft', 'BP/a.json', [problem(1, 0, { stale: true }), problem(2)])

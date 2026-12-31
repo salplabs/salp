@@ -156,7 +156,11 @@ export class ProblemTable {
     }
     const slash = path.lastIndexOf('/')
     // Nothing shows a badge for what is around the packs.
-    if (slash > 0) this.parent[row] = this.rowOf(path.slice(0, slash))
+    if (slash > 0) {
+      // Adding the folder can replace the lists.
+      const folder = this.rowOf(path.slice(0, slash))
+      this.parent[row] = folder
+    }
     return row
   }
 
