@@ -1,7 +1,13 @@
 import { grown, Strings } from '@salpland/columns'
 import type { Diagnostic } from 'vscode-languageserver-protocol'
 import { pooledProblems, ProblemPool, type PooledProblems } from './problemPool'
-import type { PathProblemSummary, ProblemDiagnostic, ProblemPathSummary } from './problems'
+import type {
+  PathProblemSummary,
+  ProblemCounts,
+  ProblemDiagnostic,
+  ProblemPathSummary,
+  ProjectProblems
+} from './problems'
 
 type Problems = readonly ProblemDiagnostic[]
 /** All but the language server, whose problems come first. The others follow in this order. */
@@ -44,8 +50,13 @@ export class ProblemTable {
   /** How many files have problems. */
   size = 0
   readonly totals = { errors: 0, warnings: 0, infos: 0 }
+  private readonly severities = [0, 0, 0, 0]
+  private readonly sources = { language: 0, lint: 0, build: 0, minecraft: 0 }
+  readonly counts: ProblemCounts = { severities: this.severities, sources: this.sources }
 
   private paths = new Strings()
+  /** The revision in which each path got other problems. */
+  private changed = new Uint32Array(64)
   /** The row of the folder around each path. */
   private parent = new Int32Array(64).fill(NONE)
   /** Of the file itself. */
@@ -100,6 +111,11 @@ export class ProblemTable {
     for (let row = 0; row < this.paths.size; row++) if (this.isFile(row)) yield this.paths.text(row)
   }
 
+  *changedSince(revision: number): Generator<string> {
+    for (let row = 0; row < this.paths.size; row++)
+      if (this.changed[row]! > revision) yield this.paths.text(row)
+  }
+
   /** What the language server has found in a file. */
   languageProblems(path: string): readonly Diagnostic[] | undefined {
     const row = this.paths.find(path)
@@ -131,6 +147,7 @@ export class ProblemTable {
     row = paths.id(path)
     if (row >= this.parent.length) {
       this.parent = grown(this.parent, row + 1, NONE)
+      this.changed = grown(this.changed, row + 1)
       this.errors = grown(this.errors, row + 1)
       this.warnings = grown(this.warnings, row + 1)
       this.infos = grown(this.infos, row + 1)
@@ -164,31 +181,41 @@ export class ProblemTable {
 
   private write(source: ProblemSource, row: number, next: Problems | undefined): void {
     const wasFile = this.isFile(row)
-    if (source === 'language') {
-      const before = this.language[row]
-      if (!before && !next) return
+    const list = this.reports[REPORTS.indexOf(source as (typeof REPORTS)[number])]
+    const before = this.language[row]
+    if (list ? list[row] === next : !before && !next) return
+    this.count(row, -1)
+    if (list) list[row] = next
+    else {
       // The new ones go in first: most of them are usually what the file had before.
       this.language[row] = next && this.pool.add(next as readonly Diagnostic[])
       if (before) this.pool.remove(before)
-    } else {
-      const list = this.reports[REPORTS.indexOf(source)]!
-      if (list[row] === next) return
-      list[row] = next
     }
+    this.count(row, 1)
     this.size += Number(this.isFile(row)) - Number(wasFile)
     this.update(row)
   }
 
+  /** What each problem of a file says, without its place. */
+  private foundIn(row: number): Pick<ProblemDiagnostic, 'severity' | 'stale' | 'provider'>[] {
+    const language = this.language[row]?.findings.map(finding => finding.about) ?? []
+    return [...language, ...this.reportsOf(row).flat()]
+  }
+
+  /** Adds the problems of a file to those of the project, or takes them away. */
+  private count(row: number, by: 1 | -1): void {
+    for (const { severity = 1, provider = 'language' } of this.foundIn(row)) {
+      this.severities[Math.min(severity, 3)]! += by
+      this.sources[provider] += by
+    }
+  }
+
   private update(row: number): void {
-    this.revision++
-    const found: Pick<ProblemDiagnostic, 'severity' | 'stale'>[] = [
-      ...(this.language[row]?.findings.map(finding => finding.about) ?? []),
-      ...this.reportsOf(row).flat()
-    ]
+    this.changed[row] = ++this.revision
     let errors = 0
     let warnings = 0
     let infos = 0
-    for (const { stale, severity = 1 } of found)
+    for (const { stale, severity = 1 } of this.foundIn(row))
       if (stale) continue
       else if (severity === 1) errors++
       else if (severity === 2) warnings++
@@ -217,17 +244,21 @@ export class ProblemTable {
     this.paths = new Strings()
     this.language.length = 0
     for (const list of this.reports) list.length = 0
+    this.changed.fill(0)
     this.parent.fill(NONE)
   }
 }
 
 /** What the table has now, as a new object that says that something has changed. */
-export function problemsOf(table: ProblemTable): ProblemsByPath {
+export function problemsOf(table: ProblemTable): ProjectProblems {
   const values = function* () {
     for (const [, problems] of table.entries()) yield problems
   }
   const entries = () => table.entries() as MapIterator<[string, Problems]>
-  const view: ProblemsByPath = {
+  const view: ProjectProblems = {
+    counts: table.counts,
+    revision: table.revision,
+    changedSince: revision => table.changedSince(revision),
     get size() {
       return table.size
     },

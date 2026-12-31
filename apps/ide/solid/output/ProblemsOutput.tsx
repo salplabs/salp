@@ -14,14 +14,18 @@ import {
   TreeRow,
   type SidebarAction,
   type TreeHandle,
-  TooltipArea
+  TooltipArea,
+  whileShown
 } from '@salpland/ui'
 import {
   groupProblems,
+  listProblems,
   problemDetails,
   problemRows,
   problemSeverityIcon,
   PROBLEM_SOURCES,
+  type ProblemFilter,
+  type ProblemList,
   type ProblemProvider,
   type ProblemRow
 } from '~/utils/problems'
@@ -62,16 +66,21 @@ export function ProblemsOutput() {
     observer.observe(root)
     return () => observer.disconnect()
   })
-  const projectGroups = createMemo(() =>
-    groupProblems(diagnostics.problems, { text: filter(), hidden: hidden(), sources: sources() })
-  )
+  const problems = whileShown(() => diagnostics.problems)
+  const counts = () => problems().counts
+  const shown = createMemo<ProblemFilter>(() => ({
+    text: filter(),
+    hidden: hidden(),
+    sources: sources()
+  }))
+  const list = createMemo<ProblemList>(before => listProblems(problems(), shown(), before))
   const groups = createMemo(() =>
     log.showOther
       ? [
-          ...projectGroups(),
-          ...groupProblems(log.otherPacks, { text: filter(), hidden: hidden(), otherPack: true })
+          ...list().groups,
+          ...groupProblems(log.otherPacks, { ...shown(), sources: undefined, otherPack: true })
         ]
-      : projectGroups()
+      : list().groups
   )
   const otherCount = createMemo(() => {
     let count = 0
@@ -79,16 +88,6 @@ export function ProblemsOutput() {
     return count
   })
   const rows = createMemo(() => problemRows(groups(), collapsed()))
-  const counts = createMemo(() => {
-    const severity = [0, 0, 0, 0]
-    const providers = { language: 0, lint: 0, build: 0, minecraft: 0 }
-    for (const items of diagnostics.problems.values())
-      for (const item of items) {
-        severity[Math.min(item.severity ?? 1, 3)]!++
-        providers[item.provider ?? 'language']++
-      }
-    return { severity, providers }
-  })
   const toggle = <T,>(
     setter: (update: (previous: ReadonlySet<T>) => ReadonlySet<T>) => unknown,
     value: T
@@ -147,7 +146,7 @@ export function ProblemsOutput() {
       label: 'Clear Minecraft Problems',
       icon: 'eraser',
       get disabled() {
-        return !counts().providers.minecraft && !otherCount()
+        return !counts().sources.minecraft && !otherCount()
       },
       run: () => log.clear()
     },
@@ -205,7 +204,7 @@ export function ProblemsOutput() {
                 pressed={!hidden().has(level.level)}
                 onPressedChange={() => toggle(setHidden, level.level)}
               >
-                {counts().severity[level.level]}
+                {counts().severities[level.level]}
               </ToggleButton>
             )}
           </For>
@@ -219,7 +218,7 @@ export function ProblemsOutput() {
                 pressed={sources().has(source.id)}
                 onPressedChange={() => toggle(setSources, source.id)}
               >
-                {source.label} <Count value={counts().providers[source.id] ?? 0} />
+                {source.label} <Count value={counts().sources[source.id] ?? 0} />
               </ToggleButton>
             )}
           </For>
@@ -240,8 +239,8 @@ export function ProblemsOutput() {
         </Show>
         <Show when={filter() || hidden().size || sources().size < PROBLEM_SOURCES.length}>
           <span class="ms-auto tabular-nums">
-            {`Showing ${projectGroups().reduce((sum, group) => sum + group.items.length, 0)} of ${counts()
-              .severity.slice(1)
+            {`Showing ${list().groups.reduce((sum, group) => sum + group.items.length, 0)} of ${counts()
+              .severities.slice(1)
               .reduce((a, b) => a + b, 0)}`}
           </span>
         </Show>
@@ -299,17 +298,15 @@ export function ProblemsOutput() {
         fallback={
           <Empty
             variant="panel"
-            icon={diagnostics.problems.size ? 'filter-x' : 'circle-check'}
-            title={
-              diagnostics.problems.size ? 'No problems match the filter' : 'No problems detected'
-            }
+            icon={problems().size ? 'filter-x' : 'circle-check'}
+            title={problems().size ? 'No problems match the filter' : 'No problems detected'}
             description={
-              !diagnostics.problems.size
+              !problems().size
                 ? `Language, build, and Minecraft findings appear here.${log.native ? '' : ' Import a Minecraft content log to include it.'}`
                 : undefined
             }
             actions={
-              <Show when={!diagnostics.problems.size && !log.native}>
+              <Show when={!problems().size && !log.native}>
                 <FilePicker
                   label="Import log…"
                   aria-label="Import Minecraft content log"

@@ -1,6 +1,6 @@
 import type { Diagnostic } from 'vscode-languageserver-protocol'
 import { describe, expect, it } from 'vite-plus/test'
-import type { ProblemDiagnostic } from './problems'
+import { groupProblems, listProblems, type ProblemDiagnostic, type ProblemList } from './problems'
 import { problemsOf, ProblemTable, type ProblemSource } from './problemTable'
 
 const at = (line: number) => ({ start: { line, character: 0 }, end: { line, character: 1 } })
@@ -91,6 +91,8 @@ describe('ProblemTable', () => {
         })
       )
     const table = new ProblemTable()
+    const filters = [{}, { hidden: new Set([2]) }, { text: 'line 1' }]
+    const followed: ProblemList[] = []
     const check = () => {
       const files = new Map<string, ProblemDiagnostic[]>()
       for (const path of paths) {
@@ -127,6 +129,19 @@ describe('ProblemTable', () => {
         warnings: count([2], () => true),
         infos: count([3, 4], () => true)
       })
+      const all = [...files.values()].flat()
+      expect(table.counts.severities).toEqual([
+        0,
+        all.filter(item => item.severity === 1).length,
+        all.filter(item => item.severity === 2).length,
+        all.filter(item => item.severity! > 2).length
+      ])
+      for (const [index, filter] of filters.entries()) {
+        // Some changes pass before the list follows.
+        if (random(3)) continue
+        const list = (followed[index] = listProblems(shown, filter, followed[index]))
+        expect(list.groups).toEqual(groupProblems(files, filter))
+      }
       for (const path of [...paths, 'BP', 'BP/é', 'none']) {
         const within = (file: string) =>
           files.has(path) ? file === path : file.startsWith(`${path}/`)
@@ -159,5 +174,34 @@ describe('ProblemTable', () => {
       }
       check()
     }
+  })
+  it('counts the problems of each source, with those from earlier loads', () => {
+    const table = new ProblemTable()
+    table.set('language', 'a.json', [problem(1), problem(4)])
+    table.set('lint', 'a.json', [problem(2, 0, { provider: 'lint' })])
+    table.set('minecraft', 'b.json', [problem(1, 0, { provider: 'minecraft', stale: true })])
+    expect(table.counts).toEqual({
+      severities: [0, 2, 1, 1],
+      sources: { language: 2, lint: 1, build: 0, minecraft: 1 }
+    })
+    table.set('language', 'a.json', [problem(2)])
+    table.set('minecraft', 'b.json', undefined)
+    expect(table.counts).toEqual({
+      severities: [0, 0, 2, 0],
+      sources: { language: 1, lint: 1, build: 0, minecraft: 0 }
+    })
+  })
+
+  it('makes a new group only for the file that changed', () => {
+    const table = new ProblemTable()
+    for (const path of ['a.json', 'b.json', 'c.json']) table.set('language', path, [problem(2)])
+    const filter = {}
+    const before = listProblems(problemsOf(table), filter)
+    table.set('language', 'c.json', [problem(1)])
+    const { groups } = listProblems(problemsOf(table), filter, before)
+    expect(groups.map(group => group.path)).toEqual(['c.json', 'a.json', 'b.json'])
+    expect(groups.slice(1)).toEqual(before.groups.slice(0, 2))
+    expect(groups[1]).toBe(before.groups[0])
+    expect(groups[2]).toBe(before.groups[1])
   })
 })

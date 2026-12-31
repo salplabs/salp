@@ -10,11 +10,24 @@ import type { Output } from '../runtime/output'
 import { LogViewport } from '@salpland/ui'
 import { parseContentLog } from '~/utils/contentLog'
 import { groupProblems, problemRows, type ProblemDiagnostic } from '~/utils/problems'
+import { problemsOf, ProblemTable } from '~/utils/problemTable'
 import { problemMenu } from './problemMenus'
 import { pickBrowserFile } from '~/utils/pickBrowserFile'
 
 vi.mock('~/utils/pickBrowserFile', () => ({ pickBrowserFile: vi.fn(async () => null) }))
 beforeAll(preloadNativeOutputs)
+
+function projectProblems(files: Iterable<[string, readonly ProblemDiagnostic[]]>) {
+  const table = new ProblemTable()
+  for (const [path, problems] of files)
+    for (const source of ['lint', 'build', 'minecraft'] as const)
+      table.set(
+        source,
+        path,
+        problems.filter(problem => problem.provider === source)
+      )
+  return problemsOf(table)
+}
 
 function fixture() {
   const debug = createScriptDebugger(vi.fn(), vi.fn(), {
@@ -28,7 +41,7 @@ function fixture() {
       dirtyCount: 2,
       elapsedMs: 0
     },
-    problems: new Map<string, readonly ProblemDiagnostic[]>([
+    problems: projectProblems([
       [
         'BP/a.json',
         [
@@ -602,6 +615,27 @@ describe('native output presentation', () => {
     view.actions.remove()
     vi.unstubAllGlobals()
   })
+  it('leaves the problems alone while another tab shows', () => {
+    const { state, commands } = fixture()
+    const table = new ProblemTable()
+    const failure = (message: string): ProblemDiagnostic => ({ provider: 'build', message })
+    table.set('build', 'BP/a.json', [failure('First failure')])
+    const view = mount({ ...state, problems: problemsOf(table) }, commands, 'problems')
+    const row = (name: RegExp) => view.queryByRole('treeitem', { name, hidden: true })
+    expect(row(/First failure/)).not.toBeNull()
+    view.tab('compiler')
+    flush()
+    table.set('build', 'BP/a.json', [failure('Second failure')])
+    view.publish({ ...state, problems: problemsOf(table) })
+    flush()
+    expect(row(/Second failure/)).toBeNull()
+    view.tab('problems')
+    flush()
+    expect(row(/Second failure/)).not.toBeNull()
+    expect(row(/First failure/)).toBeNull()
+    view.unmount()
+    view.actions.remove()
+  })
   it('groups other packs without adding file actions or project counts', () => {
     const { state, commands } = fixture()
     state.log.otherPacks.set('C:/other/behavior_packs/Foreign', [
@@ -648,7 +682,7 @@ describe('native output presentation', () => {
     const message =
       'TypeError: failed\n    at interact (main.ts:12:3)\n\nCaused by: Error: nested\n    at tick (main.ts:20:1)'
     const raw = `22:00:00[Scripting][error]-${message}\n22:00:01[Scripting][inform]-Game loaded\n`
-    state.problems = new Map(parseContentLog(raw, ['BP/scripts/main.ts'], '', true))
+    state.problems = projectProblems(parseContentLog(raw, ['BP/scripts/main.ts'], '', true))
     state.log.rawText = raw
     const view = mount(state, commands, 'problems')
     expect(view.getByText('TypeError: failed')).toBeDefined()
@@ -684,7 +718,7 @@ describe('native output presentation', () => {
   })
   it('imports a content log from the empty state picker or the toolbar, ignoring a cancelled pick', async () => {
     const { state, commands } = fixture()
-    const view = mount({ ...state, problems: new Map() }, commands, 'problems')
+    const view = mount({ ...state, problems: projectProblems([]) }, commands, 'problems')
     const log = new File(['[Scripting][error]-TypeError'], 'ContentLog.txt')
     expect(view.getByRole('button', { name: 'Import Minecraft content log' })).toBeDefined()
     // FilePicker's own input; the toolbar adds none.
@@ -719,7 +753,7 @@ describe('native output presentation', () => {
         { title: 'Delete the line', safe: false, edits: [] }
       ]
     }
-    state.problems = new Map([
+    state.problems = projectProblems([
       ['BP/a.txt', [{ provider: 'lint', severity: 2, message: lint.message, lint }]]
     ])
     const view = mount(state, commands, 'problems')
