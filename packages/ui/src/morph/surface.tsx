@@ -159,7 +159,12 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
   const companion = children(() => props.companion)
   const hasCollapsed = createMemo(() => collapsed() != null && collapsed() !== false)
   const hasCompanion = createMemo(() => companion() != null && companion() !== false)
-  const morphing = createMemo(() => phase() === 'opening-main' || phase() === 'closing-main')
+  // A panel that appears without a shape before it has its full size from the start. It fades in and
+  // settles from its origin, as it leaves, which costs no layout per frame.
+  const [reshaping, setReshaping] = createSignal(untrack(() => !opens || props.preset === 'summon'))
+  const morphing = createMemo(
+    () => reshaping() && (phase() === 'opening-main' || phase() === 'closing-main')
+  )
   const width = createMemo(() => `min(${props.width ?? 320}px, calc(100vw - 2rem))`)
   const centered = () => props.anchor === 'bottom-center' || props.anchor === 'top-center'
   const bottom = () => props.anchor === 'bottom-center' || props.anchor === 'bottom-start'
@@ -243,6 +248,17 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
       const edge = morphBorders(element)
       if (expanded) {
         for (const fit of fits) fit()
+        const natural = () => ({
+          width:
+            (panelElement?.getBoundingClientRect().width ||
+              Math.min(props.width ?? 320, innerWidth - 32)) + edge.x,
+          height: (headerElement?.offsetHeight ?? 0) + (panelElement?.offsetHeight ?? 0) + edge.y,
+          radius: props.preset === 'summon' ? 16 : 12,
+          opacity: 1,
+          lift: 0
+        })
+        // Nothing holds its height, so this needs no writes, which would lay it out twice more.
+        if (!element.style.height && !resizing) return natural()
         // The panel flexes inside the animated frame. Measure its natural bounds
         // synchronously outside that height constraint, including a filled native
         // animation; restore before paint so ResizeObserver cannot feed the old
@@ -251,15 +267,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
         const priority = element.style.getPropertyPriority('height')
         element.style.setProperty('height', 'auto', 'important')
         try {
-          return {
-            width:
-              (panelElement?.getBoundingClientRect().width ||
-                Math.min(props.width ?? 320, innerWidth - 32)) + edge.x,
-            height: (headerElement?.offsetHeight ?? 0) + (panelElement?.offsetHeight ?? 0) + edge.y,
-            radius: props.preset === 'summon' ? 16 : 12,
-            opacity: 1,
-            lift: 0
-          }
+          return natural()
         } finally {
           if (height) element.style.setProperty('height', height, priority)
           else element.style.removeProperty('height')
@@ -316,6 +324,8 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
         transform: from.transform ?? 'none'
       })
     const valid = () => !disposed && current === revision
+    const appears = expanded && preset === 'panel' && !untrack(prepared)
+    setReshaping(!appears)
     // Let the controlled presence and branch owners mount before measuring their natural bounds.
     if (expanded) {
       setPanelPresent(true)
@@ -395,8 +405,8 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
       await Promise.resolve()
     }
     if (!valid() || !surface) return
-    const start = from && from.width > 0 ? from : box(!expanded)
     const target = box(expanded)
+    const start = appears ? { ...target } : from && from.width > 0 ? from : box(!expanded)
     if (!untrack(prepared)) {
       start.opacity = 0
       start.transform =
@@ -409,9 +419,13 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     }
     if (animated)
       motion.pin(surface, {
-        width: `${start.width}px`,
-        height: `${start.height}px`,
-        'border-radius': `${start.radius}px`,
+        ...(appears
+          ? {}
+          : {
+              width: `${start.width}px`,
+              height: `${start.height}px`,
+              'border-radius': `${start.radius}px`
+            }),
         opacity: `${start.opacity}`,
         transform: start.transform ?? 'none'
       })
@@ -447,7 +461,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
           ease: [0.32, 0.72, 0, 1]
         }
       )
-    if (compactElement)
+    if (compactElement && !appears)
       void motion.play(
         compactElement,
         {
@@ -466,8 +480,8 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     // Async children can grow while the opening frame is pinned. Finish against
     // their current natural bounds before returning to flow, otherwise releasing
     // the original target produces a visible height jump.
-    let settled = target
-    if (expanded) {
+    let settled = appears ? box(true) : target
+    if (expanded && !appears) {
       while (valid() && surface) {
         const next = box(true)
         if (
