@@ -49,9 +49,9 @@ fn schema_fixes_native(
 /// (`data.pointer`), so visual editors place it on the right field. Schema
 /// findings already know their instance path; embedded Molang and command
 /// findings sit inside a string value. Transformer findings belong to the
-/// top-level comment and get no pointer.
+/// top-level comment and get no pointer. One walk serves all findings when
+/// they are in source order.
 pub(crate) fn attach_json_pointers(findings: &mut [Finding], document: &JsonDocument) {
-    // Findings arrive in source order, so one walk serves them all.
     let mut values = document.value_walk();
     for finding in findings {
         if finding.context.pointer.is_some() || finding.context.transformer.is_some() {
@@ -182,9 +182,7 @@ pub(crate) fn document_findings(
                 (None, Some(error)) => Err(error),
                 (None, None) => break 'json Vec::new(),
             };
-            let (Some(pointers), Some(document)) =
-                (pointers.as_ref(), snapshot.json_document_of(text))
-            else {
+            let Some(pointers) = pointers.as_ref() else {
                 break 'json Vec::new();
             };
             let project_index = cx.project_index.map(Arc::as_ref);
@@ -214,12 +212,16 @@ pub(crate) fn document_findings(
             if let Some(index) = project_index {
                 diagnostics.extend(crate::lang::project_findings(&path, text, None, index));
             }
-            attach_json_pointers(&mut diagnostics, document);
             diagnostics
         }
         Language::Script | Language::Other => Vec::new(),
     };
     normalize_findings(&mut diagnostics);
+    if language == Language::Json {
+        if let Some(document) = snapshot.json_document_of(text) {
+            attach_json_pointers(&mut diagnostics, document);
+        }
+    }
     let configuration_checked = configuration.is_some();
     diagnostics.extend(configuration.unwrap_or_default());
     let no_comments = Trivia::default();
