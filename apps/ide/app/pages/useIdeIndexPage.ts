@@ -94,12 +94,7 @@ import {
   requestFeatureView
 } from '@salpland/ide-runtime/browser/shell'
 
-import {
-  IDE_SIDEBAR_REGION_STORAGE_IDS,
-  canOpenSidebarPane,
-  isSidebarPaneId,
-  type SidebarPaneId
-} from '../utils/sidebarPanes'
+import { canOpenSidebarPane, isSidebarPaneId, type SidebarPaneId } from '../utils/sidebarPanes'
 import type { ContentPanelId } from '../composables/useIdePanels'
 import { useWindowChrome } from '../composables/useWindowChrome'
 import { useIdeFileOpeners } from '../composables/useIdeFileOpeners'
@@ -203,14 +198,6 @@ export function useIdeIndexPage() {
     native: createMemo(() => workspace.runtimeKind() === 'tauri')
   })
   const windowChromeStyle = windowChrome.style
-  const dashboardGroupStyle = {
-    position: 'relative',
-    inset: 'auto',
-    height: 'auto',
-    minHeight: '0',
-    flex: '1 1 auto',
-    overflow: 'hidden'
-  }
   const panels = useIdePanels({
     primarySide: () => idePrefs.defaultSidebarSide(),
     storage: persistentStorage
@@ -437,16 +424,8 @@ export function useIdeIndexPage() {
     defaultOpen: false
   })
   const buildPanel = bottomPanel
-  const {
-    sidebarCollapsed,
-    openSidebarPane,
-    toggleSidebarPane,
-    toggleSidebarRegion,
-    onSidebarCollapsedUpdate
-  } = useIdeSidebarLayout({
+  const { openSidebarPane, toggleSidebarPane, toggleSidebarRegion } = useIdeSidebarLayout({
     panels,
-    persistentStorage,
-    storageKey: region => `salp-ide-layout-sidebar-${IDE_SIDEBAR_REGION_STORAGE_IDS[region]}`,
     canOpen: id => canOpenSidebarPane(id as SidebarPaneId, !!workspace.project())
   })
   const editorRef = createSignal<IdeEditorActionsHandle | null>(null)
@@ -620,14 +599,6 @@ export function useIdeIndexPage() {
     if (tab && tab.kind !== 'agent' && tab.path) return tab.path
     return rememberedFilePath[0]()
   })
-  const activeLanguage = createMemo(() =>
-    activeFilePath() ? (documents.getByPath(activeFilePath()!)?.language ?? null) : null
-  )
-  const activeFileLabel = createMemo(() =>
-    activeFilePath() && openedFiles.has(activeFilePath()!)
-      ? (activeFilePath()!.split('/').pop() ?? activeFilePath())
-      : activeFilePath()
-  )
   const hasProject = workspace.hasProject
   /** Loose files shown by open tabs, including a composite editor's extra sources. */
   const shownLooseFiles = createMemo(() => {
@@ -1735,7 +1706,6 @@ export function useIdeIndexPage() {
     onRequestClose,
     onRequestCloseMany,
     cancelCloseConfirm,
-    onCloseConfirmOpenChange,
     saveAndCloseConfirm,
     discardAndCloseConfirm
   } = persistence
@@ -3049,13 +3019,9 @@ export function useIdeIndexPage() {
       get windowChromeStyle() {
         return windowChromeStyle()
       },
-      dashboardGroupStyle: dashboardGroupStyle,
       panels: panels,
       get mobileViewport() {
         return mobileViewport[0]()
-      },
-      set mobileViewport(value) {
-        runWithOwner(null, () => mobileViewport[1](() => value))
       },
       get hasProject() {
         return hasProject()
@@ -3127,9 +3093,6 @@ export function useIdeIndexPage() {
       get createRequest() {
         return openCreateProjectRequest[0]()
       },
-      set createRequest(value) {
-        runWithOwner(null, () => openCreateProjectRequest[1](() => value))
-      },
       consumeCreateRequest: consumeCreateProjectRequest,
       create: handleCreateProject,
       openRecent: openRecentProject,
@@ -3148,13 +3111,6 @@ export function useIdeIndexPage() {
         return mobileSidebarPaneId()
       },
       host: sidebarHost,
-      get collapsed() {
-        return sidebarCollapsed[0]()
-      },
-      set collapsed(value) {
-        runWithOwner(null, () => sidebarCollapsed[1](() => value))
-      },
-      updateCollapsed: onSidebarCollapsedUpdate,
       get primaryItems() {
         return sidebarPrimaryItems()
       },
@@ -3208,12 +3164,6 @@ export function useIdeIndexPage() {
       revealPath: revealExplorerPath
     },
     status: {
-      get path() {
-        return activeFileLabel()
-      },
-      get language() {
-        return activeLanguage()
-      },
       get cursor() {
         return editorCursor[0]()
       },
@@ -3222,9 +3172,6 @@ export function useIdeIndexPage() {
       },
       get hints() {
         return footerHints[0]()
-      },
-      set hints(value) {
-        runWithOwner(null, () => footerHints[1](() => value))
       },
       setHints: onFooterHintsChange,
       get git() {
@@ -3274,88 +3221,30 @@ export function useIdeIndexPage() {
       },
       refreshFeatureGroups: featureTabProject.refresh,
       openFeatureGroup: (key: string, path: string) => explorerFeatureGroups.open(path, key),
-      get packRoots() {
-        return projectCommands.packRoots[0]()
-      },
-      set packRoots(value) {
-        runWithOwner(null, () => projectCommands.packRoots[1](() => value))
-      },
       get projectNamespace() {
         return projectCommands.projectNamespace[0]()
       },
-      set projectNamespace(value) {
-        runWithOwner(null, () => projectCommands.projectNamespace[1](() => value))
-      },
       resolveProjectFileIcon: projectCommands.resolveProjectFileIcon,
-      refreshProjectContext: projectCommands.refreshProjectContext,
       get commandFiles() {
         return projectCommands.commandFiles[0]()
-      },
-      set commandFiles(value) {
-        runWithOwner(null, () => projectCommands.commandFiles[1](() => value))
       },
       get commandFilesLoading() {
         return projectCommands.commandFilesLoading[0]()
       },
-      set commandFilesLoading(value) {
-        runWithOwner(null, () => projectCommands.commandFilesLoading[1](() => value))
-      },
-      get commandFilesError() {
-        return projectCommands.commandFilesError[0]()
-      },
-      set commandFilesError(value) {
-        runWithOwner(null, () => projectCommands.commandFilesError[1](() => value))
-      },
-      collectCommandFiles: projectCommands.collectCommandFiles,
       get commandSymbols() {
         return projectCommands.commandSymbols[0]()
-      },
-      set commandSymbols(value) {
-        runWithOwner(null, () => projectCommands.commandSymbols[1](() => value))
       },
       get commandSymbolsLoading() {
         return projectCommands.commandSymbolsLoading[0]()
       },
-      set commandSymbolsLoading(value) {
-        runWithOwner(null, () => projectCommands.commandSymbolsLoading[1](() => value))
-      },
       get workspaceSymbols() {
         return projectCommands.workspaceSymbols[0]()
-      },
-      set workspaceSymbols(value) {
-        runWithOwner(null, () => projectCommands.workspaceSymbols[1](() => value))
       },
       get workspaceSymbolsLoading() {
         return projectCommands.workspaceSymbolsLoading[0]()
       },
-      set workspaceSymbolsLoading(value) {
-        runWithOwner(null, () => projectCommands.workspaceSymbolsLoading[1](() => value))
-      },
       searchWorkspaceSymbols: projectCommands.searchWorkspaceSymbols,
-      collectCommandSymbols: projectCommands.collectCommandSymbols,
       openCommandSymbol: projectCommands.openCommandSymbol,
-      get searchLoading() {
-        return projectCommands.searchLoading()
-      },
-      get searchError() {
-        return projectCommands.searchError()
-      },
-      get searchMatches() {
-        return projectCommands.searchMatches()
-      },
-      findProjectMatches: projectCommands.findProjectMatches,
-      onProjectSearch: projectCommands.onProjectSearch,
-      onProjectReplace: projectCommands.onProjectReplace,
-      get exportBusy() {
-        return projectCommands.exportBusy[0]()
-      },
-      set exportBusy(value) {
-        runWithOwner(null, () => projectCommands.exportBusy[1](() => value))
-      },
-      exportPackAction: projectCommands.exportPackAction,
-      exportTemplateAction: projectCommands.exportTemplateAction,
-      exportWorldAction: projectCommands.exportWorldAction,
-      importPackAction: projectCommands.importPackAction,
       get open() {
         return commandBarOpen[0]()
       },
@@ -3378,9 +3267,6 @@ export function useIdeIndexPage() {
       get error() {
         return textureCreation.error()
       },
-      createTexture: textureCreation.createTexture,
-      createTextureSetForExistingTexture: textureCreation.createTextureSetForExistingTexture,
-      createAnimationForExistingTexture: textureCreation.createAnimationForExistingTexture,
       get open() {
         return createTextureOpen[0]()
       },
@@ -3389,9 +3275,6 @@ export function useIdeIndexPage() {
       },
       get target() {
         return createTextureTarget[0]()
-      },
-      set target(value) {
-        runWithOwner(null, () => createTextureTarget[1](() => value))
       },
       get setupOpen() {
         return textureSetupOpen[0]()
@@ -3402,26 +3285,14 @@ export function useIdeIndexPage() {
       get setupKind() {
         return textureSetupKind[0]()
       },
-      set setupKind(value) {
-        runWithOwner(null, () => textureSetupKind[1](() => value))
-      },
       get setupPath() {
         return textureSetupPath[0]()
-      },
-      set setupPath(value) {
-        runWithOwner(null, () => textureSetupPath[1](() => value))
       },
       get setupWidth() {
         return textureSetupWidth[0]()
       },
-      set setupWidth(value) {
-        runWithOwner(null, () => textureSetupWidth[1](() => value))
-      },
       get setupHeight() {
         return textureSetupHeight[0]()
-      },
-      set setupHeight(value) {
-        runWithOwner(null, () => textureSetupHeight[1](() => value))
       },
       createSet: onCreateTextureSetForExisting,
       createAnimation: onCreateAnimationForExisting,
@@ -3434,7 +3305,6 @@ export function useIdeIndexPage() {
       set open(value) {
         voxelCreation.structure.setOpen(value)
       },
-      setOpen: voxelCreation.structure.setOpen,
       get directory() {
         return voxelCreation.structure.directory()
       },
@@ -3447,8 +3317,6 @@ export function useIdeIndexPage() {
       get error() {
         return voxelCreation.structure.error()
       },
-      run: voxelCreation.structure.run,
-      show: voxelCreation.structure.show,
       create: voxelCreation.createStructure
     },
     jigsaw: {
@@ -3458,7 +3326,6 @@ export function useIdeIndexPage() {
       set open(value) {
         voxelCreation.jigsaw.setOpen(value)
       },
-      setOpen: voxelCreation.jigsaw.setOpen,
       get directory() {
         return voxelCreation.jigsaw.directory()
       },
@@ -3468,8 +3335,6 @@ export function useIdeIndexPage() {
       get error() {
         return voxelCreation.jigsaw.error()
       },
-      run: voxelCreation.jigsaw.run,
-      show: voxelCreation.jigsaw.show,
       create: voxelCreation.createJigsaw
     },
     world: {
@@ -3479,7 +3344,6 @@ export function useIdeIndexPage() {
       set open(value) {
         voxelCreation.world.setOpen(value)
       },
-      setOpen: voxelCreation.world.setOpen,
       get directory() {
         return voxelCreation.world.directory()
       },
@@ -3492,8 +3356,6 @@ export function useIdeIndexPage() {
       get error() {
         return voxelCreation.world.error()
       },
-      run: voxelCreation.world.run,
-      show: voxelCreation.world.show,
       create: (input: WorldCreateInput) =>
         voxelCreation.world.target() === 'server'
           ? createServerWorld(input)
@@ -3538,9 +3400,6 @@ export function useIdeIndexPage() {
       get dirtyRequest() {
         return dirtyGuardRequest[0]()
       },
-      set dirtyRequest(value) {
-        runWithOwner(null, () => dirtyGuardRequest[1](() => value))
-      },
       resolveDirty: resolveDirtyGuard,
       currentDirtyRequest: dirtyGuard.currentRequest,
       get setupRequest() {
@@ -3551,20 +3410,11 @@ export function useIdeIndexPage() {
       get open() {
         return closeConfirmOpen[0]()
       },
-      set open(value) {
-        runWithOwner(null, () => closeConfirmOpen[1](() => value))
-      },
       get payload() {
         return closeConfirmPayload[0]()
       },
-      set payload(value) {
-        runWithOwner(null, () => closeConfirmPayload[1](() => value))
-      },
       get busy() {
         return closeConfirmBusy[0]()
-      },
-      set busy(value) {
-        runWithOwner(null, () => closeConfirmBusy[1](() => value))
       },
       get count() {
         return closeConfirmCount()
@@ -3572,11 +3422,7 @@ export function useIdeIndexPage() {
       get files() {
         return closeConfirmFiles[0]()
       },
-      set files(value) {
-        runWithOwner(null, () => closeConfirmFiles[1](() => value))
-      },
       cancel: cancelCloseConfirm,
-      updateOpen: onCloseConfirmOpenChange,
       save: saveAndCloseConfirm,
       discard: discardAndCloseConfirm
     },

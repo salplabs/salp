@@ -891,7 +891,6 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
     workspaceSymbols,
     workspaceSymbolsLoading,
     searchWorkspaceSymbols,
-    collectCommandSymbols,
     openCommandSymbol,
     searchLoading,
     searchError,

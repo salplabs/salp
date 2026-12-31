@@ -149,7 +149,6 @@ export type WorkbenchCommands = {
   selectOutputTab(id: string): void
   setOutputMaximized(maximized: boolean): void
   setOutputSize(size: number): void
-  setSidebarCollapsed(collapsed: boolean): void
   showProblems(): void
   restartLanguage(): void
   showLanguageLog(): void

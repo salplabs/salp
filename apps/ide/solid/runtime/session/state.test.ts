@@ -127,7 +127,6 @@ function fixture(
     const context = {
       page,
       host,
-      activeSidebarPane: () => null,
       safely: vi.fn(),
       commandBar: {},
       explorer: null,

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onCleanup } from '@solidjs/signals'
+import { createSignal, onCleanup } from '@solidjs/signals'
 import { createNotifications } from '../notifications'
 import { createAgentView } from '../agent/agentView'
 import { createNotices } from '../notices'
@@ -68,9 +68,6 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     shown: () => visiblePanes().includes('explorer'),
     ownerRevision: () => editor.documents.activationRevision()
   })
-  const activeSidebarPane = createMemo(() =>
-    shell.mobileViewport ? (sidebar.mobilePane ?? sidebar.desktopPane) : sidebar.desktopPane
-  )
 
   function safely(operation: () => unknown) {
     try {
@@ -130,7 +127,6 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     explorer,
     workflows,
     colorMode,
-    activeSidebarPane,
     panels,
     editorWorkspace,
     outputContent,

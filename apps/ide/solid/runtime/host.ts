@@ -157,7 +157,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
       selectOutputTab: id => call('selectOutputTab', id),
       setOutputMaximized: maximized => call('setOutputMaximized', maximized),
       setOutputSize: size => call('setOutputSize', size),
-      setSidebarCollapsed: collapsed => call('setSidebarCollapsed', collapsed),
       showProblems: () => call('showProblems'),
       restartLanguage: () => call('restartLanguage'),
       showLanguageLog: () => call('showLanguageLog'),

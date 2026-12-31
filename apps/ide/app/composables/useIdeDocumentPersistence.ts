@@ -598,11 +598,6 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     closeQueue = []
   }
 
-  function onCloseConfirmOpenChange(open: boolean) {
-    if (open) closeConfirmOpen[1](() => true)
-    else if (closeBatch) cancelCloseConfirm()
-  }
-
   async function flushOverlays() {
     const scope = currentOverlayScope()
     if (!scope) return
@@ -802,11 +797,9 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     onImageOverlay,
     onSaveImage,
     onSave,
-    closeEditorFile,
     onRequestClose,
     onRequestCloseMany,
     cancelCloseConfirm,
-    onCloseConfirmOpenChange,
     saveAndCloseConfirm,
     discardAndCloseConfirm,
     onOverlay

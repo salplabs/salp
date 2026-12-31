@@ -1,4 +1,3 @@
-import type { Accessor } from '@solidjs/signals'
 import type { Notifications } from '../notifications'
 import type { AgentView } from '../agent/agentView'
 import type { Notices } from '../notices'
@@ -13,7 +12,6 @@ import type { Panels } from '../panels'
 import type { Output } from '../output'
 import type { EditorWorkspace } from '../editor/group'
 import type { WorkbenchHostController } from '../host'
-import type { SidebarPaneId } from '~/utils/sidebarPanes'
 
 type WorkbenchPage = ReturnType<typeof useIdeIndexPage>
 export type SessionContext = {
@@ -30,6 +28,5 @@ export type SessionContext = {
   outputContent: Output
   editorWorkspace: () => EditorWorkspace | null
   colorMode: ReturnType<typeof useColorMode>
-  activeSidebarPane: Accessor<SidebarPaneId | null>
   safely: (operation: () => unknown) => void
 }

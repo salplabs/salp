@@ -2,7 +2,7 @@ import { isSidebarPaneId } from '~/utils/sidebarPanes'
 import type { SessionContext } from './types'
 
 export function attachSessionCommands(context: SessionContext) {
-  const { page, host, commandBar, workflows, colorMode, activeSidebarPane, safely } = context
+  const { page, host, commandBar, workflows, colorMode, safely } = context
   const { shell, library, sidebar, editor, status, output } = page
   return host.attach(
     {
@@ -51,10 +51,6 @@ export function attachSessionCommands(context: SessionContext) {
         if (!Number.isFinite(size)) return
         output.panel.setSize(Math.min(480, Math.max(120, size)))
         output.panel.expand()
-      },
-      setSidebarCollapsed: collapsed => {
-        const pane = activeSidebarPane()
-        if (pane) sidebar.updateCollapsed(pane, collapsed)
       },
       showProblems: () => status.showProblems(),
       restartLanguage: () => safely(() => status.restartLanguage()),
