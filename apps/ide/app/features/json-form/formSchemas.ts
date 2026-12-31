@@ -132,7 +132,14 @@ export class FormSchemas {
 
   private readProblems(): void {
     const { client, uri } = this.server
-    const { issues, transformers } = formIssuesFromLsp(client!.problemsOf(uri!), this.placeOf)
+    const problems = client!.problemsOf(uri!)
+    if (!problems.length) {
+      // A server that has just started has not said anything yet. Until it does, no row should go
+      // away, because most come back a moment later.
+      const file = client!.documents.get(uri!)
+      if (!file || !client!.diagnostics.of(file).all) return
+    }
+    const { issues, transformers } = formIssuesFromLsp(problems, this.placeOf)
     this.transformerIssues = transformers
     this.form.setIssues(issues)
     this.onIssues?.()

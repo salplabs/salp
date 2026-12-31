@@ -1,6 +1,6 @@
 import type { FormCommand } from '@salpland/editor-json-form/view'
 import { canRun, run } from '@salpland/editor-json-form/view'
-import { COMMENT, type FormIssue } from '@salpland/editor-json-form'
+import { COMMENT, formIssuesByPointer, type FormIssue } from '@salpland/editor-json-form'
 import { NONE } from '@salpland/json-source/tape'
 import { Text } from '@salpland/pegea/document'
 import { Cell } from '~/utils/cell'
@@ -44,6 +44,9 @@ export interface DefinitionChoice {
 
 /** Below this width, names and values have no room next to a tree. */
 const NARROW = 600
+
+/** How many problems the tab remembers. Later ones are far below what anybody sees at first. */
+const MOST_PROBLEMS = 200
 
 const UNAVAILABLE = 'Definition lookup is unavailable.'
 
@@ -100,6 +103,7 @@ export class JsonPane {
       showsKeys: state.showKeys
     })
     view.showsKeys = state.showKeys
+    if (state.problems.length) form.setIssues(formIssuesByPointer(state.problems))
     if (state.query) {
       this.searchMode.set('find')
       form.setQuery(state.query)
@@ -374,19 +378,28 @@ export class JsonPane {
   // The tab around it
 
   private save(): void {
-    if (this.isPaused) return
+    if (!this.isPaused) this.options.saveState?.(this.state())
+  }
+
+  /** What the tab needs to look the same the next time. */
+  state(): JsonFormViewState {
     const { form, view } = this.json
     const { query, showsAll, showsKeys } = this.shown.now
     const { active, rows, tape } = form
-    this.options.saveState?.({
+    return {
       open: form.isBroken ? null : form.openPointers(),
       page: form.pagePointer,
       active: active === NONE ? null : tape.pointer(rows.entry[active]!),
       scroll: view.top,
       query,
       showAllOptional: showsAll,
-      showKeys: showsKeys
-    })
+      showKeys: showsKeys,
+      problems: form.problems.slice(0, MOST_PROBLEMS).map(({ message, severity }, index) => ({
+        pointer: tape.pointer(form.problemEntry(index)),
+        message,
+        severity
+      }))
+    }
   }
 
   readonly handle: EditorPaneHandle = {

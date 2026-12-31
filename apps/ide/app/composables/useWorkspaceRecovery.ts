@@ -1088,7 +1088,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   }
   const leaving = () => {
     if (active && recovery.ownerReady)
-      leavePlaces(key(active), options.documents.tabState.textPlaces())
+      leavePlaces(key(active), options.documents.tabState.openPlaces())
     background()
   }
   function dispose() {

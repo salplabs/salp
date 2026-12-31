@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
 import type { FormServer } from '../../../../app/features/json-form/formSchemas'
 import { JsonPane, type JsonPaneOptions } from '../../../../app/features/json-form/jsonPane'
+import { writeJsonFormViewState } from '../../../../app/features/json-form/jsonFormViewState'
 import { KeptPane } from '../../../../app/features/json-form/keptPane'
 import type {
   EditorPaneHandle,
@@ -76,6 +77,12 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
     }
     const kept = session.context instanceof KeptPane ? session.context : null
     const current = untrack(() => kept?.take(options) ?? new JsonPane(options))
+    // Moving around in the form saves nothing. Whoever stores the tab asks for its state.
+    const stopSaving = session.connectViewState?.(() => {
+      const state = {}
+      writeJsonFormViewState(state, current.state())
+      return state
+    })
     setJson(current)
     setHandle(current.handle)
     setPane({
@@ -86,6 +93,7 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
       model: { getSnapshot: () => current, subscribe: () => () => {}, commands: null }
     })
     return () => {
+      stopSaving?.()
       if (kept) kept.put(current)
       else current.dispose()
       setJson(null)

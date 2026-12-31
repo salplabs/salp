@@ -41,7 +41,8 @@ async function open(
   resource?: Awaited<ReturnType<typeof resourceOf>>,
   id = 'json-view',
   viewState = {},
-  kept?: KeptPane
+  kept?: KeptPane,
+  connectViewState?: EditorSession['connectViewState']
 ) {
   resource ??= await resourceOf()
   const tab = createJsonFormTab({ id, path: 'BP/entity.json', documentId: 'canonical' })
@@ -49,6 +50,7 @@ async function open(
     tab,
     resources: [resource],
     viewState,
+    connectViewState,
     context: kept,
     definition: jsonFormEditorDefinition
   } as unknown as EditorSession)
@@ -338,6 +340,26 @@ describe('the Visual Editor of a file', () => {
     const { count } = pane.json.form.tape
     await f.resource.commitSource('{}')
     expect(pane.json.form.tape.count).toBe(count)
+  })
+
+  it('has the rows of its problems at once when it opens again', async () => {
+    let read!: () => object
+    const stopped = vi.fn()
+    const connect = (next: typeof read) => ((read = next), stopped)
+    const first = await open(await resourceOf(), 'problems', {}, undefined, connect)
+    const { form } = first.model().getSnapshot().json
+    const issue = { message: 'Too low', severity: 'warning' as const }
+    form.setIssues(new Map([['/settings/health', [{ ...issue, fixes: [] }]]]))
+    const rows = [...form.rows.kind.subarray(0, form.rows.count)]
+    const left = JSON.parse(JSON.stringify(read())) as object
+    first.setSession(null)
+    await whenSettled()
+    expect(stopped).toHaveBeenCalledOnce()
+    const again = await open(await resourceOf(), 'problems-again', left)
+    const pane = again.model().getSnapshot()
+    expect(pane.problems.now).toEqual([issue])
+    const { rows: now } = pane.json.form
+    expect([...now.kind.subarray(0, now.count)]).toEqual(rows)
   })
 
   it('keeps the form of a hidden tab, and follows what happened to the file since', async () => {

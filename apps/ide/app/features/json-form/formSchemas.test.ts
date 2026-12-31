@@ -252,6 +252,43 @@ describe('FormSchemas', () => {
     expect(rows()).toEqual(before)
   })
 
+  it('keeps the problems while the next server has not looked at the file', () => {
+    const { form, schemas } = open('{\n  "a": 1,\n  "b": 2\n}')
+    const uri = 'file:///restart.json'
+    const range = { start: { line: 1, character: 7 }, end: { line: 1, character: 8 } }
+    const start = (all: object[] | null) => {
+      let publish!: (uri: string) => void
+      const file = { all }
+      const client = {
+        open: () => () => {},
+        languageIdForPath: () => 'json',
+        documents: { get: () => file },
+        diagnostics: {
+          of: () => file,
+          subscribe: (listener: typeof publish) => ((publish = listener), () => {})
+        },
+        problemsOf: () => file.all ?? []
+      } as unknown as IdeLanguageClient
+      const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
+      schemas.connect({ connection, client, uri })
+      return (problems: object[]) => {
+        file.all = problems
+        publish(uri)
+      }
+    }
+    start([{ message: 'Odd', range }])
+    expect(form.problems).toHaveLength(1)
+    schemas.connect({ connection: null, client: null, uri: null })
+    const answer = start(null)
+    expect(form.problems).toHaveLength(1)
+    answer([])
+    expect(form.problems).toHaveLength(0)
+    start([{ message: 'Odd', range }])
+    // This one knows already that all is well.
+    start([])
+    expect(form.problems).toHaveLength(0)
+  })
+
   it('shows an unknown member as a problem of its own row', () => {
     const { form, schemas } = open('{\n  "a": 1,\n  "wrong": 2\n}')
     const problems = [

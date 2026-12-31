@@ -16,6 +16,8 @@ const MOST_PLACES = 200
 export type SerializedTabState = { version: number; value: JsonValue }
 /** The part of a state that only the editor knows while it is open. */
 export type TextPlace = { textSelection?: unknown; textScroll: unknown }
+/** The parts of a state that change without a word, because only the open editor knows them. */
+const PLACES = ['textSelection', 'textScroll', 'jsonForm']
 type Entry = {
   lifetime: Lifetime
   object: boolean
@@ -144,12 +146,12 @@ export class TabStateStore {
     return left && value && typeof value === 'object' ? { ...value, ...left } : value
   }
 
-  /** Where the text of every tab is. Reads only that, so it is ready before the page is gone. */
-  textPlaces(): Record<string, TextPlace> {
-    const places: Record<string, TextPlace> = {}
+  /** Where the user is in every tab. Reads only that, so it is ready before the page is gone. */
+  openPlaces(): Record<string, object> {
+    const places: Record<string, object> = {}
     const add = (id: string, value: unknown) => {
-      const place = placeIn(value)
-      if (place) places[id] = place
+      const parts = Object.entries(value ?? {}).filter(([key]) => PLACES.includes(key))
+      if (parts.length) places[id] = Object.fromEntries(parts)
     }
     for (const [id, { value }] of this.pending) add(id, value)
     for (const id of this.entries.keys()) add(id, this.snapshotOf(id))
