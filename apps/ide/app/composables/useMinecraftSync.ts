@@ -40,6 +40,13 @@ export function minecraftInstall(
   )
 }
 
+/** The folder of an install, after the launcher profile it belongs to. */
+export function installPlace(install: MinecraftInstall | undefined) {
+  if (!install) return 'Not found on this computer'
+  const { launcher, profile, comMojang } = install
+  return launcher === 'blockintosh' ? `Blockintosh profile “${profile}”: ${comMojang}` : comMojang
+}
+
 /** Where builds for `edition` go on this computer. */
 export function minecraftSyncTarget(
   edition: MinecraftEdition,

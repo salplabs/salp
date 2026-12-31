@@ -55,6 +55,7 @@ import { featureKinds } from '~/shared/featurePlanning'
 import { GUIDED_TOURS, type GuidedTourId } from '~/shared/guidedTours'
 import type { MinecraftEdition, MinecraftInstall, ProfileSummary } from '@salplabs/protocol'
 import {
+  installPlace,
   minecraftInstall,
   type MinecraftSyncChoice,
   type MinecraftSyncTarget
@@ -276,7 +277,7 @@ function minecraftSyncActions(
             choice(
               'auto',
               sync.edition() === 'preview' ? 'Minecraft Preview' : 'Minecraft',
-              found()?.comMojang ?? 'Not found on this computer'
+              installPlace(found())
             ),
             ...(sync.choice() === 'folder'
               ? [

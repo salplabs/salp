@@ -299,6 +299,7 @@ mod tests {
             path: root.path().to_path_buf(),
             chosen: false,
             preview: true,
+            install: 0,
         });
         let names: Vec<_> = worlds
             .iter()

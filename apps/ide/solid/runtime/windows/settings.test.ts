@@ -133,6 +133,22 @@ it.each(['Settings', 'Run menu'])(
   }
 )
 
+it('names the Blockintosh profile that Automatic builds into', async () => {
+  native.listMinecraftInstalls.mockResolvedValueOnce([
+    { edition: 'stable', launcher: 'blockintosh', profile: 'Survival', comMojang: '/com.mojang' }
+  ])
+  const { scope, model, minecraftSync } = fixture()
+  try {
+    await minecraftSync.loadInstalls()
+    await whenSettled()
+    const field = model.fields().find(row => row.id === 'machine.minecraft')
+    const automatic = field?.options?.find(option => option.value === 'auto')
+    expect(automatic?.description).toBe('Blockintosh profile “Survival”: /com.mojang')
+  } finally {
+    scope.dispose()
+  }
+})
+
 it('shows the active environment override beside a saved Off setting', async () => {
   native.listMinecraftInstalls.mockResolvedValueOnce([
     { edition: 'stable', launcher: 'environment', comMojang: '/override' }

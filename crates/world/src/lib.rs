@@ -6,6 +6,8 @@
 //! are gated separately. NBT and structure codecs/editing live in `salp_bedrock_formats`.
 
 mod block_registry;
+#[cfg(not(target_arch = "wasm32"))]
+mod blockintosh;
 mod chunk_preview;
 mod compressors;
 #[cfg(not(target_arch = "wasm32"))]
@@ -81,7 +83,8 @@ pub use error::{Result, WorldError};
 pub use icon::{load_world_icon, WorldIcon, MAX_WORLD_ICON_BYTES};
 #[cfg(not(target_arch = "wasm32"))]
 pub use installs::{
-    detect_minecraft_installs, detect_minecraft_installs_in, InstallEnvironment, MinecraftTargets,
+    detect_log_folders, detect_minecraft_installs, detect_minecraft_installs_in,
+    InstallEnvironment, MinecraftTargets,
 };
 pub use keys::{ChunkKey, ChunkKeyError, ChunkKeyTag, Dimension};
 pub use level_dat::{
