@@ -7,8 +7,9 @@ import { ROOT, run, isMain } from './commands.mjs'
 /** Tauri bundles the data and its attribution using the resource patterns. */
 export function prepareResources() {
   fetchCrates()
-  run(process.execPath, ['packages/agent-host/scripts/package.mjs'])
+  // Comes first because it links the data, whose licenses the agent host ships.
   run('cargo', ['bedrock-data', '--out-dir', join(ROOT, 'target/bedrock-data')])
+  run(process.execPath, ['packages/agent-host/scripts/package.mjs'])
 }
 
 if (isMain(import.meta.url)) {
