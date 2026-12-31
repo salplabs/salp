@@ -2,6 +2,7 @@ import { createSignal, Show } from 'solid-js'
 import { Icon, Input, SectionHeader, TreeRow, TooltipArea, classes } from '@salpland/ui'
 import { baseName } from '../../app/workbench/debugger/debuggerView'
 import { useOutput } from './OutputContext'
+import { useDebugger } from './useDebugger'
 import { OutputTree } from './OutputTree'
 import { DebuggerVariables } from './DebuggerVariables'
 import { DebuggerConsole } from './DebuggerConsole'
@@ -31,7 +32,8 @@ export function DebuggerInspection(props: { inspecting: boolean }) {
 }
 
 function CallStack() {
-  const { debugger: debug, run } = useOutput()
+  const debug = useDebugger()
+  const { run } = useOutput()
   const paused = () => debug.status() === 'paused'
   return (
     <section
@@ -73,7 +75,7 @@ function CallStack() {
 }
 
 function Variables() {
-  const { debugger: debug } = useOutput()
+  const debug = useDebugger()
   const [adding, setAdding] = createSignal(false)
   const [watch, setWatch] = createSignal('')
   const close = () => {

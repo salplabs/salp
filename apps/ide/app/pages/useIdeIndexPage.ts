@@ -35,8 +35,8 @@ import {
   featureThumbnailDrawers,
   featureGenerators
 } from '~/features/composeIdeContributions'
-import { debuggerPath, provideScriptDebugger } from '~/workbench/debugger/scriptDebugger'
-import { scriptDebuggerActions } from '~/workbench/debugger/debuggerActions'
+import { scriptDebugging } from '#host/debugger'
+import { debuggerPath } from '~/workbench/debugger/scriptModules'
 import { IdeDocumentsKey, IdeActivationKey } from '~/workbench/editor/ideInjectionKeys'
 import { VoxelClipboardKey } from '~/shared/voxelClipboardModel'
 
@@ -427,7 +427,7 @@ export function useIdeIndexPage() {
     canOpen: id => canOpenSidebarPane(id as SidebarPaneId, !!workspace.project())
   })
   const editorRef = createSignal<IdeEditorActionsHandle | null>(null)
-  const scriptDebugger = provideScriptDebugger(
+  const scriptDebugger = scriptDebugging?.provide(
     createMemo(() => workspace.runtimeKind() === 'tauri'),
     workspace.project,
     async (path, line, column) => {
@@ -486,7 +486,7 @@ export function useIdeIndexPage() {
     if (bottomPanel.size() < 300) bottomPanel.setSize(300)
   }
   createEffect(
-    () => scriptDebugger.status(),
+    () => scriptDebugger?.status(),
     (_nativeNext, _nativePrevious) => {
       untrack(() => {
         const status = _nativeNext
@@ -955,7 +955,7 @@ export function useIdeIndexPage() {
         const phase = _nativeNext
         const previous = _nativePrevious!
 
-        if (phase === 'success' && previous !== 'success') scriptDebugger.onBuildSucceeded()
+        if (phase === 'success' && previous !== 'success') scriptDebugger?.onBuildSucceeded()
       })
     },
     { defer: true }
@@ -2307,15 +2307,17 @@ export function useIdeIndexPage() {
       restart: () => void bdsServer.restart(),
       showOptions: openServerSettings
     },
-    debuggerActions: () =>
-      scriptDebuggerActions(
-        scriptDebugger,
-        async () => {
-          showDebugger()
-          if (scriptDebugger.status() === 'idle') await scriptDebugger.start()
-        },
-        { connected: liveReload.connected, reloadScripts: () => void liveReload.reload('reload') }
-      ),
+    debuggerActions:
+      scriptDebugger &&
+      (() =>
+        scriptDebugging!.actions(
+          scriptDebugger,
+          async () => {
+            showDebugger()
+            if (scriptDebugger.status() === 'idle') await scriptDebugger.start()
+          },
+          { connected: liveReload.connected, reloadScripts: () => void liveReload.reload('reload') }
+        )),
     newFile: () => sidebarHostApi.requestCreate('file'),
     findInFiles: () => sidebarHostApi.focusSearch({ seed: selectionSearchSeed() }),
     exportPackAction,
@@ -2929,7 +2931,7 @@ export function useIdeIndexPage() {
           }
         }
         case 'debugger': {
-          const debug = scriptDebugger.status()
+          const debug = scriptDebugger?.status() ?? 'idle'
           return {
             ...tab,
             status:
@@ -3180,7 +3182,7 @@ export function useIdeIndexPage() {
     },
     output: {
       host: panelHost,
-      debugger: scriptDebugger,
+      debugger: scriptDebugger ?? null,
       get tabs() {
         return panelTabs()
       },

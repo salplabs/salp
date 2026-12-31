@@ -1,12 +1,9 @@
 import {
   type Accessor,
-  createContext,
   createEffect,
   createMemo,
   createSignal,
   runWithOwner,
-  getContext,
-  getOwner,
   onCleanup,
   setContext
 } from '@solidjs/signals'
@@ -33,6 +30,7 @@ import {
   writeStored,
   type PersistentStorage
 } from '~/utils/persistentStorage'
+import { scriptDebuggerKey } from './debuggerContext'
 import { moduleOf, sameUuid } from './scriptModules'
 
 /** Private session phase machine. Callers never import transition helpers — only host commands and projections. */
@@ -220,12 +218,6 @@ export type ConsoleEntry = {
 export type WatchResult = { value: string; type?: string; reference?: number; error?: boolean }
 export type ConnectionMode = 'listen' | 'attach'
 
-export function debuggerPath(path: string): string {
-  return path
-    .replaceAll('\\', '/')
-    .replace(/^.*?\/scripts\//, 'scripts/')
-    .replace(/^\.\//, '')
-}
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
   if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string')
@@ -1429,10 +1421,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
 }
 export type ScriptDebugger = ReturnType<typeof createScriptDebugger>
-const scriptDebuggerKey = createContext<ScriptDebugger | null>(null, 'scriptDebugger')
-export function useScriptDebugger(): ScriptDebugger | null {
-  return getOwner() ? (getContext(scriptDebuggerKey) ?? null) : null
-}
 
 const SETTINGS_KEY = 'salp-script-debugger-connection'
 const breakpointsKey = (root: string) => `salp-script-debugger-breakpoints:${root}`

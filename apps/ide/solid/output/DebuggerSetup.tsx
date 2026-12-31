@@ -14,11 +14,14 @@ import {
   classes
 } from '@salpland/ui'
 import { useOutput } from './OutputContext'
+import { useDebugger, useDebuggerShortcuts } from './useDebugger'
 import { DebuggerConnection, MinecraftCard, RejoinWorld } from './DebuggerConnection'
 import { moduleOf } from '../../app/workbench/debugger/scriptModules'
 
 export function DebuggerSetup() {
-  const { debugger: debug, minecraft, shortcuts, copy } = useOutput()
+  const debug = useDebugger()
+  const shortcuts = useDebuggerShortcuts()
+  const { minecraft, copy } = useOutput()
   const busy = () => debug.status() !== 'idle'
   const module = createMemo(
     () =>
@@ -300,7 +303,7 @@ export function DebuggerSetup() {
 }
 /** A connection debugs one pack, so a project with several needs the choice first. */
 function PackSelect() {
-  const { debugger: debug } = useOutput()
+  const debug = useDebugger()
   return (
     <Select
       size="sm"

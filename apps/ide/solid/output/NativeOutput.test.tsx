@@ -1,7 +1,6 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, flush, OBSERVE } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { debuggerShortcuts } from '../../app/workbench/debugger/debuggerActions'
 import { createScriptDebugger } from '../../app/workbench/debugger/scriptDebugger'
 import { initialBuildState } from '~/utils/buildState'
 import { NativeOutput, preloadNativeOutputs } from './NativeOutput'
@@ -183,7 +182,6 @@ const outputOf = (state: () => State, commands: Commands, project: () => unknown
       unlock: commands.unlock
     },
     project,
-    shortcuts: debuggerShortcuts,
     performance: commands.performance,
     run: operation => void operation(),
     copy: commands.copy

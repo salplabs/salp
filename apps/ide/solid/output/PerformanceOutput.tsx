@@ -4,6 +4,7 @@ import { MinecraftCard, RejoinWorld } from './DebuggerConnection'
 import { PasscodeForm } from '../minecraft/MinecraftConnection'
 import type { Output } from '../runtime/output'
 import { useOutput } from './OutputContext'
+import { useDebugger } from './useDebugger'
 import { OutputToolbarSlot } from './OutputToolbar'
 import { emptyData, isTable, tabs, createDecoder, type View } from './performance'
 
@@ -82,7 +83,8 @@ export function PerformanceOutput() {
     return states
   })
   let closed = false
-  const { debugger: debug, minecraft, performance: send, active, run } = useOutput()
+  const debug = useDebugger()
+  const { minecraft, performance: send, active, run } = useOutput()
   /** Minecraft on another device; while a debugger is attached, its game is shown. */
   const remote = () => !debug.sessionId() && debug.bindHost() === '0.0.0.0'
   /** The user asked for client diagnostics, so this says how that went. */

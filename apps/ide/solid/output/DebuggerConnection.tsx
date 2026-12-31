@@ -15,6 +15,7 @@ import {
 } from '@salpland/ui'
 import { MinecraftConnection, type MinecraftState } from '../minecraft/MinecraftConnection'
 import { useOutput } from './OutputContext'
+import { useDebugger } from './useDebugger'
 
 export function RejoinWorld(props: { onRejoin(): void }) {
   return (
@@ -25,7 +26,7 @@ export function RejoinWorld(props: { onRejoin(): void }) {
 }
 
 export function DebuggerConnection() {
-  const { debugger: debug } = useOutput()
+  const debug = useDebugger()
   const [open, setOpen] = createSignal(false)
   return (
     <Popover
@@ -128,7 +129,8 @@ export function MinecraftCard(props: {
   handover?: JSX.Element
   class?: string
 }) {
-  const { debugger: debug, minecraft, copy, run } = useOutput()
+  const debug = useDebugger()
+  const { minecraft, copy, run } = useOutput()
   const remote = () => debug.bindHost() === '0.0.0.0'
   const state: MinecraftState = {
     get link() {
