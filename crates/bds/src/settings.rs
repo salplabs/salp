@@ -188,6 +188,26 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// Settings longer than any pipe holds, so writing them to a named pipe ends
+    /// only while someone reads. A writer that closes earlier can go unnoticed on
+    /// macOS, and the reader then waits forever.
+    #[cfg(unix)]
+    fn longer_than_a_pipe(settings: &str) -> Vec<u8> {
+        let mut bytes = settings.as_bytes().to_vec();
+        bytes.resize(256 * 1024, b' ');
+        bytes
+    }
+
+    /// Write `settings` to the reader of the named pipe at `path`, which waits for
+    /// more until the returned file closes.
+    #[cfg(unix)]
+    fn feed_reader(path: &Path, settings: &[u8]) -> std::fs::File {
+        use std::io::Write;
+        let mut writer = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        writer.write_all(settings).unwrap();
+        writer
+    }
+
     #[test]
     fn concurrent_server_saves_publish_only_settings_that_succeeded() {
         let dir = tempfile::tempdir().unwrap();
@@ -309,10 +329,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_repair_during_the_backup_recheck_is_not_overwritten() {
-        use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(SETTINGS_FILE);
         let other = dir.path().join("second");
+        let damaged = longer_than_a_pipe("{");
         assert!(std::process::Command::new("mkfifo")
             .arg(&path)
             .arg(&other)
@@ -321,15 +341,10 @@ mod tests {
             .success());
         let result = std::thread::scope(|scope| {
             let saving = scope.spawn(|| save(dir.path(), &BdsSettings::default()));
-            let damaged = || {
-                let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-                writer.write_all(b"{").unwrap();
-                writer
-            };
-            let first = damaged();
+            let first = feed_reader(&path, &damaged);
             std::fs::rename(other, &path).unwrap();
             drop(first);
-            let second = damaged();
+            let second = feed_reader(&path, &damaged);
             write_atomic(&path, br#"{"port":19200}"#).unwrap();
             drop(second);
             saving.join().unwrap()
@@ -338,7 +353,7 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(
             std::fs::read(dir.path().join("salp_bds.damaged.json")).unwrap(),
-            b"{"
+            damaged
         );
     }
 
@@ -357,7 +372,7 @@ mod tests {
         let lock = std::fs::File::create(state.join("settings.lock")).unwrap();
         let locked = std::thread::scope(|scope| {
             let saving = scope.spawn(|| save(dir.path(), &BdsSettings::default()));
-            let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            let writer = feed_reader(&path, &longer_than_a_pipe("{}"));
             let locked = matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock));
             if !locked {
                 drop(lock.unlock());
@@ -373,9 +388,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_concurrent_repair_is_never_backed_up_as_damaged() {
-        use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(SETTINGS_FILE);
+        let damaged = longer_than_a_pipe("{");
         // Keep the first read open until the repaired settings have
         // replaced its directory entry. No timing assumptions are needed.
         assert!(std::process::Command::new("mkfifo")
@@ -385,14 +400,13 @@ mod tests {
             .success());
         let result = std::thread::scope(|scope| {
             let saving = scope.spawn(|| save(dir.path(), &BdsSettings::default()));
-            let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-            writer.write_all(b"{").unwrap();
+            let writer = feed_reader(&path, &damaged);
             write_atomic(&path, br#"{"port":19200}"#).unwrap();
             drop(writer);
             saving.join().unwrap()
         });
         if let Ok(Some(backup)) = result {
-            assert_eq!(std::fs::read(backup).unwrap(), b"{");
+            assert_eq!(std::fs::read(backup).unwrap(), damaged);
         }
         assert_eq!(load(dir.path()).port, 19200);
     }
