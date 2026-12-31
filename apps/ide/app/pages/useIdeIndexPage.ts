@@ -49,7 +49,6 @@ import {
 } from '~/utils/ideNavigation'
 import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/editor/featureTabProject'
 import { useExplorerFeatureGroups } from '~/workbench/editor/useExplorerFeatureGroups'
-import { useVanillaImport } from '~/composables/useVanillaImport'
 import { createExtensionTabs } from '../extensions/uiExtensionTabs'
 import { useExtensionProjectFiles } from '~/composables/useExtensionProjectFiles'
 import { useVanillaResources } from '~/composables/useVanillaResources'
@@ -2114,23 +2113,27 @@ export function useIdeIndexPage() {
       `${languageService.indexRevision[0]()}:${previewServices.projectIndexRevision[0]()}`,
     created: () => explorerRevision[1](previous => previous + 1)
   })
-  const vanillaImport = useVanillaImport({
-    currentProject: workspace.currentProject,
-    documents,
-    packRoots: packRoots[0],
-    captureFileChangeNotifications,
-    emitAssetChange,
-    scheduleWatchBuild: build.scheduleWatchBuild,
-    markProjectIndexDirty,
-    refreshGitStatus: refreshGitStatusQuietly,
-    toast,
-    imported: paths => {
-      explorerRevision[1](previous => previous + 1)
-      if (paths[0]) sidebarHostApi.host.revealInExplorer(paths[0])
-    }
+  const vanillaImport = createLatePart(async () => {
+    const { useVanillaImport } = await import('~/composables/useVanillaImport')
+    return () =>
+      useVanillaImport({
+        currentProject: workspace.currentProject,
+        documents,
+        packRoots: packRoots[0],
+        captureFileChangeNotifications,
+        emitAssetChange,
+        scheduleWatchBuild: build.scheduleWatchBuild,
+        markProjectIndexDirty,
+        refreshGitStatus: refreshGitStatusQuietly,
+        toast,
+        imported: paths => {
+          explorerRevision[1](previous => previous + 1)
+          if (paths[0]) sidebarHostApi.host.revealInExplorer(paths[0])
+        }
+      })
   })
   const vanillaResources = useVanillaResources({
-    reviewFiles: vanillaImport.reviewFiles,
+    reviewFiles: async (version, paths) => (await vanillaImport.load()).reviewFiles(version, paths),
     currentProject: workspace.currentProject,
     documents,
     packRoots: packRoots[0],
@@ -3273,7 +3276,7 @@ export function useIdeIndexPage() {
       openFile: openExplorerFile
     },
     /** Loads once the project shows, or with its first use. */
-    laterParts: [textureCreation],
+    laterParts: [textureCreation, vanillaImport],
     featureStudio: featureStudio.pane,
     texture: {
       get creating() {

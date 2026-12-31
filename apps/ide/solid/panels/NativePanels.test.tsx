@@ -18,6 +18,7 @@ import { SolidSidebarProvider } from '../sidebar/SidebarContext'
 import { lazyPanel, NativePanels, preloadPanel } from './NativePanels'
 import { ScmBranchPicker } from './ScmBranchPicker'
 import type { NativePanelId } from './contracts'
+import { latePart } from '../../test/latePart'
 
 vi.mock('../runtime/agent/projection', async original => ({
   ...(await original<object>()),
@@ -282,8 +283,6 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
   }
   return { panels, sourceControl, agent, update }
 }
-const latePart = <T,>(part: T) =>
-  Object.assign(() => part, { error: () => null, load: async () => part, show() {} })
 function mount(pane: NativePanelId, configure?: Parameters<typeof fixture>[0]) {
   const test = fixture(configure)
   const [request, focus] = createSignal<SidebarHost['focusRequest']>(null)

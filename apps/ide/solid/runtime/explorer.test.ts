@@ -17,6 +17,7 @@ import type { MenuItem } from '@salplabs/ui'
 import { createKeySet } from '@salplabs/ui/key-set'
 import { followChanges } from '../testState'
 import { createExplorer } from './explorer'
+import { latePart } from '../../test/latePart'
 
 // The app installs contributions and a worker during bootstrap; this controller test needs neither.
 vi.mock('../../app/workbench/editor/ideComposition', async importOriginal => ({
@@ -192,7 +193,7 @@ function fixture() {
   const host = {
     unsavedPaths: createKeySet(unsaved[0]),
     featureGroups,
-    vanillaImport,
+    vanillaImport: latePart(vanillaImport),
     get fs() {
       return project.project().fs
     },
@@ -339,11 +340,11 @@ describe('the Explorer', () => {
       ['Vanilla File…', 'Vanilla Feature Group…']
     ])
     choose(folderMenu, 'Vanilla Feature Group…')
-    expect(test.vanillaImport.open).toHaveBeenCalledWith('group')
+    await vi.waitFor(() => expect(test.vanillaImport.open).toHaveBeenCalledWith('group'))
     choose(folderMenu, 'Files…')
     expect(test.pickImportFiles).toHaveBeenCalledWith('BP')
     choose(folderMenu, 'Vanilla File…')
-    expect(test.vanillaImport.open).toHaveBeenLastCalledWith('file')
+    await vi.waitFor(() => expect(test.vanillaImport.open).toHaveBeenLastCalledWith('file'))
     const fileMenu = test.explorer.menu(test.row('loose.json'), [test.row('loose.json')])
     expect(fileMenu.flat().map(item => item.label)).not.toContain('Import')
   })

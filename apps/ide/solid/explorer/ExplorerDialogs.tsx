@@ -25,7 +25,7 @@ export function ExplorerDialogs(props: { explorer: Explorer } & ReturnFocus) {
         pending={props.explorer.pending()}
         returnFocus={props.returnFocus}
       />
-      <Show when={props.explorer.vanillaImport}>
+      <Show when={props.explorer.vanillaImport?.()}>
         {vanilla => <VanillaImportDialog vanilla={vanilla()} returnFocus={props.returnFocus} />}
       </Show>
       <Show when={props.explorer.duplicateFeature}>

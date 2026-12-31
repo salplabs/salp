@@ -44,6 +44,7 @@ import type {
 } from '../../app/shared/sidebarHost'
 import type { SavedTabGroup } from '../../app/workbench/editor/savedTabGroups'
 import { createExplorerClipboardStore } from '../../app/utils/explorerClipboard'
+import { latePart } from '../../test/latePart'
 import { testExplorer, type ExplorerValues } from '../../test/explorer'
 
 function fileRow(index: number): ExplorerEntryRow {
@@ -128,7 +129,8 @@ function setup(value: TestState) {
     setState = changeState
     const services = {
       featureGroups: value.features && { ...featureGroups, snapshot: () => state().features },
-      vanillaImport: value.vanilla && { ...vanillaImport, snapshot: () => state().vanilla },
+      vanillaImport:
+        value.vanilla && latePart({ ...vanillaImport, snapshot: () => state().vanilla }),
       duplicateFeature: value.duplicate && {
         ...duplicateFeature,
         snapshot: () => state().duplicate
