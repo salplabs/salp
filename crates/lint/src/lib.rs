@@ -78,32 +78,30 @@ pub struct LanguageInventory {
     pub fingerprint: Option<SweepFingerprint>,
 }
 
-/// Analyzed files and the project fingerprint the analysis ran against. It
-/// can differ from the inventory's when the project changed in between; the
-/// engine caches results under this one.
-#[derive(Debug, Default)]
-pub struct LanguageAnalysis {
-    pub files: Vec<FileFindings>,
-    pub fingerprint: Option<SweepFingerprint>,
-}
-
 /// Language analysis over a retained session (its source snapshot and open
 /// buffers). The engine asks for the inventory first and then analyzes only
-/// files without a cached result.
+/// files without a cached result. An analysis is `None` when the project
+/// changed since its inventory; the engine then asks for both again.
 ///
 /// Native hosts hold the backend across `.await` points inside a `Send`
 /// service future (Tauri IPC), so the trait object must be `Send` there.
 #[cfg(not(target_arch = "wasm32"))]
 pub trait LanguageBackend: Send {
-    fn inventory(&mut self) -> BoxFuture<'_, LanguageInventory>;
-    fn analyze(&mut self, paths: Vec<String>) -> BoxFuture<'_, Result<LanguageAnalysis, String>>;
+    fn inventory(&mut self) -> BoxFuture<'_, Result<LanguageInventory, String>>;
+    fn analyze(
+        &mut self,
+        paths: Vec<String>,
+    ) -> BoxFuture<'_, Result<Option<Vec<FileFindings>>, String>>;
 }
 
 /// Browser hosts are single-threaded; the backend need not be `Send`.
 #[cfg(target_arch = "wasm32")]
 pub trait LanguageBackend {
-    fn inventory(&mut self) -> BoxFuture<'_, LanguageInventory>;
-    fn analyze(&mut self, paths: Vec<String>) -> BoxFuture<'_, Result<LanguageAnalysis, String>>;
+    fn inventory(&mut self) -> BoxFuture<'_, Result<LanguageInventory, String>>;
+    fn analyze(
+        &mut self,
+        paths: Vec<String>,
+    ) -> BoxFuture<'_, Result<Option<Vec<FileFindings>>, String>>;
 }
 
 /// Every output of a project's build, as the project index reads them.

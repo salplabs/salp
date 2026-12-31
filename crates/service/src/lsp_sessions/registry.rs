@@ -562,6 +562,7 @@ impl LanguageSessions {
     #[cfg(feature = "lint")]
     /// Language sources of a seeded session; `None` while its workspace scan
     /// is still running or it closed, so the caller falls back to a standalone analysis.
+    /// The last part is the project revision, for [`Self::prepare_lint`].
     pub(crate) async fn lint_sources(
         &self,
         session_id: &str,
@@ -570,6 +571,7 @@ impl LanguageSessions {
         Option<(
             Vec<(String, salp_revision::Revision)>,
             Option<SweepFingerprint>,
+            u64,
         )>,
         HostError,
     > {
@@ -590,21 +592,24 @@ impl LanguageSessions {
                         return None;
                     }
                     let sources = state.server.lint_sources();
-                    Some((sources, state.server.lint_fingerprint()))
+                    let fingerprint = state.server.lint_fingerprint();
+                    let revision = state.server.analysis().project_revision();
+                    Some((sources, fingerprint, revision))
                 }) as crate::host::LocalBoxFuture<'_, _>
             })
             .await
     }
 
     #[cfg(feature = "lint")]
-    /// Prepare lint jobs for `paths` with the session fingerprint they are
-    /// valid for. Only this preparation runs on the actor; the caller runs
+    /// Prepare lint jobs for `paths`, or `None` when the project is no longer
+    /// at `revision`. Only this preparation runs on the actor; the caller runs
     /// the jobs elsewhere, so editor requests are not queued behind them.
     pub(crate) async fn prepare_lint(
         &self,
         session_id: &str,
         paths: Vec<String>,
-    ) -> Result<(salp_analysis::LintJobs, Option<SweepFingerprint>), HostError> {
+        revision: u64,
+    ) -> Result<Option<salp_analysis::LintJobs>, HostError> {
         let lease = self
             .sessions
             .lease(session_id)?
@@ -615,7 +620,8 @@ impl LanguageSessions {
                 Box::pin(async move {
                     let _operation = lease;
                     let jobs = state.server.prepare_lint(&paths);
-                    (jobs, state.server.lint_fingerprint())
+                    // Preparing takes in pending edits.
+                    (state.server.analysis().project_revision() == revision).then_some(jobs)
                 }) as crate::host::LocalBoxFuture<'_, _>
             })
             .await
