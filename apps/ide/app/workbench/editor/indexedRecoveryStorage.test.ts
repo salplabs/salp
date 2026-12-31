@@ -143,6 +143,27 @@ describe('indexed recovery storage', () => {
     expect(contents()).toEqual([])
   })
 
+  it('looks for previous texts only among drafts of the same path', async () => {
+    const store = open()
+    const drafts = Array.from({ length: 32 }, (_, i) => ({
+      kind: 'text' as const,
+      path: `${i}.ts`,
+      source: long('a'),
+      baseline: long('b')
+    }))
+    await store.save(snapshot(drafts))
+    database.asked()
+    const find = vi.spyOn(Array.prototype, 'find')
+    try {
+      await store.save(snapshot(drafts.toReversed(), 2))
+      const scans = find.mock.contexts.filter(Array.isArray).filter(rows => rows[0]?.pieces)
+      expect(scans.every(rows => rows.length <= 2)).toBe(true)
+    } finally {
+      find.mockRestore()
+    }
+    expect(database.asked()).toEqual(['get workspaces', 'put workspaces'])
+  })
+
   it('writes only the pieces of a large text that an edit touches', async () => {
     const store = open()
     const save = (source: SourceText) =>

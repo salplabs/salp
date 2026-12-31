@@ -161,7 +161,7 @@ export function createIndexedRecoveryStorage(): WorkspaceRecoveryStorage {
    * The texts of the last checkpoint, which the next one is compared with. They share their
    * characters with the editor. All other contents can change in place.
    */
-  let written: readonly WrittenText[] = []
+  let written: Map<string | undefined, WrittenText[]> | undefined
   let cachedDb: Promise<IDBDatabase> | null = null
   function open(): Promise<IDBDatabase> {
     if (typeof indexedDB === 'undefined')
@@ -254,13 +254,14 @@ export function createIndexedRecoveryStorage(): WorkspaceRecoveryStorage {
         await settled(contents.put(value, id))
         return id
       }
-      const known = written.find(
-        entry =>
-          entry.path === path &&
-          entry.field === field &&
-          entry.pieces.every(piece => stored.has(piece.id)) &&
-          changeOf(value, entry.text)
-      )
+      const known = written
+        ?.get(path)
+        ?.find(
+          entry =>
+            entry.field === field &&
+            entry.pieces.every(piece => stored.has(piece.id)) &&
+            changeOf(value, entry.text)
+        )
       const pieces = await storeText(value, known, contents)
       held.push({ path, field, text: value, pieces })
       return pieces.map(piece => piece.id)
@@ -311,7 +312,7 @@ export function createIndexedRecoveryStorage(): WorkspaceRecoveryStorage {
           return detached.held
         }
       )
-      if (held) written = held
+      if (held) written = Map.groupBy(held, entry => entry.path)
     },
     async retainWriter(writerId) {
       if (!locks) return () => {}
