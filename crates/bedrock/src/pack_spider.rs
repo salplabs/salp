@@ -491,20 +491,44 @@ impl LightningStore {
 
     /// Put `next` in place of what `path` had.
     pub(crate) fn set(&mut self, path: &str, next: Option<SharedLightningEntry>) {
-        let slot = match place(&self.all.slots, &self.paths, path) {
-            Ok(at) => self.all.slots[at],
-            Err(_) if next.is_none() => return,
-            Err(_) => {
-                let paths = Arc::make_mut(&mut self.paths);
-                if let Some(slot) = self.free.pop() {
-                    paths[slot as usize] = path.into();
-                    slot
-                } else {
-                    paths.push(path.into());
-                    u32::try_from(paths.len() - 1).expect("file slots fit in u32")
-                }
+        if let Some(slot) = self.slot(path, next.is_some()) {
+            self.set_slot(slot, next);
+        }
+    }
+
+    /// [`Self::set`] for many paths, each given once.
+    pub(crate) fn set_all(&mut self, rows: Vec<(Cow<'_, str>, Option<SharedLightningEntry>)>) {
+        // Every table that changes shares the list of paths, so adding a path
+        // after that copies the list. All new ones get their slots first.
+        let slots: Vec<_> = rows
+            .iter()
+            .map(|(path, next)| self.slot(path, next.is_some()))
+            .collect();
+        for (slot, (_, next)) in slots.into_iter().zip(rows) {
+            if let Some(slot) = slot {
+                self.set_slot(slot, next);
             }
-        };
+        }
+    }
+
+    /// The slot of `path`, which gets one when it `has_rows`.
+    fn slot(&mut self, path: &str, has_rows: bool) -> Option<u32> {
+        if let Ok(at) = place(&self.all.slots, &self.paths, path) {
+            return Some(self.all.slots[at]);
+        }
+        if !has_rows {
+            return None;
+        }
+        let paths = Arc::make_mut(&mut self.paths);
+        if let Some(slot) = self.free.pop() {
+            paths[slot as usize] = path.into();
+            return Some(slot);
+        }
+        paths.push(path.into());
+        Some(u32::try_from(paths.len() - 1).expect("file slots fit in u32"))
+    }
+
+    fn set_slot(&mut self, slot: u32, next: Option<SharedLightningEntry>) {
         let old = std::mem::replace(self.entries.row_mut(slot as usize), next.clone());
         let [old, new] = [&old, &next].map(|entry| entry.as_ref().map(SharedLightningEntry::value));
         self.all.change(&self.paths, slot, old, new);
