@@ -12,10 +12,11 @@ use crate::Service;
 
 /// The vanilla block models, read from the bundle on each request: clients
 /// keep the reply, so holding the models here would only double them.
-fn vanilla_block_models() -> Result<(RawJson, RawJson), HostError> {
+fn vanilla_block_models() -> Result<RawJson, HostError> {
     let data = BedrockDataHandle::current().map_err(error::internal)?;
-    let [geometries, templates] = data.read_voxel_models().map_err(error::internal)?;
-    Ok((RawJson(geometries), RawJson(templates)))
+    data.read_block_models()
+        .map(RawJson)
+        .map_err(error::internal)
 }
 
 pub(crate) async fn handle<H: Host>(
@@ -36,13 +37,9 @@ pub(crate) async fn handle<H: Host>(
                 .collect();
             Ok(LanguageResponse::Classifications { kinds })
         }
-        LanguageRequest::VanillaBlockModels => {
-            let (geometries, templates) = vanilla_block_models()?;
-            Ok(LanguageResponse::BlockModels {
-                geometries,
-                templates,
-            })
-        }
+        LanguageRequest::VanillaBlockModels => Ok(LanguageResponse::BlockModels {
+            models: vanilla_block_models()?,
+        }),
         LanguageRequest::FeatureView => {
             let catalog = BedrockCatalog::bundled().map_err(error::internal)?;
             let file_types = catalog

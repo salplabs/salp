@@ -981,7 +981,7 @@ fn check_data_rejects_invalid_artifacts_and_voxel_catalogs() {
             "invalid group table",
         ),
         (
-            "studio/voxel/blockModels.json",
+            "bedrock/studio/voxel/blockModels.json",
             Some("[]".as_bytes()),
             "blockModels.json",
         ),

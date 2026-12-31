@@ -721,7 +721,7 @@ fn a_file_outside_the_open_project_does_not_see_it() {
         ("BP/loot_tables/gems.json", r#"{"pools":[]}"#),
         (
             "RP/materials/entity.material",
-            r#"{"materials":{"version":"1.0.0","demo_glow:entity":{"+defines":["GLOW"]}}}"#,
+            r#"{"materials":{"version":"1.0.0","demo_glow:entity":{"+defines":["GLINT"]}}}"#,
         ),
     ]);
     project.config_source = r#"{"name":"test","targetVersion":"1.20.0","packs":{"behaviorPack":"BP","resourcePack":"RP"}}"#.into();
@@ -773,7 +773,7 @@ fn a_file_outside_the_open_project_does_not_see_it() {
             "position": {"line": position.0, "character": position.1}
         });
         let hover = analysis.hover(serde_json::from_value(hover).unwrap());
-        let is_defined = format!("{hover:?}").contains("GLOW");
+        let is_defined = format!("{hover:?}").contains("enchantment glint");
         let molang = at(&molang_uri, 0, 6).len();
         ([is_reported, is_offered, is_gated, is_defined], molang)
     };
@@ -858,7 +858,9 @@ fn commands_complete_the_spawn_eggs_of_entities() {
     let provider =
         crate::mcfunction::LspSchemaValueProvider::from_project_index(Some(&catalog), Some(&index));
     let eggs = |definition: &str| {
-        let reference = format!("/data/packages/minecraftBedrock/schema/general/reference/identifiers.json#/definitions/{definition}");
+        let reference = format!(
+            "/data/bedrock/schema/general/reference/identifiers.json#/definitions/{definition}"
+        );
         provider
             .name_page(Some(&reference), &[], "", usize::MAX)
             .unwrap()

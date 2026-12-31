@@ -396,7 +396,7 @@ mod tests {
         for node in &nodes {
             catalog.collect_schema_metadata(
                 node.get(),
-                "animation/main.json",
+                "bedrock/schema/animation/main.json",
                 &mut Visited::default(),
                 &mut menu,
             );

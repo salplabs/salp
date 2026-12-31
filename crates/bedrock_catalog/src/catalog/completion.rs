@@ -510,14 +510,12 @@ mod tests {
                 "definitions": {"listed": listed},
                 "properties": {"map": {"allOf": [{"properties": {"alpha": {}, "zeta": {}}}, map]}}
             });
-            catalog.schemas = catalog
-                .schemas
-                .with_overrides(BTreeMap::from([("demo/main.json".into(), schema)]));
+            catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+                "bedrock/schema/demo/main.json".into(),
+                schema,
+            )]));
             let schema = catalog
-                .resolve_schema(
-                    "/data/packages/minecraftBedrock/schema/demo/main.json",
-                    None,
-                )
+                .resolve_schema("/data/bedrock/schema/demo/main.json", None)
                 .unwrap();
             let (names, any) = menu(&schema, &path, Some(&instance));
             assert_eq!(any, lists, "{map}");

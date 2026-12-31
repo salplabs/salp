@@ -663,12 +663,9 @@ pub enum LanguageResponse {
     Classifications {
         kinds: Vec<Option<String>>,
     },
-    /// Bedrock entity geometry for vanilla non-cube blocks, keyed by model
-    /// name: `geometries` are the placed-block shapes, `templates` pair a
-    /// geometry with its default texture slots.
+    /// The shapes of vanilla blocks by name, as `blockModels.json` has them.
     BlockModels {
-        geometries: RawJson,
-        templates: RawJson,
+        models: RawJson,
     },
     FeatureView {
         file_types: BTreeMap<String, FeatureViewPresentation>,

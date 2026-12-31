@@ -1593,7 +1593,7 @@ fn renaming_a_material_keeps_the_materials_built_on_it() {
 }
 
 #[test]
-fn hovering_a_material_shows_what_it_inherits_and_draws_with() {
+fn hovering_a_material_shows_what_it_inherits_and_how_it_looks() {
     let entity = r#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:ghost","materials":{"default":"ghost","shell":"sheep"}}}}"#;
     let materials = r#"{"materials":{"version":"1.0.0","ghost:entity_alphablend":{"blendDst":"One","+states":["DisableCulling"]}}}"#;
     let mut server = Dispatcher::with_workspace(workspace_with(&[
@@ -1623,17 +1623,16 @@ fn hovering_a_material_shows_what_it_inherits_and_draws_with() {
         &used,
         &hover("RP/materials/ghost.material", materials, "ghost:"),
     ] {
+        assert!(text.contains("Inherits `entity_alphablend`\n"), "{text}");
         assert!(
-            text.contains("Inherits `entity_alphablend` → `entity`"),
+            text.contains("Look: additive, double-sided, takes the overlay color"),
             "{text}"
         );
-        assert!(text.contains("`DisableCulling`"), "{text}");
-        assert!(text.contains("behind × `One`"), "{text}");
         assert!(!text.contains("1.16.201"), "{text}");
     }
     let vanilla = hover("RP/entity/ghost.entity.json", entity, "sheep");
     assert!(
-        vanilla.contains("`USE_COLOR_MASK`") && vanilla.contains("1.16.201"),
+        vanilla.contains("tinted by a color mask") && vanilla.contains("1.16.201"),
         "{vanilla}"
     );
 }

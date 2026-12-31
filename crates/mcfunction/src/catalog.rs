@@ -847,7 +847,7 @@ mod tests {
         assert!(matches!(argument.argument_type(), ArgumentType::JsonData));
         assert_eq!(
             argument.schema_reference(),
-            Some("/data/packages/minecraftBedrock/schema/general/tellraw.json")
+            Some("/data/bedrock/schema/general/tellraw.json")
         );
     }
 

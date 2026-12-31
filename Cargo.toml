@@ -42,6 +42,7 @@ salp_extension_blockbench = { path = "extensions/blockbench" }
 salp_extension_host = { path = "crates/extension_host" }
 salp_bundled_extensions = { path = "crates/bundled_extensions" }
 salp_bedrock = { path = "crates/bedrock" }
+salp_bedrock_bundle = { path = "crates/bedrock_bundle", default-features = false }
 salp_bedrock_catalog = { path = "crates/bedrock_catalog" }
 salp_bedrock_formats = { path = "crates/bedrock_formats" }
 salp_bedrock_data = { path = "crates/bedrock_data" }

@@ -5,6 +5,20 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Open pull requests may pin unmerged data. Make this check required to merge.
+  data-pin:
+    if: ${{ !github.event.repository.private }}
+    name: Pinned data is merged
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - run: node .github/scripts/data.mjs check-pin
+
   architecture:
     if: ${{ !github.event.repository.private }}
     name: Architecture and tooling

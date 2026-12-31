@@ -307,9 +307,9 @@ test('production shakes glyphs with dead exports/modules and keeps lazy glyphs i
   for (const path of ['apps/ide/app', 'apps/ide/solid', 'packages/ui/src'])
     mkdirSync(join(directory, path), { recursive: true })
   writeFileSync(join(fixture, 'package.json'), '{"type":"module"}')
-  mkdirSync(join(directory, 'crates/bedrock/bedrock_data/fileDefinition'), { recursive: true })
+  mkdirSync(join(directory, 'packages/data/source/bedrock/fileDefinition'), { recursive: true })
   writeFileSync(
-    join(directory, 'crates/bedrock/bedrock_data/fileDefinition/entity.json'),
+    join(directory, 'packages/data/source/bedrock/fileDefinition/entity.json'),
     '{"icon":"mdi-minecraft"}'
   )
   symlinkSync(join(root, 'node_modules'), join(fixture, 'node_modules'), 'dir')

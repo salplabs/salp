@@ -56,6 +56,7 @@ async fn run(cli: Cli) -> Result<()> {
             | Commands::Completions { .. }
             | Commands::Upgrade { .. }
             | Commands::Server { .. }
+            | Commands::Data { .. }
     ) {
         use miette::IntoDiagnostic;
         salp_bedrock_data::BedrockDataHandle::current().into_diagnostic()?;
@@ -75,7 +76,7 @@ async fn run(cli: Cli) -> Result<()> {
                 .into_diagnostic()?;
             salp_bedrock_catalog::BedrockCatalog::bundled().into_diagnostic()?;
             salp_mcfunction::CommandCatalog::bundled().into_diagnostic()?;
-            data.read_voxel_models().into_diagnostic()?;
+            data.read_block_models().into_diagnostic()?;
             salp_bedrock_data::pack_definitions().into_diagnostic()?;
             salp_bedrock_data::experimental_gameplay_definitions().into_diagnostic()?;
             salp_bedrock_data::format_versions().into_diagnostic()?;
@@ -354,6 +355,7 @@ async fn run(cli: Cli) -> Result<()> {
             cli::ExtensionAction::Create { name } => tools::create_extension(&name, &config).await,
             cli::ExtensionAction::List => tools::extension_status(&config).await,
         },
+        Commands::Data { action } => tools::data(action).await,
         Commands::Completions { shell } => tools::completions(shell),
         Commands::Upgrade {
             check,

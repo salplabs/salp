@@ -4,12 +4,12 @@ A mob is many files: behavior, looks, models, textures, sounds and more. PackSpi
 
 It has no list of rules of its own. Two things make a connection:
 
-1. The schema of a file says that a value [refers to](schema-extensions.md#refer-to-names-and-files) another file.
+1. The schema of a file says that a value [refers to](https://github.com/salplabs/data/blob/main/docs/schema-keywords.md#x-salp-reference) another file.
 2. The file type says that the other file belongs to the same feature.
 
 ## `feature`
 
-In `crates/bedrock/bedrock_data/fileDefinition`:
+In [`bedrock/fileDefinition`](https://github.com/salplabs/data/tree/main/bedrock/fileDefinition) of Salp's data:
 
 ```json
 {
@@ -82,4 +82,4 @@ One file shows its `label`. Several files go into a folder with the `folderLabel
 1. Make sure the [lightning cache](lightning-cache.md) collects the value, and the name it refers to.
 2. Add the `x-salp-reference` to the schema.
 3. Add the file type to `parts`, `partOf` or `sameAs`.
-4. Run `cargo bedrock-data` and add a test to `crates/bedrock`.
+4. Try it with [`salp data dev`](https://github.com/salplabs/data/blob/main/CONTRIBUTING.md#trying-a-change), and add a test to `crates/bedrock`.

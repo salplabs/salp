@@ -1,5 +1,7 @@
 //! Clap command definitions for the `salp` binary.
 
+use std::path::PathBuf;
+
 use clap::{Parser, Subcommand, ValueEnum};
 use salp_project_config::BuildMode;
 
@@ -254,6 +256,11 @@ pub enum Commands {
         action: ExtensionAction,
         #[arg(long, default_value = "config.json", global = true)]
         config: String,
+    },
+    /// Try out and check a checkout of Salp's data
+    Data {
+        #[command(subcommand)]
+        action: DataAction,
     },
     /// Generate shell completion scripts
     Completions { shell: CompletionShell },
@@ -657,6 +664,33 @@ fn server_reload(value: &str) -> Result<ServerReload, String> {
 fn wire<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, String> {
     salp_json::from_value(serde_json::Value::String(value.to_ascii_lowercase()))
         .map_err(|_| format!("`{value}` is not a valid value"))
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DataAction {
+    /// Rebuild the data on every save, and show it in a running Salp
+    Dev {
+        /// The checkout of https://github.com/salplabs/data
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Check the data, and what Salp says about its example files
+    Test {
+        /// The checkout of https://github.com/salplabs/data
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Write the `.expected` files instead of comparing them
+        #[arg(long)]
+        update: bool,
+    },
+    /// Write the file Salp loads
+    #[command(hide = true)]
+    Build {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Debug)]

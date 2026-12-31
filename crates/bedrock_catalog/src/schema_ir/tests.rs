@@ -349,10 +349,13 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
         ),
         ("common.json", json!({"properties": {"name": shared}})),
         (
-            "general/vanilla/identifiers.json",
+            "bedrock/schema/general/vanilla/identifiers.json",
             json!({"description": "What vanilla has.", "enum": ["pig", "cow"]}),
         ),
-        ("general/vanilla/new.json", json!({"enum": ["a new list"]})),
+        (
+            "bedrock/schema/general/vanilla/new.json",
+            json!({"enum": ["a new list"]}),
+        ),
         ("loose.json", json!({"x-salp-version": {}})),
     ];
     let sources: Vec<Source<'_>> = documents
@@ -364,8 +367,8 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
             references: if key.ends_with("main.json") {
                 vec![
                     "common.json".into(),
-                    "general/vanilla/identifiers.json".into(),
-                    "general/vanilla/new.json".into(),
+                    "bedrock/schema/general/vanilla/identifiers.json".into(),
+                    "bedrock/schema/general/vanilla/new.json".into(),
                 ]
             } else {
                 Vec::new()
@@ -400,8 +403,11 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
             ("a/main.json", "a"),
             ("b/main.json", "b"),
             ("common.json", "common"),
-            ("general/vanilla/identifiers.json", "vanillaIdentifiers"),
-            ("general/vanilla/new.json", "vanillaNames"),
+            (
+                "bedrock/schema/general/vanilla/identifiers.json",
+                "vanillaIdentifiers"
+            ),
+            ("bedrock/schema/general/vanilla/new.json", "vanillaNames"),
             ("loose.json", "standalone"),
         ]
         .map(|(key, chunk)| (key.to_owned(), chunk.to_owned()))
@@ -444,11 +450,17 @@ fn the_bundle_holds_a_chunk_per_schema_entry_beside_the_shared_ones() {
     let chunks = bundle::document_chunks(schemas);
     // A definition's root lives in its own chunk; shared fragments in common,
     // unless they are long lists of names.
-    assert_eq!(chunks["entity/main.json"], "entity");
-    assert_eq!(chunks["clientEntity/main.json"], "clientEntity");
-    assert_eq!(chunks["entity/general/filter.json"], bundle::COMMON);
+    assert_eq!(chunks["bedrock/schema/entity/main.json"], "entity");
     assert_eq!(
-        chunks["general/vanilla/identifiers.json"],
+        chunks["bedrock/schema/clientEntity/main.json"],
+        "clientEntity"
+    );
+    assert_eq!(
+        chunks["bedrock/schema/entity/general/filter.json"],
+        bundle::COMMON
+    );
+    assert_eq!(
+        chunks["bedrock/schema/general/vanilla/identifiers.json"],
         "vanillaIdentifiers"
     );
     // Entry chunks hold what only their entry reaches; the largest entries

@@ -1,8 +1,8 @@
 /**
  * Entity material traits: how a material named by a client entity draws,
- * read from what it resolves to. The project's language session resolves
- * vanilla's and the pack's `.material` files (inheritance, merging, list
- * operations); this only maps the result to what the preview can draw.
+ * read from what it resolves to. The project's language session resolves the
+ * pack's `.material` files over vanilla's materials (inheritance, merging,
+ * list operations); this only maps the result to what the preview can draw.
  */
 
 export type MaterialBlend = 'opaque' | 'cutout' | 'blend' | 'additive'
@@ -22,14 +22,12 @@ export type MaterialTraits = {
   uvAnim: boolean
 }
 
-/** What a material ends up with once everything it inherits is applied (`ResolvedMaterial` of the protocol). */
+/** How a material looks once everything it inherits is applied (`ResolvedMaterial` of the protocol). */
 export type MaterialFacts = {
   name: string
   /** The parent nothing defines, where the inheritance ends early. */
   unknownParent: string | null
-  defines: readonly string[]
-  states: readonly string[]
-  blendDst: string
+  looks: readonly string[]
 }
 
 /** Traits a name alone suggests, for materials whose definition is not known. */
@@ -53,28 +51,21 @@ function traitsByName(name: string): MaterialTraits {
 }
 
 function traitsOf(material: MaterialFacts): MaterialTraits {
-  const defines = new Set(material.defines)
-  const states = new Set(material.states)
-  const some = (...names: string[]) => names.some(name => defines.has(name))
+  const has = (look: string) => material.looks.includes(look)
   const traits: MaterialTraits = {
-    blend: states.has('Blending')
-      ? material.blendDst === 'One'
+    blend: has('blended')
+      ? has('additive')
         ? 'additive'
         : 'blend'
-      : defines.has('ALPHA_TEST')
+      : has('cutout')
         ? 'cutout'
         : 'opaque',
-    doubleSided: states.has('DisableCulling'),
-    emissive: some('USE_EMISSIVE', 'USE_ONLY_EMISSIVE'),
-    colorMask: some('USE_COLOR_MASK', 'MULTI_COLOR_TINT'),
-    layered: some(
-      'USE_MULTITEXTURE',
-      'MASKED_MULTITEXTURE',
-      'COLOR_SECOND_TEXTURE',
-      'MULTIPLICATIVE_TINT'
-    ),
-    glint: defines.has('GLINT'),
-    uvAnim: defines.has('USE_UV_ANIM')
+    doubleSided: has('doubleSided'),
+    emissive: has('glows'),
+    colorMask: has('colorMask'),
+    layered: has('layered'),
+    glint: has('glint'),
+    uvAnim: has('scrolls')
   }
   if (!material.unknownParent) return traits
   // What it inherits is a guess, so what it adds shows on top of that.

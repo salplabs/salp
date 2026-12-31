@@ -356,7 +356,7 @@ fn compiled_index_walk_matches_the_original_walker_on_bundled_schemas() {
 fn compiled_index_walk_matches_the_original_walker_on_override_schemas() {
     let mut catalog = BedrockCatalog::bundled().unwrap();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "entity/main.json".into(),
+        "bedrock/schema/entity/main.json".into(),
         json!({
             "definitions": {
                 "tree": {
@@ -433,7 +433,7 @@ fn properties_with_equal_name_hashes_keep_their_own_children() {
     for additional in [json!({}), index("extra")] {
         let mut catalog = BedrockCatalog::bundled().unwrap();
         catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-            "entity/main.json".into(),
+            "bedrock/schema/entity/main.json".into(),
             json!({"properties": properties, "additionalProperties": additional}),
         )]));
         // Whatever order the document has them in.
@@ -461,7 +461,7 @@ fn pruning_unreachable_properties_preserves_patterns_and_additional_exclusions()
     for additional in [json!({}), json!({"x-salp-index": {"key": "other"}})] {
         let mut catalog = BedrockCatalog::bundled().unwrap();
         catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-            "entity/main.json".into(),
+            "bedrock/schema/entity/main.json".into(),
             json!({
                 "properties": {
                     "a": {}, "b": {"x-salp-index": {"key": "first"}},
@@ -485,7 +485,7 @@ fn pruning_unreachable_properties_preserves_patterns_and_additional_exclusions()
 fn single_indexed_property_uses_the_visible_value_and_escapes_its_path() {
     let mut catalog = BedrockCatalog::bundled().unwrap();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "entity/main.json".into(),
+        "bedrock/schema/entity/main.json".into(),
         json!({
             "properties": {
                 "ignored": {},
@@ -506,7 +506,7 @@ fn single_indexed_property_uses_the_visible_value_and_escapes_its_path() {
 fn nested_pattern_matches_keep_the_parent_walks_remaining_children() {
     let mut catalog = BedrockCatalog::bundled().unwrap();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "entity/main.json".into(),
+        "bedrock/schema/entity/main.json".into(),
         json!({
             "patternProperties": {
                 "^branch": {
@@ -580,7 +580,7 @@ fn reachability_matches_the_original_search_on_bundled_schemas() {
 fn damaged_index_graphs_fail_to_load_or_stay_in_bounds() {
     let mut catalog = BedrockCatalog::bundled().unwrap();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "entity/main.json".into(),
+        "bedrock/schema/entity/main.json".into(),
         json!({
             "x-salp-index": {"key": "root"},
             "definitions": {"tree": {"properties": {
@@ -598,7 +598,10 @@ fn damaged_index_graphs_fail_to_load_or_stay_in_bounds() {
             "then": {"properties": {"other": {"x-salp-index": {"key": "then"}}}}
         }),
     )]));
-    let table = index_graph::compile(&catalog, [("entity", "entity/main.json")].into_iter());
+    let table = index_graph::compile(
+        &catalog,
+        [("entity", "bedrock/schema/entity/main.json")].into_iter(),
+    );
     let table = table.unwrap();
     let document = json!({
         "tree": {"name": "a", "of": [{"name": "b"}]}, "pair": ["c", "d"],

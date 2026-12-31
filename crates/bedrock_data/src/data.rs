@@ -29,9 +29,11 @@ pub const BEDROCK_BUNDLE_NAME: &str = concat!("salp-bedrock-", env!("CARGO_PKG_V
 /// bounded by `x-salp-requires` `formatVersion` in the compiled IR; format 10
 /// stores object keys naming a schema keyword as fixed keyword words; format 11
 /// adds the `x-salp-removed` keyword word; format 12 adds the
-/// compiled `schema/knownMembers.bin`; format 13 adds each section's SHA-256
-/// to the head, which hosts check when they read the section.
-pub const BUNDLE_FORMAT: u32 = 13;
+/// compiled `schema/knownMembers.bin`; format 13 names files and schemas by
+/// their path in the data, such as `bedrock/schema/entity/main.json`; format 14
+/// adds each section's SHA-256 to the head, which hosts check when they read
+/// the section.
+pub const BUNDLE_FORMAT: u32 = 14;
 /// Where compiled artifacts live in a bundle, beside the sources.
 const COMPILED: &str = "compiled/";
 /// Upper bound on the JSON head. Real heads are about 100 bytes.
@@ -940,7 +942,7 @@ impl BedrockData {
         };
         if eager_utf8_check {
             for path in data.files.keys() {
-                if path.starts_with("lightningCache/") {
+                if crate::in_folder(path, "lightningCache/") {
                     std::str::from_utf8(&data.bytes(path)?)
                         .map_err(|err| error(format!("{path}: {err}")))?;
                 }
@@ -962,25 +964,18 @@ impl BedrockData {
             .map(|section| (&*section.name, section.decompressed()))
     }
 
-    /// Read the two object catalogs served by the vanilla block model request,
-    /// as their checked JSON text: hosts relay them without building a tree.
-    pub fn read_voxel_models(
-        &self,
-    ) -> Result<[Box<serde_json::value::RawValue>; 2], BedrockDataError> {
-        let read = |path: &str| {
-            let text = String::from_utf8(self.bytes(path)?.to_vec())
-                .map_err(|err| error(format!("{path}: {err}")))?;
-            let value = serde_json::value::RawValue::from_string(text)
-                .map_err(|err| error(format!("{path}: {err}")))?;
-            if !value.get().starts_with('{') {
-                return Err(error(format!("{path}: expected a JSON object")));
-            }
-            Ok(value)
-        };
-        Ok([
-            read("studio/voxel/blockModels.json")?,
-            read("studio/voxel/specialModels.json")?,
-        ])
+    /// The shapes of vanilla blocks, as their checked JSON text: hosts relay
+    /// them without building a tree.
+    pub fn read_block_models(&self) -> Result<Box<serde_json::value::RawValue>, BedrockDataError> {
+        let path = "bedrock/studio/voxel/blockModels.json";
+        let text = String::from_utf8(self.bytes(path)?.to_vec())
+            .map_err(|err| error(format!("{path}: {err}")))?;
+        let value = serde_json::value::RawValue::from_string(text)
+            .map_err(|err| error(format!("{path}: {err}")))?;
+        if !value.get().starts_with('{') {
+            return Err(error(format!("{path}: expected a JSON object")));
+        }
+        Ok(value)
     }
 
     /// The artifact the bundle compiler wrote under `name`.
@@ -1033,17 +1028,18 @@ impl BedrockData {
 
     fn validate(&self) -> Result<(), BedrockDataError> {
         for name in [
-            "fileDefinition/script.json",
-            "packDefinitions.json",
-            "experimentalGameplay.json",
-            "formatVersions.json",
+            "bedrock/fileDefinition/script.json",
+            "bedrock/packDefinitions.json",
+            "bedrock/experimentalGameplay.json",
+            "bedrock/formatVersions.json",
+            "bedrock/minecraftVersions.json",
         ] {
             // Presence only: reading would decompress their sections.
             if !self.files.contains_key(name) {
                 return Err(error(format!("missing Bedrock resource {name}")));
             }
         }
-        for prefix in ["fileDefinition/", "lightningCache/"] {
+        for prefix in ["bedrock/fileDefinition/", "bedrock/lightningCache/"] {
             if !self.files.keys().any(|p| p.starts_with(prefix)) {
                 return Err(error(format!("missing Bedrock resources: {prefix}")));
             }
@@ -1075,6 +1071,21 @@ impl BedrockData {
             .map(|(path, relative)| {
                 Ok(DataFile {
                     path: relative.into(),
+                    data: self.bytes(path)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Every file under `folder`, such as `schema/`, of the shared data and of
+    /// the target, with its whole path.
+    pub fn folder_files(&self, folder: &str) -> Result<Vec<DataFile>, BedrockDataError> {
+        self.files
+            .keys()
+            .filter(|path| crate::in_folder(path, folder))
+            .map(|path| {
+                Ok(DataFile {
+                    path: path.into(),
                     data: self.bytes(path)?,
                 })
             })
@@ -1245,13 +1256,21 @@ pub fn bedrock_data() -> Result<Arc<BedrockData>, BedrockDataError> {
         let workspace = crate::checkout::default_bundle_directory().join(BEDROCK_BUNDLE_NAME);
         // Desktop builds copy an unstamped bundle beside the executable.
         // A checkout's default must be the stamped workspace bundle.
-        let source = crate::checkout::source_directory();
-        let in_checkout = cfg!(any(debug_assertions, test)) && source.is_dir();
+        let in_checkout = cfg!(any(debug_assertions, test))
+            && crate::checkout::root().join("data.json").is_file();
         let env_set = env.is_some();
         let preferred_pinned = preferred.clone();
         let preferred = preferred.or_else(|| in_checkout.then(|| workspace.clone()));
         let path = resolve_bedrock_data_path(env, preferred, [adjacent, workspace.clone()]);
-        let check_checkout = in_checkout.then_some((source.as_path(), path == workspace));
+        let source = match in_checkout {
+            true if path == workspace => Some(crate::checkout::source_directory()?),
+            // A bundle from elsewhere may have a stamp, but needs none.
+            true => crate::checkout::source_directory().ok(),
+            false => None,
+        };
+        let check_checkout = source
+            .as_ref()
+            .map(|source| (source.as_path(), path == workspace));
         let trusted_installed = !env_set
             && check_checkout.is_none()
             && PREFERRED_TRUSTED.load(Ordering::Acquire)
@@ -1282,7 +1301,7 @@ mod tests {
     use serde_json::{json, Value};
 
     fn source() -> BedrockData {
-        BedrockData::from_sources(read_sources(&source_directory()).unwrap())
+        BedrockData::from_sources(read_sources(&source_directory().unwrap()).unwrap())
             .expect("checkout resources load")
     }
 
@@ -1375,7 +1394,7 @@ mod tests {
             );
         }
         // One section: every file shares its buffer.
-        let first = bundle.bytes("packDefinitions.json").unwrap();
+        let first = bundle.bytes("bedrock/packDefinitions.json").unwrap();
         assert!(bundle
             .files
             .keys()
@@ -1391,8 +1410,8 @@ mod tests {
             |path| {
                 ["schema", "studio"]
                     .into_iter()
-                    .find(|prefix| path.starts_with(&format!("{prefix}/")))
-                    .map(|prefix| if prefix == "studio" { "art" } else { "schemas" }.to_owned())
+                    .find(|folder| crate::in_folder(path, &format!("{folder}/")))
+                    .map(|folder| if folder == "studio" { "art" } else { "schemas" }.to_owned())
             },
             store_uncompressed,
         )
@@ -1418,15 +1437,15 @@ mod tests {
                 ("schemas".to_owned(), false),
             ]
         );
-        assert!(bundle.paths("schema/").count() > 100);
+        assert!(bundle.paths("bedrock/schema/").count() > 100);
         assert!(
             !bundle.sections().nth(2).unwrap().1,
             "listing reads nothing"
         );
-        let path = bundle.paths("schema/").next().unwrap().to_owned();
+        let path = bundle.paths("bedrock/schema/").next().unwrap().to_owned();
         let held = bundle.bytes(&path).unwrap();
         assert_eq!(&*held, &*sources.bytes(&path).unwrap());
-        let other = bundle.paths("schema/").nth(1).unwrap().to_owned();
+        let other = bundle.paths("bedrock/schema/").nth(1).unwrap().to_owned();
         assert!(
             Arc::ptr_eq(&held.bytes, &bundle.bytes(&other).unwrap().bytes),
             "a held section is not decompressed again"
@@ -1488,20 +1507,20 @@ mod tests {
         let digest = Sha256::digest(&bytes[48..]);
         bytes[16..48].copy_from_slice(&digest);
         let bundle = BedrockData::from_bundle(bytes.into()).expect("other sections load");
-        let schema = bundle.paths("schema/").next().unwrap().to_owned();
+        let schema = bundle.paths("bedrock/schema/").next().unwrap().to_owned();
         let error = bundle.bytes(&schema).expect_err("invalid schemas block");
         assert!(error.to_string().contains("schemas"), "{error}");
         assert!(bundle.bytes(&schema).is_err());
-        assert!(bundle.files("schema/").is_err());
+        assert!(bundle.files("bedrock/schema/").is_err());
         assert_eq!(
-            &*bundle.bytes("packDefinitions.json").unwrap(),
-            &*sources.bytes("packDefinitions.json").unwrap()
+            &*bundle.bytes("bedrock/packDefinitions.json").unwrap(),
+            &*sources.bytes("bedrock/packDefinitions.json").unwrap()
         );
     }
 
     #[test]
     fn sections_of_empty_files_and_an_empty_core_round_trip() {
-        let mut files = read_sources(&source_directory()).unwrap();
+        let mut files = read_sources(&source_directory().unwrap()).unwrap();
         files.insert("zz/empty.txt".into(), Vec::new());
         let data = BedrockData::from_sources(files).unwrap();
         for section in [
@@ -1524,10 +1543,10 @@ mod tests {
 
     #[test]
     fn identical_files_are_stored_once() {
-        let mut files = read_sources(&source_directory()).unwrap();
-        let copied = files["packDefinitions.json"].clone();
+        let mut files = read_sources(&source_directory().unwrap()).unwrap();
+        let copied = files["bedrock/packDefinitions.json"].clone();
         let single = BedrockData::from_sources(files.clone()).unwrap();
-        files.insert("schema/copy-of-packs.json".into(), copied.clone());
+        files.insert("bedrock/schema/copy-of-packs.json".into(), copied.clone());
         let doubled = BedrockData::from_sources(files).unwrap();
         let payload = |data: &BedrockData| {
             let bundle =
@@ -1538,12 +1557,12 @@ mod tests {
         let bundle =
             BedrockData::from_bundle(doubled.encode(env!("CARGO_PKG_VERSION")).into()).unwrap();
         assert_eq!(
-            &*bundle.bytes("schema/copy-of-packs.json").unwrap(),
+            &*bundle.bytes("bedrock/schema/copy-of-packs.json").unwrap(),
             copied.as_slice()
         );
         assert_eq!(
-            bundle.files["schema/copy-of-packs.json"].range,
-            bundle.files["packDefinitions.json"].range
+            bundle.files["bedrock/schema/copy-of-packs.json"].range,
+            bundle.files["bedrock/packDefinitions.json"].range
         );
     }
 
@@ -1666,7 +1685,7 @@ mod tests {
                 "traversal" => modified.entries[0].0 = "../outside".into(),
                 "missing" => {
                     for entry in &mut modified.entries {
-                        if entry.0 == "packDefinitions.json" {
+                        if entry.0 == "bedrock/packDefinitions.json" {
                             entry.0 = "packDefinitionz.json".into();
                         }
                     }
@@ -1684,10 +1703,13 @@ mod tests {
 
     #[test]
     fn runtime_bundle_rejects_non_utf8_lightning_before_publication() {
-        let mut files = read_sources(&source_directory()).unwrap();
-        files.insert("lightningCache/not-text.json".into(), vec![0xff]);
+        let mut files = read_sources(&source_directory().unwrap()).unwrap();
+        files.insert("bedrock/lightningCache/not-text.json".into(), vec![0xff]);
         let error = BedrockData::from_sources(files).unwrap_err().to_string();
-        assert!(error.contains("lightningCache/not-text.json"), "{error}");
+        assert!(
+            error.contains("bedrock/lightningCache/not-text.json"),
+            "{error}"
+        );
         assert!(error.contains("utf-8"), "{error}");
     }
 
@@ -1732,16 +1754,16 @@ mod tests {
     #[test]
     fn a_bundle_replaced_while_open_never_mixes_versions() {
         let old = source();
-        let mut files = read_sources(&source_directory()).unwrap();
+        let mut files = read_sources(&source_directory().unwrap()).unwrap();
         for (path, bytes) in &mut files {
-            if path.starts_with("schema/") {
+            if path.starts_with("bedrock/schema/") {
                 bytes.push(b'\n');
             }
         }
         let new = sectioned(&BedrockData::from_sources(files).unwrap());
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bundle.bin");
-        let schema = old.paths("schema/").next().unwrap();
+        let schema = old.paths("bedrock/schema/").next().unwrap();
         for trusted in [false, true] {
             std::fs::write(&path, sectioned(&old)).unwrap();
             let open = BedrockData::read_file_with_trust(&path, None, trusted).unwrap();

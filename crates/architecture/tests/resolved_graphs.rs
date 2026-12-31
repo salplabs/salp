@@ -140,9 +140,7 @@ fn feature_anchor_covers_every_workspace_feature() {
         for (package, features) in anchor {
             let name = package.split(' ').next().unwrap();
             for feature in workspace[&package].difference(&features) {
-                if !BUNDLE_COMPILE_FEATURES.contains(&(name, feature.as_str())) {
-                    findings.insert(format!("crates/dev_features misses {name}/{feature}"));
-                }
+                findings.insert(format!("crates/dev_features misses {name}/{feature}"));
             }
         }
     }

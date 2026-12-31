@@ -7,7 +7,7 @@ You need Git, Rust through `rustup`, Node.js and `pnpm`. The repository pins the
 ```sh
 pnpm install --frozen-lockfile
 cargo seed           # optional: reuse compiled crates from another worktree
-cargo bedrock-data   # compile the Bedrock data that Salp loads
+cargo bedrock-data   # get and compile the data that Salp loads
 ```
 
 On Windows, run `node .github/scripts/fetch-crates.mjs` before your first `cargo` command. Otherwise Cargo stops with "path too long", because Oxc's repository has very long file names. `pnpm dev`, `pnpm dev:desktop` and the build commands do this on their own.
@@ -84,11 +84,31 @@ Miri tries one order of threads per run. `MIRIFLAGS=-Zmiri-many-seeds=0..32` tri
 
 The [fuzz targets](fuzz/README.md) cover the same text type and the parsers and decoders that read files we did not write.
 
-## Bedrock data
+## Data
 
-Schemas, commands and other game data live in `crates/bedrock/bedrock_data`. Run `cargo bedrock-data` after you change them. Salp tells you when the compiled file is out of date.
+Schemas, commands and everything else Salp knows about Minecraft live in [`salplabs/data`](https://github.com/salplabs/data). To change only data, you don't need this repository: [follow its guide](https://github.com/salplabs/data/blob/main/CONTRIBUTING.md).
 
-To use a different data file, set `SALP_BEDROCK_DATA` to its path. An installed `salp` looks for the file beside its binary:
+`data.json` pins the commit that Salp uses. `cargo bedrock-data` downloads it once for all worktrees, compiles it and links it at `packages/data/source`. After that, it works offline.
+
+To build Salp with your own checkout, create `data.local.json`, which Git ignores:
+
+```json
+{ "path": "../data" }
+```
+
+Then run `cargo bedrock-data`, and again after each change. Builds, tests and the app all use that folder. Salp tells you when the compiled file is out of date. Delete `data.local.json` to go back to the pinned commit.
+
+Once your change is on `main` of the data, move the pin and commit `data.json`:
+
+```sh
+cargo bedrock-data --pin                      # the newest commit on main
+cargo bedrock-data --pin <branch or commit>   # to test an open pull request
+pnpm -C packages/ide-runtime generate         # if the icon of a file type changed
+```
+
+A pull request can pin data that isn't merged yet, for example to run the tests. Pin a commit on `main` before you merge it.
+
+To use a different compiled file, set `SALP_BEDROCK_DATA` to its path. An installed `salp` looks for the file beside its binary:
 
 ```sh
 cargo install --path crates/cli --locked

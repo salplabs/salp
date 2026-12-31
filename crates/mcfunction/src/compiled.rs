@@ -11,7 +11,7 @@ use salp_bedrock_catalog::IndexQuery;
 use salp_json::{JsonDocument, JsonNode};
 use salp_project_config::RequiresContext;
 
-const SOURCE: &str = "language/mcfunction/main.json";
+const SOURCE: &str = "bedrock/language/mcfunction/main.json";
 /// The sources the table replaces.
 pub const REPLACED_SOURCES: &[&str] = &[SOURCE];
 

@@ -90,6 +90,10 @@ for a build in the workspace. Changing the setting restarts the server.
 The default looks for the bundled binary, then `salp` on PATH. An external
 CLI needs its matching Bedrock data.
 
+To work on [Salp's data](https://github.com/salplabs/data), run
+`salp data dev` and set `salp.dataPath` to the file it prints. After each
+save, the language server restarts with the new data.
+
 ## Development and packaging
 
 Use Node.js 26.12.1. From the repository root, run `cargo bedrock-data` and

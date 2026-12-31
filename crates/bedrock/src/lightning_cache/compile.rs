@@ -458,11 +458,11 @@ fn validate_path(path: &str) -> Result<(), String> {
 /// read these.
 pub fn load_lightning_instructions(file_name: &str) -> Option<Vec<LightningInstruction>> {
     let name = file_name
-        .strip_prefix("lightningCache/")
+        .strip_prefix("bedrock/lightningCache/")
         .unwrap_or(file_name);
     let text = salp_bedrock_data::BedrockDataHandle::current()
         .ok()?
-        .text(&format!("lightningCache/{name}"))
+        .text(&format!("bedrock/lightningCache/{name}"))
         .ok()?;
     serde_json::from_str(&text).ok()
 }

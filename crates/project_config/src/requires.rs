@@ -6,7 +6,7 @@ use salp_json::JsonRead;
 #[cfg(test)]
 use serde_json::json;
 
-use crate::MinecraftVersions;
+use crate::latest_stable;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,7 +51,7 @@ impl From<&RequiresContext> for RequiresCacheKey {
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequiresContext {
-    /// Without one, rules see the latest [stable version](MinecraftVersions::stable).
+    /// Without one, rules see the [latest stable version](latest_stable).
     pub target_version: Option<String>,
     pub experimental_gameplay: BTreeMap<String, bool>,
     pub pack_types: Vec<String>,
@@ -70,7 +70,7 @@ impl RequiresContext {
     /// Modern Bedrock defaults for unscoped catalog loads (excludes legacy-only entries).
     pub fn modern_default() -> Self {
         Self {
-            target_version: Some(MinecraftVersions::latest().stable.clone()),
+            target_version: latest_stable().map(str::to_owned),
             experimental_gameplay: BTreeMap::from([("upcomingCreatorFeatures".into(), true)]),
             ..Self::default()
         }
@@ -222,10 +222,15 @@ fn matches_target_version<'v>(
     let Some(rule) = rule else {
         return true;
     };
-    let current = project_target_version
+    let chosen = project_target_version
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(&MinecraftVersions::latest().stable);
+        .filter(|value| !value.is_empty());
+    let Some(current) = (match chosen {
+        Some(version) => Some(version),
+        None => latest_stable(),
+    }) else {
+        return true;
+    };
     if rule.is_array() {
         let mut items = rule.elements();
         let (Some(op), Some(version), None) = (items.next(), items.next(), items.next()) else {
@@ -371,7 +376,7 @@ mod tests {
 
     #[test]
     fn a_project_without_a_target_version_counts_as_the_latest_stable() {
-        let stable = &MinecraftVersions::latest().stable;
+        let stable = latest_stable().unwrap();
         for target_version in [None, Some(" ".into())] {
             let project = RequiresContext {
                 target_version,

@@ -134,9 +134,9 @@ test('release tags map to update channels and prerelease versions', () => {
 })
 
 test('channel releases record their commit and prune only older nightlies', () => {
-  const notes = channelNotes('nightly', 'v1.2.4-nightly.2', 'abc123')
+  const notes = channelNotes('nightly', 'v1.2.4-nightly.2', 'abc123', 'def456')
   assert.match(notes, /currently v1\.2\.4-nightly\.2/)
-  assert.ok(notes.endsWith(`${CHANNEL_MARKER}abc123.`))
+  assert.ok(notes.endsWith(`${CHANNEL_MARKER}abc123 with data commit def456.`))
   const tags = [
     'v1.2.4-nightly.3',
     'channel-nightly',

@@ -85,12 +85,12 @@ function areaCommands(mode, area, offline) {
       // Repository tooling lives with its owners; each owner runs its own tests.
       return [
         ['cargo', 'fetch', ...flags],
+        // First, as it links the data that the tests below read.
+        ['cargo', 'test', '-p', 'salp_bedrock_bundle', ...flags],
         ['pnpm', 'exec', 'vp', 'test', '--root', '.github/scripts'],
         ['pnpm', '-C', 'apps/ide', 'exec', 'vp', 'test', '--project', 'tooling'],
         ['pnpm', '-C', 'apps/desktop', 'test'],
         ['pnpm', '-C', 'packages/salp-wasm', 'test'],
-        ['cargo', 'test', '-p', 'salp_bedrock_catalog', '--test', 'schema_references', ...flags],
-        ['cargo', 'test', '-p', 'salp_bedrock_bundle', ...flags],
         ['bash', '-n', 'scripts/install.sh']
       ]
     case 'architecture': {

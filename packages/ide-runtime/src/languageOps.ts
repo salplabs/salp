@@ -95,11 +95,12 @@ export async function languageClassifyBedrockFiles(files: FileToClassify[]) {
   ).kinds
 }
 export async function languageVanillaBlockModels() {
-  const { geometries, templates } = await statelessLanguageService().request({
-    domain: 'language',
-    request: { type: 'vanillaBlockModels' }
-  })
-  return { geometries, templates }
+  return (
+    await statelessLanguageService().request({
+      domain: 'language',
+      request: { type: 'vanillaBlockModels' }
+    })
+  ).models
 }
 export async function languageParseTextureSet(source: string): Promise<unknown> {
   return (

@@ -58,7 +58,7 @@ export type PreviewContextBase = {
   requestBiomeTints?: (path: string) => Promise<BiomeTints>
   /**
    * The values a schema location allows, as the editor's completion offers
-   * them (`general/reference/material.json`: vanilla's materials and the
+   * them (`bedrock/schema/general/reference/material.json`: vanilla's materials and the
    * project's). Rejects until the project's language session is indexed.
    */
   requestSchemaValues?: (reference: string) => Promise<string[]>

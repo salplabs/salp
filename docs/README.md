@@ -19,10 +19,11 @@ For people who work on Salp itself. If you make add-ons, read <https://salp.app/
 | [Salp Agent](agent.md) | Drafts, tools and testing |
 | [Browser host](browser-host.md) | Run Salp's WebAssembly in another web page |
 
-| Bedrock data | |
+| Data | |
 | --- | --- |
+| [`salplabs/data`](https://github.com/salplabs/data) | The data itself, and how to change it |
 | [Data policy](catalog-policy.md) | What Salp bundles, where it stores files, how to update for a new Minecraft version |
-| [Schema keywords](schema-extensions.md) | The `x-salp-*` keywords |
+| [Schema keywords](https://github.com/salplabs/data/blob/main/docs/schema-keywords.md) | The `x-salp-*` keywords, in the data repository |
 | [Lightning cache](lightning-cache.md) | Which values Salp indexes from each file |
 | [PackSpider](pack-spider.md) | Which files belong to a feature |
 | [Command arguments](mcfunction-language.md) | Selectors, block states and project names in commands |

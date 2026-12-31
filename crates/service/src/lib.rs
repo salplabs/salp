@@ -32,6 +32,8 @@ mod error;
 mod fs;
 mod host;
 mod http;
+#[cfg(all(feature = "device", not(target_arch = "wasm32")))]
+pub mod http_server;
 mod hub;
 mod knowledge;
 mod language;

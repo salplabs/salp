@@ -44,7 +44,7 @@ fn bundled_script_modules() -> &'static [RawScriptModule] {
     }
     let Some(text) = salp_bedrock_data::BedrockDataHandle::current()
         .ok()
-        .and_then(|data| data.text("fileDefinition/script.json").ok())
+        .and_then(|data| data.text("bedrock/fileDefinition/script.json").ok())
     else {
         return &[];
     };
@@ -454,7 +454,7 @@ impl BedrockProjectIndex {
         static VANILLA: OnceLock<crate::SortedNames> = OnceLock::new();
         let vanilla = catalog_values(&VANILLA, |catalog| {
             let values = catalog
-                .resolve_schema("general/vanilla/entityProperty.json", None)
+                .resolve_schema("bedrock/schema/general/vanilla/entityProperty.json", None)
                 .ok()
                 .and_then(|schema| schema.string_values().ok())
                 .unwrap_or_default();

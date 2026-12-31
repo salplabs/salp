@@ -6,29 +6,30 @@ use salp_bedrock_data::{initialize_bedrock_data, BedrockData};
 use salp_fs::{MemFs, ProjectFs, ProjectFsExt};
 use salp_project::{scaffold_catalog, scaffold_project, ScaffoldError, ScaffoldOptions};
 use salp_project_config::parse_project_config;
-use std::{collections::BTreeMap, path::PathBuf, process::Command, sync::Arc};
+use std::{collections::BTreeMap, process::Command, sync::Arc};
 
 fn fixture(malformed_catalog: bool) -> Arc<[u8]> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../bedrock/bedrock_data");
+    let root = salp_bedrock_data::checkout::source_directory().unwrap();
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for path in [
-        "packDefinitions.json",
-        "experimentalGameplay.json",
-        "formatVersions.json",
+        "bedrock/packDefinitions.json",
+        "bedrock/experimentalGameplay.json",
+        "bedrock/formatVersions.json",
+        "bedrock/minecraftVersions.json",
     ] {
         files.insert(path.into(), std::fs::read(root.join(path)).unwrap());
     }
     // These are intentionally invalid domain declarations. Utilities require
     // their inventory and text encoding, but never compile schemas or indexes.
     for path in [
-        "fileDefinition/script.json",
-        "schema/test.json",
-        "lightningCache/test.json",
+        "bedrock/fileDefinition/script.json",
+        "bedrock/schema/test.json",
+        "bedrock/lightningCache/test.json",
     ] {
         files.insert(path.into(), b"[".to_vec());
     }
     if malformed_catalog {
-        files.insert("experimentalGameplay.json".into(), b"[".to_vec());
+        files.insert("bedrock/experimentalGameplay.json".into(), b"[".to_vec());
     }
     BedrockData::from_sources(files)
         .unwrap()
@@ -104,7 +105,9 @@ async fn utilities_keep_resource_and_domain_boundaries() {
             .await
             .unwrap_err();
         assert!(matches!(error, ScaffoldError::BedrockData(_)));
-        assert!(error.to_string().contains("experimentalGameplay.json"));
+        assert!(error
+            .to_string()
+            .contains("bedrock/experimentalGameplay.json"));
         assert!(!fs.exists(Utf8Path::new("config.json")).await.unwrap());
         return;
     }

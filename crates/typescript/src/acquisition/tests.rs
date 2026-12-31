@@ -845,7 +845,7 @@ async fn target_version_picks_the_game_build_and_partitions_its_cache() {
 async fn without_a_target_version_scripts_get_no_preview_build() {
     let host = Host::default();
     let name = "@minecraft/server";
-    let stable = &salp_project_config::MinecraftVersions::latest().stable;
+    let stable = salp_project_config::latest_stable().unwrap();
     let stable = format!("2.1.0-beta.{stable}-stable");
     // This API has no build for the stable version, which is no reason to warn.
     let other = "2.2.0-beta.98.0.0-stable";

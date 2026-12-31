@@ -45,7 +45,7 @@ test('every tooling owner runs its own tests in the tools area', () => {
     'apps/ide exec vp test --project tooling',
     'apps/desktop test',
     'packages/salp-wasm test',
-    'salp_bedrock_catalog --test schema_references'
+    'cargo test -p salp_bedrock_bundle'
   ])
     assert.ok(has(plan, owner), owner)
   assert.ok(!plan.some(command => command.includes('--test') && command[0] !== 'cargo'))

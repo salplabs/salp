@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn an_edit_walks_its_path_and_finds_what_both_documents_differ_in() {
         let mut catalog = BedrockCatalog::bundled().unwrap();
-        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([("entity/main.json".into(), json!({
+        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([("bedrock/schema/entity/main.json".into(), json!({
             "properties": {"kind": {"type": "string"}, "groups": {
                 "propertyNames": {"x-salp-index": {"key": "group"}},
                 "additionalProperties": {"properties": {"event": {"x-salp-index": {"key": "event"}}, "size": {"type": "integer"}}}
@@ -415,7 +415,7 @@ mod tests {
     fn symbol_reference_edges_walk_ast_nodes_with_refs_combinators_and_cycles() {
         let mut catalog = BedrockCatalog::bundled().unwrap();
         catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-            "entity/main.json".into(),
+            "bedrock/schema/entity/main.json".into(),
             json!({
                 "definitions": {
                     "cycle": {
@@ -500,7 +500,7 @@ mod tests {
     #[test]
     fn schema_declarations_use_the_existing_lightning_provenance_format() {
         let mut catalog = BedrockCatalog::bundled().unwrap();
-        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([("entity/main.json".into(),json!({"properties":{"identifier":{"x-salp-index":{"kind":"entity","key":"identifier"}},"events":{"propertyNames":{"x-salp-index":{"key":"event","scope":"document"}}}}}))]));
+        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([("bedrock/schema/entity/main.json".into(),json!({"properties":{"identifier":{"x-salp-index":{"kind":"entity","key":"identifier"}},"events":{"propertyNames":{"x-salp-index":{"key":"event","scope":"document"}}}}}))]));
         let document = salp_json::JsonDocument::parse(
             json!({"identifier":"demo:example","events":{"demo:tick":{}}}).to_string(),
         );

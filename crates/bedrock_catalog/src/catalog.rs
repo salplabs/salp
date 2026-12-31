@@ -1996,7 +1996,7 @@ impl BedrockCatalog {
     #[cfg(any(test, feature = "compile"))]
     pub(crate) fn prepare_definitions() -> Result<PreparedDefinitions, BedrockSchemaError> {
         let mut numeric_key_order = Vec::new();
-        let definition_files = BedrockDataHandle::current()?.files("fileDefinition/")?;
+        let definition_files = BedrockDataHandle::current()?.folder_files("fileDefinition/")?;
         let mut definitions = Vec::new();
         let mut file_type_meta = BTreeMap::new();
         let mut feature_presentation: BTreeMap<String, FeaturePresentation> = BTreeMap::new();
@@ -2091,19 +2091,20 @@ impl BedrockCatalog {
                 .and_then(|docs| docs.base_url)
                 .filter(|url| !url.is_empty());
             feature_presentation.insert(raw.id.clone(), FeaturePresentation { view, docs_url });
-            let schema = match raw.schema {
-                Some(schema) => {
-                    let Some(schema) = schema_key(&schema) else {
-                        // Bridge has a handful of editor-internal definitions
-                        // whose schemas live in a different package.
-                        continue;
-                    };
-                    schema
-                }
-                // Schema-less definitions such as texture and sound still
-                // belong to the classifier even though they cannot validate.
-                None => String::new(),
+            let key = |member: &str, url: Option<String>| match url {
+                Some(url) => match url.strip_prefix(BUNDLED_SCHEMA_URL) {
+                    Some(key) => Ok(Some(key.to_owned())),
+                    None => Err(BedrockSchemaError::Data(format!(
+                        "{}: `{member}` must start with {BUNDLED_SCHEMA_URL}",
+                        file.path().display()
+                    ))),
+                },
+                None => Ok(None),
             };
+            // Schema-less definitions such as texture and sound still
+            // belong to the classifier even though they cannot validate.
+            let schema = key("schema", raw.schema)?.unwrap_or_default();
+            let molang_context = key("molangContext", raw.molang_context)?;
             let matchers = raw.detect.matcher.into_vec();
             let matchers = if matchers.is_empty() {
                 vec![format!(
@@ -2140,7 +2141,7 @@ impl BedrockCatalog {
             // when runtime classification uses `scope_prefixes` instead.
             let _ = build_glob_set(&positive)?;
             definitions.push(PreparedDefinition {
-                molang_context: raw.molang_context,
+                molang_context,
                 id: raw.id,
                 schema,
                 positive,
@@ -3771,13 +3772,10 @@ enum BoundedMember<'s> {
     Absent,
 }
 
-/// The URL prefix of bundled schema documents.
-pub(crate) const BUNDLED_SCHEMA_URL: &str = "file:///data/packages/minecraftBedrock/schema/";
-
-#[cfg(any(test, feature = "compile"))]
-fn schema_key(url: &str) -> Option<String> {
-    url.strip_prefix(BUNDLED_SCHEMA_URL).map(str::to_owned)
-}
+/// The URL prefix of bundled schema documents. The rest is the document's
+/// path in the data, such as `bedrock/schema/entity/main.json`, which is also
+/// its key.
+pub(crate) const BUNDLED_SCHEMA_URL: &str = "file:///data/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EmbeddedLanguageKind {
@@ -3967,8 +3965,8 @@ fn resolve_schema_reference_with_pointer(
 
 fn normalize_schema_reference(reference: &str) -> Option<(String, Option<String>)> {
     let reference = reference
-        .strip_prefix("/data/packages/minecraftBedrock/schema/")
-        .or_else(|| reference.strip_prefix("file:///data/packages/minecraftBedrock/schema/"))
+        .strip_prefix("/data/")
+        .or_else(|| reference.strip_prefix(BUNDLED_SCHEMA_URL))
         .unwrap_or(reference);
     let (path, fragment) = match reference.split_once('#') {
         Some((path, fragment)) => (
@@ -4245,8 +4243,6 @@ fn collect_value_lists(
 mod bundled_entity_predicate_tests;
 #[cfg(test)]
 mod conditional_reference_tests;
-#[cfg(test)]
-mod issue_780_schema_tests;
 #[cfg(test)]
 mod legacy_project_schema_tests;
 #[cfg(test)]

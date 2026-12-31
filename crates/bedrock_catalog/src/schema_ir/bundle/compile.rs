@@ -8,8 +8,11 @@ use std::{collections::HashMap, sync::Arc};
 /// they are most of what entries share, and few requests read them. The first
 /// prefix of a document's key names its chunk.
 const NAME_LISTS: [(&str, &str); 3] = [
-    ("general/vanilla/paths.json", "vanillaPaths"),
-    ("general/vanilla/identifiers.json", "vanillaIdentifiers"),
+    ("bedrock/schema/general/vanilla/paths.json", "vanillaPaths"),
+    (
+        "bedrock/schema/general/vanilla/identifiers.json",
+        "vanillaIdentifiers",
+    ),
     (VANILLA_NAMES, "vanillaNames"),
 ];
 

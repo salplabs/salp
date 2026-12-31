@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "deploy:cloudflare": "void deploy --platform cloudflare",
-    "build:cloudflare": "pnpm -C ../../packages/molang build:compiler --release && pnpm -C ../../packages/image-codec build --release && pnpm build",
+    "build:cloudflare": "cargo bedrock-data && pnpm -C ../../packages/molang build:compiler --release && pnpm -C ../../packages/image-codec build --release && pnpm build",
     "dev": "astro dev --port 3001",
     "build": "astro build",
     "preview": "astro preview --port 3001",
@@ -37,6 +37,7 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@fontsource/inter": "^5.3.2",
+    "@salplabs/data": "workspace:*",
     "@salplabs/protocol": "workspace:*",
     "@solidjs/vite-plugin": "3.0.1",
     "adm-zip": "^0.6.1",

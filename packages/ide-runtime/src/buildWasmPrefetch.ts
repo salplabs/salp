@@ -1,3 +1,4 @@
+import { nameDataServer } from './bedrockDataShare'
 import type { WorkerMessage, WorkerRequest } from './buildWorkerProtocol'
 import { shareWorkspaceWasmWithWorker } from './wasmModuleShare'
 /**
@@ -71,6 +72,7 @@ export function createBuildWorker(): Worker {
   const worker = new Worker(new URL('./projectSession.worker.ts', import.meta.url), {
     type: 'module'
   })
+  nameDataServer(worker)
   shareWorkspaceWasmWithWorker(worker)
   return worker
 }

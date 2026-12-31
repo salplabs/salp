@@ -22,7 +22,7 @@ pub(crate) const STANDALONE: &str = "standalone";
 
 /// Where the documents are that list the names vanilla has. The large ones
 /// only load for a request that reads the names.
-pub(crate) const VANILLA_NAMES: &str = "general/vanilla/";
+pub(crate) const VANILLA_NAMES: &str = "bedrock/schema/general/vanilla/";
 
 /// The bundle path of chunk `name`, under `compiled/`.
 pub(crate) fn chunk_path(name: &str) -> String {

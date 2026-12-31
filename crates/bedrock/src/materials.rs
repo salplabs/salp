@@ -8,14 +8,17 @@
 //! addition (`+`), then every removal (`-`), whatever the file order. The
 //! merged definition then applies over its parent's the same way.
 //!
-//! Vanilla's definitions are `vanillaMaterials.json`: names, parents,
-//! defines, states and blend factors of 1.16.201, the last release whose
-//! material files could be read. Newer names are known to the schema only.
+//! Salp has no definitions of vanilla's materials, only how they look:
+//! `bedrock/vanillaMaterialLooks.json`. So a definition isn't resolved to its
+//! defines and states, but to the looks these switch on and off. Materials
+//! newer than 1.16.201 are known to the schema only.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, OnceLock};
 
+pub use salp_protocol::MaterialLook;
 use salp_protocol::ResolvedMaterial;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::BedrockProjectIndex;
@@ -51,6 +54,32 @@ pub fn material_entries(root: &Value) -> Option<(&'static str, &serde_json::Map<
     }
 }
 
+/// A define or state, and the look it stands for.
+type Meaning = (&'static str, MaterialLook);
+
+/// The defines that change how a material looks.
+const DEFINES: &[Meaning] = &[
+    ("ALPHA_TEST", MaterialLook::Cutout),
+    ("USE_EMISSIVE", MaterialLook::Glows),
+    ("USE_ONLY_EMISSIVE", MaterialLook::Glows),
+    ("USE_OVERLAY", MaterialLook::Overlay),
+    ("USE_COLOR_MASK", MaterialLook::ColorMask),
+    ("MULTI_COLOR_TINT", MaterialLook::ColorMask),
+    ("USE_MULTITEXTURE", MaterialLook::Layered),
+    ("MASKED_MULTITEXTURE", MaterialLook::Layered),
+    ("COLOR_SECOND_TEXTURE", MaterialLook::Layered),
+    ("MULTIPLICATIVE_TINT", MaterialLook::Layered),
+    ("USE_UV_ANIM", MaterialLook::Scrolls),
+    ("GLINT", MaterialLook::Glint),
+];
+
+/// The states that do.
+const STATES: &[Meaning] = &[
+    ("Blending", MaterialLook::Blended),
+    ("DisableCulling", MaterialLook::DoubleSided),
+    ("DisableDepthTest", MaterialLook::IgnoresDepth),
+];
+
 /// A list field's operations, merged over every file defining the material.
 #[derive(Debug, Clone, Default)]
 struct ListEdits {
@@ -79,17 +108,38 @@ impl ListEdits {
             .extend(list(&format!("-{field}")).unwrap_or_default());
     }
 
-    fn apply(&self, values: &mut Vec<String>) {
+    /// Switch the items of this field that change the look, `meanings`.
+    fn apply(&self, meanings: &'static [Meaning], switched: &mut Switched) {
+        let named = |items: &[String]| {
+            let named = meanings
+                .iter()
+                .filter(|(item, _)| items.iter().any(|named| named == item));
+            named.copied().collect::<Vec<_>>()
+        };
         if let Some(replace) = &self.replace {
-            values.clear();
-            values.extend_from_slice(replace);
+            switched.remove(meanings);
+            switched.items.extend(named(replace));
         }
-        for item in &self.add {
-            if !values.contains(item) {
-                values.push(item.clone());
-            }
+        switched.items.extend(named(&self.add));
+        switched.remove(&named(&self.remove));
+    }
+}
+
+/// What is on while a material is resolved. Of vanilla's materials only the
+/// looks are known, of the project's also the items behind them: a look stays
+/// as long as any item stands for it.
+#[derive(Default)]
+struct Switched {
+    looks: BTreeSet<MaterialLook>,
+    items: BTreeSet<Meaning>,
+}
+
+impl Switched {
+    fn remove(&mut self, meanings: &[Meaning]) {
+        for meaning in meanings {
+            self.items.remove(meaning);
+            self.looks.remove(&meaning.1);
         }
-        values.retain(|value| !self.remove.contains(value));
     }
 }
 
@@ -98,42 +148,41 @@ impl ListEdits {
 struct Changes {
     defines: ListEdits,
     states: ListEdits,
-    blend_src: Option<String>,
     blend_dst: Option<String>,
-    alpha_src: Option<String>,
-    alpha_dst: Option<String>,
 }
 
 impl Changes {
     fn read(&mut self, definition: &Value) {
         self.defines.read(definition, "defines");
         self.states.read(definition, "states");
-        for (slot, key) in [
-            (&mut self.blend_src, "blendSrc"),
-            (&mut self.blend_dst, "blendDst"),
-            (&mut self.alpha_src, "alphaSrc"),
-            (&mut self.alpha_dst, "alphaDst"),
-        ] {
-            if let Some(factor) = definition.get(key).and_then(Value::as_str) {
-                *slot = Some(factor.to_owned());
-            }
+        if let Some(factor) = definition.get("blendDst").and_then(Value::as_str) {
+            self.blend_dst = Some(factor.to_owned());
         }
     }
 
-    fn apply(&self, material: &mut ResolvedMaterial) {
-        self.defines.apply(&mut material.defines);
-        self.states.apply(&mut material.states);
-        for (from, to) in [
-            (&self.blend_src, &mut material.blend_src),
-            (&self.blend_dst, &mut material.blend_dst),
-            (&self.alpha_src, &mut material.alpha_src),
-            (&self.alpha_dst, &mut material.alpha_dst),
-        ] {
-            if let Some(factor) = from {
-                to.clone_from(factor);
-            }
-        }
+    fn apply(&self, switched: &mut Switched) {
+        self.defines.apply(DEFINES, switched);
+        self.states.apply(STATES, switched);
+        match self.blend_dst.as_deref() {
+            Some("One") => switched.looks.insert(MaterialLook::Additive),
+            Some(_) => switched.looks.remove(&MaterialLook::Additive),
+            None => false,
+        };
     }
+}
+
+/// A line of `vanillaMaterialLooks.json`: materials that look the same.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VanillaLooks {
+    looks: BTreeSet<MaterialLook>,
+    names: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VanillaMaterials {
+    materials: Vec<VanillaLooks>,
 }
 
 /// A material merged from every file defining it.
@@ -144,6 +193,8 @@ struct Definition {
     changes: Changes,
     variants: BTreeMap<String, Changes>,
     project: bool,
+    /// How vanilla's material of this name looks, with all it inherits.
+    vanilla: Option<BTreeSet<MaterialLook>>,
 }
 
 /// Materials by lowercase name. Whether the game tells `Glow` from `glow` is
@@ -158,15 +209,35 @@ impl MaterialLibrary {
     pub fn vanilla() -> Self {
         static VANILLA: OnceLock<Arc<MaterialLibrary>> = OnceLock::new();
         let cached = VANILLA.get().cloned().or_else(|| {
-            let text = salp_bedrock_data::bedrock_data()
-                .ok()?
-                .text("vanillaMaterials.json")
-                .ok()?;
-            let mut library = Self::default();
-            library.read(&serde_json::from_str(&text).ok()?, false);
+            let data = salp_bedrock_data::bedrock_data().ok()?;
+            let library = Self::read_vanilla(&data).ok()?;
             Some(VANILLA.get_or_init(|| Arc::new(library)).clone())
         });
         cached.map(|library| (*library).clone()).unwrap_or_default()
+    }
+
+    /// Vanilla's materials in `data`, or what is wrong with the file.
+    pub(crate) fn read_vanilla(data: &salp_bedrock_data::BedrockData) -> Result<Self, String> {
+        const PATH: &str = "bedrock/vanillaMaterialLooks.json";
+        let text = data.text(PATH).map_err(|error| error.to_string())?;
+        let file: VanillaMaterials =
+            serde_json::from_str(&text).map_err(|error| format!("{PATH}: {error}"))?;
+        let mut library = Self::default();
+        for (index, VanillaLooks { looks, names }) in file.materials.into_iter().enumerate() {
+            for name in names {
+                let key = name.to_ascii_lowercase();
+                let definition = Definition {
+                    name,
+                    vanilla: Some(looks.clone()),
+                    ..Default::default()
+                };
+                if let Some(twice) = library.definitions.insert(key, definition) {
+                    let name = twice.name;
+                    return Err(format!("{PATH}#/materials/{index}: {name} is listed twice"));
+                }
+            }
+        }
+        Ok(library)
     }
 
     /// Vanilla's materials with the project's over them, `active` standing in
@@ -179,7 +250,7 @@ impl MaterialLibrary {
                 continue;
             }
             if let Some((_, root)) = active.filter(|(active, _)| *active == path) {
-                library.read(root, true);
+                library.read(root);
                 read_active = true;
                 continue;
             }
@@ -189,18 +260,18 @@ impl MaterialLibrary {
                 .unwrap_or_default()
             {
                 if let Ok(root) = serde_json::from_str(&text) {
-                    library.read(&root, true);
+                    library.read(&root);
                 }
             }
         }
         if let Some((_, root)) = active.filter(|_| !read_active) {
-            library.read(root, true);
+            library.read(root);
         }
         library
     }
 
-    /// Merge a file's materials over the ones already read.
-    pub fn read(&mut self, root: &Value, project: bool) {
+    /// Merge a project file's materials over the ones already read.
+    pub fn read(&mut self, root: &Value) {
         let Some((_, entries)) = material_entries(root) else {
             return;
         };
@@ -219,7 +290,7 @@ impl MaterialLibrary {
             if let Some(parent) = parent {
                 definition.parent = Some(parent.to_owned());
             }
-            definition.project |= project;
+            definition.project = true;
             definition.changes.read(value);
             for field in ["variants", "+variants"] {
                 let variants = value.get(field).and_then(Value::as_array);
@@ -287,19 +358,19 @@ impl MaterialLibrary {
             inherits: Vec::new(),
             unknown_parent: None,
             project: false,
-            defines: Vec::new(),
-            states: Vec::new(),
-            blend_src: "SourceAlpha".into(),
-            blend_dst: "OneMinusSrcAlpha".into(),
-            alpha_src: "One".into(),
-            alpha_dst: "OneMinusSrcAlpha".into(),
+            looks: BTreeSet::new(),
         };
+        let mut switched = Switched::default();
         self.apply(
             definition,
             variant.as_deref(),
             &mut HashSet::new(),
             &mut material,
+            &mut switched,
         );
+        material.looks = switched.looks;
+        let meant = switched.items.into_iter().map(|(_, look)| look);
+        material.looks.extend(meant);
         Some(material)
     }
 
@@ -309,6 +380,7 @@ impl MaterialLibrary {
         variant: Option<&str>,
         seen: &mut HashSet<&'a str>,
         material: &mut ResolvedMaterial,
+        switched: &mut Switched,
     ) {
         // A chain that loops ends where it started.
         seen.insert(&definition.name);
@@ -318,16 +390,19 @@ impl MaterialLibrary {
                 Some((next, _)) if seen.contains(next.name.as_str()) => {}
                 Some((next, inherited)) => {
                     material.inherits.push(parent.to_owned());
-                    self.apply(next, inherited.as_deref(), seen, material);
+                    self.apply(next, inherited.as_deref(), seen, material, switched);
                 }
                 None => material.unknown_parent = Some(parent.to_owned()),
             }
         }
-        definition.changes.apply(material);
+        // Which parent vanilla's material has is not known, so naming one can
+        // only add looks: with the usual parent, the own ones have to stay.
+        switched.looks.extend(definition.vanilla.iter().flatten());
+        definition.changes.apply(switched);
         if let Some(variant) = variant {
             for owner in self.lineage(definition).iter().rev() {
                 if let Some(changes) = owner.variants.get(variant) {
-                    changes.apply(material);
+                    changes.apply(switched);
                 }
             }
         }
@@ -368,13 +443,18 @@ impl MaterialLibrary {
 mod tests {
     use super::*;
     use serde_json::json;
+    use MaterialLook::*;
 
     fn library(files: &[Value]) -> MaterialLibrary {
         let mut library = MaterialLibrary::vanilla();
         for file in files {
-            library.read(file, true);
+            library.read(file);
         }
         library
+    }
+
+    fn looks(library: &MaterialLibrary, name: &str) -> Vec<MaterialLook> {
+        library.resolve(name).unwrap().looks.into_iter().collect()
     }
 
     #[test]
@@ -391,100 +471,129 @@ mod tests {
     }
 
     #[test]
-    fn vanilla_materials_resolve_through_their_parents() {
-        let sheep = MaterialLibrary::vanilla().resolve("sheep").unwrap();
+    fn vanilla_materials_have_looks_but_no_parents() {
+        let vanilla = MaterialLibrary::vanilla();
+        let sheep = vanilla.resolve("sheep").unwrap();
+        assert!(sheep.inherits.is_empty() && !sheep.project);
+        assert_eq!(looks(&vanilla, "sheep"), [DoubleSided, Overlay, ColorMask]);
+        assert_eq!(looks(&vanilla, "entity.skinning"), [Overlay]);
+        assert_eq!(looks(&vanilla, "terrain_opaque"), []);
+        let beam = looks(&vanilla, "entity_beam_additive");
+        assert_eq!(beam, [Blended, Additive]);
+    }
+
+    #[test]
+    fn a_material_changes_the_looks_of_its_vanilla_parent() {
+        let library = library(&[json!({"materials": {
+            "ghost:entity_alphablend": {"blendDst": "One", "+states": ["DisableCulling"]},
+            "solid:ghost": {"-states": ["Blending"]},
+            "again:solid": {"+states": ["Blending"], "blendDst": "OneMinusSrcAlpha"},
+            "bare:sheep": {"defines": ["ALPHA_TEST", "FOG"]},
+            "plain:sheep": {"states": []},
+            // On vanilla's own name, over what vanilla has or another parent.
+            "pig": {"+defines": ["GLINT"]},
+            "cow:entity_alphatest": {},
+        }})]);
         assert_eq!(
-            sheep.inherits,
-            [
-                "entity_change_color",
-                "entity_nocull",
-                "entity",
-                "entity_static"
-            ]
+            looks(&library, "ghost"),
+            [Blended, Additive, DoubleSided, Overlay]
         );
-        assert!(sheep.defines.contains(&"USE_COLOR_MASK".to_owned()));
-        assert_eq!(sheep.states, ["DisableCulling"]);
-        assert!(!sheep.project);
-        let beam = MaterialLibrary::vanilla()
-            .resolve("entity_beam_additive")
-            .unwrap();
-        assert_eq!(beam.blend_dst, "One");
-        assert!(!beam.defines.contains(&"USE_OVERLAY".to_owned()));
-        // Every vanilla parent is vanilla's too.
-        for material in MaterialLibrary::vanilla().resolve_all() {
-            assert_eq!(material.unknown_parent, None, "{}", material.name);
-        }
+        // Without blending, how it blends does nothing.
+        assert_eq!(looks(&library, "solid"), [Additive, DoubleSided, Overlay]);
+        assert_eq!(looks(&library, "again"), [Blended, DoubleSided, Overlay]);
+        assert_eq!(looks(&library, "bare"), [Cutout, DoubleSided]);
+        assert_eq!(looks(&library, "plain"), [Overlay, ColorMask]);
+        assert_eq!(looks(&library, "pig"), [Overlay, Glint]);
+        assert_eq!(looks(&library, "cow"), [Cutout, DoubleSided, Overlay]);
+        assert!(library.defined_by_project("pig") && !library.defined_by_project("sheep"));
+    }
+
+    #[test]
+    fn a_vanilla_material_keeps_its_looks_under_a_named_parent() {
+        let library = library(&[json!({"materials": {
+            "entity_alphatest:entity_nocull": {"+defines": ["FANCY"]},
+            "entity_beam_additive:entity_alphablend": {"-states": ["Blending"]},
+            // Not what vanilla builds on: its looks come on top.
+            "terrain_opaque:entity_alphatest": {},
+        }})]);
+        let vanilla = MaterialLibrary::vanilla();
+        let alphatest = looks(&vanilla, "entity_alphatest");
+        assert!(alphatest.contains(&Cutout));
+        assert!(!looks(&vanilla, "entity_nocull").contains(&Cutout));
+        assert_eq!(looks(&library, "entity_alphatest"), alphatest);
+        let beam = looks(&library, "entity_beam_additive");
+        assert!(beam.contains(&Additive) && !beam.contains(&Blended));
+        assert_eq!(looks(&library, "terrain_opaque"), alphatest);
+    }
+
+    #[test]
+    fn a_look_stays_while_a_define_stands_for_it() {
+        let library = library(&[json!({"materials": {
+            "lit:entity": {"+defines": ["USE_EMISSIVE"], "-defines": ["USE_ONLY_EMISSIVE"]},
+            "child:lit": {"-defines": ["USE_ONLY_EMISSIVE"]},
+            "dark:lit": {"-defines": ["USE_EMISSIVE"]},
+            "both:lit": {"+defines": ["USE_ONLY_EMISSIVE"], "-defines": ["USE_EMISSIVE"]},
+        }})]);
+        assert_eq!(looks(&library, "lit"), [Glows, Overlay]);
+        assert_eq!(looks(&library, "child"), [Glows, Overlay]);
+        assert_eq!(looks(&library, "dark"), [Overlay]);
+        assert_eq!(looks(&library, "both"), [Glows, Overlay]);
     }
 
     #[test]
     fn list_fields_replace_add_and_remove() {
         let library = library(&[json!({"materials": {
             "version": "1.0.0",
-            "base": {"defines": ["A", "B"], "states": ["Blending"], "blendDst": "One"},
-            "plain:base": {"defines": ["C"]},
-            "edited:base": {"+defines": ["C", "A"], "-defines": ["B"], "-states": ["Blending"]},
+            "base": {"defines": ["GLINT", "ALPHA_TEST"], "states": ["Blending"], "blendDst": "One"},
+            "plain:base": {"defines": ["USE_EMISSIVE"]},
+            "edited:base": {"+defines": ["USE_EMISSIVE", "GLINT"], "-defines": ["ALPHA_TEST"], "-states": ["Blending"]},
         }})]);
-        assert_eq!(library.resolve("plain").unwrap().defines, ["C"]);
-        let plain = library.resolve("plain").unwrap();
-        assert_eq!(
-            (plain.states, plain.blend_dst),
-            (vec!["Blending".into()], "One".into())
-        );
-        let edited = library.resolve("edited").unwrap();
-        assert_eq!(edited.defines, ["A", "C"]);
-        assert!(edited.states.is_empty());
+        assert_eq!(looks(&library, "plain"), [Blended, Additive, Glows]);
+        assert_eq!(looks(&library, "edited"), [Additive, Glows, Glint]);
     }
 
     #[test]
     fn files_defining_one_material_merge_and_a_removal_always_wins() {
-        let first = json!({"materials": {"glow:entity": {"+states": ["Blending"], "-defines": ["X"], "blendDst": "One"}}});
+        let first = json!({"materials": {"glow:entity": {"+states": ["Blending"], "-defines": ["GLINT"], "blendDst": "One"}}});
         // Without the wrapper, as vanilla's sky.material is written.
-        let second = json!({"glow": {"+states": ["DisableCulling"], "+defines": ["X", "Y"]}});
+        let second =
+            json!({"glow": {"+states": ["DisableCulling"], "+defines": ["GLINT", "ALPHA_TEST"]}});
         for files in [[first.clone(), second.clone()], [second, first]] {
-            let glow = library(&files).resolve("Glow").unwrap();
-            assert_eq!(glow.inherits, ["entity", "entity_static"]);
+            let library = library(&files);
+            let glow = library.resolve("Glow").unwrap();
+            assert_eq!(glow.inherits, ["entity"]);
             assert!(glow.project);
-            let mut states = glow.states;
-            states.sort();
-            assert_eq!(states, ["Blending", "DisableCulling"]);
-            assert_eq!(glow.blend_dst, "One");
-            assert!(!glow.defines.contains(&"X".to_owned()));
-            assert!(glow.defines.contains(&"Y".to_owned()));
+            assert_eq!(
+                looks(&library, "glow"),
+                [Cutout, Blended, Additive, DoubleSided, Overlay]
+            );
         }
-    }
-
-    #[test]
-    fn redefining_a_vanilla_material_changes_what_inherits_from_it() {
-        let library = library(&[json!({"materials": {"entity": {"+defines": ["GLINT"]}}})]);
-        let sheep = library.resolve("sheep").unwrap();
-        assert!(sheep.project && sheep.defines.contains(&"GLINT".to_owned()));
-        assert!(library.defined_by_project("entity") && !library.defined_by_project("sheep"));
     }
 
     #[test]
     fn variants_apply_over_their_material_and_are_inherited() {
         let library = library(&[json!({"materials": {
-            "a": {"defines": ["A"], "variants": [{"lit": {"+defines": ["LIT"]}}]},
-            "b:a": {"+defines": ["B"]},
+            "a": {"defines": ["GLINT"], "variants": [{"lit": {"+defines": ["USE_EMISSIVE"]}}]},
+            "b:a": {"+defines": ["USE_OVERLAY"]},
             "c:b.lit": {},
         }})]);
-        assert_eq!(library.resolve("b.lit").unwrap().defines, ["A", "B", "LIT"]);
-        assert_eq!(library.resolve("c").unwrap().defines, ["A", "B", "LIT"]);
-        assert_eq!(library.resolve("b").unwrap().defines, ["A", "B"]);
+        assert_eq!(looks(&library, "b.lit"), [Glows, Overlay, Glint]);
+        assert_eq!(looks(&library, "c"), [Glows, Overlay, Glint]);
+        assert_eq!(looks(&library, "b"), [Overlay, Glint]);
     }
 
     #[test]
     fn loops_and_unknown_parents_still_resolve() {
         let library = library(&[json!({"materials": {
-            "a:b": {"+defines": ["A"]}, "b:a": {"+defines": ["B"]}, "into:a": {},
-            "lost:nowhere": {"+defines": ["L"]},
+            "a:b": {"+defines": ["GLINT"]}, "b:a": {"+defines": ["USE_OVERLAY"]}, "into:a": {},
+            "lost:nowhere": {"+defines": ["GLINT"]},
         }})]);
         assert_eq!(library.cycle("a").unwrap(), ["a", "b", "a"]);
         assert_eq!(library.cycle("into"), None);
-        assert_eq!(library.resolve("a").unwrap().defines, ["B", "A"]);
+        assert_eq!(looks(&library, "a"), [Overlay, Glint]);
         let lost = library.resolve("lost").unwrap();
         assert_eq!(lost.unknown_parent.as_deref(), Some("nowhere"));
-        assert_eq!(lost.defines, ["L"]);
+        assert_eq!(looks(&library, "lost"), [Glint]);
         assert!(library.resolve("nowhere").is_none());
     }
 }

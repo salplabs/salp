@@ -245,7 +245,7 @@ fn custom_json_argument_discovery_obeys_its_schema_reference() {
         r#"{"vanilla":[{"commands":[
             {"commandName":"run","arguments":[{"type":"command"}]},
             {"commandName":"custom","arguments":[
-                {"argumentName":"payload","type":"jsonData","additionalData":{"schemaReference":"general/tellraw.json"}}
+                {"argumentName":"payload","type":"jsonData","additionalData":{"schemaReference":"bedrock/schema/general/tellraw.json"}}
             ]}]}]}"#,
         &salp_project_config::RequiresContext::modern_default(),
     )
@@ -254,7 +254,10 @@ fn custom_json_argument_discovery_obeys_its_schema_reference() {
     let source = r#"run custom {"rawtext": []}"#;
     let arguments = service.embedded_json_arguments(source, &CommandDocument::new(source));
     assert_eq!(arguments.len(), 1);
-    assert_eq!(arguments[0].schema_reference, "general/tellraw.json");
+    assert_eq!(
+        arguments[0].schema_reference,
+        "bedrock/schema/general/tellraw.json"
+    );
 }
 
 #[test]

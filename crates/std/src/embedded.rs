@@ -95,7 +95,7 @@ pub(super) fn script_rules(mode: BuildMode, minify: bool) -> &'static [salp_bund
     };
     RULES.get_or_init(|| {
         let mut rules = Vec::new();
-        let Ok(source) = data.text("fileDefinition/script.json") else {
+        let Ok(source) = data.text("bedrock/fileDefinition/script.json") else {
             return rules;
         };
         let doc = salp_json::JsonDocument::parse(source);

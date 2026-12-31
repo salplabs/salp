@@ -1,0 +1,21 @@
+{
+  "name": "@salplabs/data",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The data from github.com/salplabs/data that this checkout uses",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.mjs"
+    },
+    "./salp/*": "./source/salp/*",
+    "./bedrock/*": "./source/bedrock/*"
+  },
+  "scripts": {
+    "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest"
+  },
+  "devDependencies": {
+    "vite-plus": "catalog:vite-plus"
+  }
+}

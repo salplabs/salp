@@ -305,7 +305,20 @@ fn texture_queries_are_extensionless_and_reuse_project_context() {
     let context = catalog.validation_context(first);
     let mut values = Vec::new();
     for prefix in ["textures/items/pearl", "textures/entity/cow"] {
-        values.extend(catalog.resolve_schema("/data/packages/minecraftBedrock/schema/general/reference/paths.json#/definitions/texture_paths", Some(&context)).and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, prefix, 16)).unwrap().options.into_iter().map(|option| option.value));
+        values.extend(
+            catalog
+                .resolve_schema(
+                    "/data/bedrock/schema/general/reference/paths.json#/definitions/texture_paths",
+                    Some(&context),
+                )
+                .and_then(|schema| {
+                    schema.value_completions(&[], None::<&serde_json::Value>, prefix, 16)
+                })
+                .unwrap()
+                .options
+                .into_iter()
+                .map(|option| option.value),
+        );
     }
 
     assert!(values.iter().any(|value| value == "textures/items/pearl"));

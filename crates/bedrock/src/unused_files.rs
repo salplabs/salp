@@ -59,20 +59,24 @@ fn vanilla(references: &[&str]) -> SortedNames {
     SortedNames::new(names.iter().map(String::as_str))
 }
 
-static TEXTURES: LazyLock<SortedNames> =
-    LazyLock::new(|| vanilla(&["general/vanilla/paths.json#/definitions/texture_paths"]));
-static SOUNDS: LazyLock<SortedNames> =
-    LazyLock::new(|| vanilla(&["general/vanilla/paths.json#/definitions/sound_paths"]));
-static LOOT_TABLES: LazyLock<SortedNames> =
-    LazyLock::new(|| vanilla(&["general/vanilla/paths.json#/definitions/loot_table_paths"]));
-static TRADE_TABLES: LazyLock<SortedNames> =
-    LazyLock::new(|| vanilla(&["general/vanilla/paths.json#/definitions/trade_table_paths"]));
+static TEXTURES: LazyLock<SortedNames> = LazyLock::new(|| {
+    vanilla(&["bedrock/schema/general/vanilla/paths.json#/definitions/texture_paths"])
+});
+static SOUNDS: LazyLock<SortedNames> = LazyLock::new(|| {
+    vanilla(&["bedrock/schema/general/vanilla/paths.json#/definitions/sound_paths"])
+});
+static LOOT_TABLES: LazyLock<SortedNames> = LazyLock::new(|| {
+    vanilla(&["bedrock/schema/general/vanilla/paths.json#/definitions/loot_table_paths"])
+});
+static TRADE_TABLES: LazyLock<SortedNames> = LazyLock::new(|| {
+    vanilla(&["bedrock/schema/general/vanilla/paths.json#/definitions/trade_table_paths"])
+});
 static IDENTIFIERS: LazyLock<SortedNames> = LazyLock::new(|| {
     vanilla(&[
-        "general/vanilla/geometry.json",
-        "general/vanilla/clientAnimation.json",
-        "general/vanilla/clientAnimationController.json",
-        "general/vanilla/renderController.json",
+        "bedrock/schema/general/vanilla/geometry.json",
+        "bedrock/schema/general/vanilla/clientAnimation.json",
+        "bedrock/schema/general/vanilla/clientAnimationController.json",
+        "bedrock/schema/general/vanilla/renderController.json",
     ])
 });
 

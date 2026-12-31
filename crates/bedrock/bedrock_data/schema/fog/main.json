@@ -1,8 +1,0 @@
-{
-	"$schema": "http://json-schema.org/draft-07/schema",
-	"title": "Fog",
-	"required": ["format_version", "minecraft:fog_settings"],
-	"type": "object",
-	"properties": { "format_version": { "x-salp-version": { "target": true } } },
-	"allOf": [{ "$ref": "./definition.json" }]
-}

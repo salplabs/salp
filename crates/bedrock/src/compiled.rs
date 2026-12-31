@@ -60,6 +60,8 @@ pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
     // Every lightning cache compiles here, so an invalid declaration fails
     // the build rather than the first file of its type.
     let lightning = compile_lightning()?;
+    let data = salp_bedrock_data::BedrockDataHandle::current().map_err(|e| e.to_string())?;
+    crate::materials::MaterialLibrary::read_vanilla(&data)?;
     let catalog = crate::BedrockCatalog::bundled().map_err(|error| error.to_string())?;
     let instructions = crate::pack_spider::compile_instructions(&catalog)?;
     let groups =
@@ -91,12 +93,12 @@ fn compile_lightning() -> Result<
     let data = salp_bedrock_data::BedrockDataHandle::current().map_err(|e| e.to_string())?;
     crate::script_query::ScriptCommandEmbedding::parse(
         &data
-            .text("fileDefinition/script.json")
+            .text("bedrock/fileDefinition/script.json")
             .map_err(|e| e.to_string())?,
     )?;
     let mut compiled = std::collections::BTreeMap::new();
     for file in data
-        .files("lightningCache/")
+        .folder_files("lightningCache/")
         .map_err(|error| error.to_string())?
     {
         let path = salp_fs::normalize_slashes(&file.path().to_string_lossy());
@@ -105,7 +107,9 @@ fn compile_lightning() -> Result<
             .ok_or_else(|| format!("{path}: not UTF-8"))?;
         let instructions = crate::lightning_cache::compile_lightning_file(&path, text)
             .map_err(|error| error.to_string())?;
-        let name = path.strip_prefix("lightningCache/").unwrap_or(&path);
+        let name = path
+            .strip_prefix("bedrock/lightningCache/")
+            .unwrap_or(&path);
         compiled.insert(name.to_owned(), instructions);
     }
     // Each rule's `in` must fit every file type that reads it.
@@ -116,13 +120,13 @@ fn compile_lightning() -> Result<
         };
         let extensions = file_extensions(&data, file_type)?;
         crate::lightning_cache::check_hosts(&instructions, file_type, &extensions, &catalog)
-            .map_err(|error| format!("lightningCache/{name} ({file_type}): {error}"))?;
+            .map_err(|error| format!("bedrock/lightningCache/{name} ({file_type}): {error}"))?;
     }
     // Every name a schema refers to has to be in some file's rules.
     #[cfg(feature = "compile")]
     salp_bedrock_catalog::compiled::check_collected_names(|kind, key| {
         catalog.lightning_cache_files().any(|(file_type, name)| {
-            let name = name.strip_prefix("lightningCache/").unwrap_or(name);
+            let name = name.strip_prefix("bedrock/lightningCache/").unwrap_or(name);
             file_type == kind
                 && compiled
                     .get(name)
@@ -136,7 +140,7 @@ fn compile_lightning() -> Result<
 #[cfg(any(test, feature = "compile"))]
 fn file_extensions(data: &salp_bedrock_data::BedrockData, id: &str) -> Result<Vec<String>, String> {
     for file in data
-        .files("fileDefinition/")
+        .folder_files("fileDefinition/")
         .map_err(|error| error.to_string())?
     {
         let text = file.contents_utf8().unwrap_or_default();
@@ -170,9 +174,10 @@ pub fn check(data: &BedrockData) -> Result<(), String> {
         .map_err(|error| format!("compiled/{LIGHTNING}: {error}"))?;
     crate::script_query::ScriptCommandEmbedding::parse(
         &data
-            .text("fileDefinition/script.json")
+            .text("bedrock/fileDefinition/script.json")
             .map_err(|error| error.to_string())?,
     )?;
+    crate::materials::MaterialLibrary::read_vanilla(data)?;
     Ok(())
 }
 

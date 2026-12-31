@@ -46,14 +46,25 @@ node .github/scripts/package-cli.mjs --platform darwin-aarch64
 node .github/scripts/smoke-cli.mjs --archive dist/salp-darwin-aarch64.tar.gz
 ```
 
+## Data
+
+A release uses the newest commit of [`salplabs/data`](https://github.com/salplabs/data), not the one in `data.json`. The workflow looks it up at the start and uses it in every job. Once all builds and tests have passed, it tags the commit with the version of the release.
+
+If the data already has that tag, the release uses the tagged commit. This keeps the data the same when you rerun a release.
+
+A patch for an older version uses the commit in its own `data.json` instead, because the newest data may need a newer Salp. Before you tag such a patch, run `cargo bedrock-data --pin v0.14.2` on its branch, with the version you are patching. The pin is often older than the data of that release.
+
+Nightlies also use the newest data, but don't tag it.
+
 ## What a release updates
 
-After a stable tag such as `v0.2.0`, [`release.yml`](../.github/workflows/release.yml) does the rest in this order. Betas and release candidates skip the VS Code packages and steps 2 and 3.
+After a stable tag such as `v0.2.0`, [`release.yml`](../.github/workflows/release.yml) does the rest in this order. Betas and release candidates skip the VS Code packages and steps 3 and 4.
 
-1. **GitHub release:** the CLI, the desktop app and a VS Code package for each platform.
-2. **Extension stores:** the VS Code packages go to the Visual Studio Marketplace and Open VSX as pre-releases.
-3. **Web:** the site, the browser IDE and the phone page, as in [Web deployment](web-deployment.md).
-4. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) becomes a copy of `packages/actions` and gets the same tag. Never edit it there, because the next release removes such changes. A rerun never moves a tag. Betas and release candidates only add their tag, and nightlies nothing.
+1. **Data:** [`salplabs/data`](#data) gets the same tag.
+2. **GitHub release:** the CLI, the desktop app and a VS Code package for each platform.
+3. **Extension stores:** the VS Code packages go to the Visual Studio Marketplace and Open VSX as pre-releases.
+4. **Web:** the site, the browser IDE and the phone page, as in [Web deployment](web-deployment.md).
+5. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) becomes a copy of `packages/actions` and gets the same tag. Never edit it there, because the next release removes such changes. A rerun never moves a tag. Betas and release candidates only add their tag, and nightlies nothing.
 
 A patch for an older version, such as `v0.14.3` after `v0.15.0`, gets its GitHub release, packages and tags, but doesn't become the latest release, deploy the web apps or move `main` of the actions.
 
@@ -65,12 +76,15 @@ The actions download the archives by name. If you rename one, change the action 
 
 ### Set up once
 
-Everything after the first step only runs in `salplabs/salp`, and every job only while that repository is public. Create these environments under **Settings → Environments** and allow only `v*` tags in them:
+Releases only run in `salplabs/salp`, and only while that repository is public. In a fork, GitHub shows the workflow as skipped and nothing is built or published. Create these environments under **Settings → Environments** and allow only `v*` tags in them:
 
 | Environment | Holds |
 | --- | --- |
 | `Deploy Web` | The variable `CLOUDFLARE_ACCOUNT_ID`, and the secret `CLOUDFLARE_API_TOKEN` that can edit the three Workers |
+| `Publish Data` | The secret `DATA_DEPLOY_KEY`: the private half of a deploy key of `salplabs/data` with write access |
 | `Publish Actions` | The secret `ACTIONS_DEPLOY_KEY`: the private half of a deploy key of `salplabs/actions` with write access |
+
+`salplabs/data` must be public, because every build downloads the data from there. Protect its `main` branch and its `v*` tags: nobody may move or delete them. In `salplabs/salp`, make the check **Pinned data is merged** required for `main`.
 
 Deploy each Worker once by hand first.
 

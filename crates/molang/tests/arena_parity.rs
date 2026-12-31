@@ -4,15 +4,14 @@ mod parity;
 include!("support/corpus.rs");
 
 // Captured from the boxed parser before its removal. Hash node printing and
-// locations in bottom-up order, plus diagnostic codes/locations. Keeping the
-// input discovery live also detects drift in the bundled reference corpus.
+// locations in bottom-up order, plus diagnostic codes/locations.
 #[test]
 fn bundled_parser_snapshot() {
     let sources = inputs();
     let hash = parity::parity_hash(&sources, |_, _| {});
     println!("Molang sources={} hash={hash:#x}", sources.len());
-    // The shared tag-predicate schemas replace the two placeholder call enums.
-    assert_eq!((sources.len(), hash), (415, 0x545c538dee516714));
+    // Changes with the texts in corpus.json too, not only with the parser.
+    assert_eq!((sources.len(), hash), (415, 0x22ce2942557e361));
 }
 
 #[test]
