@@ -5,6 +5,8 @@
 //! A menu is the walk a request would make, made once. Where that walk asks
 //! something, what it leads to gets a slot; format versions are only told
 //! apart where a bound changes something, as sets of [`Mask`] bits.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use super::*;
 use crate::schema_ir::menus::{Columns, Group, GroupKind, Part, RecordWords};
@@ -23,28 +25,34 @@ const MAX_SETTINGS: usize = 3;
 struct Mask([u64; 4]);
 
 impl Mask {
+    #[inline]
     fn one(bit: usize) -> Self {
         let mut mask = Self::default();
         mask.0[bit / 64] |= 1 << (bit % 64);
         mask
     }
 
+    #[inline]
     fn and(self, other: Self) -> Self {
         Self(std::array::from_fn(|at| self.0[at] & other.0[at]))
     }
 
+    #[inline]
     fn or(self, other: Self) -> Self {
         Self(std::array::from_fn(|at| self.0[at] | other.0[at]))
     }
 
+    #[inline]
     fn without(self, other: Self) -> Self {
         Self(std::array::from_fn(|at| self.0[at] & !other.0[at]))
     }
 
+    #[inline]
     fn is_empty(self) -> bool {
         self == Self::default()
     }
 
+    #[inline]
     fn has(self, other: Self) -> bool {
         self.and(other) == other
     }
@@ -76,6 +84,7 @@ struct Variant {
 struct Setting(Node, &'static str, bool);
 
 impl PartialEq for Setting {
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
         self.0.id() == other.0.id() && self.2 == other.2
     }
@@ -96,6 +105,7 @@ struct Probe<'a> {
 }
 
 impl Probe<'_> {
+    #[inline]
     fn authored(&self, schema: Schema<'_>) -> Option<Node> {
         let authored = schema.chunk().authored(schema);
         lasting(self.schemas.bundle, authored)
@@ -103,12 +113,14 @@ impl Probe<'_> {
 }
 
 /// `node` of the process's bundle, for as long as that is there.
+#[inline]
 fn lasting(bundle: &'static SchemaBundle, node: Schema<'_>) -> Option<Node> {
     let node = node.canonical();
     Some(bundle.same_chunk(node.chunk())?.node(node.word()))
 }
 
 /// The settings `schema`, as authored, requires of a project.
+#[inline]
 fn required_settings(schema: Node) -> Option<String> {
     let mut requires = schema.get("x-salp-requires")?.to_value();
     let object = requires.as_object_mut()?;
@@ -117,10 +129,12 @@ fn required_settings(schema: Node) -> Option<String> {
 }
 
 impl<'s> SchemaMetadataSink<'s> for Probe<'_> {
+    #[inline]
     fn request(&self) -> SchemaMetadataRequest {
         SchemaMetadataSink::request(&self.metadata)
     }
 
+    #[inline]
     fn enter(&mut self, schema_path: &str, schema: Schema<'s>) -> bool {
         self.in_names = schema_path.starts_with(VANILLA_NAMES);
         let varies = |schema: Node| {
@@ -136,6 +150,7 @@ impl<'s> SchemaMetadataSink<'s> for Probe<'_> {
         true
     }
 
+    #[inline]
     fn hides(&mut self, schema_path: &str, schema: Schema<'s>) -> bool {
         let Some(authored) = self.authored(schema) else {
             return schema.get("doNotSuggest").and_then(Schema::as_bool) == Some(true);
@@ -155,23 +170,28 @@ impl<'s> SchemaMetadataSink<'s> for Probe<'_> {
         fails
     }
 
+    #[inline]
     fn record_field(&mut self, field: SchemaMetadataField<'s>) {
         self.metadata.record_field(field);
     }
 
+    #[inline]
     fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>, is_const: bool) {
         self.has_name |= self.in_names && self.metadata.first_value_option.is_none();
         self.metadata.record_value(value, description, is_const);
     }
 
+    #[inline]
     fn record_value_set(&mut self, values: crate::Names, descriptions: ReferenceDescriptions) {
         self.metadata.record_value_set(values, descriptions);
     }
 
+    #[inline]
     fn wants_values(&self) -> bool {
         self.metadata.wants_values()
     }
 
+    #[inline]
     fn wants_descriptions(&self) -> bool {
         false
     }
@@ -247,6 +267,7 @@ type Unfit = &'static str;
 
 impl BedrockCatalog {
     /// Each chunk's menu table, by the chunk's name, to follow its bytes.
+    #[inline]
     pub(crate) fn compile_menus(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
         let error = |error: BedrockSchemaError| error.to_string();
         let bundle = self.schemas.bundle;
@@ -296,6 +317,7 @@ impl BedrockCatalog {
 }
 
 /// The subschemas of `node` in the positions [`schema_ir`] projects.
+#[inline]
 fn children(node: Node) -> Vec<Node> {
     let mut found = Vec::new();
     for (keyword, value) in node.as_object().into_iter().flatten() {
@@ -313,6 +335,7 @@ fn children(node: Node) -> Vec<Node> {
 }
 
 impl<'c> Compiler<'c> {
+    #[inline]
     fn new(
         catalog: &'c BedrockCatalog,
         bundle: &'static SchemaBundle,
@@ -370,6 +393,7 @@ impl<'c> Compiler<'c> {
         })
     }
 
+    #[inline]
     fn band(&self, band: usize) -> &BedrockCatalog {
         let (version, catalog) = &self.bands[band];
         catalog.get_or_init(|| {
@@ -381,18 +405,21 @@ impl<'c> Compiler<'c> {
     }
 
     /// The versions that meet `requirement`.
+    #[inline]
     fn admitted(&self, requirement: FormatRequirement) -> Mask {
         (self.bands.iter().enumerate())
             .filter(|(_, (version, _))| requirement.admits_version(*version))
             .fold(Mask::default(), |mask, (bit, _)| mask.or(Mask::one(bit)))
     }
 
+    #[inline]
     fn bound(&self, node: Node) -> Mask {
         crate::schema_keywords::format_requirement(node)
             .map_or(self.all, |requirement| self.admitted(requirement))
     }
 
     /// The document and the node a reference of `document` names.
+    #[inline]
     fn follow(&self, document: &str, reference: &str) -> Option<(&'static str, Node)> {
         let (name, fragment) = reference.split_once('#').unwrap_or((reference, ""));
         let key = self.catalog.reference_document(document, name)?;
@@ -402,6 +429,7 @@ impl<'c> Compiler<'c> {
     }
 
     /// Every schema a path can end at, with a document that has it.
+    #[inline]
     fn places(&self, documents: &[(&'static str, Node)]) -> Vec<(Node, &'static str)> {
         let mut places = Vec::new();
         let mut known = HashSet::new();
@@ -449,6 +477,7 @@ impl<'c> Compiler<'c> {
 
     /// The property `node` of `document` in every version and with all
     /// settings that make a difference.
+    #[inline]
     fn variants(&self, node: Node, document: &'static str) -> Result<Rc<[Variant]>, Unfit> {
         let key = (node.id(), document.as_ptr() as usize);
         if let Some(known) = self.properties.borrow().get(&key) {
@@ -493,6 +522,7 @@ impl<'c> Compiler<'c> {
 
     /// The property in one version, for every combination of the settings it
     /// asks for.
+    #[inline]
     fn read(&self, band: usize, node: Node, document: &'static str) -> Result<Read, Unfit> {
         let catalog = self.band(band);
         let live = catalog
@@ -586,6 +616,7 @@ impl<'c> Compiler<'c> {
     }
 
     /// Whether `propertyNames` of `node` can list names.
+    #[inline]
     fn may_list(&self, node: Node, document: &str, depth: usize) -> bool {
         const LISTS: [&str; 5] = [
             "enum",
@@ -610,6 +641,7 @@ impl<'c> Compiler<'c> {
 
     /// The other schemas that have all `node` offers, at most one of them in
     /// any version; `None` if it has something of its own or merges some.
+    #[inline]
     fn linked(&self, node: Node, document: &'static str) -> Option<Vec<Link>> {
         let links = self.offered(node, document, self.all, &mut Vec::new());
         (!links.iter().any(|link| link.1.id() == node.id())).then_some(links)
@@ -617,6 +649,7 @@ impl<'c> Compiler<'c> {
 
     /// The schemas with what `node` offers in the versions of `mask`: itself,
     /// unless each version leads to one other.
+    #[inline]
     fn offered(
         &self,
         node: Node,
@@ -685,6 +718,7 @@ impl<'c> Compiler<'c> {
 
     /// Whether each of `branches` bounds the version and at most one is met
     /// by any of `mask`: such a union has no other choice to make.
+    #[inline]
     fn is_choice(&self, branches: schema_ir::Array<'static>, mask: Mask) -> bool {
         let mut met = Mask::default();
         branches.iter().all(|branch| {
@@ -697,6 +731,7 @@ impl<'c> Compiler<'c> {
 
     /// The versions of `mask` in which `condition` holds and in which it does
     /// not, if no object decides that.
+    #[inline]
     fn known_ways(&self, condition: Node, mask: Mask) -> Option<[Mask; 2]> {
         let bound = self.bound(condition);
         // Without a place, no owner is known.
@@ -733,6 +768,7 @@ impl<'c> Compiler<'c> {
         }))
     }
 
+    #[inline]
     fn menu(&self, node: Node, document: &'static str) -> Result<Option<Menu>, Unfit> {
         let mut walk = MenuWalk {
             compiler: self,
@@ -777,6 +813,7 @@ struct MenuWalk<'m, 'c> {
 }
 
 /// `node` as a word of `chunk`.
+#[inline]
 fn word_in(chunk: &Chunk, node: Schema<'_>) -> Option<Word> {
     let node = node.canonical();
     if matches!(node.tag(), Tag::Const | Tag::Int | Tag::Keyword)
@@ -790,11 +827,13 @@ fn word_in(chunk: &Chunk, node: Schema<'_>) -> Option<Word> {
 }
 
 impl MenuWalk<'_, '_> {
+    #[inline]
     fn operand(&self, node: Node) -> Result<Word, Unfit> {
         word_in(self.chunk, node).ok_or("a condition is in another chunk")
     }
 
     /// The first slot of a condition below `slot`.
+    #[inline]
     fn ask(&mut self, ask: Ask, document: &'static str, scope: Scope, count: usize) -> usize {
         let parent = scope.slot;
         if let Some(&first) = self.asked.get(&(ask, parent)) {
@@ -823,6 +862,7 @@ impl MenuWalk<'_, '_> {
     }
 
     /// The slot that holds exactly in `scope`.
+    #[inline]
     fn slot(&mut self, scope: Scope) -> usize {
         let within = scope.mask.and(self.slots[scope.slot].mask);
         if within == self.slots[scope.slot].mask {
@@ -832,6 +872,7 @@ impl MenuWalk<'_, '_> {
     }
 
     /// `scope` with its versions checked, to ask something in.
+    #[inline]
     fn settled(&mut self, scope: Scope) -> Scope {
         Scope {
             slot: self.slot(scope),
@@ -840,6 +881,7 @@ impl MenuWalk<'_, '_> {
     }
 
     /// Whether `known` holds wherever `scope` does.
+    #[inline]
     fn implies(&self, scope: Scope, known: Scope) -> bool {
         let mut slot = scope.slot;
         while slot != known.slot {
@@ -851,6 +893,7 @@ impl MenuWalk<'_, '_> {
         known.mask.has(scope.mask.and(self.slots[scope.slot].mask))
     }
 
+    #[inline]
     fn walk(
         &mut self,
         node: Node,
@@ -923,6 +966,7 @@ impl MenuWalk<'_, '_> {
         Ok(())
     }
 
+    #[inline]
     fn reference(
         &mut self,
         node: Node,
@@ -943,6 +987,7 @@ impl MenuWalk<'_, '_> {
         self.walk(referenced, to, scope, depth + 1)
     }
 
+    #[inline]
     fn union(
         &mut self,
         union: Node,
@@ -968,6 +1013,7 @@ impl MenuWalk<'_, '_> {
         Ok(())
     }
 
+    #[inline]
     fn condition(
         &mut self,
         condition: Node,
@@ -993,6 +1039,7 @@ impl MenuWalk<'_, '_> {
         Ok(())
     }
 
+    #[inline]
     fn properties(
         &mut self,
         node: Node,
@@ -1043,6 +1090,7 @@ impl MenuWalk<'_, '_> {
     }
 
     /// Drops what changes nothing, and sorts the rest.
+    #[inline]
     fn finish(mut self) -> Result<Option<Menu>, Unfit> {
         struct Known {
             scope: Scope,
@@ -1154,6 +1202,7 @@ impl MenuWalk<'_, '_> {
 }
 
 /// Whether projection adds `properties` the project names.
+#[inline]
 fn names_properties(node: Node) -> bool {
     if node.tag() != Tag::Dynamic {
         return false;
@@ -1178,6 +1227,7 @@ fn names_properties(node: Node) -> bool {
 }
 
 /// Whether a branch is only about values that are no objects.
+#[inline]
 fn is_plain_value(branch: Node) -> bool {
     const OFFERS: [&str; 10] = [
         "$ref",
@@ -1221,6 +1271,7 @@ struct Records {
 }
 
 impl Records {
+    #[inline]
     fn new(chunk: &'static Chunk) -> Self {
         let mut words = HashMap::new();
         for text in chunk.strings() {
@@ -1250,6 +1301,7 @@ impl Records {
     }
 
     /// The number of the record, or `None` if this chunk lacks its texts.
+    #[inline]
     fn add(&mut self, entry: &Entry) -> Option<u32> {
         let text = &entry.text;
         let mut words = [NULL; 5];
@@ -1293,6 +1345,7 @@ impl Records {
 
     /// The record of each entry of `menus`, in their order, here or in the
     /// common chunk: as an entry has it, without a slot.
+    #[inline]
     fn number(&mut self, menus: &BTreeMap<Word, Menu>, shared: &mut Self) -> Vec<u32> {
         let is_common = std::ptr::eq(self.chunk, shared.chunk);
         let entries = menus.values().flat_map(|menu| &menu.parts);
@@ -1335,6 +1388,7 @@ impl<T: Clone + Eq + Hash> Pool<T> {
 }
 
 /// The table of `menus`, whose entries have the records `numbers`.
+#[inline]
 fn columns(
     compiler: &Compiler<'_>,
     menus: BTreeMap<Word, Menu>,
@@ -1467,6 +1521,7 @@ fn columns(
 impl BedrockCatalog {
     /// Every schema an object can have, with a document that has it, and a
     /// format version for each side of every bound.
+    #[inline]
     pub(super) fn menu_places(&self) -> (Vec<(Node, &'static str)>, Vec<DocumentVersion>) {
         let bundle = self.schemas.bundle;
         let documents: Vec<_> = (bundle.keys())

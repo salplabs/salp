@@ -1,4 +1,6 @@
 //! Splitting compiled documents into chunks, for `cargo bedrock-data`.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use super::{chunk_path, COMMON, INDEX, INDEX_MAGIC, STANDALONE, VANILLA_NAMES};
 use crate::schema_ir::{index, word, Builder, Chunk, NodeId, Tag, Word};
@@ -17,6 +19,7 @@ const NAME_LISTS: [(&str, &str); 3] = [
 ];
 
 /// The place of document `key`'s chunk in [`NAME_LISTS`].
+#[inline]
 fn name_list(key: &str) -> Option<usize> {
     NAME_LISTS
         .iter()
@@ -39,6 +42,7 @@ pub(crate) struct Source<'v> {
 /// entries, `(definition id, root document)`. `dynamic` decides which schema
 /// objects projection rewrites, and `validation_dynamic` which of those it
 /// still rewrites in a document's validation form.
+#[inline]
 pub(crate) fn compile(
     documents: &[Source<'_>],
     entries: &[(String, String)],
@@ -197,6 +201,7 @@ pub(crate) fn compile(
 }
 
 /// A common chunk's word as entry chunks reference it.
+#[inline]
 fn linked(local: Word) -> Word {
     match Tag::of(local) {
         Some(Tag::Const | Tag::Int | Tag::Keyword) | None => local,
@@ -204,6 +209,7 @@ fn linked(local: Word) -> Word {
     }
 }
 
+#[inline]
 fn common_bytes(common: &Chunk) -> Vec<u8> {
     common.bytes.to_vec()
 }
@@ -216,6 +222,7 @@ enum Owner {
 }
 
 impl Owner {
+    #[inline]
     fn merge(self, other: Self) -> Self {
         match (self, other) {
             (Self::None, other) | (other, Self::None) => other,
@@ -233,6 +240,7 @@ struct Labels {
 }
 
 impl Labels {
+    #[inline]
     fn new(global: &Chunk) -> Self {
         let s = global.sections;
         Self {
@@ -242,6 +250,7 @@ impl Labels {
         }
     }
 
+    #[inline]
     fn slot(&mut self, word: Word) -> Option<&mut Owner> {
         let at = index(word);
         match Tag::of(word)? {
@@ -252,6 +261,7 @@ impl Labels {
         }
     }
 
+    #[inline]
     fn owner(&self, word: Word) -> Owner {
         let at = index(word);
         match Tag::of(word) {
@@ -263,6 +273,7 @@ impl Labels {
     }
 
     /// Mark `word` and everything below it as used by `owner`.
+    #[inline]
     fn mark(&mut self, global: &Chunk, word: Word, owner: Owner) {
         let mut stack = vec![word];
         while let Some(word) = stack.pop() {
@@ -282,6 +293,7 @@ impl Labels {
 
     /// Keep the texts of the schemas below `word` in the common chunk: the
     /// menus of other chunks show the description of a list they refer to.
+    #[inline]
     fn share_texts(&mut self, global: &Chunk, word: Word) {
         let mut stack = vec![word];
         while let Some(word) = stack.pop() {
@@ -299,6 +311,7 @@ impl Labels {
     }
 
     /// Import every common node reachable from `word` into `common`.
+    #[inline]
     fn import_common(&self, global: &Chunk, word: Word, common: &mut Builder) {
         // Depth first in document order, so strings keep their locality.
         let mut stack = vec![word];
@@ -321,6 +334,7 @@ impl Labels {
 }
 
 /// The key and value words of an aggregate of the global table.
+#[inline]
 fn children(global: &Chunk, word: Word) -> Option<Vec<Word>> {
     let node = global.node(word);
     match node.tag() {

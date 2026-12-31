@@ -1,5 +1,7 @@
 //! Compiles every definition's schema graph into its automaton, and collects
 //! the rules they share.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use super::schema_graph::{applicators, SchemaGraph};
 use super::*;
@@ -13,6 +15,7 @@ pub(in crate::catalog) struct RuleTable {
 }
 
 impl RuleTable {
+    #[inline]
     fn id(&mut self, rule: EmbeddedRule) -> Result<PointerRule, String> {
         if let Some(at) = self.rules.iter().position(|known| *known == rule) {
             return Ok(at as PointerRule);
@@ -24,6 +27,7 @@ impl RuleTable {
     }
 
     /// The set, encoded with `automata` (by definition id).
+    #[inline]
     pub(super) fn encode(&self, automata: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
         let mut contexts: Vec<salp_editor_types::MolangContext> = Vec::new();
         let mut intern = |context: &salp_editor_types::MolangContext| {
@@ -84,6 +88,7 @@ impl RuleTable {
     }
 
     #[cfg(test)]
+    #[inline]
     pub(in crate::catalog) fn into_set(
         self,
         automata: &BTreeMap<String, Vec<u8>>,
@@ -101,6 +106,7 @@ struct GraphBuilder<'a> {
 }
 
 impl<'a> GraphBuilder<'a> {
+    #[inline]
     fn new(catalog: &'a BedrockCatalog) -> Self {
         Self {
             graph: SchemaGraph::new(catalog),
@@ -109,6 +115,7 @@ impl<'a> GraphBuilder<'a> {
     }
 
     /// Expand every queued location.
+    #[inline]
     fn run(&mut self) -> Result<(), BedrockSchemaError> {
         while let Some((value, key, state)) = self.graph.pending.pop() {
             self.expand(value, &key, state)?;
@@ -116,6 +123,7 @@ impl<'a> GraphBuilder<'a> {
         Ok(())
     }
 
+    #[inline]
     fn expand(
         &mut self,
         value: Schema<'a>,
@@ -175,6 +183,7 @@ impl<'a> GraphBuilder<'a> {
 
 /// The embedded-language annotation of `value`, with Molang argument sources
 /// resolved against `key`.
+#[inline]
 fn annotation(
     value: Schema<'_>,
     key: &str,
@@ -203,6 +212,7 @@ fn annotation(
 
 impl BedrockCatalog {
     /// Every file definition's embedded languages, encoded.
+    #[inline]
     pub(crate) fn compile_embedded_languages(&self) -> Result<Vec<u8>, String> {
         let mut rules = RuleTable::default();
         let mut automata = BTreeMap::new();
@@ -216,6 +226,7 @@ impl BedrockCatalog {
     }
 
     /// One definition's automaton, naming rules in `rules`.
+    #[inline]
     pub(in crate::catalog) fn compile_definition_languages(
         &self,
         definition_id: &str,
@@ -239,6 +250,7 @@ impl BedrockCatalog {
 
     /// The automaton of the documents under schema `root` (none when empty),
     /// whose Molang fields read `defaults` unless they name a context.
+    #[inline]
     pub(in crate::catalog) fn compile_schema_languages(
         &self,
         root: &str,
@@ -268,6 +280,7 @@ impl BedrockCatalog {
     }
 
     /// The Molang context a definition's fields read unless they name one.
+    #[inline]
     fn molang_context_defaults(
         &self,
         definition: &Definition,
@@ -317,6 +330,7 @@ impl BedrockCatalog {
 /// except that a context-free marker defers to a field profile, and an
 /// annotation without activation wins over one with it (either `anyOf`
 /// branch may apply); a Molang field without one reads `defaults`.
+#[inline]
 fn resolve_rules(
     raw: &[PointerRule],
     options: &[(EmbeddedLanguageKind, EmbeddedLanguageOptions)],

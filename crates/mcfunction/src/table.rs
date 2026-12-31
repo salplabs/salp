@@ -443,6 +443,7 @@ pub(crate) struct Builder {
 }
 
 impl Builder {
+    #[inline]
     pub(crate) fn new() -> Self {
         let mut builder = Self::default();
         builder.string("");
@@ -451,6 +452,7 @@ impl Builder {
         builder
     }
 
+    #[inline]
     fn id(&mut self, value: usize) -> u16 {
         match u16::try_from(value) {
             Ok(id) if id != NONE => id,
@@ -461,6 +463,7 @@ impl Builder {
         }
     }
 
+    #[inline]
     pub(crate) fn string(&mut self, value: &str) -> u16 {
         if let Some(&id) = self.strings.get(value) {
             return id;
@@ -472,6 +475,7 @@ impl Builder {
         id
     }
 
+    #[inline]
     pub(crate) fn list(&mut self, items: &[u16]) -> u16 {
         if let Some(&id) = self.lists.get(items) {
             return id;
@@ -483,6 +487,7 @@ impl Builder {
         id
     }
 
+    #[inline]
     pub(crate) fn push(&mut self, column: Column, row: &[u16]) -> u16 {
         let width = FIELDS[column as usize].len();
         debug_assert_eq!(row.len(), width);
@@ -492,6 +497,7 @@ impl Builder {
     }
 
     /// The row equal to `row`, added if there is none.
+    #[inline]
     pub(crate) fn row(&mut self, column: Column, row: &[u16]) -> u16 {
         let found = self.columns[column as usize]
             .chunks_exact(row.len())
@@ -502,6 +508,7 @@ impl Builder {
         }
     }
 
+    #[inline]
     pub(crate) fn extra(&self, row: u16) -> [u16; extra::CONDITION + 1] {
         let width = extra::CONDITION + 1;
         let start = usize::from(row) * width;
@@ -511,6 +518,7 @@ impl Builder {
     }
 
     /// Add the names, in order, and what finds them.
+    #[inline]
     pub(crate) fn names(&mut self, names: &[(&str, [u16; 4])]) {
         let mut slots = vec![NONE; (2 * names.len() + 1).next_power_of_two()];
         for (row, &(name, [first, count, first_sub, subs])) in names.iter().enumerate() {
@@ -526,6 +534,7 @@ impl Builder {
     }
 
     /// The start and length of a run of arguments, added if there is none.
+    #[inline]
     pub(crate) fn arguments(&mut self, rows: &[[u16; 4]]) -> [u16; 2] {
         let (stored, _) = self.columns[Arguments as usize].as_chunks();
         let found = (0..stored.len()).find(|&start| stored[start..].starts_with(rows));
@@ -537,6 +546,7 @@ impl Builder {
     }
 
     /// The table's bytes, or `None` when it has too much for its indices.
+    #[inline]
     pub(crate) fn finish(self) -> Option<Vec<u8>> {
         let mut bytes = VERSION.to_le_bytes().to_vec();
         for (column, fields) in self.columns.iter().zip(FIELDS) {

@@ -2859,6 +2859,7 @@ pub(crate) fn format_requirement(
 /// `x-salp-requires` that only bounds the document's format version does
 /// not.
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 pub(crate) fn reads_context(object: &Map<String, Value>, keyword: &str) -> bool {
     match object.get(keyword) {
         None => false,
@@ -2873,6 +2874,7 @@ pub(crate) fn reads_context(object: &Map<String, Value>, keyword: &str) -> bool 
 /// format version, as projection does for the other requirements: Draft-07
 /// ignores the siblings of `$ref`, and such objects are never projected.
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 pub(crate) fn compose_requirements(schema: &mut Value) -> Result<(), BedrockSchemaError> {
     match schema {
         Value::Array(items) => items.iter_mut().try_for_each(compose_requirements),
@@ -3029,6 +3031,7 @@ pub(crate) fn project_schema(
 /// An object combining context keywords is left to projection, as their
 /// effects interact.
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 pub(crate) fn validation_static(object: &Map<String, Value>) -> bool {
     let keywords = [
         "x-salp-reference",
@@ -3068,6 +3071,7 @@ pub(crate) fn validation_static(object: &Map<String, Value>) -> bool {
 /// `schema` with every [`validation_static`] object projected for
 /// validation, and every other object as authored.
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 pub(crate) fn project_validation_static(schema: &mut Value) -> Result<(), BedrockSchemaError> {
     if let Value::Array(children) = schema {
         for child in children {

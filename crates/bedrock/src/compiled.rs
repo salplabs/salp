@@ -56,6 +56,7 @@ fn try_decode<T: DeserializeOwned + Validate>(data: &BedrockData, name: &str) ->
 /// Compile every artifact this crate reads from the process's Bedrock data,
 /// which holds the checkout's sources.
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
     // Every lightning cache compiles here, so an invalid declaration fails
     // the build rather than the first file of its type.
@@ -86,6 +87,7 @@ pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
 /// validated and compiled, and the script command declaration their
 /// whole-file command rules read.
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 fn compile_lightning() -> Result<
     std::collections::BTreeMap<String, crate::lightning_cache::CompiledLightningInstructions>,
     String,
@@ -138,6 +140,7 @@ fn compile_lightning() -> Result<
 
 /// The `detect.fileExtensions` of the file definition `id`.
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 fn file_extensions(data: &salp_bedrock_data::BedrockData, id: &str) -> Result<Vec<String>, String> {
     for file in data
         .folder_files("fileDefinition/")

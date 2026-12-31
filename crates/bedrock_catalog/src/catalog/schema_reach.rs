@@ -8,6 +8,8 @@
 //! declaring documents back along the reversed references in one pass. The
 //! references are kept, so other markers (reference graphs ask for
 //! `x-salp-reference`s to some kinds) propagate the same way.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use std::ops::ControlFlow;
 
@@ -146,6 +148,7 @@ impl SchemaReach {
 
     /// One bit per document id: the document may hold an `x-salp-reference`
     /// to one of `kinds`, or references one that may.
+    #[inline]
     pub(super) fn naming(&self, kinds: &[&str]) -> Vec<u64> {
         let mut naming = self.overrides.to_vec();
         for kind in kinds {
@@ -162,6 +165,7 @@ impl SchemaReach {
 
     /// One bit per document id: the document is one of `declaring`, or
     /// references one, propagated back along the reversed references.
+    #[inline]
     pub(super) fn reaching(&self, mut declaring: Vec<u32>) -> Vec<u64> {
         let mut reaches = vec![0u64; self.len().div_ceil(64)];
         for &id in &declaring {
@@ -182,11 +186,13 @@ impl SchemaReach {
     }
 
     /// How many documents there are; ids are below this.
+    #[inline]
     pub(super) fn len(&self) -> usize {
         self.ends.len()
     }
 
     /// The id of the document stored at `key`.
+    #[inline]
     pub(super) fn id(&self, key: &str) -> Option<u32> {
         let mut low = 0;
         let mut high = self.ends.len();
@@ -201,6 +207,7 @@ impl SchemaReach {
         None
     }
 
+    #[inline]
     pub(super) fn key(&self, id: u32) -> &str {
         let id = id as usize;
         let start = id
@@ -210,6 +217,7 @@ impl SchemaReach {
     }
 
     /// Whether the document, or one it references, declares a value.
+    #[inline]
     pub(super) fn reaches(&self, id: u32) -> bool {
         self.reaches[id as usize / 64] & (1 << (id % 64)) != 0
     }
@@ -331,6 +339,7 @@ fn for_each_kind(source: &str, scratch: &mut String, mut visit: impl FnMut(&str)
 /// Whether the string token at `range` is `"$ref"`. Spelled with escapes it
 /// is longer than the six bytes of the plain spelling and starts with `$` or
 /// an escape, so only such a token is decoded.
+#[inline]
 fn names_reference(source: &str, range: std::ops::Range<usize>, scratch: &mut String) -> bool {
     let bytes = &source.as_bytes()[range.clone()];
     match bytes.len() {
@@ -342,6 +351,7 @@ fn names_reference(source: &str, range: std::ops::Range<usize>, scratch: &mut St
 
 /// The text of the string token at `range`, decoded into `scratch` when it
 /// holds an escape.
+#[inline]
 fn decoded<'a>(source: &'a str, range: std::ops::Range<usize>, scratch: &'a mut String) -> &'a str {
     let quoted = &source[range];
     let text = quoted.strip_prefix('"').unwrap_or(quoted);

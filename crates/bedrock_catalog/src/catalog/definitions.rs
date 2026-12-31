@@ -1,6 +1,8 @@
 //! Reads and checks the file definitions of a data checkout.
 //!
 //! Runtime catalogs read what this prepared, [`PreparedDefinitions`].
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use super::*;
 
@@ -16,6 +18,7 @@ struct RawFeatureView {
 }
 
 impl FileFeatureView {
+    #[inline]
     fn group_labels(&self) -> (&str, &str, bool) {
         (&self.label, &self.folder_label, self.show_file_name)
     }
@@ -29,6 +32,7 @@ struct RawDocumentation {
 
 impl PreparedDefinitions {
     /// Each definition's schema entry, `(id, document)`, for chunking.
+    #[inline]
     pub(crate) fn schema_entries(&self) -> Vec<(String, String)> {
         let mut entries: Vec<(String, String)> = Vec::new();
         for definition in &self.definitions {
@@ -98,6 +102,7 @@ enum Matchers {
 }
 
 impl Matchers {
+    #[inline]
     fn into_vec(self) -> Vec<String> {
         match self {
             Self::One(value) => vec![value],
@@ -108,6 +113,7 @@ impl Matchers {
 }
 
 impl BedrockCatalog {
+    #[inline]
     pub(crate) fn prepare_definitions() -> Result<PreparedDefinitions, BedrockSchemaError> {
         let mut numeric_key_order = Vec::new();
         let definition_files = BedrockDataHandle::current()?.folder_files("fileDefinition/")?;
@@ -279,6 +285,7 @@ impl BedrockCatalog {
         })
     }
 
+    #[inline]
     pub(crate) fn seed_prepared_definitions(
         inputs: PreparedDefinitions,
     ) -> Result<Self, BedrockSchemaError> {
@@ -291,6 +298,7 @@ impl BedrockCatalog {
 }
 
 /// Bridge `prefixMatchers` approximation: bare scope plus pack-root prefixes.
+#[inline]
 fn scope_needles(pack_types: &[String], scopes: &[String]) -> Vec<String> {
     let mut needles = Vec::with_capacity(scopes.len() * (1 + pack_types.len()));
     for scope in scopes {

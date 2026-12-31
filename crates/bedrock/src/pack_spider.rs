@@ -1066,6 +1066,7 @@ impl TextureCatalogs {
 /// - `partOf` / `sameAs`: the named file's feature connects back to this file;
 ///   `sameAs` is one file per feature. A shared file's record is matched in place.
 /// - Path-valued keys add the paths whose kind is among `parts`.
+#[inline]
 pub(crate) fn compile_instructions(
     catalog: &BedrockCatalog,
 ) -> Result<BTreeMap<String, PackSpiderInstruction>, String> {
@@ -1164,6 +1165,7 @@ fn instructions() -> Option<&'static BTreeMap<String, PackSpiderInstruction>> {
 /// `where_key`. The catalog joins the feature, and the record's parts are
 /// followed in place; a texture catalog's record resolves to its texture paths.
 #[allow(clippy::too_many_arguments)]
+#[inline]
 fn part_in_shared_file(
     instruction: &mut PackSpiderInstruction,
     catalog: &BedrockCatalog,
@@ -1233,6 +1235,7 @@ fn part_in_shared_file(
 #[cfg(any(test, feature = "compile"))]
 /// Lookups from a record of the shared `kind` matched by `where_key` to the
 /// paths its parts end in, one per chain through further shared records.
+#[inline]
 fn matched_lookups(
     catalog: &BedrockCatalog,
     links: &BTreeMap<String, Vec<(String, KeyLink)>>,
@@ -1292,6 +1295,7 @@ fn matched_lookups(
 /// Every file type's key links, from its validated lightning-cache
 /// instructions. A file definition naming a missing or invalid cache file
 /// fails compilation.
+#[inline]
 fn all_key_links(
     catalog: &BedrockCatalog,
 ) -> Result<BTreeMap<String, Vec<(String, KeyLink)>>, String> {
@@ -1323,6 +1327,7 @@ enum KeyLink {
 
 #[cfg(any(test, feature = "compile"))]
 /// Each cache key's links for one file type, in declaration order.
+#[inline]
 fn key_links(
     catalog: &BedrockCatalog,
     file_type: &str,

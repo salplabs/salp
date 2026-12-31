@@ -70,6 +70,7 @@ impl Builder {
     /// Record that node `id` of another chunk is `word` here, so imports
     /// reference it instead of copying it.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn know(&mut self, id: NodeId, word: Word) {
         self.imported.insert(id, word);
     }
@@ -142,6 +143,7 @@ impl Builder {
     /// `value` as a schema: objects in schema positions for which `dynamic`
     /// holds are marked [`Tag::Dynamic`], the positions projection visits.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn schema(
         &mut self,
         value: &Value,
@@ -268,6 +270,7 @@ impl Builder {
 
     /// Nodes of other chunks imported so far, by identity, and their words.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn imported_words(&self) -> impl Iterator<Item = (NodeId, Word)> + '_ {
         self.imported.iter().map(|(&id, &word)| (id, word))
     }

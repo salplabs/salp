@@ -205,6 +205,7 @@ fn encode<T: Serialize>(value: &T) -> Vec<u8> {
 /// which replaces their JSON sources in the bundle: hosts never parse a
 /// schema document.
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
     crate::catalog::sources::try_json_sources()?;
     let definitions =

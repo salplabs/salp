@@ -5,6 +5,8 @@
 //! A query first marks the nodes from which a reference to one of its kinds
 //! is reachable, then walks only those, so `**` paths skip whole component
 //! bodies that name nothing it asks for.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 use super::graph_storage::{
     GraphCompiler, GraphStorage, ParentEdges, ReferenceTargets, Span, NONE,
 };
@@ -55,6 +57,7 @@ impl ReferenceSchemaGraph {
     /// references to `kinds`. Referenced documents are read raw too, so every
     /// versioned branch counts; documents that cannot reach such a reference
     /// are never loaded.
+    #[inline]
     pub(super) fn compile(
         catalog: &BedrockCatalog,
         root: Schema<'_>,
@@ -102,6 +105,7 @@ impl ReferenceSchemaGraph {
     }
 
     /// Children at the same instance location: `$ref` and applicators.
+    #[inline]
     fn same_location(&self, node: &ReferenceNode) -> impl Iterator<Item = u32> + '_ {
         std::iter::once(node.reference)
             .chain(self.storage.edges[node.applicators.range()].iter().copied())
@@ -110,6 +114,7 @@ impl ReferenceSchemaGraph {
 
     /// Children describing an object's keys or an array's items, whose
     /// values a path ending here caches.
+    #[inline]
     fn values(&self, node: &ReferenceNode) -> impl Iterator<Item = u32> + '_ {
         [node.property_names, node.items]
             .into_iter()
@@ -119,6 +124,7 @@ impl ReferenceSchemaGraph {
 
     /// Member schemas a path segment selects into `output`: `*` selects
     /// every member.
+    #[inline]
     fn members(&self, node: &ReferenceNode, name: &str, output: &mut Vec<u32>) {
         let any = name == "*";
         let properties = &self.storage.properties[node.properties.range()];
@@ -160,6 +166,7 @@ impl ReferenceSchemaGraph {
     /// One bit per node: a reference to one of `kinds` is reachable from it,
     /// propagated from the naming nodes to their parents so cycles need no
     /// special care.
+    #[inline]
     fn live(&self, kinds: &[&str]) -> Vec<u64> {
         let mut live = vec![0u64; self.storage.nodes.len().div_ceil(64)];
         let mut queue = Vec::new();
@@ -188,6 +195,7 @@ impl ReferenceSchemaGraph {
     /// Alternatives at one location keep their schema order, which ranks
     /// texture catalogs; members follow by name. `*` is any member and `**`
     /// any depth.
+    #[inline]
     pub(super) fn named_at_paths(
         &self,
         paths: &[&str],
@@ -280,10 +288,12 @@ impl GraphCompiler for Compiler<'_> {
     type Node = ReferenceNode;
     const EMPTY: Self::Node = ReferenceNode::EMPTY;
 
+    #[inline]
     fn storage(&mut self) -> &mut GraphStorage<Self::Node> {
         &mut self.graph.storage
     }
 
+    #[inline]
     fn fill(&mut self, id: u32, schema: Schema<'_>, document: u32) {
         let Some(object) = schema.as_object() else {
             return;
@@ -342,6 +352,7 @@ impl GraphCompiler for Compiler<'_> {
 impl Compiler<'_> {
     /// The node for `reference` from `document`, or [`NONE`] when it does
     /// not resolve or its document cannot reach an asked reference.
+    #[inline]
     fn reference(&mut self, document: u32, reference: &str) -> u32 {
         let catalog = self.catalog;
         let documents = &self.documents;

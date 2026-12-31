@@ -1,5 +1,7 @@
 //! What the bundle compiler reads from the schemas' index declarations and
 //! references.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use super::super::reference_graph::ReferenceSchemaGraph;
 use super::*;
@@ -9,6 +11,7 @@ type SymbolEdge = ((String, String), (String, String));
 
 impl BedrockCatalog {
     /// The table [`crate::compiled::INDEX_GRAPHS`] holds.
+    #[inline]
     pub(crate) fn compile_index_graphs(&self) -> Result<Vec<u8>, String> {
         let definitions = self.definitions.iter();
         super::index_graph::compile(
@@ -24,6 +27,7 @@ impl BedrockCatalog {
     /// `*` is any member and `**` any depth. An object's cached values are
     /// its keys, so its `propertyNames` references count, and an array's its
     /// items'.
+    #[inline]
     pub fn named_kinds_at_lightning_paths(
         &self,
         file_type: &str,
@@ -53,6 +57,7 @@ impl BedrockCatalog {
     /// `symbolKey` on the same schema location connects to each
     /// `x-salp-reference` target. Every target is also a node, so the defining
     /// file's cache key joins the group.
+    #[inline]
     pub fn symbol_reference_edges(&self) -> Vec<SymbolEdge> {
         let mut edges = Vec::new();
         let mut locations = Vec::new();
@@ -111,6 +116,7 @@ impl BedrockCatalog {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[inline]
     fn visit_symbol_node<'a>(
         &'a self,
         file_type: &str,

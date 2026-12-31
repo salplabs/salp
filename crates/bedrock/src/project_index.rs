@@ -1432,6 +1432,7 @@ pub(crate) type SymbolEdge = ((String, String), (String, String));
 #[cfg(any(test, feature = "compile"))]
 /// Groups of `(file type, cache key)` that name one symbol: the schema's
 /// reference edges plus one-per-feature PackSpider ownership.
+#[inline]
 pub(crate) fn compile_group_tables(
     schema_edges: Vec<SymbolEdge>,
     instructions: &BTreeMap<String, crate::pack_spider::PackSpiderInstruction>,
@@ -1560,6 +1561,7 @@ pub(crate) fn compile_group_tables(
 }
 
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 fn lookup_sorted(
     file_types: &[Box<str>],
     cache_keys: &[Box<str>],
@@ -1586,6 +1588,7 @@ fn lookup_sorted(
 
 #[cfg(any(test, feature = "compile"))]
 /// Feature `connect` edges with `shouldFindMultiple: false`.
+#[inline]
 fn pack_spider_ownership_edges(
     instructions: &BTreeMap<String, crate::pack_spider::PackSpiderInstruction>,
 ) -> Vec<SymbolEdge> {

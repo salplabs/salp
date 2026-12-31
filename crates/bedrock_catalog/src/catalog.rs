@@ -1367,6 +1367,7 @@ impl EmbeddedSchemas {
     /// Which documents reach a declaration: the bundle's, or a test
     /// catalog's over its overrides.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     fn reach(&self) -> &schema_reach::SchemaReach {
         #[cfg(test)]
         if !self.overrides.is_empty() {
@@ -3384,6 +3385,7 @@ thread_local! {
 
 /// The bundled document key a non-empty `$ref` document part names, relative to `base`.
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 fn schema_reference_key(base: &str, document: &str) -> String {
     let mut key = String::new();
     resolve_schema_reference_into(base, document, &mut key);

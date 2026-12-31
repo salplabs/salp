@@ -16,6 +16,8 @@
 //! searched by the chunk's sorted index and branch selection reads them
 //! unchanged; nothing downstream knows the keyword. Documents without it
 //! cost one substring search.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -34,6 +36,7 @@ struct Namespace {
 
 /// Whether `source` may contain the keyword. A SIMD substring search over the
 /// text costs under 1% of parsing it, less than walking the parsed nodes.
+#[inline]
 pub(crate) fn mentions_namespaces(source: &str) -> bool {
     static FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
         std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"\"x-salp-namespace\""));
@@ -83,12 +86,14 @@ pub(crate) fn expand_namespaces(
     Ok(())
 }
 
+#[inline]
 fn error(key: &str, pointer: &str, message: String) -> BedrockSchemaError {
     BedrockSchemaError::Data(format!("{key}#{pointer}: {NAMESPACE_KEYWORD}: {message}"))
 }
 
 /// Follow the same schema positions as the IR builder. Literal objects in
 /// constants, examples and snippets can contain keyword names as ordinary data.
+#[inline]
 pub(super) fn collect(value: &Value, keyword: &str, pointer: &mut String, found: &mut Vec<String>) {
     use crate::schema_ir::{SCHEMA_KEYWORDS, SCHEMA_MAPS};
     use std::fmt::Write;
@@ -211,6 +216,7 @@ fn expand_names(
     Ok(("enum", Value::Array(expanded)))
 }
 
+#[inline]
 fn bare_name(name: &Value) -> Result<&str, String> {
     let name = name.as_str().ok_or("names must be strings")?;
     if name.is_empty() || name.contains(':') {

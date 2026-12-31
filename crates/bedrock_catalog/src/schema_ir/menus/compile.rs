@@ -1,4 +1,6 @@
 //! Writes the table of [`super`].
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use super::*;
 
@@ -29,12 +31,14 @@ pub(crate) struct Columns {
 }
 
 /// `[major, minor, patch]` in one word that compares alike.
+#[inline]
 pub(crate) fn pack_version([major, minor, patch]: [u32; 3]) -> Option<u32> {
     (major < 1 << 8 && minor < 1 << 12 && patch < 1 << 12)
         .then_some(major << 24 | minor << 12 | patch)
 }
 
 /// A signed distance as a small number.
+#[inline]
 fn folded(distance: u32) -> u32 {
     distance << 1 ^ ((distance as i32) >> 31) as u32
 }
@@ -64,6 +68,7 @@ fn pack_near(out: &mut Vec<u8>, column: impl IntoIterator<Item = u32>) {
 /// Words of texts, as their distances from those of `near`, else from the
 /// text before; 0 stays none. A chunk's texts are in the order of its schemas,
 /// and the tags of both kinds of them end in the same two bits.
+#[inline]
 fn pack_texts(out: &mut Vec<u8>, column: &[Word], near: Option<&[Word]>) {
     let mut last = 0;
     let distances = column.iter().enumerate().map(|(at, text)| {
@@ -80,6 +85,7 @@ fn pack_texts(out: &mut Vec<u8>, column: &[Word], near: Option<&[Word]>) {
 
 impl Columns {
     /// The table's bytes, to follow its chunk's.
+    #[inline]
     pub(crate) fn encode(&self) -> Vec<u8> {
         let parts = || self.menus.iter().flat_map(|menu| &menu.0);
         let groups = || self.menus.iter().flat_map(|menu| &menu.1);
