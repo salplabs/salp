@@ -641,6 +641,43 @@ mod tests {
     }
 
     #[test]
+    fn renaming_an_inherited_model_changes_its_half_of_the_key() {
+        let entity = |geometry: &str| {
+            format!(
+                r#"{{"format_version":"1.10.0","minecraft:client_entity":{{"description":{{"identifier":"demo:mob","geometry":{{"default":"{geometry}"}}}}}}}}"#
+            )
+        };
+        let king = r#"{"format_version":"1.8.0","geometry.king:geometry.knight":{"bones":[]}}"#;
+        let knight = r#"{"format_version":"1.8.0","geometry.knight":{"bones":[]}}"#;
+        let rename = |old: &str, new: &str| {
+            let source = entity(old);
+            let analysis = setup(&[
+                ("RP/entity/mob.json", &source),
+                ("RP/models/entity/king.json", king),
+                ("RP/models/entity/knight.json", knight),
+            ]);
+            let at = source.find(old).unwrap() as u32 + 2;
+            let plan = analysis
+                .semantic_rename_plan("file:///project/RP/entity/mob.json", (0, at), new)
+                .unwrap();
+            let changes = plan.changes.into_iter();
+            changes.map(|change| change.source).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rename("geometry.knight", "geometry.squire"),
+            [
+                entity("geometry.squire"),
+                king.replace("knight", "squire"),
+                knight.replace("knight", "squire"),
+            ]
+        );
+        assert_eq!(
+            rename("geometry.king", "geometry.queen"),
+            [entity("geometry.queen"), king.replace("king", "queen")]
+        );
+    }
+
+    #[test]
     fn typed_rename_plans_exclude_non_json_word_matches() {
         let source = format!(
             r#"{{/* "demo:cow" stays */"note":"demo:cow",{}"#,

@@ -1014,6 +1014,31 @@ fn unused_files_follow_jsonc_ui_textures() {
 }
 
 #[test]
+fn a_model_that_another_one_inherits_from_is_used() {
+    let mut db = IndexDatabase::default();
+    let files = [
+        (
+            "RP/entity/king.json",
+            r#"{"minecraft:client_entity":{"description":{"identifier":"demo:king","geometry":{"default":"geometry.demo.king"}}}}"#,
+        ),
+        (
+            "RP/models/entity/king.json",
+            r#"{"format_version":"1.8.0","geometry.demo.king:geometry.demo.knight":{"bones":[]}}"#,
+        ),
+        (
+            "RP/models/entity/knight.json",
+            r#"{"format_version":"1.8.0","geometry.demo.knight":{"bones":[]}}"#,
+        ),
+    ];
+    let files = files
+        .map(|(path, source)| SourceFile::new(db.write(), path.into(), source.into(), false))
+        .to_vec();
+    let workspace = workspace(db.write(), files);
+    let unused = pack_unused_files(&db, workspace);
+    assert!(unused.files.is_empty(), "{:?}", unused.files);
+}
+
+#[test]
 fn unused_files_skip_references_vanilla_replacements_mentions_and_kept_files() {
     let mut db = IndexDatabase::default();
     let file = |db: &mut IndexInputs, path: &str, content: &str| {
