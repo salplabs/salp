@@ -260,6 +260,8 @@ export async function openWebKit({ size = '1400,1000', scale = 2 } = {}) {
     fixedLayout: false,
     deviceScaleFactor: scale
   })
+  // Without it, media queries take the page for one on a phone.
+  await send('Page.setTouchEmulationEnabled', { enabled: false })
   await sendInput('Emulation.setActiveAndFocused', { active: true })
   const loadAndPrepare = async (url, ready) => {
     await load(url, ready)
