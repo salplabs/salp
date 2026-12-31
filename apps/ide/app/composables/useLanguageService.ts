@@ -20,7 +20,7 @@ import {
   type OpenedProject
 } from '@salpland/ide-runtime/browser'
 import { assertPhase, createGenerationGate, phaseAllows } from '@salpland/task-queue'
-import { ProblemTable, shareTexts } from '~/utils/problemTable'
+import { ProblemTable } from '~/utils/problemTable'
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
 import { isProjectTypesPath } from '@salpland/ide-runtime/protocol'
 import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
@@ -248,7 +248,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     problemsTimer = null
     if (!pendingProblems.size) return
     for (const [path, diagnostics] of pendingProblems)
-      problemTable.set('language', path, shareTexts(diagnostics))
+      problemTable.set('language', path, diagnostics)
     pendingProblems.clear()
     problemRevision[1](problemTable.revision)
   }

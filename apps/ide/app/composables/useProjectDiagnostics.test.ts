@@ -79,7 +79,7 @@ it('aggregates independent sources and filters provider tags', async () => {
   owner.dispose()
 })
 
-it('keeps unchanged language files identity-stable across flushes', async () => {
+it('leaves the problems and badges of other files alone when one changes', async () => {
   const owner = createLifetime()
   const unchanged: Diagnostic[] = [
     {
@@ -97,7 +97,6 @@ it('keeps unchanged language files identity-stable across flushes', async () => 
       projectRoot: createSignal('/project' as const)[0]
     })
   )
-  const before = diagnostics.problems().get('BP/a.json')
   const { counts, summary } = diagnostics
   const badges = summary()
   publish({
@@ -110,8 +109,7 @@ it('keeps unchanged language files identity-stable across flushes', async () => 
     ]
   })
   await whenSettled()
-  expect(diagnostics.problems().get('BP/a.json')).toBe(before)
-  expect(before).toBe(unchanged)
+  expect(diagnostics.problems().get('BP/a.json')).toEqual(unchanged)
   expect(
     groupProblems(diagnostics.problems(), { sources: new Set(['language']) })[0]?.items[0]
   ).toMatchObject({ provider: 'language', message: 'Schema' })

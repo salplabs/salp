@@ -1,7 +1,7 @@
 import type { Diagnostic } from 'vscode-languageserver-protocol'
 import { describe, expect, it } from 'vite-plus/test'
 import type { ProblemDiagnostic } from './problems'
-import { problemsOf, ProblemTable, shareTexts, type ProblemSource } from './problemTable'
+import { problemsOf, ProblemTable, type ProblemSource } from './problemTable'
 
 const at = (line: number) => ({ start: { line, character: 0 }, end: { line, character: 1 } })
 const problem = (severity: 1 | 2 | 3 | 4, line = 0, more = {}): ProblemDiagnostic & Diagnostic => ({
@@ -11,28 +11,6 @@ const problem = (severity: 1 | 2 | 3 | 4, line = 0, more = {}): ProblemDiagnosti
   ...more
 })
 const IGNORE = { code: 'std/check/unused-ignore' }
-
-describe('shareTexts', () => {
-  it('gives equal texts of a file one string and changes nothing else', () => {
-    const source = Array.from({ length: 4 }, (_, line) =>
-      problem(1, line, { code: line % 2 ? 'b' : 7, data: { help: 'Check it.', at: [null, 'x'] } })
-    )
-    const parsed: typeof source = JSON.parse(JSON.stringify(source))
-    // Only an assignment tells whether a string is another's: they compare by value.
-    const given: unknown[] = []
-    for (const { data } of parsed)
-      Object.defineProperty(data, 'help', {
-        enumerable: true,
-        get: () => 'Check it.',
-        set: value => {
-          given.push(value)
-        }
-      })
-    expect(shareTexts(parsed)).toBe(parsed)
-    expect(parsed).toEqual(source)
-    expect(given).toEqual(['Check it.', 'Check it.', 'Check it.'])
-  })
-})
 
 describe('ProblemTable', () => {
   it('sums up errors and warnings of files and the folders around them', () => {
@@ -80,7 +58,7 @@ describe('ProblemTable', () => {
     let reads = 0
     const counted = () => {
       const item = problem(1)
-      Object.defineProperty(item, 'stale', { get: () => void reads++ })
+      Object.defineProperty(item, 'severity', { get: () => (reads++, 1) })
       return item
     }
     for (let file = 0; file < 10_000; file++)
@@ -105,11 +83,11 @@ describe('ProblemTable', () => {
       build: new Map(),
       minecraft: new Map()
     }
-    const some = () =>
+    const some = (source: ProblemSource) =>
       Array.from({ length: random(4) }, () =>
         problem((random(4) + 1) as 1, random(2), {
           ...(random(3) ? {} : IGNORE),
-          ...(random(4) ? {} : { stale: true })
+          ...(source !== 'minecraft' || random(4) ? {} : { stale: true })
         })
       )
     const table = new ProblemTable()
@@ -133,6 +111,10 @@ describe('ProblemTable', () => {
         if (all.length) files.set(path, all)
       }
       const shown = problemsOf(table)
+      for (const path of paths) {
+        const known = lists.language.get(path)
+        expect(table.languageProblems(path)).toEqual(known?.length ? known : undefined)
+      }
       expect(new Map(shown)).toEqual(files)
       expect(shown.size).toBe(files.size)
       const count = (severities: number[], within: (path: string) => boolean) =>
@@ -163,14 +145,14 @@ describe('ProblemTable', () => {
         else table.replace(source, lists[source])
       } else if (source === 'language') {
         const path = paths[random(paths.length)]!
-        const list = some()
+        const list = some(source)
         if (list.length) lists.language.set(path, list)
         else lists.language.delete(path)
         table.set(source, path, list)
       } else {
         const next = new Map(lists[source])
         const path = paths[random(paths.length)]!
-        if (random(3)) next.set(path, some())
+        if (random(3)) next.set(path, some(source))
         else next.delete(path)
         lists[source] = next
         table.replace(source, next)

@@ -1,11 +1,12 @@
 import { grown, Strings } from '@salpland/columns'
 import type { Diagnostic } from 'vscode-languageserver-protocol'
+import { pooledProblems, ProblemPool, type PooledProblems } from './problemPool'
 import type { PathProblemSummary, ProblemDiagnostic, ProblemPathSummary } from './problems'
 
 type Problems = readonly ProblemDiagnostic[]
-/** Whose problems come first in a file. */
-const SOURCES = ['language', 'lint', 'build', 'minecraft'] as const
-export type ProblemSource = (typeof SOURCES)[number]
+/** All but the language server, whose problems come first. The others follow in this order. */
+const REPORTS = ['lint', 'build', 'minecraft'] as const
+export type ProblemSource = 'language' | (typeof REPORTS)[number]
 export type ProblemsByPath = ReadonlyMap<string, Problems>
 
 const NONE = -1
@@ -16,9 +17,9 @@ const EMPTY: ProblemsByPath = new Map()
  * Lint findings without the unused ignores the language server reports too. Extension rules
  * judge ignores for missing extensions in every file they check, also ones it does not read.
  */
-function withoutReportedIgnores(lint: Problems, language: readonly Diagnostic[] | undefined) {
-  const reported = language?.filter(item => item.code === UNUSED_IGNORE_RULE)
-  if (!reported?.length) return lint
+function withoutReportedIgnores(lint: Problems, language: readonly Diagnostic[]) {
+  const reported = language.filter(item => item.code === UNUSED_IGNORE_RULE)
+  if (!reported.length) return lint
   return lint.filter(
     ({ code, range }) =>
       code !== UNUSED_IGNORE_RULE ||
@@ -28,27 +29,6 @@ function withoutReportedIgnores(lint: Problems, language: readonly Diagnostic[] 
           item.range.start.character === range.start.character
       )
   )
-}
-
-/**
- * Lets the problems of one file share the texts that they have in common. Parsing makes a new
- * string for each, and a rule, its help and often the message are the same again and again.
- */
-export function shareTexts<T extends object>(problems: readonly T[]): readonly T[] {
-  if (problems.length < 2) return problems
-  const texts = new Map<string, string>()
-  const share = (holder: Record<string, unknown>) => {
-    for (const key in holder) {
-      const value = holder[key]
-      if (typeof value === 'string') {
-        const known = texts.get(value)
-        if (known === undefined) texts.set(value, value)
-        else holder[key] = known
-      } else if (typeof value === 'object' && value) share(value as Record<string, unknown>)
-    }
-  }
-  for (const problem of problems) share(problem as Record<string, unknown>)
-  return problems
 }
 
 /**
@@ -75,20 +55,18 @@ export class ProblemTable {
   /** Of everything in a folder. */
   private errorsInside = new Uint32Array(64)
   private warningsInside = new Uint32Array(64)
-  private readonly lists: (Problems | undefined)[][] = SOURCES.map(() => [])
-  /** The lists of all sources in one. Files with one source have the list of that. */
-  private merged: (Problems | undefined)[] = []
+  /** The language server reports by far the most, so what it has found is pooled. */
+  private readonly language: (PooledProblems | undefined)[] = []
+  private readonly pool = new ProblemPool()
+  private readonly reports: (Problems | undefined)[][] = REPORTS.map(() => [])
   private readonly replaced = new Map<ProblemSource, ProblemsByPath>()
 
   /** Replaces what a source has found in one file. */
   set(source: ProblemSource, path: string, problems: Problems | undefined): void {
-    const list = this.lists[SOURCES.indexOf(source)]!
-    const known = this.paths.find(path)
     const next = problems?.length ? problems : undefined
-    if ((known === NONE ? undefined : list[known]) === next) return
-    const row = known === NONE ? this.rowOf(path) : known
-    list[row] = next
-    this.update(row)
+    const known = this.paths.find(path)
+    if (known === NONE && !next) return
+    this.write(source, known === NONE ? this.rowOf(path) : known, next)
   }
 
   /** Replaces everything that a source has found. Files with the same list as before cost nothing. */
@@ -103,38 +81,44 @@ export class ProblemTable {
 
   /** Removes everything that a source has found. */
   clear(source: ProblemSource): void {
-    const list = this.lists[SOURCES.indexOf(source)]!
-    for (let row = 0; row < list.length; row++)
-      if (list[row]) {
-        list[row] = undefined
-        this.update(row)
-      }
+    for (let row = 0; row < this.paths.size; row++) this.write(source, row, undefined)
     this.replaced.delete(source)
     this.forgetPaths()
   }
 
   get(path: string): Problems | undefined {
     const row = this.paths.find(path)
-    return row === NONE ? undefined : this.merged[row]
+    return row === NONE ? undefined : this.read(row)
+  }
+
+  has(path: string): boolean {
+    const row = this.paths.find(path)
+    return row !== NONE && this.isFile(row)
+  }
+
+  *keys(): Generator<string> {
+    for (let row = 0; row < this.paths.size; row++) if (this.isFile(row)) yield this.paths.text(row)
   }
 
   /** What the language server has found in a file. */
   languageProblems(path: string): readonly Diagnostic[] | undefined {
     const row = this.paths.find(path)
-    return row === NONE ? undefined : (this.lists[0]![row] as readonly Diagnostic[] | undefined)
+    const problems = this.language[row]
+    return problems && pooledProblems(problems)
   }
 
   *entries(): Generator<[string, Problems]> {
-    const { merged, paths } = this
-    for (let row = 0; row < merged.length; row++)
-      if (merged[row]) yield [paths.text(row), merged[row]!]
+    for (let row = 0; row < this.paths.size; row++) {
+      const problems = this.read(row)
+      if (problems) yield [this.paths.text(row), problems]
+    }
   }
 
   /** The worst severity in a file or folder and how many problems it has, for the explorer. */
   summary(path: string): PathProblemSummary | undefined {
     const row = path ? this.paths.find(path) : NONE
     if (row === NONE) return undefined
-    const isFile = !!this.merged[row]
+    const isFile = this.isFile(row)
     const errors = (isFile ? this.errors : this.errorsInside)[row]!
     const count = errors + (isFile ? this.warnings : this.warningsInside)[row]!
     return count ? { severity: errors ? 1 : 2, count } : undefined
@@ -159,19 +143,52 @@ export class ProblemTable {
     return row
   }
 
+  private isFile(row: number): boolean {
+    return !!this.language[row] || this.reports.some(list => list[row])
+  }
+
+  private read(row: number): Problems | undefined {
+    const language = this.language[row]
+    const lists = this.reportsOf(row)
+    if (language) lists.unshift(pooledProblems(language))
+    return lists.length > 1 ? lists.flat() : lists[0]
+  }
+
+  /** What all but the language server have found. */
+  private reportsOf(row: number): Problems[] {
+    const [lint, ...others] = this.reports.map(list => list[row])
+    const language = lint && this.language[row]
+    const shownLint = language ? withoutReportedIgnores(lint, pooledProblems(language)) : lint
+    return [shownLint, ...others].filter(list => list?.length) as Problems[]
+  }
+
+  private write(source: ProblemSource, row: number, next: Problems | undefined): void {
+    const wasFile = this.isFile(row)
+    if (source === 'language') {
+      const before = this.language[row]
+      if (!before && !next) return
+      // The new ones go in first: most of them are usually what the file had before.
+      this.language[row] = next && this.pool.add(next as readonly Diagnostic[])
+      if (before) this.pool.remove(before)
+    } else {
+      const list = this.reports[REPORTS.indexOf(source)]!
+      if (list[row] === next) return
+      list[row] = next
+    }
+    this.size += Number(this.isFile(row)) - Number(wasFile)
+    this.update(row)
+  }
+
   private update(row: number): void {
-    const [language, lint, build, minecraft] = this.lists.map(list => list[row])
-    const shownLint = lint && withoutReportedIgnores(lint, language as readonly Diagnostic[])
-    const lists = [language, shownLint, build, minecraft].filter(list => list?.length) as Problems[]
-    const next = lists.length > 1 ? lists.flat() : lists[0]
-    this.size += Number(!!next) - Number(!!this.merged[row])
-    while (this.merged.length <= row) this.merged.push(undefined)
-    this.merged[row] = next
     this.revision++
+    const found: Pick<ProblemDiagnostic, 'severity' | 'stale'>[] = [
+      ...(this.language[row]?.findings.map(finding => finding.about) ?? []),
+      ...this.reportsOf(row).flat()
+    ]
     let errors = 0
     let warnings = 0
     let infos = 0
-    for (const { stale, severity = 1 } of next ?? [])
+    for (const { stale, severity = 1 } of found)
       if (stale) continue
       else if (severity === 1) errors++
       else if (severity === 2) warnings++
@@ -198,17 +215,14 @@ export class ProblemTable {
   private forgetPaths(): void {
     if (this.size || this.paths.size === 1) return
     this.paths = new Strings()
-    this.merged = []
-    for (const list of this.lists) list.length = 0
+    this.language.length = 0
+    for (const list of this.reports) list.length = 0
     this.parent.fill(NONE)
   }
 }
 
 /** What the table has now, as a new object that says that something has changed. */
 export function problemsOf(table: ProblemTable): ProblemsByPath {
-  const keys = function* () {
-    for (const [path] of table.entries()) yield path
-  }
   const values = function* () {
     for (const [, problems] of table.entries()) yield problems
   }
@@ -218,8 +232,8 @@ export function problemsOf(table: ProblemTable): ProblemsByPath {
       return table.size
     },
     get: path => table.get(path),
-    has: path => !!table.get(path),
-    keys: keys as () => MapIterator<string>,
+    has: path => table.has(path),
+    keys: () => table.keys() as MapIterator<string>,
     values: values as () => MapIterator<Problems>,
     entries,
     [Symbol.iterator]: entries,
