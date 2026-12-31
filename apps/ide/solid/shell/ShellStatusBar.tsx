@@ -349,64 +349,68 @@ export function ShellStatusBar(props: {
             )}
           />
         </Show>
-        <Tooltip
-          content="Show problems"
-          trigger={attributes => (
-            <Button
-              {...attributes}
-              variant="ghost"
-              size="2xs"
-              class={s.problems}
-              icon="circle-alert"
-              aria-label={`${snapshot().status.problems.errors} errors, ${snapshot().status.problems.warnings} warnings`}
-              disabled={!snapshot().hasEditor}
-              onClick={commands.showProblems}
-              children={
-                <span class={s.statusLabel}>
-                  {snapshot().status.problems.errors}
-                  <Icon name="triangle-alert" />
-                  {snapshot().status.problems.warnings}
-                </span>
-              }
-            />
-          )}
-        />
-        <Tooltip
-          content="Language server"
-          trigger={attributes => (
-            <Button
-              {...attributes}
-              variant="ghost"
-              size="2xs"
-              tone={languageButtonTone()}
-              class={s.languageStatus}
-              aria-label={snapshot().status.languageError ?? languageLabel(snapshot())}
-              disabled={!snapshot().hasProject}
-              onClick={commands.showLanguageLog}
-              leading={
-                <Show
-                  when={languageBusy()}
-                  fallback={<span class={s.statusDot} data-tone={languageTone()} />}
-                >
-                  <Spinner size="xs" />
-                </Show>
-              }
-              children={
-                <>
-                  {languageText()}
-                  <Show when={languageStatus() === 'ready' && !snapshot().status.indexing}>
-                    <span class={s.languageFull}>
-                      {' '}
-                      <span class={s.languageWord} data-busy={snapshot().status.languageBusy}>
-                        ready
-                      </span>
-                    </span>
+        <div class={s.problemsRoom}>
+          <Tooltip
+            content="Show problems"
+            trigger={attributes => (
+              <Button
+                {...attributes}
+                variant="ghost"
+                size="2xs"
+                class={s.problems}
+                icon="circle-alert"
+                aria-label={`${snapshot().status.problems.errors} errors, ${snapshot().status.problems.warnings} warnings`}
+                disabled={!snapshot().hasEditor}
+                onClick={commands.showProblems}
+                children={
+                  <span class={s.statusLabel}>
+                    {snapshot().status.problems.errors}
+                    <Icon name="triangle-alert" />
+                    {snapshot().status.problems.warnings}
+                  </span>
+                }
+              />
+            )}
+          />
+        </div>
+        <div class={s.languageRoom}>
+          <Tooltip
+            content="Language server"
+            trigger={attributes => (
+              <Button
+                {...attributes}
+                variant="ghost"
+                size="2xs"
+                tone={languageButtonTone()}
+                class={s.languageStatus}
+                aria-label={snapshot().status.languageError ?? languageLabel(snapshot())}
+                disabled={!snapshot().hasProject}
+                onClick={commands.showLanguageLog}
+                leading={
+                  <Show
+                    when={languageBusy()}
+                    fallback={<span class={s.statusDot} data-tone={languageTone()} />}
+                  >
+                    <Spinner size="xs" />
                   </Show>
-                </>
-              }
-            />
-          )}
-        />
+                }
+                children={
+                  <>
+                    {languageText()}
+                    <Show when={languageStatus() === 'ready' && !snapshot().status.indexing}>
+                      <span class={s.languageFull}>
+                        {' '}
+                        <span class={s.languageWord} data-busy={snapshot().status.languageBusy}>
+                          ready
+                        </span>
+                      </span>
+                    </Show>
+                  </>
+                }
+              />
+            )}
+          />
+        </div>
       </div>
     </footer>
   )
