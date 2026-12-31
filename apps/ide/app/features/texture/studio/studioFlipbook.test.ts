@@ -104,3 +104,21 @@ it('finds its entry again after somebody added one above it', async () => {
   await studio.flush()
   expect(entriesOf(flipbooks)).toEqual([LAVA, { ...STONE, ticks_per_frame: 7 }])
 })
+
+it('keeps text unsaved that somebody typed while a write was being made', async () => {
+  const { studio, flipbooks } = await openStudio(STONE)
+  await vi.waitFor(() => {
+    flushSignals()
+    expect(studio.flipbook()?.heuristic).toBe(false)
+  })
+  const { document, edit } = flipbooks
+  vi.spyOn(flipbooks, 'edit').mockImplementationOnce((...write) => {
+    const written = edit(...write)
+    document.edit({ changes: [{ from: 1, to: 1, insert: document.text.create(' ') }] })
+    return written
+  })
+  studio.editFlipbook({ ticks_per_frame: 7 })
+  await studio.flush()
+  expect(flipbooks.snapshot().source).toMatch(/^\[ /)
+  expect(flipbooks.snapshot().dirty).toBe(true)
+})

@@ -360,7 +360,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         }
         const text = source ?? (await encodeLayerFile(sprite, path, encodings))
         if (layerWriteGen.get(resource) !== gen) return
-        if (target.read().source !== text) await commitSidecar(target, text)
+        if (target.snapshot().source !== text) await commitSidecar(target, text)
       })
       .catch(() => {
         // A failed layer write leaves the PNG saved; the next edit tries again.
@@ -443,9 +443,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         await target.edit(doc => updateFlipbookEntryChanges(doc, latest.entryIndex, latest.entry), {
           allowInvalid: true
         })
-        const disk = target.observedDisk()
-        const state = target.read()
-        if (!state.recovered && disk !== null && state.source === disk) target.markClean()
+        cleanIfSaved(target)
       })
       .catch(() => {
         // The entry stays as the file has it; the next edit tries again.
@@ -484,9 +482,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     )
     // Somebody changed the file first, so the texture still has no entry that edits could go to.
     if (!isAdded) return
-    const disk = target.observedDisk()
-    const state = target.read()
-    if (!state.recovered && disk !== null && state.source === disk) target.markClean()
+    cleanIfSaved(target)
     setFlipbook({
       entry,
       jsonPath,
@@ -881,25 +877,27 @@ function layerFileRule(path: string, resource: TextureResource | undefined) {
 const BLANK_SIZE = 16
 const LAYER_WRITE_DEBOUNCE_MS = 300
 
-/**
- * Write a side file (layers, flipbook JSON). Its own history only counts
- * steps, so undoing a gesture rewrites the earlier text as a new edit and the
- * file would stay unsaved. Text that matches what is on disk is clean again,
- * unless the file was restored from a recovered draft.
- */
-export async function commitSidecar(
-  target: {
-    commitSource(source: string): Promise<boolean>
-    read(): { source: string; recovered: boolean }
-    observedDisk(): string | null
-    markClean(): void
-  },
-  text: string
-): Promise<void> {
+type Sidecar = {
+  commitSource(source: string): Promise<boolean>
+  snapshot(): { source: string; recovered: boolean }
+  observedDisk(): string | null
+  markClean(): void
+}
+
+/** Write a side file (layers, flipbook JSON). */
+export async function commitSidecar(target: Sidecar, text: string): Promise<void> {
   await target.commitSource(text)
-  const state = target.read()
-  if (!state.recovered && state.source === text && target.observedDisk() === text)
-    target.markClean()
+  cleanIfSaved(target)
+}
+
+/**
+ * The history of a side file only counts steps, so undoing a gesture rewrites the earlier text as a
+ * new edit and the file would stay unsaved. Text that matches what is on disk is clean again, unless
+ * the file was restored from a recovered draft.
+ */
+function cleanIfSaved(target: Sidecar) {
+  const { source, recovered } = target.snapshot()
+  if (!recovered && source === target.observedDisk()) target.markClean()
 }
 
 /** Fill the space a canvas resize uncovered on the bottom layer, in every frame. */
