@@ -14,7 +14,8 @@ pub(crate) struct NameWords {
     /// Words with a `.` or `:`, as identifiers and translation keys have.
     dotted: SortedNames,
     /// Other words, only of files that name assets.
-    plain: SortedNames,
+    /// `None` when the file names no assets.
+    plain: Option<SortedNames>,
     /// Ends of string parts that end in a separator, which something is
     /// appended to (`'demo.quest.' + id`, `` `demo:${name}` ``).
     prefixes: SortedNames,
@@ -180,14 +181,21 @@ impl NameWords {
         });
         Self {
             dotted: SortedNames::new(dotted),
-            plain: SortedNames::new(others),
+            plain: plain.then(|| SortedNames::new(others)),
             prefixes: SortedNames::new(prefixes),
         }
     }
 
+    /// Whether words without `.` and `:` were kept.
+    pub(crate) fn has_plain(&self) -> bool {
+        self.plain.is_some()
+    }
+
     /// Every word, without `.` and `/` around it.
     pub(crate) fn words(&self) -> impl Iterator<Item = &str> {
-        self.dotted.iter().chain(self.plain.iter())
+        self.dotted
+            .iter()
+            .chain(self.plain.iter().flat_map(|plain| plain.iter()))
     }
 
     /// Whether the text writes `name`, which has a `.` or `:`.

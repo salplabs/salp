@@ -565,7 +565,9 @@ impl State {
             }
             // The index counts the words of its own files.
             if !self.is_member(output) {
-                words.push(super::name_words(db, output, self.roots()));
+                let path = self.roots().classification_path(output.path(db));
+                let plain = crate::unused_files::mentions_names(&path);
+                words.push(super::name_words(db, output, plain));
             }
         }
         Outputs {

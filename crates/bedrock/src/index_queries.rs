@@ -347,16 +347,18 @@ pub fn lang_analysis(db: &IndexDatabase, file: SourceFile) -> &Arc<crate::LangDo
     })
 }
 
-/// The names `file`'s text writes, plain ones only if it names assets.
-fn name_words(db: &IndexDatabase, file: SourceFile, roots: &PackRoots) -> Arc<NameWords> {
-    let words = db.node(file).words.get_or_init(|| {
-        let path = roots.classification_path(file.path(db));
-        Arc::new(NameWords::of(
-            crate::facts::Input::Database(db, file).text(),
-            crate::unused_files::mentions_names(&path),
-        ))
-    });
-    Arc::clone(words)
+/// The names `file`'s text writes, with the `plain` ones if it can name assets
+/// ([`crate::unused_files::mentions_names`]).
+fn name_words(db: &IndexDatabase, file: SourceFile, plain: bool) -> Arc<NameWords> {
+    let text = crate::facts::Input::Database(db, file).text();
+    let read = || Arc::new(NameWords::of(text, plain));
+    let words = db.node(file).words.get_or_init(read);
+    if words.has_plain() == plain {
+        Arc::clone(words)
+    } else {
+        // Read for other pack roots, in which the file has another place.
+        read()
+    }
 }
 
 /// Read one file's rows ahead of the project's first index, on any thread
@@ -633,7 +635,7 @@ pub fn pack_unused_files(db: &IndexDatabase, workspace: IndexWorkspace) -> &Unus
             .filter(|file| {
                 crate::unused_files::mentions_names(&roots.classification_path(file.path(db)))
             })
-            .map(|file| name_words(db, *file, roots))
+            .map(|file| name_words(db, *file, true))
             .collect();
         let files = state
             .files()

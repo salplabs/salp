@@ -2265,6 +2265,23 @@ fn a_file_hidden_by_another_at_its_path_appears_once_it_moves() {
 }
 
 #[test]
+fn words_follow_the_pack_a_file_is_in() {
+    let mut db = IndexDatabase::default();
+    let mut file =
+        |path: &str, text: &str| SourceFile::new(&mut db, path.into(), text.into(), false);
+    // Only the user interface of a resource pack names textures in its text.
+    let files = vec![
+        file("other/ui/hud.json", r#"{"a":"textures/items/hat"}"#),
+        file("other/textures/items/hat.png", ""),
+    ];
+    let workspace = workspace(&mut db, files);
+    pack_unused_files(&db, workspace);
+    name_words(&db, workspace.files(&db)[0], false);
+    workspace.set_resource_pack(&mut db, Some("other".into()));
+    assert_matches_fresh(&db, workspace);
+}
+
+#[test]
 fn random_edits_on_branches_match_fresh_databases() {
     let pool = crate::project_index_session::tests::edit_pool();
     for seed in 1_u64..=6 {
