@@ -86,7 +86,10 @@ export function ExplorerFileRow(props: {
 }) {
   // It follows the file and where its pack is, which change far less than the decorations.
   const icon = createMemo(
-    () => props.explorer.resolveIcon(props.row.path, props.row.kind, props.row.expanded),
+    () => {
+      const { path, kind, expanded } = props.row
+      return props.explorer.resolveIcon(path, kind, expanded)
+    },
     { equals: shallowEqual }
   )
   // One memo for everything around the name: publishing decorations changes few rows, and the
