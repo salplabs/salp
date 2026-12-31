@@ -343,9 +343,7 @@ impl Setup {
         project: &ProjectRoot,
     ) -> Option<ArchiveKey> {
         let settings = &plan.settings;
-        if args.versions.history().is_none() {
-            return None;
-        }
+        args.versions.history()?;
         Some(ArchiveKey {
             salp: salp_build(),
             config: self.config_source.clone(),
