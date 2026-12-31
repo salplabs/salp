@@ -630,3 +630,14 @@ fn words_are_released_with_the_last_authored_key() {
         assert!(session.facts().words.get().is_none());
     }
 }
+
+#[test]
+fn a_new_generator_may_use_every_translation() {
+    let mut session = project();
+    session.apply_file_change("RP/texts/en_US.lang", Some("demo.quest.free=A".into()));
+    let unused = |session: &ProjectIndexSession| session.unreferenced_translations().iter().count();
+    assert_eq!(unused(&session), 1);
+    session.apply_file_change("BP/entities/made.gen.ts", Some("".into()));
+    assert_eq!(unused(&session), 0);
+    compare(&session);
+}

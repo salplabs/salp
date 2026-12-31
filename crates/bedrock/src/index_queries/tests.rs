@@ -2282,6 +2282,29 @@ fn words_follow_the_pack_a_file_is_in() {
 }
 
 #[test]
+fn a_new_generator_may_use_every_translation() {
+    let mut db = IndexDatabase::default();
+    let lang = SourceFile::new(
+        &mut db,
+        "RP/texts/en_US.lang".into(),
+        "demo.quest.a=A".into(),
+        false,
+    );
+    let workspace = workspace(&mut db, vec![lang]);
+    workspace.set_namespace(&mut db, Some("demo".into()));
+    let unused = |db: &IndexDatabase| {
+        let index = &index_snapshot(db, workspace).index;
+        index.unreferenced_translations().iter().count()
+    };
+    assert_eq!(unused(&db), 1);
+    let path = "BP/entities/made.gen.ts";
+    let generator = SourceFile::new(&mut db, path.into(), "".into(), false);
+    workspace.set_files(&mut db, vec![lang, generator]);
+    assert_eq!(unused(&db), 0);
+    assert_matches_fresh(&db, workspace);
+}
+
+#[test]
 fn random_edits_on_branches_match_fresh_databases() {
     let pool = crate::project_index_session::tests::edit_pool();
     for seed in 1_u64..=6 {

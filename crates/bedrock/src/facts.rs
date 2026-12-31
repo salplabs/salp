@@ -563,6 +563,8 @@ impl Facts {
                     self.forget_index();
                     self.context.take();
                     self.contexts.get_mut().clear();
+                    // A generator among them may use any key.
+                    self.unused.take();
                 }
                 added_or_removed.push(path);
                 let paths = Arc::make_mut(&mut self.paths);
