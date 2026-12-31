@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - run: pnpm install --frozen-lockfile
       - name: Set the prerelease version
         if: ${{ inputs.version != '' }}
         run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
