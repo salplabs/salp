@@ -616,14 +616,20 @@ function createOwnedDocumentResource<T>(
     return true
   }
 
+  /** `readValue` runs after the write. Without it, the parsed value belongs to an older text. */
   function writeSource(
     sourceValue: string | Changes,
     commitOptions: DocumentCommitOptions,
-    result: { ok: true; value: T | null } | { ok: false; error: string },
-    deferred: boolean,
-    readAfter?: () => { ok: true; value: T } | { ok: false; error: string }
+    readValue?: () => { ok: true; value: T } | { ok: false; error: string }
   ): void {
-    const { addHistory = true, amend, historyGroup, selections, transaction } = commitOptions
+    const {
+      addHistory = true,
+      amend,
+      deferParse,
+      historyGroup,
+      selections,
+      transaction
+    } = commitOptions
     if (historyGroup === undefined) history.close()
     const record = (changes: Changes) => {
       if (!addHistory || (amend && history.dirty && history.position > 0)) absorb(changes)
@@ -640,15 +646,14 @@ function createOwnedDocumentResource<T>(
       write(draft.source.ending, () => document.apply(sourceValue))
     }
     if (!addHistory) history.close()
-    const resolved = readAfter ? readAfter() : result
-    if (resolved.ok && !deferred) {
-      draft.parsed = resolved.value
-      isParsedOutdated = false
-    }
-    draft.sourceError = resolved.ok ? null : resolved.error
-    draft.editError = resolved.ok ? null : resolved.error
+    const result = readValue?.()
+    if (result?.ok) draft.parsed = result.value
+    isParsedOutdated = !result
+    const error = result && !result.ok ? result.error : null
+    draft.sourceError = error
+    draft.editError = error
     transactionOwner.changed()
-    if (deferred) scheduleDeferredParse()
+    if (deferParse) scheduleDeferredParse()
     publish()
   }
 
@@ -680,7 +685,7 @@ function createOwnedDocumentResource<T>(
   ): boolean {
     if (!canStageSource(expectedRevision)) return false
     reloadIntent++
-    writeSource(next, { transaction }, { ok: true, value: draft.parsed }, true)
+    writeSource(next, { transaction, deferParse: true })
     return true
   }
 
@@ -722,12 +727,9 @@ function createOwnedDocumentResource<T>(
       }
       if (options.readonly?.() || (commitOptions.isCurrent && !commitOptions.isCurrent()))
         return false
-      if (!isParsedUsed) isParsedOutdated = true
       writeSource(
         next,
         commitOptions,
-        { ok: true, value: draft.parsed },
-        deferred,
         !deferred && isParsedUsed
           ? () => readSharedValue(typeof next === 'string' ? undefined : next)
           : undefined
@@ -743,19 +745,18 @@ function createOwnedDocumentResource<T>(
             ? next
             : new SourceText(document.text.edit(next), draft.source.ending).toString()
         )
-      : { ok: true as const, value: draft.parsed as T }
+      : undefined
     // An editor may have changed the text that this commit was made for.
     if (lifecycle.isDisposed() || draft.revision !== revision) return false
-    if (!result.ok && result.aborted) return false
-    if (!result.ok && !allowInvalid) {
+    if (result && !result.ok && result.aborted) return false
+    if (result && !result.ok && !allowInvalid) {
       draft.editError = result.error
       publish()
       return false
     }
     if (options.readonly?.() || (commitOptions.isCurrent && !commitOptions.isCurrent()))
       return false
-    if (!isParsedUsed) isParsedOutdated = true
-    writeSource(next, commitOptions, result, deferred)
+    writeSource(next, commitOptions, result && (() => result))
     await emitOverlay(draft.source, snapshot().dirty)
     return true
   }
