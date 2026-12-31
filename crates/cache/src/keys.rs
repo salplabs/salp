@@ -45,7 +45,7 @@ impl PersistKey {
 }
 
 /// Hash arbitrary input slices into a hex digest for cache keys.
-pub fn hash_inputs(parts: &[&[u8]]) -> String {
+pub(crate) fn hash_inputs(parts: &[&[u8]]) -> String {
     let mut hasher = Sha256::new();
     for part in parts {
         hasher.update((part.len() as u64).to_le_bytes());

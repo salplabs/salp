@@ -1176,7 +1176,7 @@ impl DocumentSnapshot {
         self.json_index().map(JsonSourceIndex::tokens)
     }
     /// The strict parsed document. Prefer it over [`Self::json_value`].
-    pub fn json_document(&self) -> Option<&Arc<JsonDocument>> {
+    pub(crate) fn json_document(&self) -> Option<&Arc<JsonDocument>> {
         match &self.json()?.analysis {
             JsonAnalysis::Complete(Ok(document)) => Some(document),
             _ => None,
@@ -1206,13 +1206,13 @@ impl DocumentSnapshot {
             _ => None,
         }
     }
-    pub fn mcfunction_index(&self) -> Option<&Arc<CommandDocument>> {
+    pub(crate) fn mcfunction_index(&self) -> Option<&Arc<CommandDocument>> {
         match &self.payload {
             DocumentPayload::Mcfunction(parsed) => parsed.parsed(),
             _ => None,
         }
     }
-    pub fn embedded_molang(&self) -> &[ParsedEmbeddedMolang] {
+    pub(crate) fn embedded_molang(&self) -> &[ParsedEmbeddedMolang] {
         let Some(json) = self.json() else {
             return &[];
         };
@@ -1241,7 +1241,7 @@ impl DocumentSnapshot {
             .filter(|json| json.embedded_molang_scanned)
             .map(|json| json.embedded_molang.as_ref())
     }
-    pub fn embedded_mcfunction(&self) -> &[ParsedEmbeddedMcfunction] {
+    pub(crate) fn embedded_mcfunction(&self) -> &[ParsedEmbeddedMcfunction] {
         match &self.payload {
             DocumentPayload::Script(commands) => commands.get(&self.source),
             _ => match self

@@ -170,7 +170,7 @@ pub fn eula_accepted(root: &Path) -> bool {
     crate::paths::bds_root(root).join(EULA_FILE).is_file()
 }
 
-pub fn record_eula_acceptance(root: &Path) -> Result<()> {
+pub(crate) fn record_eula_acceptance(root: &Path) -> Result<()> {
     let root = crate::paths::bds_root(root);
     std::fs::create_dir_all(&root).map_err(BdsError::io("Could not create the BDS data folder"))?;
     write_atomic(

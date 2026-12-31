@@ -24,7 +24,8 @@ mod host;
 mod plan;
 mod program;
 mod range;
-pub use game::{GameBuild, NPM_PARTITION};
+pub use game::GameBuild;
+pub(crate) use game::NPM_PARTITION;
 pub use plan::{acquisition_configuration_paths, acquisition_input, configuration_paths};
 
 /// Device cache namespace holding Script API and npm declarations, one

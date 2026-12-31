@@ -91,7 +91,7 @@ pub(crate) const CLONE_SETTLED_NS: u128 = 2_000_000_000;
 
 impl PendingOutputCommit {
     /// Carry unpublished mutations forward; the newest operation for each path wins.
-    pub fn inherit_unpublished(&mut self, previous: Self) {
+    pub(crate) fn inherit_unpublished(&mut self, previous: Self) {
         let replaced: BTreeSet<_> = self
             .current_outputs
             .iter()
@@ -148,7 +148,8 @@ impl<'a> OutputCommitPermit<'a> {
     }
 
     /// Permit that only re-checks cancellation / host validators for `revision`.
-    pub fn for_revision(
+    #[cfg(test)]
+    pub(crate) fn for_revision(
         session: impl Into<String>,
         revision: u64,
         validate: impl Fn() -> Result<(), BuildError> + Sync + 'a,
@@ -166,7 +167,8 @@ impl<'a> OutputCommitPermit<'a> {
         &self.identity
     }
 
-    pub fn is_consumed(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_consumed(&self) -> bool {
         self.consumed.load(Ordering::Acquire)
     }
 
@@ -182,7 +184,7 @@ impl<'a> OutputCommitPermit<'a> {
     }
 
     /// Final check immediately before the first output mutation; consumes the permit.
-    pub fn begin_commit(&self) -> Result<(), BuildError> {
+    pub(crate) fn begin_commit(&self) -> Result<(), BuildError> {
         self.authorize()?;
         if self
             .consumed

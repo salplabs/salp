@@ -387,7 +387,7 @@ pub fn export_report(
 
 /// Each pack's entries with its folder stripped, as a `.mcpack` holds them.
 /// `files` are published entries: an archive-level file goes into every pack.
-pub fn mcpack_files(
+pub(crate) fn mcpack_files(
     files: &salp_export::ArchiveFiles,
     packs: &[ExportPack],
 ) -> Result<Vec<(ExportPack, salp_export::ArchiveFiles)>, HostError> {

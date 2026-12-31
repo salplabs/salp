@@ -79,7 +79,7 @@ pub struct OutputDiff {
 }
 
 impl OutputDiff {
-    pub fn from_sets(previous: &EncodedOutputSet, next: &EncodedOutputSet) -> Self {
+    pub(crate) fn from_sets(previous: &EncodedOutputSet, next: &EncodedOutputSet) -> Self {
         // Equal bytes are what a matching fingerprint stands for; comparing
         // them directly spares hashing every output of both sets.
         let mut write = Vec::new();

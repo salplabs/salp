@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
-use salp_fs::{project_child, ProjectFs, ProjectFsExt, SharedSource};
+use salp_fs::{project_child, ProjectFs, SharedSource};
 use salp_revision::Revision;
 
 use crate::acquisition::{local_config_path, package_name};
@@ -15,15 +15,7 @@ const SOURCE_READ_CONCURRENCY: usize = 32;
 
 /// Capture project sources and dependency declarations using the same host
 /// filesystem on native and browser. Package implementations are never executed.
-pub async fn load_sources(
-    fs: &(impl ProjectFs + ?Sized),
-    config: Option<&str>,
-) -> Result<Sources, TypeScriptError> {
-    let project_source = fs.read_to_string(Utf8Path::new("config.json")).await.ok();
-    load_sources_with_config(fs, config, project_source.as_deref(), false).await
-}
-
-/// Reuse the captured project config, including nonstandard config filenames.
+/// Reuses the captured project config, including nonstandard config filenames.
 pub async fn load_sources_with_config(
     fs: &(impl ProjectFs + ?Sized),
     config: Option<&str>,
@@ -323,7 +315,8 @@ fn types_package(name: &str) -> String {
 ///
 /// Type acquisition plans from the same capture, so the record of declarations
 /// an earlier acquisition installed is kept too.
-pub fn select_inputs(candidates: &BTreeMap<String, Revision>) -> BTreeMap<String, Revision> {
+#[cfg(test)]
+pub(crate) fn select_inputs(candidates: &BTreeMap<String, Revision>) -> BTreeMap<String, Revision> {
     let names = candidates
         .iter()
         .flat_map(|(path, source)| json_names(path, source, |path| candidates.get(path)))
@@ -944,7 +937,7 @@ const _: fn(&dyn ProjectFs, &BTreeMap<String, Revision>) = capture_futures_are_s
 #[cfg(not(target_arch = "wasm32"))]
 fn capture_futures_are_send(fs: &dyn ProjectFs, captured: &BTreeMap<String, Revision>) {
     fn send<T: Send>(_: T) {}
-    send(load_sources(fs, None));
+    send(load_sources_with_config(fs, None, None, false));
     send(load_sources_with_captured(fs, None, None, true, captured));
 }
 
@@ -952,6 +945,16 @@ fn capture_futures_are_send(fs: &dyn ProjectFs, captured: &BTreeMap<String, Revi
 mod tests {
     use super::*;
     use salp_fs::MemFs;
+    use salp_fs::ProjectFsExt;
+
+    /// The sources of a project with its config on disk.
+    async fn load_sources(
+        fs: &(impl ProjectFs + ?Sized),
+        config: Option<&str>,
+    ) -> Result<Sources, TypeScriptError> {
+        let project_source = fs.read_to_string(Utf8Path::new("config.json")).await.ok();
+        load_sources_with_config(fs, config, project_source.as_deref(), false).await
+    }
 
     /// Any order of edits, additions and removals leaves the selection that a
     /// project opened in its final state gets.

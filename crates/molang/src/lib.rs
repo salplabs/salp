@@ -43,11 +43,9 @@ pub use custom_syntax::{
     CustomDiagnosticKind, CustomLowering, CustomParseError, CustomSyntaxError,
 };
 pub use diagnostics::{
-    create_diagnostic, display_message, format_diagnostic, format_diagnostics,
-    from_parse as diagnostic_from_parse, has_errors, has_warnings, line_column, parse_help, sort,
-    DiagnosticInfo, Severity, CODE_ARGUMENT_TYPE, CODE_CONSTANT_CALL, CODE_MISSING_ARGUMENT,
-    CODE_PARSE, CODE_QUERY_CONTEXT, CODE_QUERY_UNAVAILABLE, CODE_TOKENIZE,
-    CODE_UNEXPECTED_ARGUMENT, CODE_UNKNOWN_MATH, CODE_UNKNOWN_QUERY,
+    create_diagnostic, format_diagnostic, format_diagnostics, from_parse as diagnostic_from_parse,
+    has_errors, has_warnings, line_column, parse_help, sort, DiagnosticInfo, Severity, CODE_PARSE,
+    CODE_TOKENIZE,
 };
 pub use engine::MolangEngine;
 pub use json_host::{
@@ -111,7 +109,7 @@ mod tests {
         assert_eq!(math_max.detail, None);
         assert!(math_max.documentation.is_none());
         let documented_math_max = service
-            .completions_with_documentation("math.", Position::new(0, 5))
+            .completions_parsed_with_documentation("math.", Position::new(0, 5), &parse("math."))
             .into_iter()
             .find(|item| item.label == "math.max")
             .expect("documented math.max completion");

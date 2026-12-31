@@ -16,10 +16,10 @@ use thiserror::Error;
 mod keys;
 pub mod ownership;
 pub mod workspace_snapshot;
-pub use keys::{hash_inputs, PersistKey, DB_CACHE_FORMAT_VERSION, DB_CACHE_ROOT, LINT_MEMO_NAME};
+pub use keys::{PersistKey, DB_CACHE_FORMAT_VERSION, DB_CACHE_ROOT, LINT_MEMO_NAME};
 pub use workspace_snapshot::{
     SnapshotDiff, SnapshotFileDiagnostics, SnapshotFileStamp, WorkspaceStartupSnapshot,
-    LSP_SNAPSHOT_NAME, WORKSPACE_SNAPSHOT_VERSION,
+    LSP_SNAPSHOT_NAME,
 };
 
 /// Persistent cache I/O and serialization failures.

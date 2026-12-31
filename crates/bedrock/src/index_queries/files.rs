@@ -67,12 +67,12 @@ impl Node {
         template: Template(JigsawTemplateView);
     }
 
-    pub fn is_parsed(&self) -> bool {
+    pub(crate) fn is_parsed(&self) -> bool {
         self.text.get().is_some()
     }
 
     /// The commands of this text, if some reader kept them.
-    pub fn held_commands(&self) -> Option<&Arc<CommandDocument>> {
+    pub(crate) fn held_commands(&self) -> Option<&Arc<CommandDocument>> {
         let mut node = self;
         loop {
             match node.text.get()? {

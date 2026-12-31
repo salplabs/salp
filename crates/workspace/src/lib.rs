@@ -30,6 +30,6 @@ pub use salp_project_config::builtins::{
 
 pub mod search;
 pub use search::{
-    assert_search_revision, find_in_documents, find_in_text_sources, plan_source_replacements,
-    SearchDocument, SearchError, SearchMatch, SearchMatcher, SearchQuery, SourceReplacement,
+    assert_search_revision, find_in_documents, plan_source_replacements, SearchDocument,
+    SearchError, SearchMatch, SearchMatcher, SearchQuery, SourceReplacement,
 };

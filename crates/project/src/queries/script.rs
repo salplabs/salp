@@ -122,7 +122,7 @@ pub struct ScriptCheckpoint {
     flat_links: BTreeMap<PathKey, Arc<FlatLinkCache>>,
 }
 impl SourceCapture {
-    pub fn script_checkpoint(&self) -> ScriptCheckpoint {
+    pub(crate) fn script_checkpoint(&self) -> ScriptCheckpoint {
         ScriptCheckpoint {
             ownership: self.scripts.ownership.clone(),
             ownership_revision: self.scripts.ownership_revision,
@@ -131,7 +131,7 @@ impl SourceCapture {
             flat_links: self.scripts.flat_links.clone(),
         }
     }
-    pub fn rollback_scripts(&mut self, checkpoint: ScriptCheckpoint) {
+    pub(crate) fn rollback_scripts(&mut self, checkpoint: ScriptCheckpoint) {
         self.scripts.ownership = checkpoint.ownership;
         self.scripts.ownership_revision = checkpoint.ownership_revision;
         self.scripts.graphs = checkpoint.graphs;
@@ -148,25 +148,25 @@ impl SourceCapture {
     pub fn skip_script_output(&mut self) {
         self.scripts.skip_output = true;
     }
-    pub fn clear_script_ownership(&mut self) {
+    pub(crate) fn clear_script_ownership(&mut self) {
         if !self.scripts.ownership.is_empty() {
             self.scripts.ownership.clear();
             self.scripts.ownership_revision = self.scripts.ownership_revision.wrapping_add(1);
         }
     }
-    pub fn script_ownership_revision(&self) -> u64 {
+    pub(crate) fn script_ownership_revision(&self) -> u64 {
         self.scripts.ownership_revision
     }
-    pub fn script_ownership_snapshot(&self) -> BTreeMap<PathKey, Arc<BTreeSet<PathKey>>> {
+    pub(crate) fn script_ownership_snapshot(&self) -> BTreeMap<PathKey, Arc<BTreeSet<PathKey>>> {
         self.scripts.ownership.clone()
     }
-    pub fn is_script_bundled_source(&self, path: &Utf8Path) -> bool {
+    pub(crate) fn is_script_bundled_source(&self, path: &Utf8Path) -> bool {
         self.scripts
             .ownership
             .values()
             .any(|set| set.contains_path(path))
     }
-    pub fn script_bundled_sources(&self) -> BTreeSet<PathKey> {
+    pub(crate) fn script_bundled_sources(&self) -> BTreeSet<PathKey> {
         self.scripts
             .ownership
             .values()
@@ -175,7 +175,7 @@ impl SourceCapture {
     }
     /// Discard what was kept for entries outside `paths`, and compiled modules
     /// no retained graph holds.
-    pub fn retain_script_entries(&mut self, paths: &BTreeSet<PathKey>) {
+    pub(crate) fn retain_script_entries(&mut self, paths: &BTreeSet<PathKey>) {
         let removed: Vec<_> = self
             .scripts
             .observations
@@ -204,7 +204,7 @@ impl SourceCapture {
             !compiled.is_empty()
         });
     }
-    pub fn remove_script_entry(&mut self, path: &Utf8Path) {
+    pub(crate) fn remove_script_entry(&mut self, path: &Utf8Path) {
         if self.scripts.ownership.remove_path(path).is_some() {
             self.scripts.ownership_revision = self.scripts.ownership_revision.wrapping_add(1);
         }
@@ -255,7 +255,7 @@ impl SourceCapture {
     }
 
     /// Entries whose resolution or candidate enumeration observed a changed path.
-    pub fn script_affected_entries(&self, changed: &[Utf8PathBuf]) -> BTreeSet<PathKey> {
+    pub(crate) fn script_affected_entries(&self, changed: &[Utf8PathBuf]) -> BTreeSet<PathKey> {
         let mut affected = BTreeSet::new();
         for path in changed {
             let key = PathKey::from(path.as_path());
@@ -302,7 +302,7 @@ impl<'a> ScriptSession<'a> {
             pending_flat_links: Mutex::new(BTreeMap::new()),
         }
     }
-    pub fn with_restricted_program(
+    pub(crate) fn with_restricted_program(
         capture: &'a mut SourceCapture,
         program: &'a salp_bundler::RestrictedScriptProgram,
     ) -> Self {
@@ -310,7 +310,7 @@ impl<'a> ScriptSession<'a> {
         session.restricted_program = Some(program);
         session
     }
-    pub fn with_incremental(
+    pub(crate) fn with_incremental(
         capture: &'a mut SourceCapture,
         program: &'a salp_bundler::RestrictedScriptProgram,
         changed: &'a [Utf8PathBuf],

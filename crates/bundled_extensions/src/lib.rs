@@ -105,4 +105,4 @@ pub fn is_language_path(path: &str) -> bool {
 #[cfg(feature = "languages")]
 mod languages;
 #[cfg(feature = "languages")]
-pub use languages::{language_for, languages};
+pub use languages::languages;

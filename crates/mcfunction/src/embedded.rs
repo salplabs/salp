@@ -80,7 +80,7 @@ pub fn scan_jsonc_commands(
 }
 
 /// Build host source maps while reusing a caller's memoized command analysis.
-pub fn scan_jsonc_commands_with_analysis(
+pub(crate) fn scan_jsonc_commands_with_analysis(
     source: &str,
     pointer_patterns: &[String],
     leading_slash: EmbeddedMcfunctionLeadingSlash,
@@ -286,7 +286,7 @@ impl EmbeddedMcfunction {
         }
     }
 
-    pub fn decoded_source(&self) -> &str {
+    pub(crate) fn decoded_source(&self) -> &str {
         match &self.source_map {
             CommandSourceMap::Identity => &self.command,
             CommandSourceMap::HostString(host, _) => &host.decoded,
@@ -392,7 +392,7 @@ impl EmbeddedMcfunction {
     }
 
     /// The host byte offset of a command byte.
-    pub fn host_offset_for_command_byte(&self, offset: usize) -> usize {
+    pub(crate) fn host_offset_for_command_byte(&self, offset: usize) -> usize {
         let decoded_offset = (offset + self.command_offset).min(self.decoded_source().len());
         match &self.source_map {
             CommandSourceMap::Identity => self.command.floor_char_boundary(decoded_offset),
@@ -413,11 +413,11 @@ impl EmbeddedMcfunction {
         }
     }
 
-    pub fn is_missing_required_slash(&self) -> bool {
+    pub(crate) fn is_missing_required_slash(&self) -> bool {
         self.leading_slash == EmbeddedMcfunctionLeadingSlash::Required && !self.had_leading_slash
     }
 
-    pub fn has_forbidden_leading_slash(&self) -> bool {
+    pub(crate) fn has_forbidden_leading_slash(&self) -> bool {
         self.leading_slash == EmbeddedMcfunctionLeadingSlash::Forbidden && self.had_leading_slash
     }
 

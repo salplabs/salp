@@ -357,17 +357,6 @@ impl MolangLanguageService {
         self.completions_parsed(source, position, &parsed)
     }
 
-    /// Return completions with documentation populated for an LSP resolve
-    /// request. Ordinary completion calls intentionally keep this disabled.
-    pub fn completions_with_documentation(
-        &self,
-        source: &str,
-        position: Position,
-    ) -> Vec<CompletionItem> {
-        let parsed = parse(source);
-        self.completions_parsed_with_documentation(source, position, &parsed)
-    }
-
     /// Completion using a parser result retained by a document snapshot.
     /// Built-in metadata is independent of the source and path completion is
     /// collected from the already-parsed expression tree.
@@ -855,7 +844,7 @@ impl MolangLanguageService {
     }
 
     /// Embedded / standalone semantic tokens limited to an optional host range.
-    pub fn document_semantic_tokens_for_range(
+    pub(crate) fn document_semantic_tokens_for_range(
         &self,
         document: MolangSource<'_>,
         range: Option<lsp_types::Range>,

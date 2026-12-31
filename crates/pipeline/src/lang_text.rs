@@ -60,13 +60,13 @@ impl LangText {
         self.push_shared(text.into());
     }
 
-    pub fn push_shared(&mut self, text: salp_revision::Revision) {
+    pub(crate) fn push_shared(&mut self, text: salp_revision::Revision) {
         if !text.is_empty() {
             self.segments.push(text);
         }
     }
 
-    pub fn push_newline(&mut self) {
+    pub(crate) fn push_newline(&mut self) {
         self.segments.push(NEWLINE.clone());
     }
 

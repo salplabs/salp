@@ -29,7 +29,7 @@ fn optional_text(value: Option<&str>) -> Option<String> {
 }
 
 /// Read the metadata Salp shows from a Bedrock `level.dat`.
-pub fn read_world_level_dat(bytes: &[u8]) -> Result<WorldMetadata, NbtError> {
+pub(crate) fn read_world_level_dat(bytes: &[u8]) -> Result<WorldMetadata, NbtError> {
     let (_, root) = read_level_dat(bytes)?;
     Ok(WorldMetadata {
         level_name_file: None,

@@ -497,7 +497,7 @@ fn drain_published_encoded(server: &mut Dispatcher) -> BTreeMap<String, Vec<Valu
     let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while std::time::Instant::now() < deadline {
         for message in server.poll_encoded_diagnostics_with_budget(true, None) {
-            crate::write_encoded(&mut wire, &message.into_json()).unwrap();
+            crate::transport::write_encoded(&mut wire, &message.into_json()).unwrap();
         }
         if !server.has_deferred_work() {
             break;

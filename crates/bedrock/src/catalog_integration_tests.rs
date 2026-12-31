@@ -784,7 +784,7 @@ fn retained_catalog_projections_do_not_follow_replaced_index_owners() {
         "/data/packages/minecraftBedrock/schema/general/reference/paths.json#/definitions/texture_paths",
         Some(&old_validation),
     ).unwrap();
-    owner.rebuild_from_files(
+    owner = ProjectIndexSession::from_files(
         settings("new"),
         vec![
             file(
@@ -797,11 +797,11 @@ fn retained_catalog_projections_do_not_follow_replaced_index_owners() {
             ),
             file("new/resources/textures/new.png", ""),
         ],
+        PackRoots {
+            resource_pack: Some("new/resources".into()),
+            ..Default::default()
+        },
     );
-    owner.set_pack_roots(PackRoots {
-        resource_pack: Some("new/resources".into()),
-        ..Default::default()
-    });
     let new = owner.schema_context();
     let new_validation = catalog.validation_context(Arc::clone(&new));
     let retained_values = retained_textures

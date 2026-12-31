@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::error::Result;
 
 /// Refuse icons above this size; previews should be small thumbnails.
-pub const MAX_WORLD_ICON_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_WORLD_ICON_BYTES: u64 = 2 * 1024 * 1024;
 
 const JPEG_MAGIC: [u8; 3] = [0xFF, 0xD8, 0xFF];
 const PNG_MAGIC: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];

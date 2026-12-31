@@ -53,7 +53,7 @@ impl<'a> LspSchemaValueProvider<'a> {
         Self::from_project_index(catalog, project_index.as_deref())
     }
 
-    pub fn from_project_index(
+    pub(crate) fn from_project_index(
         catalog: Option<&'a BedrockCatalog>,
         project_index: Option<&BedrockProjectIndex>,
     ) -> Self {
@@ -115,7 +115,7 @@ impl<'a> LspSchemaValueProvider<'a> {
     }
 
     /// Link target for a project path in reference hovers.
-    pub fn with_file_uris(mut self, file_uri: impl Fn(&str) -> Option<String> + 'a) -> Self {
+    pub(crate) fn with_file_uris(mut self, file_uri: impl Fn(&str) -> Option<String> + 'a) -> Self {
         self.file_uri = Some(Box::new(file_uri));
         self
     }
@@ -197,7 +197,7 @@ impl<'a> LspSchemaValueProvider<'a> {
 
     /// Completion and diagnostics must see local declarations before the
     /// debounced project index has incorporated the current editor buffer.
-    pub fn with_document_index(mut self, index: &'a CommandDocument) -> Self {
+    pub(crate) fn with_document_index(mut self, index: &'a CommandDocument) -> Self {
         self.document_index = Some(index);
         self
     }

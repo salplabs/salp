@@ -51,7 +51,7 @@ impl AdmittedProject {
         &self.root_path
     }
 
-    pub fn output_fs_for<H: HostFs + ?Sized>(
+    pub(crate) fn output_fs_for<H: HostFs + ?Sized>(
         &self,
         host: &H,
         config: &ProjectConfig,
@@ -155,7 +155,7 @@ pub type WorkerTask = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()>>;
 
 /// Workspace URI used when the IDE omits `rootUri` and the host has no
 /// native path to encode.
-pub const DEFAULT_LSP_ROOT_URI: &str = "file:///salp/workspace";
+pub(crate) const DEFAULT_LSP_ROOT_URI: &str = "file:///salp/workspace";
 
 /// The version history of this user profile, which the CLI and the app share.
 #[cfg(not(target_arch = "wasm32"))]

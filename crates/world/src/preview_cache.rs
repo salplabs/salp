@@ -77,7 +77,8 @@ impl<K: Copy + Eq + Hash, T: PreviewCacheEntry> PreviewCache<K, T> {
         self.budget
     }
 
-    pub fn set_budget(&mut self, budget: usize) {
+    #[cfg(test)]
+    pub(crate) fn set_budget(&mut self, budget: usize) {
         self.budget = budget;
         self.evict_to_budget();
     }

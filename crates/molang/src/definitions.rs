@@ -76,14 +76,8 @@ fn by_name() -> &'static HashMap<String, &'static Signature> {
     })
 }
 
-pub fn math_signatures() -> impl Iterator<Item = &'static Signature> {
-    signatures()
-        .iter()
-        .filter(|signature| signature.name.starts_with("math."))
-}
-
 /// A concise, Molang-formatted title for hovers and signature help.
-pub fn signature_title(signature: &Signature) -> String {
+pub(crate) fn signature_title(signature: &Signature) -> String {
     let call = if signature.constant {
         signature.name.clone()
     } else {
@@ -106,7 +100,7 @@ pub fn signature_title(signature: &Signature) -> String {
 }
 
 /// Markdown displayed by the hover provider for a documented built-in.
-pub fn hover_documentation(signature: &Signature) -> String {
+pub(crate) fn hover_documentation(signature: &Signature) -> String {
     format!(
         "### `{}`\n\n{}",
         signature_title(signature),
@@ -121,7 +115,7 @@ pub fn query_signature(name: &str, target: Option<&str>) -> Option<&'static Sign
     is_available(signature, target).then_some(signature)
 }
 
-pub fn signature_for(name: &str, target: Option<&str>) -> Option<&'static Signature> {
+pub(crate) fn signature_for(name: &str, target: Option<&str>) -> Option<&'static Signature> {
     let name = if name.bytes().any(|c| c.is_ascii_uppercase()) {
         std::borrow::Cow::Owned(name.to_ascii_lowercase())
     } else {
@@ -139,7 +133,7 @@ pub fn signature_for(name: &str, target: Option<&str>) -> Option<&'static Signat
 }
 
 /// The engine variables: those the game sets, so no file defines them.
-pub fn engine_variables() -> impl Iterator<Item = &'static Signature> {
+pub(crate) fn engine_variables() -> impl Iterator<Item = &'static Signature> {
     signatures()
         .iter()
         .filter(|signature| signature.name.starts_with("variable."))
@@ -147,7 +141,7 @@ pub fn engine_variables() -> impl Iterator<Item = &'static Signature> {
 
 /// The engine variable `label` names (`variable.particle_age` or
 /// `v.particle_age`, in any case), whatever its context.
-pub fn engine_variable_label(label: &str) -> Option<&'static Signature> {
+pub(crate) fn engine_variable_label(label: &str) -> Option<&'static Signature> {
     let (namespace, member) = label.split_once('.')?;
     if !namespace.eq_ignore_ascii_case("v") && !namespace.eq_ignore_ascii_case("variable") {
         return None;
@@ -168,7 +162,10 @@ pub fn engine_variable(name: &str, context: &crate::MolangContext) -> Option<&'s
 }
 
 /// Whether the game sets the engine variable `signature` in `context`.
-pub fn engine_variable_allowed(signature: &Signature, context: &crate::MolangContext) -> bool {
+pub(crate) fn engine_variable_allowed(
+    signature: &Signature,
+    context: &crate::MolangContext,
+) -> bool {
     context
         .capabilities
         .as_ref()
@@ -198,27 +195,18 @@ pub fn is_known_query(name: &str) -> bool {
     name.starts_with("query.") && by_name().contains_key(name)
 }
 
-pub fn is_known_query_for(name: &str, target: Option<&str>) -> bool {
+pub(crate) fn is_known_query_for(name: &str, target: Option<&str>) -> bool {
     name.starts_with("query.")
         && by_name()
             .get(name)
             .is_some_and(|signature| is_available(signature, target))
 }
 
-/// Select the catalogued queries available for the requested target version.
-pub fn known_queries_for(target: Option<&str>) -> BTreeSet<String> {
-    signatures()
-        .iter()
-        .filter(|signature| signature.name.starts_with("query.") && is_available(signature, target))
-        .map(|signature| signature.name.clone())
-        .collect()
-}
-
 /// Documentation for a built-in available in the project target version.
 /// Not for an engine variable: the game sets it only in some contexts, so
 /// only a lookup that knows the string's context ([`engine_variable`])
 /// documents it.
-pub fn documentation_for(name: &str, target: Option<&str>) -> Option<String> {
+pub(crate) fn documentation_for(name: &str, target: Option<&str>) -> Option<String> {
     let name = if name.bytes().any(|c| c.is_ascii_uppercase()) {
         std::borrow::Cow::Owned(name.to_ascii_lowercase())
     } else {

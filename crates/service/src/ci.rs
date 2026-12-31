@@ -21,7 +21,7 @@ use crate::Service;
 /// The machine-readable report. It also marks a folder as written by a CI run.
 pub const REPORT: &str = "salp-ci.json";
 /// The report as Markdown.
-pub const SUMMARY: &str = "summary.md";
+pub(crate) const SUMMARY: &str = "summary.md";
 /// What changed files look like before and after, when there are any.
 pub const VISUALS: &str = "salp-visuals.json";
 /// The report while a run is going.

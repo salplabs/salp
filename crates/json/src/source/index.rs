@@ -320,7 +320,7 @@ impl JsonSourceIndex {
             .map(|index| tokens.at(index).range.clone())
     }
 
-    pub fn is_string_value(&self, token_index: usize) -> bool {
+    pub(crate) fn is_string_value(&self, token_index: usize) -> bool {
         let tokens = self.tokens();
         tokens
             .get(token_index)
@@ -328,7 +328,7 @@ impl JsonSourceIndex {
             && !is_key_token(tokens, token_index)
     }
 
-    pub fn is_object_key(&self, token_index: usize) -> bool {
+    pub(crate) fn is_object_key(&self, token_index: usize) -> bool {
         is_key_token(self.tokens(), token_index)
     }
 

@@ -26,7 +26,7 @@ pub use salp_protocol::{
 };
 
 /// Namespaces Minecraft owns; a project using one would collide with vanilla content.
-pub const RESERVED_NAMESPACES: [&str; 2] = ["minecraft", "minecon"];
+pub(crate) const RESERVED_NAMESPACES: [&str; 2] = ["minecraft", "minecon"];
 
 /// What a new project can be, in the order hosts offer them; the first is the default.
 pub fn project_types() -> Vec<ScaffoldProjectType> {
@@ -289,7 +289,7 @@ pub enum ScaffoldError {
 /// Derive a Bedrock-safe namespace (lowercase alphanumeric + underscores).
 /// Accents fold to their letter ("Über Pack" is `uber_pack`), exactly like the
 /// IDE's `projectNamespace`: NFKD, then combining marks U+0300–U+036F dropped.
-pub fn sanitize_namespace(name: &str) -> String {
+pub(crate) fn sanitize_namespace(name: &str) -> String {
     let decomposed = icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd().normalize(name);
     let mut namespace = String::with_capacity(name.len());
     let mut last_was_underscore = false;

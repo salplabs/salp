@@ -84,7 +84,6 @@ pub use jobs::{
 pub use languages::Languages;
 pub use lifecycle::{DocumentChange, DocumentContentChange, SourcePosition, SourceRange};
 pub use lsp_findings::{findings_to_lsp, PublishDiagnostics};
-pub use rules::rule_id_for;
 pub use salp_bedrock::{indexes_binary_contents, FeatureGroup, UnusedFile};
 use salp_bedrock_catalog::BedrockSchemaError;
 pub(crate) use salp_text::LineIndex;

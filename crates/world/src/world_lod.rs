@@ -101,7 +101,7 @@ impl WorldRegionSource<'_> {
     /// and shows the highest of them, so surfaces keep their top material.
     /// Region borders are always closed so neighbors at other levels never
     /// leave cracks between them.
-    pub fn mesh_lod(&self, level: u8) -> Result<WorldRegionMesh, WorldRegionError> {
+    pub(crate) fn mesh_lod(&self, level: u8) -> Result<WorldRegionMesh, WorldRegionError> {
         if level == 0 || level > MAX_WORLD_LOD {
             return Err(WorldRegionError::OutOfRange {
                 region: i32::from(level),

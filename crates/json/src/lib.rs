@@ -45,8 +45,8 @@ pub use pointer_automaton::{PointerAutomaton, PointerNfa, PointerRule, PointerSt
 pub use read::{JsonRead, JsonView};
 pub use source::{
     for_each_token, format_jsonc, format_jsonc_with_strings, format_jsonc_with_tokens,
-    json_path_at, json_pointer_at, json_pointer_at_with_tokens, minify_json, Indent,
-    JsonPathSegment, JsonSource, JsonSourceIndex, JsonSourceToken, JsonSourceTokenKind, JsonTokens,
+    json_pointer_at_with_tokens, minify_json, Indent, JsonPathSegment, JsonSource, JsonSourceIndex,
+    JsonSourceToken, JsonSourceTokenKind, JsonTokens,
 };
 pub use transformer::{
     parse_revision_comment, parse_top_level_comment, parse_transformer_statements, ParseError,

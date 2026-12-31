@@ -54,7 +54,7 @@ pub fn world_region_chunk_range(
 /// Render regions whose mesh depends on the given chunk columns: the owning
 /// region plus every neighbor (including diagonals) whose one-column halo
 /// covers the column, because culling, lighting and connections read it.
-pub fn world_regions_for_columns(
+pub(crate) fn world_regions_for_columns(
     columns: impl IntoIterator<Item = (i32, i32)>,
 ) -> std::collections::BTreeSet<(i32, i32)> {
     let mut regions = std::collections::BTreeSet::new();
@@ -625,7 +625,7 @@ pub fn build_world_region_mesh_from_columns(
 
 /// Restrict emitted cells to an exclusive Y range while retaining neighboring
 /// slab data for lighting and culling. Positions remain relative to world Y 0.
-pub fn build_world_region_mesh_from_columns_in_y(
+pub(crate) fn build_world_region_mesh_from_columns_in_y(
     region_x: i32,
     region_z: i32,
     columns: &[&crate::DecodedChunkColumn],
@@ -758,7 +758,7 @@ impl<'a> WorldRegionSource<'a> {
     }
 
     /// [`build_world_region_mesh_from_columns_in_y`] for this region.
-    pub fn mesh_in_y(
+    pub(crate) fn mesh_in_y(
         &self,
         y_range: std::ops::Range<i32>,
     ) -> Result<WorldRegionMesh, WorldRegionError> {

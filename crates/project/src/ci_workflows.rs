@@ -8,8 +8,8 @@ use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{FsError, ProjectFs, ProjectFsExt};
 
 const FOLDER: &str = ".github/workflows";
-pub const BUILD_WORKFLOW_PATH: &str = ".github/workflows/salp-build.yml";
-pub const PREVIEW_WORKFLOW_PATH: &str = ".github/workflows/salp-preview.yml";
+pub(crate) const BUILD_WORKFLOW_PATH: &str = ".github/workflows/salp-build.yml";
+pub(crate) const PREVIEW_WORKFLOW_PATH: &str = ".github/workflows/salp-preview.yml";
 const BUILD_WORKFLOW: &str = include_str!("ci_workflows/salp-build.yml");
 const PREVIEW_WORKFLOW: &str = include_str!("ci_workflows/salp-preview.yml");
 /// What earlier versions of Salp wrote. Files that still hold it are updated.

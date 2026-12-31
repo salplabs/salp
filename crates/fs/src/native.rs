@@ -8,7 +8,7 @@ use crate::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, Walk, WalkFile};
 
 /// Native filesystem rooted at `root`. Relative paths are resolved under it.
 ///
-/// Absolute paths are rejected by default. Call [`NativeFs::with_emit_roots`]
+/// Absolute paths are rejected by default. Call [`NativeFs::for_outputs`]
 /// to allow absolute emit targets (for example Minecraft `com.mojang` folders)
 /// that must stay outside the project tree for development builds.
 #[derive(Debug, Clone)]
@@ -34,7 +34,7 @@ impl NativeFs {
     }
 
     /// A filesystem for build outputs under `roots`, relative to the project or
-    /// absolute. Absolute roots are allowed like [`Self::with_emit_roots`], and
+    /// absolute. Absolute paths are allowed below absolute roots, and
     /// writes and removals under any root refuse symlinks and junctions below
     /// it, so outputs never land in sources or outside their target.
     pub fn for_outputs(mut self, roots: impl IntoIterator<Item = PathBuf>) -> Self {
@@ -52,18 +52,6 @@ impl NativeFs {
             .collect::<Vec<_>>();
         self.emit_roots = roots.clone();
         self.guarded = roots;
-        self
-    }
-
-    /// Allow absolute paths that resolve under one of the given emit roots.
-    ///
-    /// Roots should come from `salp.modes.*.target` / CLI `--target`. Relative
-    /// emit roots do not need to be listed; they resolve under [`Self::root`].
-    pub fn with_emit_roots(mut self, roots: impl IntoIterator<Item = PathBuf>) -> Self {
-        self.emit_roots = roots
-            .into_iter()
-            .filter(|root| root.is_absolute())
-            .collect();
         self
     }
 
@@ -2055,8 +2043,7 @@ mod tests {
     fn allows_absolute_paths_under_emit_roots() {
         let root = Utf8PathBuf::from_path_buf(std::env::temp_dir()).unwrap();
         let emit = root.join("com.mojang/development_behavior_packs");
-        let fs =
-            NativeFs::new(root.join("salp-test")).with_emit_roots([emit.as_std_path().to_owned()]);
+        let fs = NativeFs::new(root.join("salp-test")).for_outputs([emit.as_std_path().to_owned()]);
         let absolute = emit.join("BP/a.json");
         assert_eq!(fs.resolve(&absolute).unwrap(), absolute.as_std_path());
         assert!(fs.resolve(&root.join("other/escape.json")).is_err());
@@ -2073,7 +2060,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(external.parent().unwrap().parent().unwrap());
         std::fs::create_dir_all(&project).unwrap();
         let emit_root = external.parent().unwrap().to_path_buf();
-        let fs = NativeFs::new(&project).with_emit_roots([emit_root]);
+        let fs = NativeFs::new(&project).for_outputs([emit_root]);
         let target =
             Utf8PathBuf::from_path_buf(external.join("animation_controllers/demo.json")).unwrap();
         fs.write(&target, b"{\"ok\":true}\n").await.unwrap();
@@ -2246,7 +2233,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(external.parent().unwrap().parent().unwrap());
         std::fs::create_dir_all(&project).unwrap();
         let emit_root = external.parent().unwrap().to_path_buf();
-        let fs = NativeFs::new(&project).with_emit_roots([emit_root]);
+        let fs = NativeFs::new(&project).for_outputs([emit_root]);
 
         let mut owned: Vec<(Utf8PathBuf, Vec<u8>)> = (0..96)
             .map(|i| {

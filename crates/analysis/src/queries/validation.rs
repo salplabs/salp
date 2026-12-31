@@ -9,7 +9,7 @@ use super::{ProjectWorkspaceInput, SalpDatabase};
 
 /// The latest build output of `file` that transforms (`@import`, `@extend`)
 /// changed, parsed: what `file`'s checks count beside its own text.
-pub fn built_document(
+pub(crate) fn built_document(
     db: &SalpDatabase,
     workspace: Option<ProjectWorkspaceInput>,
     file: Option<SourceFile>,

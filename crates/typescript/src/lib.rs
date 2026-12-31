@@ -34,12 +34,11 @@ pub use acquisition::{
     acquire_default_sources, acquire_project_sources, acquire_sources, acquire_sources_with_memo,
     acquisition_configuration_paths, acquisition_input, configuration_paths, AcquisitionDiagnostic,
     AcquisitionFuture, AcquisitionMemo, AcquisitionReport, GameBuild, TypeAcquisitionHost,
-    ACQUIRED_SOURCES_PATH, NPM_PARTITION, SCRIPT_TYPES_CACHE,
+    ACQUIRED_SOURCES_PATH, SCRIPT_TYPES_CACHE,
 };
 pub use formatting::{format_script, ignored_script_ranges, ScriptFormatError};
 pub use sources::{
-    affects_input_selection, load_sources, load_sources_with_captured, load_sources_with_config,
-    select_inputs, InputSelection,
+    affects_input_selection, load_sources_with_captured, load_sources_with_config, InputSelection,
 };
 
 pub const ENGINE: &str = "tsrs";

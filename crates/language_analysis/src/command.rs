@@ -477,7 +477,11 @@ impl CommandAst {
     pub fn children(&self, parent: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         self.nodes.children(parent)
     }
-    pub fn command_tokens(&self, command: Option<NodeId>, base: usize) -> CommandTokens<'_, '_> {
+    pub(crate) fn command_tokens(
+        &self,
+        command: Option<NodeId>,
+        base: usize,
+    ) -> CommandTokens<'_, '_> {
         CommandTokens::new(&self.source, &self.nodes, command, base)
     }
     pub fn child(&self, parent: NodeId, kind: SyntaxKind) -> Option<NodeId> {
@@ -490,19 +494,6 @@ impl CommandAst {
             .flatten()
             .enumerate()
             .map(move |(index, node)| (NodeId::new(root.index() + index), node))
-    }
-    pub fn deepest_at(&self, offset: usize) -> Option<NodeId> {
-        if offset > self.source.len() {
-            return None;
-        }
-        let mut current = self.root();
-        while let Some(child) = self.children(current).find(|id| {
-            let range = self.node(*id).range();
-            range.start <= offset && offset <= range.end
-        }) {
-            current = child;
-        }
-        Some(current)
     }
 }
 
@@ -595,7 +586,6 @@ mod tests {
         let source = "execute positioned 1 2 3 run tellraw @e[name=\"😀\"] {\"rawtext\":[{\"text\":\"x\\\"y\"}]}";
         for end in (0..=source.len()).filter(|&offset| source.is_char_boundary(offset)) {
             let ast = CommandAst::parse(&source[..end]);
-            assert!(ast.deepest_at(end).is_some());
             for (_, node) in ast.nodes() {
                 assert!(node.range().end <= end);
                 assert!(node.range().start <= node.range().end);

@@ -90,7 +90,8 @@ pub struct Row<'e> {
 }
 
 impl Row<'_> {
-    pub fn to_index_value(&self) -> SchemaIndexValue {
+    #[cfg(test)]
+    pub(crate) fn to_index_value(&self) -> SchemaIndexValue {
         SchemaIndexValue {
             range: self.range.clone(),
             cache_key: self.cache_key.to_owned(),
@@ -221,7 +222,8 @@ impl Eq for LightningFileEntry {}
 
 impl LightningFileEntry {
     /// An entry of `file_type` holding `rows`, in order.
-    pub fn from_rows(
+    #[cfg(test)]
+    pub(crate) fn from_rows(
         file_type: impl Into<Cow<'static, str>>,
         rows: impl IntoIterator<Item = SchemaIndexValue>,
     ) -> Self {
@@ -315,7 +317,7 @@ impl LightningFileEntry {
     /// Concrete texture assets derived from this entry's raw texture keys.
     /// Kept separate from the cache data so a refresh can safely replace
     /// derived state.
-    pub fn resolved_texture_paths(&self) -> &[String] {
+    pub(crate) fn resolved_texture_paths(&self) -> &[String] {
         self.extra
             .as_ref()
             .map_or(&[], |extra| &extra.resolved_texture_paths)
@@ -323,7 +325,7 @@ impl LightningFileEntry {
 
     /// Derived texture paths that belong in a feature graph. Aggregate catalog
     /// entries can retain their cache values without leaking every asset.
-    pub fn feature_group_texture_paths(&self) -> &[String] {
+    pub(crate) fn feature_group_texture_paths(&self) -> &[String] {
         self.extra
             .as_ref()
             .map_or(&[], |extra| &extra.feature_group_texture_paths)
@@ -383,7 +385,7 @@ impl LightningFileEntry {
     }
 
     /// Every cache key, sorted, with its values.
-    pub fn data_groups(&self) -> impl Iterator<Item = (&str, Values<'_>)> + '_ {
+    pub(crate) fn data_groups(&self) -> impl Iterator<Item = (&str, Values<'_>)> + '_ {
         self.key_names()
             .iter()
             .enumerate()
@@ -392,7 +394,7 @@ impl LightningFileEntry {
 
     /// Whether `other` has the same file type and cache data; rows and
     /// derived texture paths are not compared.
-    pub fn same_data(&self, other: &Self) -> bool {
+    pub(crate) fn same_data(&self, other: &Self) -> bool {
         self.file_type == other.file_type
             && self.keys == other.keys
             && self.data_groups().zip(other.data_groups()).all(
@@ -405,7 +407,7 @@ impl LightningFileEntry {
     }
 
     /// The cache data as owned lists, for consumers outside the index.
-    pub fn data_map(&self) -> BTreeMap<String, Vec<String>> {
+    pub(crate) fn data_map(&self) -> BTreeMap<String, Vec<String>> {
         self.data_groups()
             .map(|(key, values)| (key.to_owned(), values.to_vec()))
             .collect()
@@ -416,7 +418,7 @@ impl LightningFileEntry {
     }
 
     /// Rows whose cache key is `key`, in extraction order.
-    pub fn rows_for_key(&self, key: &str) -> impl Iterator<Item = Row<'_>> + '_ {
+    pub(crate) fn rows_for_key(&self, key: &str) -> impl Iterator<Item = Row<'_>> + '_ {
         self.row_indices_for_key(key)
             .map(|index| self.row_at(index))
     }

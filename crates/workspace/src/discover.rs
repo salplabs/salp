@@ -32,7 +32,7 @@ const PROJECT_PRUNE_RULES: &[&str] = &["/salp", "/target", ".git", "node_modules
 const DASH_OUTPUT_ROOT_NAME: &str = "builds";
 
 /// Operating-system metadata files that must not become pack inputs.
-pub const IGNORED_METADATA_NAMES: &[&str] = &[
+pub(crate) const IGNORED_METADATA_NAMES: &[&str] = &[
     ".DS_Store",
     ".AppleDouble",
     ".LSOverride",
@@ -129,7 +129,7 @@ impl ProjectIgnore {
     }
 
     /// Load for a root whose `config.json` the caller has not parsed.
-    pub async fn load_project(fs: &(impl ProjectFs + ?Sized)) -> Self {
+    pub(crate) async fn load_project(fs: &(impl ProjectFs + ?Sized)) -> Self {
         let config = Self::load_project_config(fs).await;
         Self::load(fs, config.as_ref()).await
     }
@@ -910,7 +910,7 @@ impl SourceExclusions {
 
     /// [`Self::contains`] for each path, resolving the ones not excluded
     /// lexically in one batch.
-    pub async fn contains_batch(
+    pub(crate) async fn contains_batch(
         &self,
         fs: &(impl ProjectFs + ?Sized),
         paths: &[Utf8PathBuf],

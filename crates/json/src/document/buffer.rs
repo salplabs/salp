@@ -41,11 +41,11 @@ use super::{same_text, JsonDocument, JsonKind, Node};
 
 pub const MAGIC: [u8; 4] = *b"SJD2";
 /// Every source byte is ASCII; offsets were copied, not converted.
-pub const SOURCE_ASCII: u32 = 1;
+pub(crate) const SOURCE_ASCII: u32 = 1;
 /// The source bytes are in the buffer. Callers that already hold the
 /// source text (it is what they asked to parse) leave it out.
-pub const SOURCE_INCLUDED: u32 = 2;
-pub const HEADER_LEN: usize = 28;
+pub(crate) const SOURCE_INCLUDED: u32 = 2;
+pub(crate) const HEADER_LEN: usize = 28;
 
 impl JsonDocument {
     /// Encode the document for a JavaScript reader. See the module docs for

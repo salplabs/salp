@@ -70,7 +70,7 @@ mod block_textures;
 mod build;
 #[cfg(feature = "build")]
 pub use build::{
-    build_exports, export_contents, export_report, mcpack_files, publish_archives, resolve_export,
+    build_exports, export_contents, export_report, publish_archives, resolve_export,
     resolve_exports, version_groups, ExportBuild, ExportContents, ExportFiles, ExportPack,
     ExportPlan,
 };
@@ -119,7 +119,7 @@ pub use watch::{is_relevant, ProjectWatcher, WatchedPath};
 /// Resolves `minecraft` and `minecraftPreview` to this computer's installs and
 /// machine settings, for native hosts' [`Host::target_resolver`].
 #[cfg(all(feature = "world", not(target_arch = "wasm32")))]
-pub fn minecraft_target_resolver() -> std::sync::Arc<dyn TargetResolver> {
+pub(crate) fn minecraft_target_resolver() -> std::sync::Arc<dyn TargetResolver> {
     std::sync::Arc::new(salp_world::MinecraftTargets::detect())
 }
 

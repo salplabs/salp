@@ -278,7 +278,7 @@ pub enum Commands {
 }
 
 impl Cli {
-    pub fn json_command(&self) -> Option<&'static str> {
+    pub(crate) fn json_command(&self) -> Option<&'static str> {
         match &self.command {
             Commands::Build { json: true, .. } => Some("build"),
             Commands::Dev { json: true, .. } => Some("dev"),
@@ -682,7 +682,7 @@ pub enum UpgradeChannel {
 
 impl UpgradeChannel {
     /// The channel selected by the mutually exclusive upgrade flags.
-    pub fn from_flags(stable: bool, beta: bool, nightly: bool) -> Option<Self> {
+    pub(crate) fn from_flags(stable: bool, beta: bool, nightly: bool) -> Option<Self> {
         match (stable, beta, nightly) {
             (true, _, _) => Some(Self::Stable),
             (_, true, _) => Some(Self::Beta),

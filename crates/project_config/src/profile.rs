@@ -18,9 +18,9 @@ pub const RELEASE_PROFILE: &str = "release";
 /// Profile of `salp ci`: `release` unless the project says otherwise.
 pub const CI_PROFILE: &str = "ci";
 /// Development builds into the project's Dedicated Server.
-pub const SERVER_PROFILE: &str = "server";
+pub(crate) const SERVER_PROFILE: &str = "server";
 /// Development builds for phones and tablets, offered on the device page.
-pub const DEVICE_PROFILE: &str = "device";
+pub(crate) const DEVICE_PROFILE: &str = "device";
 
 /// One `salp.profiles` entry as written.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -155,11 +155,6 @@ impl Profile {
     /// The profile's first export, the one a single export makes.
     pub fn export(&self) -> &ExportProfile {
         &self.exports[0]
-    }
-
-    /// Export format, `.mcaddon` unless the profile chose one.
-    pub fn export_format(&self) -> ExportFormat {
-        self.export().format.unwrap_or(ExportFormat::Mcaddon)
     }
 
     /// The export channel of `export`: its own choice, else the profile's.
@@ -371,7 +366,7 @@ impl ProjectConfig {
 
     /// The profile `name` extends: its entry's `extends`, else the one it
     /// follows by default.
-    pub fn parent_profile(&self, name: &str) -> Option<&str> {
+    pub(crate) fn parent_profile(&self, name: &str) -> Option<&str> {
         self.salp
             .profiles
             .as_ref()
@@ -483,7 +478,7 @@ mod tests {
         let cfg = config(r#"{"profiles":{"dev":{"export":{"format":"mcpack"}}}}"#);
         let dev = cfg.profile(DEV_PROFILE).unwrap();
         assert_eq!(dev.target, [TargetEntry::Named(TargetName::Minecraft)]);
-        assert_eq!(dev.export_format(), ExportFormat::Mcpack);
+        assert_eq!(dev.export().format, Some(ExportFormat::Mcpack));
         assert_eq!(dev.channel.as_deref(), Some("dev"));
     }
 
@@ -618,7 +613,7 @@ mod tests {
         let cfg = config(r#"{"profiles":{"release":{"export":{"format":"mcpack"}}}}"#);
         let ci = cfg.profile(CI_PROFILE).unwrap();
         assert_eq!(ci.mode, BuildMode::Production);
-        assert_eq!(ci.export_format(), ExportFormat::Mcpack);
+        assert_eq!(ci.export().format, Some(ExportFormat::Mcpack));
         assert_eq!(cfg.parent_profile(CI_PROFILE), Some(RELEASE_PROFILE));
         assert_eq!(cfg.parent_profile(RELEASE_PROFILE), None);
 

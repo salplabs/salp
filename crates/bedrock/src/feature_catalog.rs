@@ -120,7 +120,7 @@ fn folder(path: &str, pack_roots: &[&str]) -> String {
 }
 
 /// `zombie_villager_v2.entity.json` reads as `Zombie Villager`.
-pub fn readable_file_name(path: &str) -> String {
+pub(crate) fn readable_file_name(path: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
     let name = file.split('.').next().unwrap_or(file);
     let (stem, _) = versioned(name);

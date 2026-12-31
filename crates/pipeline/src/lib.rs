@@ -25,10 +25,10 @@ pub use finalize::{FileGlobs, FinalizeCx, FinalizePack, FinalizedFile, Finalizer
 mod lang_text;
 pub use lang_text::LangText;
 pub use loaders::{
-    add_option_transformers, json_output_path, load_json, load_json_text, load_lang,
-    load_lang_shared, option_transformers, BuiltinLoadError,
+    add_option_transformers, load_json, load_json_text, load_lang, load_lang_shared,
+    BuiltinLoadError,
 };
-pub use merge::{deep_merge, deep_merge_into, ArrayMerge, MergeOptions};
+pub use merge::{deep_merge_into, ArrayMerge};
 pub use plugins::{
     discover_build_extensions, resolve_plugin_path, DiscoveredExtension, PluginError,
 };

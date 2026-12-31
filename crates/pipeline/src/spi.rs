@@ -118,7 +118,7 @@ impl<'a> TransformCx<'a> {
         self.session.dependencies.get(name).cloned()
     }
 
-    pub fn omit_dependency(&mut self, name: &str) {
+    pub(crate) fn omit_dependency(&mut self, name: &str) {
         self.session.omitted_deps.insert(Utf8PathBuf::from(name));
     }
 

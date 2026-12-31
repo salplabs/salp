@@ -17,7 +17,7 @@ pub(crate) const UNDECLARED_RULE: &str = "std/schema/undeclared-name";
 
 /// Map a historical diagnostic code to a rule id. `subcode` says what kind of
 /// problem a schema finding is; `source` decides for code-less findings.
-pub fn rule_id_for(code: &str, subcode: Option<&str>, source: &str) -> Cow<'static, str> {
+pub(crate) fn rule_id_for(code: &str, subcode: Option<&str>, source: &str) -> Cow<'static, str> {
     if code.starts_with("salp.json.syntax") || code == "salp.json.embedded.syntax" {
         return "std/json/syntax".into();
     }

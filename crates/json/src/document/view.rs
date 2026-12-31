@@ -183,7 +183,7 @@ impl<'d> JsonNode<'d> {
 
     /// As `serde_json::Value::is_i64`.
     #[inline]
-    pub fn is_i64(self) -> bool {
+    pub(crate) fn is_i64(self) -> bool {
         self.as_i64().is_some()
     }
 

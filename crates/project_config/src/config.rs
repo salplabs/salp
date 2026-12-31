@@ -513,7 +513,7 @@ pub fn parse_ide_project_config(
 }
 
 /// Every profile of `config`, resolved for display; one that can't resolve is left out.
-pub fn profile_summaries(config: &ProjectConfig) -> Vec<salp_protocol::ProfileSummary> {
+pub(crate) fn profile_summaries(config: &ProjectConfig) -> Vec<salp_protocol::ProfileSummary> {
     let configured = |name: &str| {
         config
             .salp

@@ -4,8 +4,8 @@
 use salp_pipeline::{FinalizeCx, FinalizedFile, Finalizer, ModuleContent, PipelineError};
 use serde_json::{json, Value};
 
-pub const CONTENTS: &str = "contents.json";
-pub const TEXTURES_LIST: &str = "textures/textures_list.json";
+pub(crate) const CONTENTS: &str = "contents.json";
+pub(crate) const TEXTURES_LIST: &str = "textures/textures_list.json";
 
 pub(crate) struct PackContentsFinalizer;
 
@@ -27,7 +27,7 @@ impl Finalizer for PackContentsFinalizer {
 
 /// `contents.json` for a pack holding `files` (pack-relative, sorted), and
 /// `textures/textures_list.json` when it has textures. Each lists itself.
-pub fn pack_contents(files: &[String]) -> Vec<(&'static str, Value)> {
+pub(crate) fn pack_contents(files: &[String]) -> Vec<(&'static str, Value)> {
     let textures = files
         .iter()
         .filter_map(|path| texture_name(path))

@@ -196,7 +196,7 @@ impl BuildHost {
         Ok((stats, session))
     }
 
-    pub fn is_warmed(&self) -> bool {
+    pub(crate) fn is_warmed(&self) -> bool {
         self.warmed
     }
 
@@ -362,7 +362,7 @@ impl BuildHost {
 
     /// Publish through `output_fs` from the next build, after targets in other
     /// folders were chosen; what was written to the old folders no longer counts.
-    pub fn set_output_fs(&mut self, output_fs: Arc<dyn ProjectFs>) {
+    pub(crate) fn set_output_fs(&mut self, output_fs: Arc<dyn ProjectFs>) {
         if self.options.memory_outputs.is_some() {
             self.options.memory_outputs = Some(Arc::default());
         }
@@ -421,7 +421,7 @@ impl BuildHost {
             .await
     }
 
-    pub async fn prepare_rebuild(
+    pub(crate) async fn prepare_rebuild(
         &mut self,
         changed: &[Utf8PathBuf],
         pipeline: &dyn BuildPipeline,

@@ -311,7 +311,7 @@ pub(crate) fn schema_reference_places(
 }
 
 /// Helper used by hosts that already hold a parsed project index handle.
-pub fn validation_context_for_parsed(
+pub(crate) fn validation_context_for_parsed(
     catalog: &BedrockCatalog,
     project_index: Option<&salp_bedrock::BedrockProjectIndex>,
     path: &str,

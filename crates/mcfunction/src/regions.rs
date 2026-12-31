@@ -62,7 +62,7 @@ impl<'a> ArgumentRegions<'a> {
 
     /// Whitespace after a completed token has no region: it belongs to the next
     /// argument. A cursor at the token end still belongs to that argument.
-    pub fn at_cursor(&self, cursor: usize) -> Option<ArgumentRegion<'a>> {
+    pub(crate) fn at_cursor(&self, cursor: usize) -> Option<ArgumentRegion<'a>> {
         let index = self.tokens.iter().position(|token| {
             cursor >= self.offset + token.start && cursor <= self.offset + token.end
         })?;

@@ -146,7 +146,7 @@ pub struct JigsawFeature {
 
 /// Vanilla and hardcoded features live in Minecraft's built-in feature
 /// registry rather than in a behavior pack's `features/` directory.
-pub fn is_vanilla_feature_identifier(identifier: &str) -> bool {
+pub(crate) fn is_vanilla_feature_identifier(identifier: &str) -> bool {
     identifier.starts_with("minecraft:")
 }
 
@@ -457,7 +457,7 @@ impl JigsawPackIndex {
     }
 
     /// Whether `source_path` belongs to this view's behavior pack.
-    pub fn check_source_path(&self, source_path: &str) -> Result<(), JigsawPackIndexError> {
+    pub(crate) fn check_source_path(&self, source_path: &str) -> Result<(), JigsawPackIndexError> {
         let path = normalize_path(source_path);
         if salp_project_config::pack_paths::is_under_pack(&path, &self.behavior_pack_root) {
             Ok(())
@@ -473,7 +473,7 @@ impl JigsawPackIndex {
         &self.behavior_pack_root
     }
 
-    pub fn structure_by_path(&self, path: &str) -> Option<&JigsawStructureDefinition> {
+    pub(crate) fn structure_by_path(&self, path: &str) -> Option<&JigsawStructureDefinition> {
         let path = normalize_path(path);
         self.structures_by_path
             .get(&path)
@@ -488,7 +488,7 @@ impl JigsawPackIndex {
         self.pools.get(identifier)
     }
 
-    pub fn processor(&self, identifier: &str) -> Option<&JigsawProcessorList> {
+    pub(crate) fn processor(&self, identifier: &str) -> Option<&JigsawProcessorList> {
         self.processors.get(identifier)
     }
 
@@ -496,7 +496,7 @@ impl JigsawPackIndex {
         self.structure_sets.get(identifier)
     }
 
-    pub fn structure_set_by_path(&self, path: &str) -> Option<&JigsawStructureSet> {
+    pub(crate) fn structure_set_by_path(&self, path: &str) -> Option<&JigsawStructureSet> {
         let path = normalize_path(path);
         self.structure_sets_by_path
             .get(&path)
@@ -507,7 +507,7 @@ impl JigsawPackIndex {
         self.features.get(identifier)
     }
 
-    pub fn block_has_tag(&self, identifier: &str, tag: &str) -> bool {
+    pub(crate) fn block_has_tag(&self, identifier: &str, tag: &str) -> bool {
         let identifier = normalize_block_identifier(identifier);
         self.block_tags
             .get(&identifier)
@@ -535,16 +535,16 @@ impl JigsawPackIndex {
     }
 
     /// Every structure template in this pack.
-    pub fn structure_files(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn structure_files(&self) -> impl Iterator<Item = &str> {
         self.structure_files.iter().map(String::as_str)
     }
 
     /// Whether `path` is a jigsaw resource or template of this pack.
-    pub fn is_resource_path(&self, path: &str) -> bool {
+    pub(crate) fn is_resource_path(&self, path: &str) -> bool {
         self.resource_paths.contains(&normalize_path(path))
     }
 
-    pub fn contains_structure_file(&self, path: &str) -> bool {
+    pub(crate) fn contains_structure_file(&self, path: &str) -> bool {
         let path = normalize_path(path);
         salp_project_config::pack_paths::is_under_pack(&path, &self.behavior_pack_root)
             && self.known_files.contains(&path)

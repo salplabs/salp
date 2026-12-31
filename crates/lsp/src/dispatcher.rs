@@ -22,7 +22,7 @@ use salp_analysis::{Analysis, CompletionOrigin, WorkspaceChanges};
 pub(crate) const MAX_COMPLETION_RESOLVE_REQUESTS: usize = 128;
 
 /// Work-done progress token for compiling extension guests.
-pub const EXTENSION_PROGRESS_TOKEN: &str = "salp/extensions";
+pub(crate) const EXTENSION_PROGRESS_TOKEN: &str = "salp/extensions";
 
 /// Server notification listing the extension languages the server reads.
 pub const LANGUAGES_NOTIFICATION: &str = "salp/languages";
@@ -54,7 +54,7 @@ pub fn extension_progress(enabled: bool, compiling: Option<&str>) -> Vec<Value> 
 }
 
 /// Work-done progress token for the initial workspace scan.
-pub const INDEXING_PROGRESS_TOKEN: &str = "salp/indexing";
+pub(crate) const INDEXING_PROGRESS_TOKEN: &str = "salp/indexing";
 
 /// A step of the initial workspace scan, reported to the client as
 /// work-done progress by [`Dispatcher::indexing_progress`].
@@ -228,7 +228,7 @@ impl Dispatcher {
             .collect()
     }
 
-    pub fn languages_notification(&self) -> Value {
+    pub(crate) fn languages_notification(&self) -> Value {
         let languages = &self.analysis.languages();
         serde_json::json!({
             "jsonrpc": "2.0",
@@ -254,7 +254,8 @@ impl Dispatcher {
     }
 
     /// Whether the client accepts server-initiated `$/progress`.
-    pub fn reports_progress(&self) -> bool {
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    pub(crate) fn reports_progress(&self) -> bool {
         self.work_done_progress
     }
 
@@ -922,7 +923,8 @@ impl Dispatcher {
         }
     }
 
-    pub fn exiting(&self) -> bool {
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    pub(crate) fn exiting(&self) -> bool {
         self.exiting
     }
 }

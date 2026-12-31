@@ -15,9 +15,7 @@ mod zip;
 
 /// Zip entry options, so callers choose how an archive is written without depending on `zip`.
 pub use ::zip::write::SimpleFileOptions as ZipOptions;
-pub use brand::{
-    brand_files, brand_world, is_lang, names_pack, translated, LabeledNames, PackLabel,
-};
+pub use brand::{brand_files, brand_world, names_pack, translated, LabeledNames, PackLabel};
 pub use channel::{
     apply_identity, finalize_files, note_releases, Archive, Assigned, Channel, History,
 };

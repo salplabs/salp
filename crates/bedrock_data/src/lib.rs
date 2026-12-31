@@ -5,7 +5,7 @@ mod data;
 mod project_catalog;
 pub use data::{
     bedrock_data, compiled_path, encode_artifact, initialize_bedrock_data, BedrockData,
-    BedrockDataHandle, DataBytes, DataFile, BEDROCK_BUNDLE_NAME, BUNDLE_FORMAT,
+    BedrockDataHandle, DataBytes, DataFile, BEDROCK_BUNDLE_NAME,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use data::{prefer_bedrock_data_path, prefer_trusted_bedrock_data_path};

@@ -27,16 +27,3 @@ pub fn languages() -> &'static [Arc<LanguageDefinition>] {
     });
     &LANGUAGES
 }
-
-/// The bundled language for an LSP language id, or else for a path.
-pub fn language_for(path: &str, language_id: &str) -> Option<&'static Arc<LanguageDefinition>> {
-    let languages = languages();
-    languages
-        .iter()
-        .find(|language| language.contribution.id.eq_ignore_ascii_case(language_id))
-        .or_else(|| {
-            languages
-                .iter()
-                .find(|language| language.contribution.matches(path))
-        })
-}

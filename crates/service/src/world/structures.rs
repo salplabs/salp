@@ -3,7 +3,7 @@
 use super::*;
 use salp_protocol::Blob;
 
-pub fn parse_mcstructure(
+pub(crate) fn parse_mcstructure(
     bytes: &[u8],
 ) -> Result<salp_bedrock_formats::StructurePreviewWire, HostError> {
     Ok(McStructureDocument::from_bytes(bytes)
@@ -57,7 +57,7 @@ fn split_edits(
     Ok((edits, connectors))
 }
 
-pub fn apply_mcstructure_edits(
+pub(crate) fn apply_mcstructure_edits(
     bytes: &[u8],
     inputs: &[salp_protocol::StructureEditInput],
 ) -> Result<Vec<u8>, HostError> {

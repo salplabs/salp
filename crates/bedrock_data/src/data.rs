@@ -31,7 +31,7 @@ pub const BEDROCK_BUNDLE_NAME: &str = concat!("salp-bedrock-", env!("CARGO_PKG_V
 /// adds the `x-salp-removed` keyword word; format 12 adds the
 /// compiled `schema/knownMembers.bin`; format 13 adds each section's SHA-256
 /// to the head, which hosts check when they read the section.
-pub const BUNDLE_FORMAT: u32 = 13;
+pub(crate) const BUNDLE_FORMAT: u32 = 13;
 /// Where compiled artifacts live in a bundle, beside the sources.
 const COMPILED: &str = "compiled/";
 /// Upper bound on the JSON head. Real heads are about 100 bytes.
@@ -139,7 +139,7 @@ struct Entry {
 
 /// The section a pass assigns its artifacts to, or that the bundle compiler
 /// assigns a source to; files without one go to [`CORE_SECTION`].
-pub const CORE_SECTION: &str = "core";
+pub(crate) const CORE_SECTION: &str = "core";
 
 /// Where a bundle's compressed sections are.
 enum Source {

@@ -61,17 +61,17 @@ pub(crate) const COLUMNS: usize = 16;
 
 /// The fields of an `Extras` row.
 pub(crate) mod extra {
-    pub const VALUES: usize = 0;
-    pub const SCHEMA_REFERENCE: usize = 1;
-    pub const KEY_REFERENCE: usize = 2;
-    pub const QUERIES: usize = 3;
-    pub const MULTIPLE_INSTANCES: usize = 4;
+    pub(crate) const VALUES: usize = 0;
+    pub(crate) const SCHEMA_REFERENCE: usize = 1;
+    pub(crate) const KEY_REFERENCE: usize = 2;
+    pub(crate) const QUERIES: usize = 3;
+    pub(crate) const MULTIPLE_INSTANCES: usize = 4;
     pub const COMPLETION: usize = 5;
-    pub const FIRST_FIELD: usize = 6;
+    pub(crate) const FIRST_FIELD: usize = 6;
     pub const FIELDS: usize = 7;
-    pub const VALUE_TYPE: usize = 8;
+    pub(crate) const VALUE_TYPE: usize = 8;
     /// The name of a `$custom` type nothing defines.
-    pub const CUSTOM: usize = 9;
+    pub(crate) const CUSTOM: usize = 9;
     pub const CONDITION: usize = 10;
 }
 
