@@ -205,8 +205,11 @@ export function parseAnimationDocument(
   parseJsonc?: (input: string) => Promise<unknown>
 ): Promise<AnimationDocument> {
   const parse = parseJsonc ?? (async (input: string) => JSON.parse(input))
-  return parse(text).then(value => {
-    const root = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  return parse(text).then(parseAnimationValue)
+}
+
+export function parseAnimationValue(value: unknown): AnimationDocument {
+  const root = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     const hasAnimations = Object.hasOwn(root, 'animations')
     const animationsIsObject =
       !!root.animations && typeof root.animations === 'object' && !Array.isArray(root.animations)
@@ -350,7 +353,6 @@ export function parseAnimationDocument(
       ...(Object.keys(rawAnimationValues).length > 0 ? { rawAnimationValues } : {}),
       ...(diagnostics.length > 0 ? { diagnostics } : {})
     }
-  })
 }
 
 function serializeBoneChannel(channel: AnimationBoneChannel): Record<string, unknown> {

@@ -4,7 +4,6 @@ import { untrack } from '@solidjs/signals'
 import { whenSettled as nextTick } from '~/runtime/settled'
 import { onCleanup as onScopeDispose, createSignal as ref, createEffect } from '@solidjs/signals'
 import {
-  parseAnimationDocument,
   parseGeometryDocument,
   type AnimationDocument,
   type GeometryDocument
@@ -13,7 +12,6 @@ import type { GeometryChange } from '@salpland/model-viewer/editor'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
-import { readAnimationEditorData } from '../animationEditorData'
 import {
   commitModelResourceTransition,
   type ModelResource,
@@ -487,31 +485,9 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   function bindModelDocumentSources() {
     const resource = options.modelResource()
     if (!resource) return
-    const context = options.props.context
-    const activeAnimationPathValue8 = options.activeAnimationPath[0]()
-    const animationPath = activeAnimationPathValue8
     resource.bindSources({
       geometryPath: activeGeometryPath[0](),
-      animationPath: activeAnimationPathValue8,
-      parseGeometry: async source => {
-        try {
-          const parsed = context ? await context.parseJsonc(source) : JSON.parse(source)
-          return parseGeometryDocument(parsed)
-        } catch {
-          return null
-        }
-      },
-      parseAnimation: async source => {
-        try {
-          const native = await parseAnimationDocument(source, context?.parseJsonc)
-          return animationPath && context
-            ? await (() =>
-                readAnimationEditorData(native, animationPath, path => context.readText(path)))()
-            : native
-        } catch {
-          return null
-        }
-      }
+      animationPath: activeAnimationPath[0]()
     })
   }
 

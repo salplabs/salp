@@ -1,6 +1,7 @@
 import {
   animationDocumentValue,
   parseAnimationDocument,
+  parseAnimationValue,
   serializeAnimationDocument,
   type AnimationDocument
 } from './animationEditor'
@@ -106,7 +107,14 @@ export async function restoreAnimationEditorData(
   document: AnimationDocument,
   source: string
 ): Promise<AnimationDocument> {
-  const data: unknown = JSON.parse(source)
+  return restoreAnimationEditorValue(document, JSON.parse(source))
+}
+
+/** Restore curve handles from an already-parsed JSON value (for example from a shared tape). */
+export async function restoreAnimationEditorValue(
+  document: AnimationDocument,
+  data: unknown
+): Promise<AnimationDocument> {
   if (!data || typeof data !== 'object') throw new Error('Invalid animation curve data.')
   const { version, bakedSource, authoredSource, curves } = data as Record<string, unknown>
   if (
@@ -124,9 +132,7 @@ export async function restoreAnimationEditorData(
     if (!sameSource(serializeAnimationDocument(document), bakedSource)) return document
     authored = await parseAnimationDocument(authoredSource)
   } else {
-    authored = await parseAnimationDocument(
-      JSON.stringify({ animations: (data as Record<string, unknown>).authored })
-    )
+    authored = parseAnimationValue({ animations: (data as Record<string, unknown>).authored })
   }
   for (const [id, rawBones] of Object.entries(curves)) {
     if (!rawBones || typeof rawBones !== 'object' || Array.isArray(rawBones))

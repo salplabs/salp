@@ -14,7 +14,7 @@ import {
 import { parseGeometryDocument } from './geometryEditor'
 import {
   isKeyframeMap,
-  parseAnimationDocument,
+  parseAnimationValue,
   setBoneKeyframeChannelValue
 } from './animationEditor'
 import type { Vec3 } from './geometryEditor'
@@ -242,7 +242,7 @@ export async function editAnimationSource(
       (typeof raw.animation_length !== 'number' || !Number.isFinite(raw.animation_length)))
   )
     throw new Error('The clip has unsupported bones or animation_length.')
-  const document = await parseAnimationDocument('', async () => ({ animations: { clip: raw } }))
+  const document = parseAnimationValue({ animations: { clip: raw } })
   let clip = document.animations.clip!
   let next = new Jsonc(source)
   const base = `/animations/${escapePointerSegment(identifier)}`
