@@ -10,8 +10,8 @@ fn bundled_parser_snapshot() {
     let sources = inputs();
     let hash = parity::parity_hash(&sources, |_, _| {});
     println!("Molang sources={} hash={hash:#x}", sources.len());
-    // The shared tag-predicate schemas replace the two placeholder call enums.
-    assert_eq!((sources.len(), hash), (415, 0x545c538dee516714));
+    // Changes with the texts in corpus.json too, not only with the parser.
+    assert_eq!((sources.len(), hash), (415, 0x22ce2942557e361));
 }
 
 #[test]
