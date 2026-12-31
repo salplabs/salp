@@ -133,10 +133,18 @@ function PopoverLayer(own: {
     if (active && active !== document.body && !element.contains(active)) return
     ;(props.returnFocus?.() ?? trigger())?.focus({ preventScroll: true })
   }
+  /** A press decides itself what it closes, and in Safari it can focus a parent of the trigger. */
+  let pressing = false
+  const press = () => {
+    pressing = true
+    setTimeout(() => {
+      pressing = false
+    })
+  }
   /** The focus moved on, for example to the command palette that its keys opened. */
   const closeOnFocus = (event: FocusEvent) => {
     const target = event.target as Node
-    if (props.modal || props.preventOutsideClose) return
+    if (pressing || props.modal || props.preventOutsideClose) return
     if (!element.contains(target) && !trigger()?.contains(target)) props.onOpenChange(false)
   }
   // While it fades out it takes no keys or presses any more, and it can open again.
@@ -161,8 +169,10 @@ function PopoverLayer(own: {
     const focus = untrack(() => props.initialFocus)
     if (focus !== 'none' && !element.contains(document.activeElement))
       (focus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
+    document.addEventListener('mousedown', press, true)
     document.addEventListener('focusin', closeOnFocus)
     return () => {
+      document.removeEventListener('mousedown', press, true)
       document.removeEventListener('focusin', closeOnFocus)
       release()
       untrackSurface()

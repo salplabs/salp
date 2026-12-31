@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vite-plus/test'
 import { Combobox, Select } from './controls'
 import { MenuGroup } from './menu-group'
 import { IconButton } from './primitives'
+import { ToastViewport } from './toast-viewport'
 import { Collapsible, ContextMenu, Dialog, Menu, Popover, Tabs, Tooltip } from './overlays'
 
 describe('overlay semantics', () => {
@@ -1135,6 +1136,41 @@ it('closes a popover that never had the focus when the focus moves', async () =>
   expect(open()).toBe(true)
   screen.getByRole('textbox', { name: 'Palette' }).focus()
   await settled()
+  expect(open()).toBe(false)
+  view.unmount()
+})
+
+it('leaves a popover open for the focus of a press on its trigger or on a toast', async () => {
+  const [open, setOpen] = createSignal(false)
+  const dismiss = vi.fn()
+  const view = render(() => (
+    <>
+      <div tabindex="-1" data-testid="dock">
+        <Popover open={open()} onOpenChange={setOpen} ariaLabel="Model settings" trigger="Model">
+          <button>Reset</button>
+        </Popover>
+      </div>
+      <ToastViewport items={[{ id: 'saved', title: 'Saved' }]} onDismiss={dismiss} />
+    </>
+  ))
+  const trigger = screen.getByRole('button', { name: 'Model settings' })
+  const press = async (target: HTMLElement, focused: HTMLElement) => {
+    fireEvent.pointerDown(target, { button: 0, pointerType: 'mouse' })
+    fireEvent.mouseDown(target)
+    focused.focus()
+    await settled()
+    fireEvent.click(target, { detail: 1 })
+    await settled()
+  }
+  // Safari focuses the nearest focusable parent of a button, not the button.
+  const dock = screen.getByTestId('dock')
+  await press(trigger, dock)
+  expect(open()).toBe(true)
+  const toastButton = screen.getByRole('button', { name: 'Dismiss Saved' })
+  await press(toastButton, toastButton)
+  expect(dismiss).toHaveBeenCalledOnce()
+  expect(open()).toBe(true)
+  await press(trigger, dock)
   expect(open()).toBe(false)
   view.unmount()
 })
