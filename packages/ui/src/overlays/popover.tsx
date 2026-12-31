@@ -141,8 +141,10 @@ function PopoverLayer(own: {
       () => untrack(() => props.anchor ?? trigger()),
       () => untrack(() => ({ ...placementSide(props.placement ?? 'bottom-start'), offset: 6 }))
     )
+    const modal = untrack(() => !!props.modal)
+    const releaseTab = modal ? keepTabInside(element) : undefined
     const release = bindLayer(element, {
-      modal: untrack(() => !!props.modal),
+      modal,
       contains: target => !!trigger()?.contains(target),
       onDismiss: reason => {
         if (reason === 'outside-press' ? props.preventOutsideClose : props.preventEscapeClose)
@@ -155,6 +157,7 @@ function PopoverLayer(own: {
       (focus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
     return () => {
       release()
+      releaseTab?.()
       close()
       returnFocus()
     }
@@ -184,16 +187,15 @@ function PopoverLayer(own: {
         data-closed={open() ? undefined : ''}
         data-drop-through={props.dropThrough ? '' : undefined}
         onKeyDown={event => {
-          if (props.modal) keepTabInside(event)
+          if (props.modal) return
           // Tab goes on from where the popover was opened.
-          else
-            onTabOut(event, () => {
-              const from = trigger()
-              if (!from) return
-              from.focus({ preventScroll: true })
-              if (event.shiftKey) event.preventDefault()
-              props.onOpenChange(false)
-            })
+          onTabOut(event, () => {
+            const from = trigger()
+            if (!from) return
+            from.focus({ preventScroll: true })
+            if (event.shiftKey) event.preventDefault()
+            props.onOpenChange(false)
+          })
         }}
       >
         <div class={o.popoverHeader}>

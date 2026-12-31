@@ -15,24 +15,51 @@ export function firstTabStop(root: HTMLElement): HTMLElement {
   return root
 }
 
-/** Runs `leave` when Tab goes past the first or last stop of a surface. */
-export function onTabOut(
-  event: KeyboardEvent & { currentTarget: HTMLElement },
-  leave: (event: KeyboardEvent, stops: readonly HTMLElement[]) => void
-) {
-  if (event.key !== 'Tab' || event.defaultPrevented) return
-  const stops = tabStops(event.currentTarget)
+/** Whether Tab has another stop to go to in a surface. */
+function hasNextStop(event: KeyboardEvent, stops: readonly HTMLElement[]) {
   const active = document.activeElement
   const ahead = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING
   // Focus can also be on something that isn't a stop, like a text that was clicked.
-  if (stops.some(stop => active && active.compareDocumentPosition(stop) & ahead)) return
-  leave(event, stops)
+  return stops.some(stop => active && active.compareDocumentPosition(stop) & ahead)
 }
 
-/** Keeps Tab inside a modal surface. */
-export function keepTabInside(event: KeyboardEvent & { currentTarget: HTMLElement }) {
-  onTabOut(event, (event, stops) => {
+/** Runs `leave` when Tab goes past the first or last stop of a surface. */
+export function onTabOut(event: KeyboardEvent & { currentTarget: HTMLElement }, leave: () => void) {
+  if (event.key !== 'Tab' || event.defaultPrevented) return
+  if (!hasNextStop(event, tabStops(event.currentTarget))) leave()
+}
+
+/** The open modal surfaces, the topmost last. */
+const modals: HTMLElement[] = []
+
+/** Keeps Tab inside a modal surface while it is the topmost one. Returns what ends that. */
+export function keepTabInside(surface: HTMLElement) {
+  // The page gets the key, not the surface, when what had the focus was disabled or removed.
+  if (!modals.length) window.addEventListener('keydown', keepInTopModal)
+  modals.push(surface)
+  return () => {
+    modals.splice(modals.indexOf(surface), 1)
+    if (!modals.length) window.removeEventListener('keydown', keepInTopModal)
+  }
+}
+
+function keepInTopModal(event: KeyboardEvent) {
+  if (event.key !== 'Tab' || event.defaultPrevented) return
+  const surface = modals.at(-1)!
+  const isInside = () => surface.contains(document.activeElement)
+  // Something above the surface, like a toast, can have the focus too.
+  const isBeneath = () => !isInside() && !document.activeElement?.closest('[popover]')
+  const enter = () => {
+    const stops = tabStops(surface)
+    ;((event.shiftKey ? stops.at(-1) : stops[0]) ?? surface).focus()
+  }
+  if (isBeneath() || (isInside() && !hasNextStop(event, tabStops(surface)))) {
     event.preventDefault()
-    ;(event.shiftKey ? stops.at(-1) : stops[0])?.focus()
-  })
+    enter()
+  }
+  // Safari's Tab skips buttons, so it can leave although there are more stops.
+  else
+    setTimeout(() => {
+      if (modals.at(-1) === surface && isBeneath()) enter()
+    })
 }

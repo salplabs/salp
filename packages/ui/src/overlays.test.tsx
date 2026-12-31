@@ -1027,3 +1027,43 @@ it.each([
     view.unmount()
   }
 )
+
+it('takes Tab back into a modal dialog that lost the focus', async () => {
+  const [published, setPublished] = createSignal(false)
+  const [asking, setAsking] = createSignal(false)
+  const view = render(() => (
+    <>
+      <input aria-label="Search" />
+      <Dialog open onOpenChange={() => {}} title="Publish branch">
+        <input aria-label="Branch" />
+        {published() ? 'Publishing' : <button>Publish</button>}
+      </Dialog>
+      <Dialog open={asking()} onOpenChange={setAsking} title="Sign in" hideClose>
+        <input aria-label="Token" />
+      </Dialog>
+    </>
+  ))
+  await settled()
+  const close = screen.getByRole('button', { name: 'Close dialog' })
+  screen.getByRole('button', { name: 'Publish' }).focus()
+  setPublished(true)
+  await settled()
+  expect(document.activeElement).toBe(document.body)
+  expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(false)
+  expect(document.activeElement).toBe(close)
+
+  // Safari's own Tab skips buttons, so it leaves from the last text field.
+  expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(true)
+  screen.getByRole('textbox', { name: 'Search' }).focus()
+  await waitFor(() => expect(document.activeElement).toBe(close))
+
+  // Only the dialog on top takes it.
+  setAsking(true)
+  await settled()
+  const token = screen.getByRole('textbox', { name: 'Token' })
+  token.blur()
+  fireEvent.keyDown(document.body, { key: 'Tab', shiftKey: true })
+  expect(document.activeElement).toBe(token)
+  view.unmount()
+  expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(true)
+})

@@ -101,10 +101,12 @@ function DialogLayer(own: { dialog: DialogProps; open: () => boolean }) {
     if (!layer.matches(':popover-open')) layer.showPopover()
     // Not earlier: until the element is on the page, it belongs to the document of its template.
     const release = bindLayer(element, { modal, onDismiss: dismiss })
+    const releaseTab = modal ? keepTabInside(element) : undefined
     if (!element.contains(document.activeElement))
       (props.initialFocus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
     return () => {
       release()
+      releaseTab?.()
       returnFocus(element)
     }
   })
@@ -139,10 +141,7 @@ function DialogLayer(own: { dialog: DialogProps; open: () => boolean }) {
           data-closed={open() ? undefined : ''}
           data-drop-through={props.dropThrough ? '' : undefined}
           style={props.style}
-          onKeyDown={event => {
-            props.onKeyDown?.(event)
-            if (modal) keepTabInside(event)
-          }}
+          onKeyDown={event => props.onKeyDown?.(event)}
         >
           <div
             class={classes(o.dialogHeader, props.headerSeparator && 'pb-4')}
