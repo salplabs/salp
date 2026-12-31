@@ -25,7 +25,8 @@ export interface FieldChange {
  *
  * It holds the text around the selection for all that has to know it: IMEs, screen readers, menus
  * and whatever else of the system changes text. As the editor handles keys by itself, the field
- * only follows once there is a pause.
+ * follows a burst of keys only once there is a pause. A single key it follows in the same frame,
+ * because moving it later would cost a frame of its own.
  */
 export class InputField {
   readonly element = document.createElement('textarea')
@@ -58,10 +59,13 @@ export class InputField {
     this.isStale = true
   }
 
-  /** Fills the field after a pause. */
+  /** Fills the field now, or during a burst after it. */
   invalidate(): void {
+    const now = performance.now()
+    const isBurst = now < this.#staleUntil
     this.isStale = true
-    this.#staleUntil = performance.now() + DELAY_MS
+    this.#staleUntil = now + DELAY_MS
+    if (!isBurst && this.view.hasFocus) return this.fill()
     this.#timer ||= window.setTimeout(this.#fillWhenIdle, DELAY_MS)
   }
 

@@ -235,7 +235,7 @@ describe.each(['WebGPU', 'DOM'])('the field that has the keyboard with %s', rend
     }
   })
 
-  it('types at all carets, and follows after a pause', () => {
+  it('types at all carets, and follows a single key at once and a burst after it', () => {
     const { view, model, field, type, text } = open('ab\nab', {
       ranges: [
         { anchor: 1, head: 1 },
@@ -244,14 +244,16 @@ describe.each(['WebGPU', 'DOM'])('the field that has the keyboard with %s', rend
       main: 1
     })
     expect([field.value, field.selectionStart]).toEqual(['ab', 1])
+    vi.advanceTimersByTime(PAUSE)
     type('x')
     view.flush()
+    expect([field.value, field.selectionStart]).toEqual(['axb', 2])
     vi.advanceTimersByTime(20)
     type('y')
     view.flush()
     expect(text()).toBe('axyb\naxyb')
     vi.advanceTimersByTime(40)
-    expect(field.value).toBe('ab')
+    expect(field.value).toBe('axb')
     vi.advanceTimersByTime(40)
     expect([field.value, field.selectionStart]).toEqual(['axyb', 3])
     model.select(singleSelection(6, 0))
