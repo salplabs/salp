@@ -227,9 +227,15 @@ export function createVanillaPacks(options: VanillaPacksOptions) {
     return checked ?? refresh()
   }
 
-  /** The installed release in use (the settings', else a fallback), or null when none is or the check failed. */
+  /**
+   * The installed release in use (the settings', else a fallback), or null
+   * when none is or the check failed. A check that failed before runs again,
+   * once for all callers: otherwise vanilla stays missing until a restart.
+   */
   async function installedRelease(): Promise<VanillaVersion | null> {
-    const status = await ensure()
+    const check = ensure()
+    let status = await check
+    if (status.kind === 'error') status = await (checked === check ? refresh() : ensure())
     return status.kind === 'installed' ? status.version : null
   }
 
