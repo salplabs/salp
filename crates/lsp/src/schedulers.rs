@@ -559,6 +559,9 @@ pub(crate) struct WorkspaceDiagnosticScheduler {
     swept: Option<salp_analysis::SweepInputs>,
     /// The last project revision whose inputs were compared with `swept`.
     compared: Option<u64>,
+    /// Files were checked with other scripts than `swept` has, so all scripts
+    /// have to be checked again. For other inputs `swept` is empty instead.
+    scripts_strayed: bool,
     /// Compare once after the open documents finish. A real sweep still
     /// waits for its ordinary deadline.
     check_after_edit: bool,
@@ -809,7 +812,7 @@ impl WorkspaceDiagnosticScheduler {
         if ready {
             self.check_after_edit = false;
             if self.indexed == Some(analysis.project_revision())
-                && self.swept == analysis.sweep_inputs()
+                && self.is_swept(analysis.sweep_inputs().as_ref())
             {
                 self.sweep = None;
             }
@@ -840,16 +843,14 @@ impl WorkspaceDiagnosticScheduler {
             self.sweep = None;
             self.index_wait = None;
             let inputs = analysis.sweep_inputs();
-            if inputs.is_some() && inputs == self.swept {
+            if self.is_swept(inputs.as_ref()) {
                 // Changed files were queued individually.
                 self.collect(analysis, &mut responses, encoding);
                 return responses;
             }
-            let scripts_only = inputs
-                .as_ref()
-                .zip(self.swept.as_ref())
-                .is_some_and(|(inputs, swept)| inputs.same_bedrock_inputs(swept));
+            let scripts_only = self.differs_in_scripts(inputs.as_ref());
             self.swept = inputs;
+            self.scripts_strayed = false;
             self.compared = Some(analysis.project_revision());
             self.sweep_started = true;
             self.plan_sweep(analysis, scripts_only, encoding, &mut responses);
@@ -875,10 +876,26 @@ impl WorkspaceDiagnosticScheduler {
         }
         self.index_wait = None;
         self.compared = revision;
-        if analysis.sweep_inputs() != self.swept {
-            self.swept = None;
+        let inputs = analysis.sweep_inputs();
+        if !self.is_swept(inputs.as_ref()) {
+            self.scripts_strayed = self.differs_in_scripts(inputs.as_ref());
+            if !self.scripts_strayed {
+                self.swept = None;
+            }
         }
         true
+    }
+
+    /// Whether all closed files were checked with `inputs`.
+    fn is_swept(&self, inputs: Option<&salp_analysis::SweepInputs>) -> bool {
+        inputs.is_some() && inputs == self.swept.as_ref() && !self.scripts_strayed
+    }
+
+    /// Whether only scripts have to be checked again with `inputs`.
+    fn differs_in_scripts(&self, inputs: Option<&salp_analysis::SweepInputs>) -> bool {
+        inputs
+            .zip(self.swept.as_ref())
+            .is_some_and(|(inputs, swept)| inputs.same_bedrock_inputs(swept))
     }
 
     /// Whether the sweep may plan: the current revision's project index is
@@ -1804,27 +1821,44 @@ mod tests {
     }
 
     #[test]
-    fn an_undo_during_a_sweep_checks_all_files_again() {
-        let mut analysis = entity_project();
-        let other = "BP/functions/a.mcfunction";
-        analysis.apply_workspace_file_change(other, Some("say a"), None);
-        analysis.commit_project(None);
-        let mut scheduler = WorkspaceDiagnosticScheduler::default();
-        scheduler.enable_with_workers(1);
-        drain(&mut scheduler, &analysis);
-        scheduler.take_submitted();
-        // A file still queued is checked against the renamed entity.
-        scheduler.file_changed(other);
-        redeclare(&mut analysis, &mut scheduler, "b");
-        let limit = Instant::now() + Duration::from_secs(10);
-        while scheduler.queued_and_in_flight() != (0, 0) && Instant::now() < limit {
-            scheduler.poll(&analysis, false, true, None, Encoding::Value);
-            std::thread::sleep(Duration::from_millis(1));
+    fn an_undo_during_a_sweep_checks_the_same_files_again() {
+        let function = "BP/functions/a.mcfunction";
+        let [script, importer] = ["BP/scripts/a.js", "BP/scripts/b.js"];
+        let [one, two] = ["export const x = 1", "export const x = 2"];
+        let (cow, pig) = (entity("a"), entity("b"));
+        // What is edited and undone, a file still queued then, and how many
+        // files that concerns.
+        let cases = [
+            ("BP/entities/a.json", &*cow, &*pig, function, 4),
+            (script, one, two, importer, 2),
+        ];
+        for (path, before, after, queued, concerned) in cases {
+            let mut analysis = entity_project();
+            for (path, text) in [(function, "say a"), (script, one), (importer, one)] {
+                analysis.apply_workspace_file_change(path, Some(text), None);
+            }
+            analysis.commit_project(None);
+            let mut scheduler = WorkspaceDiagnosticScheduler::default();
+            scheduler.enable_with_workers(1);
+            drain(&mut scheduler, &analysis);
+            scheduler.take_submitted();
+            let mut write = |scheduler: &mut WorkspaceDiagnosticScheduler, text: &str| {
+                analysis.apply_workspace_file_change(path, Some(text), None);
+                analysis.commit_project(None);
+                scheduler.request_sweep();
+                let limit = Instant::now() + Duration::from_secs(10);
+                while scheduler.queued_and_in_flight() != (0, 0) && Instant::now() < limit {
+                    scheduler.poll(&analysis, false, true, None, Encoding::Value);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            };
+            scheduler.file_changed(queued);
+            write(&mut scheduler, after);
+            assert_eq!(scheduler.take_submitted().len(), 1);
+            write(&mut scheduler, before);
+            drain(&mut scheduler, &analysis);
+            assert_eq!(scheduler.take_submitted().len(), concerned, "{path}");
         }
-        assert_eq!(scheduler.take_submitted().len(), 1);
-        redeclare(&mut analysis, &mut scheduler, "a");
-        drain(&mut scheduler, &analysis);
-        assert_eq!(scheduler.take_submitted().len(), 2);
     }
 
     /// Poll until nothing is left to do, or for five seconds.
