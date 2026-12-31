@@ -18,10 +18,11 @@
 //! assert_eq!(&*saved, "{\"health\": 10}");
 //! ```
 //!
-//! A large text is in pieces after an edit. Taking a `&str` of all of it joins
-//! them once, for everyone who shares the revision. Code that runs for each key
-//! avoids that with [`Revision::read`], [`Revision::with_chunks`],
-//! [`Revision::change_to`] and the other methods that say so.
+//! A large text is in pieces after an edit. Taking a `&str` of all of it copies
+//! them into one, at most once for all clones, so code that needs the whole text
+//! just derefs. What an editor waits for on each key must not: it uses
+//! [`Revision::read`], [`Revision::with_chunks`], [`Revision::change_to`] and the
+//! other methods that say so. A test of `salp_lsp` checks that for each language.
 //!
 //! `text.rs` has the storage and all `unsafe` code, `pieces.rs` the edited
 //! texts. `tests/random.rs` compares the type with plain strings and between

@@ -516,6 +516,73 @@ fn drain_published_encoded(server: &mut Dispatcher) -> BTreeMap<String, Vec<Valu
     published
 }
 
+/// Joining a large text copies all of it, which no key may wait for.
+///
+/// `.molang` files are left out: each key parses the whole file, which needs
+/// the text in one piece.
+#[test]
+fn a_key_leaves_a_large_text_in_pieces() {
+    let lines = |line: &dyn Fn(usize) -> String| (0..1500).map(line).collect::<String>();
+    let entity = format!(
+        r#"{{"format_version": "1.21.0", "minecraft:entity": {{"description": {{"identifier": "demo:cow"}}, "component_groups": {{{}
+"last": {{}}}}}}}}"#,
+        lines(&|at| format!("\n\"group_{at}\": {{\"minecraft:variant\": {{\"value\": {at}}}}},")),
+    );
+    let animation = format!(
+        r#"{{"format_version": "1.10.0", "animations": {{{}
+"last": {{}}}}}}"#,
+        lines(&|at| {
+            format!(
+            "\n\"animation.cow.{at}\": {{\"loop\": \"query.health > 1\", \"timeline\": {{\"0.0\": \"/say hi\"}}}},"
+        )
+        }),
+    );
+    for (path, language, text) in [
+        ("BP/entities/cow.json", "json", entity),
+        ("BP/animations/cow.json", "json", animation),
+        (
+            "BP/functions/cow.mcfunction",
+            "mcfunction",
+            lines(&|at| format!("scoreboard players set @s demo:some_score_{at} 1\n")),
+        ),
+        (
+            "RP/texts/en_US.lang",
+            "lang",
+            lines(&|at| format!("item.demo:long_item_name_{at}.name=Long item name {at}\n")),
+        ),
+        (
+            "BP/scripts/main.ts",
+            "typescript",
+            lines(&|at| format!("export const someLongName{at}: number = {at};\n")),
+        ),
+    ] {
+        assert!(text.len() > 64 * 1024, "{path}: {} bytes", text.len());
+        let uri = format!("file:///salp/project/{path}");
+        let mut server = Dispatcher::with_workspace(workspace_with(&[(path, &text)])).unwrap();
+        initialize(&mut server, json!({"capabilities": {}}));
+        server.handle_deferred(
+            json!({"method": "textDocument/didOpen", "params": {"textDocument": {
+            "uri": uri, "languageId": language, "version": 1, "text": text}}}),
+        );
+        // Keys then work on what the first parse left behind.
+        drain_published(&mut server);
+        let line = text[..text.len() / 2].matches('\n').count();
+        let before_end = text.lines().nth(line).unwrap().len() - 2;
+        for version in 2..5 {
+            let caret = json!({"line": line, "character": before_end});
+            server.handle_deferred(json!({"method": "textDocument/didChange", "params": {
+                "textDocument": {"uri": uri, "version": version},
+                "contentChanges": [{"range": {"start": caret, "end": caret}, "text": "1"}]}}));
+            let document = server.analysis().document_info(&uri).unwrap();
+            assert_eq!(document.version, version);
+            assert!(
+                document.text.contiguous().is_none(),
+                "{path}, version {version}"
+            );
+        }
+    }
+}
+
 const BROKEN_ENTITY: &str = "{ \"format_version\": \"1.21.0\", \"minecraft:entity\": { ";
 const ENTITY_URI: &str = "file:///salp/project/BP/entities/broken.json";
 const VALID_ENTITY: &str = r#"{"format_version": "1.21.0", "minecraft:entity": {"description": {"identifier": "demo:broken", "is_spawnable": false, "is_summonable": true}, "components": {}}}"#;
