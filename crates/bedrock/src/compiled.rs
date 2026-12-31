@@ -120,8 +120,8 @@ fn compile_lightning() -> Result<
         let Some(instructions) = crate::lightning_cache::load_lightning_instructions(name) else {
             continue;
         };
-        let extensions = file_extensions(&data, file_type)?;
-        crate::lightning_cache::check_hosts(&instructions, file_type, &extensions, &catalog)
+        let extensions = catalog.file_extensions(file_type);
+        crate::lightning_cache::check_hosts(&instructions, file_type, extensions, &catalog)
             .map_err(|error| format!("bedrock/lightningCache/{name} ({file_type}): {error}"))?;
     }
     // Every name a schema refers to has to be in some file's rules.
@@ -136,29 +136,6 @@ fn compile_lightning() -> Result<
         })
     })?;
     Ok(compiled)
-}
-
-/// The `detect.fileExtensions` of the file definition `id`.
-#[cfg(any(test, feature = "compile"))]
-#[inline]
-fn file_extensions(data: &salp_bedrock_data::BedrockData, id: &str) -> Result<Vec<String>, String> {
-    for file in data
-        .folder_files("fileDefinition/")
-        .map_err(|error| error.to_string())?
-    {
-        let text = file.contents_utf8().unwrap_or_default();
-        let definition: serde_json::Value =
-            salp_json::from_str(text).map_err(|error| error.to_string())?;
-        if definition["id"] == id {
-            return Ok(definition["detect"]["fileExtensions"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|extension| extension.as_str().map(str::to_owned))
-                .collect());
-        }
-    }
-    Err(format!("no file definition {id}"))
 }
 
 /// Decode and validate every artifact this crate reads: the bundle
