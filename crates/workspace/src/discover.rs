@@ -1175,6 +1175,25 @@ impl ExtensionManifests {
         self.listed.then_some(ids)
     }
 
+    /// The check rules in every valid manifest of the project, sorted by their
+    /// ids such as `todo/no-todo`, with their descriptions. Bundled extensions
+    /// have none.
+    pub fn rules(&self) -> Vec<(String, Option<String>)> {
+        let manifests = self.entries.iter().filter_map(|it| it.manifest.as_ref());
+        let mut rules: Vec<_> = manifests
+            .flat_map(|manifest| {
+                let rules = manifest.contributes.rules.iter();
+                rules.map(|rule| {
+                    let id = format!("{}/{}", manifest.id, rule.name);
+                    (id, rule.description.clone())
+                })
+            })
+            .collect();
+        rules.sort_unstable();
+        rules.dedup_by(|a, b| a.0 == b.0);
+        rules
+    }
+
     /// Identifies the project's manifests and their text, for cache keys.
     /// Empty without any. The guests they name are not part of it.
     pub fn fingerprint(&self) -> String {

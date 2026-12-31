@@ -7,8 +7,9 @@ use oxc::{
 };
 use salp_syntax::{
     is_ecmascript_line_break, is_file_rule, is_ignore_line, is_syntax_rule, mentions_ignore,
-    Comment, CommentKind, Ignores, Span, Trivia,
+    Comment, CommentKind, Ignores, Span, Trivia, IGNORE_KEYWORDS,
 };
+use std::ops::Range;
 
 /// The `salp-ignore` comments of the file at `path`, or `None` without any.
 /// `trivia` is what the file's parser kept; without it, the comments are read
@@ -87,6 +88,30 @@ pub fn insert_ignore(
     };
     let silenced = ignores(path, &edited, Some(&trivia))?.silence(rule, Some(start + text.len()));
     (start >= at && silenced).then_some((at, text))
+}
+
+/// The word around `offset` if it is the start of a `salp-ignore` or
+/// `salp-ignore-file`, or all of it, where a comment can have one.
+pub fn ignore_keyword_at(path: &str, source: &str, offset: usize) -> Option<Range<usize>> {
+    let in_word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+    let (before, after) = source.split_at_checked(offset)?;
+    let typed = &before[before.trim_end_matches(in_word).len()..];
+    // The dashes can be a comment's marker.
+    let start = offset - typed.trim_start_matches('-').len();
+    let range = start..source.len() - after.trim_start_matches(in_word).len();
+    let word = &source[range.clone()];
+    let marked = || {
+        before[..start]
+            .trim_end()
+            .ends_with(['/', '*', '#', '-', ';'])
+    };
+    if start == offset || !IGNORE_KEYWORDS.iter().any(|key| key.starts_with(word)) || !marked() {
+        return None;
+    }
+    // Whether it is in a comment shows once the keyword is there.
+    let edited = [&source[..start], IGNORE_KEYWORDS[0], &source[range.end..]].concat();
+    let part = ignores(path, &edited, None)?.part_at(start)?;
+    (part.rule.is_none() && part.range.start == start).then_some(range)
 }
 
 /// What starts a comment line in the file at `path`.
@@ -382,6 +407,40 @@ mod tests {
             ("x.notes", "; salp-ignore a/b\nhit"),
         ] {
             assert!(covered(path, source, "hit"), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_keyword_can_start_a_comment_in_every_language() {
+        for (path, source) in [
+            ("x.json", "{\n// s|\n\"a\": 1 }"),
+            ("x.json", "{ \"a\": 1, /* salp-ig| */ \"b\": 2 }"),
+            ("x.json", "/*\n * salp| */"),
+            ("x.molang", "//s|\n1"),
+            ("x.mcfunction", "# salp-i|gnore a/b\nsay hi"),
+            ("x.lang", "## salp|\na=b"),
+            ("x.yaml", "a:\n  # salp-ignore-f|\n  b: 1"),
+            ("x.ts", "// salp|\nif ("),
+            ("x.notes", "--s|\ntext"),
+        ] {
+            let offset = source.find('|').unwrap();
+            let text = source.replace('|', "");
+            let range = ignore_keyword_at(path, &text, offset).expect(source);
+            assert!("salp-ignore-file".starts_with(&text[range]), "{source}");
+        }
+        for (path, source) in [
+            ("x.json", "// |"),
+            ("x.json", "// see s|"),
+            ("x.json", "// so|"),
+            ("x.json", "{ \"a\": \"// s|\" }"),
+            ("x.ts", "a / s|"),
+            ("x.ts", "`\n// s|`"),
+            ("x.yaml", "- s|"),
+            ("x.yaml", "a: |\n  # s|"),
+        ] {
+            let offset = source.rfind('|').unwrap();
+            let text = [&source[..offset], &source[offset + 1..]].concat();
+            assert_eq!(ignore_keyword_at(path, &text, offset), None, "{source}");
         }
     }
 

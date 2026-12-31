@@ -16,6 +16,9 @@ use crate::documents::{byte_range_with_index, json_string_values, DocumentSnapsh
 use lsp_types::CompletionContext;
 use salp_text::LineIndex;
 
+/// The standard command that asks the client to reopen completion.
+pub const TRIGGER_SUGGEST: &str = "editor.action.triggerSuggest";
+
 #[derive(Debug, Clone)]
 pub(crate) struct JsonCompletionResult {
     pub(crate) items: Vec<CompletionItem>,

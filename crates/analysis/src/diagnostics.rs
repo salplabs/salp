@@ -11,6 +11,7 @@ use salp_json::{
 };
 use salp_mcfunction::{McfunctionLanguageService, ParsedEmbeddedMcfunction, SchemaValueProvider};
 use salp_molang::{MolangLanguageService, MolangSource, ParsedEmbeddedMolang};
+use salp_syntax::Trivia;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -93,6 +94,8 @@ pub(crate) struct DiagnosticsContext<'a> {
     /// unrelated edits reuse findings without any catalog-wide lock; closed
     /// project sweeps skip cache bookkeeping completely.
     pub(crate) reuse_validation_result: bool,
+    /// Report what `salp-ignore` comments silence, and nothing about them.
+    pub(crate) keep_ignored: bool,
     /// The document's latest build output, when transforms such as
     /// `@import` changed it: entity lints count what it adds.
     pub(crate) built: Option<Arc<JsonDocument>>,
@@ -231,7 +234,12 @@ pub(crate) fn document_findings(
     normalize_findings(&mut diagnostics);
     let configuration_checked = configuration.is_some();
     diagnostics.extend(configuration.unwrap_or_default());
-    let trivia = snapshot.trivia(language, text);
+    let no_comments = Trivia::default();
+    let trivia = if cx.keep_ignored {
+        Some(&no_comments)
+    } else {
+        snapshot.trivia(language, text)
+    };
     // An unfinished JSON document is not validated yet.
     let complete = || {
         configuration_checked
@@ -460,6 +468,8 @@ pub(crate) struct ScriptContext<'a> {
     pub(crate) rules: &'a salp_project_config::RuleSet,
     /// The ids of the installed extensions, if known.
     pub(crate) installed: Option<&'a [String]>,
+    /// Report what `salp-ignore` comments silence, and nothing about them.
+    pub(crate) keep_ignored: bool,
 }
 
 /// Every finding of a script: what the checker found (`None` if it did not run),
@@ -486,7 +496,7 @@ pub(crate) fn script_findings(
         (cx.rules, cx.installed),
         uri,
         source,
-        None,
+        cx.keep_ignored.then_some(&Trivia::default()),
         || complete,
     );
     findings
