@@ -1,94 +1,47 @@
-//! Editor revisions share immutable byte ranges. A contiguous read can consume
-//! the directory. When no snapshot still sees the old bytes, a short edit
-//! can reuse the allocation by moving the shorter side into spare space.
-use std::{
-    ops::{Deref, Range},
-    sync::{
-        atomic::{AtomicU64, AtomicU8, Ordering},
-        Arc, Mutex, OnceLock,
-    },
-};
+//! [`Revision`]: the text of a source file, as every parser, index and host
+//! holds it.
+//!
+//! Use it like an immutable `Arc<str>`: a clone is a pointer, it derefs to
+//! `&str`, and threads can share it. Two things go beyond that.
+//!
+//! - **Edits are cheap.** [`Revision::replace`] gives a new revision and leaves
+//!   this one as it is. The two share the bytes that did not change, so an old
+//!   parse or a running job can keep its text while someone types.
+//! - **It knows about itself.** Clones share an identity ([`Revision::same`])
+//!   and what the last parse found ([`Revision::json_syntax`]).
+//!
+//! ```
+//! # use salp_revision::Revision;
+//! let saved = Revision::from("{\"health\": 10}");
+//! let typed = saved.replace(11..13, "20").unwrap();
+//! assert_eq!(&*typed, "{\"health\": 20}");
+//! assert_eq!(&*saved, "{\"health\": 10}");
+//! ```
+//!
+//! A large text is in pieces after an edit. Taking a `&str` of all of it joins
+//! them once, for everyone who shares the revision. Code that runs for each key
+//! avoids that with [`Revision::read`], [`Revision::with_chunks`],
+//! [`Revision::change_to`] and the other methods that say so.
+//!
+//! `text.rs` has the storage and all `unsafe` code, `pieces.rs` the edited
+//! texts. `tests/random.rs` compares the type with plain strings and between
+//! threads. Run it in Miri after a change there (see `CONTRIBUTING.md`).
 
+mod pieces;
+#[cfg(test)]
+mod tests;
+mod text;
+
+use std::ops::{Deref, Range};
+use std::sync::Arc;
+
+use pieces::{common, Piece, Split};
 use salp_syntax::{TextChange, TextChanges};
+use text::{Syntax, Text};
 
-/// What a parse of a text as JSON found. It holds for the text itself, so
-/// everyone who shares the text learns it from whoever parsed first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JsonSyntax {
-    /// Nobody has parsed the text yet.
-    Unknown,
-    /// The text is strict JSON; comments are allowed.
-    Clean,
-    HasIssues,
-}
+pub use text::JsonSyntax;
 
-/// The [`JsonSyntax`] of the text it is stored with.
-#[derive(Debug, Default)]
-struct Syntax(AtomicU8);
-
-impl Syntax {
-    // One byte that says something about text that never changes: whoever
-    // reads an old value only parses once more.
-    fn get(&self) -> JsonSyntax {
-        match self.0.load(Ordering::Relaxed) {
-            0 => JsonSyntax::Unknown,
-            1 => JsonSyntax::Clean,
-            _ => JsonSyntax::HasIssues,
-        }
-    }
-
-    fn set(&self, clean: bool) {
-        self.0.store(if clean { 1 } else { 2 }, Ordering::Relaxed);
-    }
-}
-
-/// A text and its syntax byte in one allocation.
-#[repr(C)]
-#[derive(Debug)]
-struct Text {
-    syntax: Syntax,
-    text: str,
-}
-
-impl Text {
-    fn join<'a>(len: usize, parts: impl Iterator<Item = &'a str>) -> Arc<Self> {
-        let mut buffer = Arc::<[u8]>::new_uninit_slice(1 + len);
-        let (syntax, mut tail) = Arc::get_mut(&mut buffer)
-            .and_then(|bytes| bytes.split_first_mut())
-            .expect("a new buffer of at least one byte");
-        syntax.write(0);
-        for part in parts {
-            let (head, rest) = tail.split_at_mut(part.len());
-            head.write_copy_of_slice(part.as_bytes());
-            tail = rest;
-        }
-        assert!(tail.is_empty());
-        // SAFETY: every byte was initialized: the syntax byte, then complete
-        // UTF-8 slices. `Text` is `repr(C)` with an alignment of one, so it
-        // has the layout of `1 + len` bytes, and like `str` it counts only
-        // the bytes of its text.
-        unsafe {
-            let bytes = Arc::into_raw(buffer.assume_init()).cast::<u8>();
-            Arc::from_raw(std::ptr::slice_from_raw_parts(bytes, len) as *const Self)
-        }
-    }
-
-    /// The text for writing, which makes what was known about it void.
-    fn get_mut(this: &mut Arc<Self>) -> Option<&mut str> {
-        let text = Arc::get_mut(this)?;
-        text.syntax = Syntax::default();
-        Some(&mut text.text)
-    }
-}
-
-impl Deref for Text {
-    type Target = str;
-    #[inline]
-    fn deref(&self) -> &str {
-        &self.text
-    }
-}
-
+/// A shared text with cheap clones and edits. See the [crate](self).
 #[derive(Debug, Clone)]
 pub struct Revision(Storage);
 #[derive(Debug, Clone)]
@@ -96,64 +49,10 @@ enum Storage {
     Flat(Arc<Text>),
     Split(Arc<Split>),
 }
-#[derive(Debug)]
-struct Split {
-    len: usize,
-    editable: bool,
-    syntax: Syntax,
-    pieces: Mutex<Option<Arc<Vec<Piece>>>>,
-    // The first escaping borrow decides which storage must remain valid.
-    borrowed: OnceLock<Borrowed>,
-    exact: OnceLock<Arc<Text>>,
-    /// Tells this revision from every other one, also from dropped ones.
-    serial: u64,
-    /// The serial of the revision an editor changed, and what it changed.
-    made: OnceLock<(u64, TextChanges)>,
-}
-
-fn next_serial() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
-#[derive(Debug)]
-enum Borrowed {
-    Whole(Piece),
-    // A caller can keep a slice into a piece while another asks for the
-    // whole string. The directory then has to live as long as the revision.
-    Pieces(Arc<Vec<Piece>>),
-}
-
-#[derive(Clone, Debug)]
-struct Piece {
-    start: usize,
-    data: Arc<Text>,
-    bytes: Range<usize>,
-}
-impl Piece {
-    fn padded<'a>(len: usize, parts: impl Iterator<Item = &'a str>) -> Self {
-        const PAD: &str = match str::from_utf8(&[b' '; 64]) {
-            Ok(pad) => pad,
-            Err(_) => unreachable!(),
-        };
-        let padded = std::iter::once(PAD).chain(parts).chain([PAD]);
-        Self {
-            start: 0,
-            data: Text::join(len + 2 * PAD.len(), padded),
-            bytes: PAD.len()..PAD.len() + len,
-        }
-    }
-
-    fn text(&self) -> &str {
-        &self.data[self.bytes.clone()]
-    }
-}
 
 impl Default for Revision {
     fn default() -> Self {
-        static EMPTY: std::sync::LazyLock<Arc<Text>> =
-            std::sync::LazyLock::new(|| Text::join(0, std::iter::empty()));
-        Self(Storage::Flat(Arc::clone(&EMPTY)))
+        Self(Storage::Flat(Text::empty()))
     }
 }
 
@@ -173,191 +72,13 @@ impl From<String> for Revision {
         Self::from(s.as_str())
     }
 }
-fn extend(piece: &mut Piece, text: &str, bytes: Range<usize>, at: usize) -> Option<Piece> {
-    let dst = Text::get_mut(&mut piece.data)?.get_mut(at..at + text.len())?;
-    // SAFETY: dst covers complete characters and is replaced by valid
-    // UTF-8 of exactly the same byte length.
-    unsafe { dst.as_bytes_mut().copy_from_slice(text.as_bytes()) };
-    Some(Piece {
-        start: 0,
-        data: piece.data.clone(),
-        bytes,
-    })
-}
-
-/// Recognize a single splice. The unchanged pieces refer to the same
-/// allocation. An older reader, even a weak handle, rules out mutation.
-fn reuse(pieces: &mut [Piece], len: usize) -> Option<Piece> {
-    // An insertion exactly at an end has only one unchanged piece.
-    if let [a, b] = pieces {
-        if !Arc::ptr_eq(&a.data, &b.data) && a.bytes.end.checked_add(b.bytes.len())? <= a.data.len()
-        {
-            return extend(
-                a,
-                b.text(),
-                a.bytes.start..a.bytes.end + b.bytes.len(),
-                a.bytes.end,
-            );
-        }
-        if !Arc::ptr_eq(&a.data, &b.data) && b.bytes.start >= a.bytes.len() {
-            let start = b.bytes.start - a.bytes.len();
-            return extend(b, a.text(), start..b.bytes.end, start);
-        }
-    }
-    let (left, inserted, right) = match pieces {
-        [one] => return Some(one.clone()),
-        [l, r] if Arc::ptr_eq(&l.data, &r.data) => (l, "", r),
-        [l, mid, r] if Arc::ptr_eq(&l.data, &r.data) => (l, mid.text(), r),
-        _ => return None,
-    };
-    let a = left.bytes.clone();
-    let b = right.bytes.clone();
-    let start = if a.len() < b.len() {
-        b.end.checked_sub(len)?
-    } else {
-        a.start
-    };
-    let end = start.checked_add(len)?;
-    if end > left.data.len()
-        || Arc::strong_count(&left.data) != 2
-        || Arc::weak_count(&left.data) != 0
-    {
-        return None;
-    }
-    // Leave the directory readable on failure: a weak upgrade can race the
-    // count checks. The right reference must be restored in that case.
-    let Storage::Flat(empty) = Revision::default().0 else {
-        unreachable!("the empty text is flat");
-    };
-    right.data = empty;
-    let Some(data) = Text::get_mut(&mut left.data) else {
-        right.data = Arc::clone(&left.data);
-        return None;
-    };
-    let middle = start + a.len();
-    let tail = middle + inserted.len();
-    // SAFETY: the ranges are valid UTF-8 fragments of one backing. One of
-    // the two stays put. The other moves intact, followed by a whole UTF-8
-    // insertion. Clear unused boundary bytes to preserve UTF-8 outside the
-    // window too. All bounds follow from the checked span above.
-    unsafe {
-        let bytes = data.as_bytes_mut();
-        if start != a.start {
-            bytes.copy_within(a, start);
-        } else if tail != b.start {
-            bytes.copy_within(b, tail);
-        }
-        bytes[middle..tail].copy_from_slice(inserted.as_bytes());
-        bytes[..start].fill(b' ');
-        bytes[end..].fill(b' ');
-    }
-    Some(Piece {
-        start: 0,
-        data: Arc::clone(&left.data),
-        bytes: start..end,
-    })
-}
-
-/// Match from either end. Equal windows into one allocation skip even the
-/// byte comparison. Every completed piece ends on a character boundary.
-fn common(mut a: &[Piece], mut b: &[Piece], limit: usize, reverse: bool) -> usize {
-    let mut matched = 0;
-    let (mut i, mut j) = (0, 0);
-    while matched < limit {
-        let x = a[if reverse { a.len() - 1 } else { 0 }].text();
-        let y = b[if reverse { b.len() - 1 } else { 0 }].text();
-        let n = (x.len() - i).min(y.len() - j).min(limit - matched);
-        let offset = |len: usize, used| if reverse { len - used - n } else { used };
-        let (u, v) = (offset(x.len(), i), offset(y.len(), j));
-        let p = &x.as_bytes()[u..u + n];
-        let q = &y.as_bytes()[v..v + n];
-        if !std::ptr::eq(p.as_ptr(), q.as_ptr()) {
-            let mut k = if reverse {
-                salp_syntax::common_suffix(p, q)
-            } else {
-                salp_syntax::common_prefix(p, q)
-            };
-            if k != n {
-                let boundary = |s: &str, at: usize, k| {
-                    s.is_char_boundary(if reverse { at + n - k } else { at + k })
-                };
-                while !boundary(x, u, k) || !boundary(y, v, k) {
-                    k -= 1;
-                }
-                return matched + k;
-            }
-        }
-        matched += n;
-        i += n;
-        j += n;
-        if i == x.len() {
-            a = if reverse { &a[..a.len() - 1] } else { &a[1..] };
-            i = 0;
-        }
-        if j == y.len() {
-            b = if reverse { &b[..b.len() - 1] } else { &b[1..] };
-            j = 0;
-        }
-    }
-    matched
-}
-
-fn containing(pieces: &[Piece], range: Range<usize>) -> Option<&str> {
-    if range.start > range.end {
-        return None;
-    }
-    let i = pieces.partition_point(|p| p.start <= range.start) - 1;
-    let piece = &pieces[i];
-    piece
-        .text()
-        .get(range.start - piece.start..range.end - piece.start)
-}
-
-impl Split {
-    fn join(&self, pieces: &[Piece], borrow: bool) -> Piece {
-        let parts = pieces.iter().map(Piece::text);
-        if borrow && self.editable {
-            return Piece::padded(self.len, parts);
-        }
-        Piece {
-            start: 0,
-            data: Text::join(self.len, parts),
-            bytes: 0..self.len,
-        }
-    }
-
-    fn borrow(&self, range: Option<Range<usize>>, padded: bool) -> &Borrowed {
-        self.borrowed.get_or_init(|| {
-            let mut pieces = self.pieces.lock().unwrap().take().unwrap();
-            if range.is_some_and(|range| containing(&pieces, range).is_some()) {
-                return Borrowed::Pieces(pieces);
-            }
-            if padded || (pieces.len() == 3 && pieces[0].data.len() == self.len) {
-                if let Some(piece) = Arc::get_mut(&mut pieces).and_then(|v| reuse(v, self.len)) {
-                    return Borrowed::Whole(piece);
-                }
-            }
-            Borrowed::Whole(self.join(&pieces, padded))
-        })
-    }
-
-    // A slice already pins the directory. If someone now needs the entire
-    // text, join it once for all of its readers.
-    fn joined(&self, pieces: &[Piece]) -> &str {
-        self.exact
-            .get_or_init(|| Text::join(self.len, pieces.iter().map(Piece::text)))
-    }
-}
 
 impl AsRef<str> for Revision {
     #[inline]
     fn as_ref(&self) -> &str {
         match &self.0 {
             Storage::Flat(text) => text,
-            Storage::Split(s) => match s.borrow(None, true) {
-                Borrowed::Whole(piece) => piece.text(),
-                Borrowed::Pieces(pieces) => s.joined(pieces),
-            },
+            Storage::Split(split) => split.text(),
         }
     }
 }
@@ -371,35 +92,23 @@ impl Deref for Revision {
 }
 
 impl Revision {
-    /// Reserve room at both ends of a large editor-owned buffer. A small
-    /// insertion near either end can keep the longer side at its address.
+    /// A text someone types in. A large one gets free space at both ends, so
+    /// that most edits move only the shorter side of the text.
     pub fn editable(text: String) -> Self {
         let len = text.len();
         if len < 64 * 1024 {
             return text.into();
         }
-        let piece = Piece::padded(len, std::iter::once(text.as_str()));
-        Self(Storage::Split(Arc::new(Split {
-            len,
-            editable: true,
-            syntax: Syntax::default(),
-            pieces: Mutex::new(None),
-            borrowed: OnceLock::from(Borrowed::Whole(piece)),
-            exact: OnceLock::new(),
-            serial: next_serial(),
-            made: OnceLock::new(),
-        })))
+        Self(Storage::Split(Arc::new(Split::editable(&text))))
     }
 
-    /// Borrow an existing slice without making a split edit contiguous.
+    /// The whole text if it is in one piece already. Use it to take a shortcut,
+    /// and [`Self::with_chunks`] or [`Self::read`] when it is not.
     #[inline]
     pub fn contiguous(&self) -> Option<&str> {
         match &self.0 {
             Storage::Flat(text) => Some(text),
-            Storage::Split(s) => match s.borrowed.get()? {
-                Borrowed::Whole(piece) => Some(piece.text()),
-                Borrowed::Pieces(_) => s.exact.get().map(|text| &***text),
-            },
+            Storage::Split(split) => split.contiguous(),
         }
     }
 
@@ -437,9 +146,8 @@ impl Revision {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// Address of this revision's owner. Stable across contiguous reads.
-    /// A weak lookup must still check `same` after upgrading its result,
-    /// since the allocator may reuse an address after the last drop.
+    /// A number for this text that no other living text has. A later one may
+    /// get it again, so a table that outlives its texts must check `same` too.
     pub fn identity(&self) -> usize {
         match &self.0 {
             Storage::Flat(text) => text.as_ptr() as usize,
@@ -447,6 +155,7 @@ impl Revision {
         }
     }
 
+    /// Whether both are clones of one text. Equal texts may still be two.
     pub fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (Storage::Flat(a), Storage::Flat(b)) => Arc::ptr_eq(a, b),
@@ -466,61 +175,36 @@ impl Revision {
             }
             Storage::Split(split) => split,
         };
-        if split.borrowed.get().is_none() {
-            let held = split.pieces.lock().unwrap().clone();
-            if let Some(pieces) = held {
-                return f(&pieces);
-            }
-        }
-        // A concurrent first borrow may have taken the directory and
-        // still be publishing it. Wait for that initialization to finish.
-        let borrowed = split.borrowed.wait();
-        match borrowed {
-            Borrowed::Whole(piece) => f(std::slice::from_ref(piece)),
-            Borrowed::Pieces(pieces) => f(pieces),
-        }
+        split.with_pieces(f)
     }
 
-    /// Borrow a range for the lifetime of the revision. A single-piece
-    /// range keeps the directory alive. A range spanning pieces requires
-    /// contiguous storage. Prefer `read` for temporary access.
+    /// A range to hold on to. It may join the text, or keep it in pieces for
+    /// as long as the revision lives. Prefer [`Self::read`] for a short look.
     pub fn slice(&self, range: Range<usize>) -> &str {
         match &self.0 {
             Storage::Flat(text) => &text[range],
-            Storage::Split(s) => match s.borrow(Some(range.clone()), true) {
-                Borrowed::Whole(piece) => &piece.text()[range],
-                Borrowed::Pieces(pieces) => {
-                    if let Some(whole) = s.exact.get() {
-                        return &whole[range];
-                    }
-                    containing(pieces, range.clone()).unwrap_or_else(|| &s.joined(pieces)[range])
-                }
-            },
+            Storage::Split(split) => split.slice(range),
         }
     }
 
-    /// Remember that `changes` made this text from `before`, so that nobody
-    /// has to compare the two. Short texts are compared.
+    /// Record that `changes` made this text from `before`, so that nobody has to
+    /// compare the two. Texts that are not edited in pieces are compared anyway.
     pub fn set_edit(&self, before: &Self, changes: TextChanges) {
         if self.same(before) {
             return;
         }
-        let (Storage::Split(split), Storage::Split(before)) = (&self.0, &before.0) else {
-            return;
-        };
-        let _ = split.made.set((before.serial, changes));
+        if let (Storage::Split(after), Storage::Split(before)) = (&self.0, &before.0) {
+            after.set_edit(before, changes);
+        }
     }
 
-    /// The recorded changes from this revision to `next`, without what they
-    /// left as it was.
+    /// The recorded changes from this text to `next`, without the parts of them
+    /// that put back what was there.
     fn recorded_changes(&self, next: &Self) -> Option<Vec<TextChange>> {
         let (Storage::Split(old), Storage::Split(new)) = (&self.0, &next.0) else {
             return None;
         };
-        let (before, changes) = new.made.get()?;
-        if *before != old.serial {
-            return None;
-        }
+        let changes = new.edit_from(old)?;
         let mut least = Vec::with_capacity(changes.len());
         for (at, change) in changes.with_old_starts() {
             let end = at + (change.old_end - change.start);
@@ -550,14 +234,13 @@ impl Revision {
         }
     }
 
-    /// One change that holds everything in which `next` differs. A retained
-    /// previous parse never forces a flat copy.
+    /// One change that holds everything in which `next` differs, without joining
+    /// either text. `None` when they are equal.
     pub fn change_to(&self, next: &Self) -> Option<TextChange> {
         self.changes_to(next)?.joined()
     }
 
-    /// The same minimal UTF-8 edit as TextChange::between, including for
-    /// repeated text.
+    /// [`TextChange::between`] the two texts, without joining either.
     fn compared_to(&self, next: &Self) -> Option<TextChange> {
         if let (Some(a), Some(b)) = (self.contiguous(), next.contiguous()) {
             return TextChange::between(a, b);
@@ -579,8 +262,8 @@ impl Revision {
         })
     }
 
-    /// Scan a stable sequence of chunks without pinning the directory after
-    /// the scan. The callback may reenter this revision or stop early.
+    /// Read the text chunk by chunk, without joining it. `read` may stop early
+    /// and may use the revision itself.
     pub fn with_chunks<T>(&self, read: impl FnOnce(&mut dyn Iterator<Item = &str>) -> T) -> T {
         if let Some(text) = self.contiguous() {
             return read(&mut std::iter::once(text));
@@ -588,6 +271,7 @@ impl Revision {
         self.with_pieces(|pieces| read(&mut pieces.iter().map(Piece::text)))
     }
 
+    /// [`Self::with_chunks`] for reading all of them.
     pub fn for_each_chunk(&self, visit: impl FnMut(&str)) {
         self.with_chunks(|chunks| chunks.for_each(visit))
     }
@@ -633,8 +317,7 @@ impl Revision {
         })
     }
 
-    /// Search across piece boundaries without joining the revision. The
-    /// overlap contains at most one marker minus a byte on either side.
+    /// Whether the text contains `marker`, without joining it.
     pub fn contains_str(&self, marker: &str) -> bool {
         if marker.is_empty() || marker.len() > self.len() {
             return marker.is_empty();
@@ -670,7 +353,8 @@ impl Revision {
         })
     }
 
-    /// Borrow the requested bytes, joining only a range that crosses pieces.
+    /// Look at a range, or `None` when it is not one of this text. Only a range
+    /// across an edit is copied.
     pub fn read<T>(&self, range: Range<usize>, f: impl FnOnce(&str) -> T) -> Option<T> {
         if range.start > range.end || range.end > self.len() {
             return None;
@@ -700,8 +384,10 @@ impl Revision {
         })
     }
 
-    /// Boundaries are checked even for deletes. Adjacent small fragments
-    /// coalesce, so a typing run doesn't create one piece per character.
+    /// The text with `range` replaced, or `None` when the range is not one of
+    /// this text or cuts a character. Large texts are not copied: the new one
+    /// shares what is the same, and typing on grows one piece instead of adding
+    /// one for each character.
     pub fn replace(&self, range: Range<usize>, text: &str) -> Option<Self> {
         if range.start > range.end || range.end > self.len() {
             return None;
@@ -781,22 +467,14 @@ impl Revision {
                     next.iter().map(Piece::text),
                 ))));
             }
-            Some(Self(Storage::Split(Arc::new(Split {
-                len,
-                editable: matches!(&self.0, Storage::Split(s) if s.editable),
-                syntax: Syntax::default(),
-                pieces: Mutex::new(Some(Arc::new(next))),
-                borrowed: OnceLock::new(),
-                exact: OnceLock::new(),
-                serial: next_serial(),
-                made: OnceLock::new(),
-            }))))
+            let editable = matches!(&self.0, Storage::Split(split) if split.editable);
+            Some(Self(Storage::Split(Arc::new(Split::new(
+                next, len, editable,
+            )))))
         })
     }
-}
 
-impl Revision {
-    /// Compare a temporary byte range without joining pieces or pinning them.
+    /// Whether `text` is what follows at `start`, without joining.
     pub fn matches_at(&self, start: usize, text: &str) -> bool {
         if start > self.len() || text.len() > self.len() - start {
             return false;
@@ -822,9 +500,11 @@ impl Revision {
         })
     }
 
+    /// Compare with a plain text, without joining.
     pub fn equals(&self, text: &str) -> bool {
         if let Storage::Flat(current) = &self.0 {
-            return std::ptr::eq(&current.text, text) || current.text == *text;
+            let current: &str = current;
+            return std::ptr::eq(current, text) || current == text;
         }
         self.len() == text.len()
             && self.with_pieces(|pieces| {
@@ -877,367 +557,5 @@ impl PartialEq<Revision> for Arc<str> {
 impl PartialEq<Arc<str>> for Revision {
     fn eq(&self, other: &Arc<str>) -> bool {
         self.equals(other)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The allocation of a text nobody has edited.
-    fn allocation(revision: &Revision) -> std::sync::Weak<Text> {
-        match &revision.0 {
-            Storage::Flat(text) => Arc::downgrade(text),
-            Storage::Split(_) => panic!("a new text is flat"),
-        }
-    }
-
-    #[test]
-    fn a_text_and_its_syntax_share_one_allocation() {
-        for text in ["", "x", "雪", &"{\"a\": 1}".repeat(2000)] {
-            let revision = Revision::from(text);
-            assert_eq!(&*revision, text);
-            assert_eq!(revision.json_syntax(), JsonSyntax::Unknown);
-            let shared = revision.clone();
-            shared.set_json_syntax(true);
-            assert_eq!(revision.json_syntax(), JsonSyntax::Clean);
-            shared.set_json_syntax(false);
-            assert_eq!(revision.json_syntax(), JsonSyntax::HasIssues);
-            // Equal text elsewhere has its own byte.
-            assert_eq!(Revision::from(text).json_syntax(), JsonSyntax::Unknown);
-            assert_eq!(
-                std::mem::size_of_val(&*allocation(&revision).upgrade().unwrap()),
-                text.len() + 1
-            );
-        }
-        assert_eq!(std::mem::size_of::<Revision>(), 16);
-    }
-
-    /// An edit is another text, also when it reuses the bytes of the old one.
-    #[test]
-    fn an_edit_forgets_what_was_known_about_the_old_text() {
-        for (size, editable) in [(100, false), (9000, false), (90_000, true)] {
-            let text = format!("[{}]", " ".repeat(size));
-            let mut revision = if editable {
-                Revision::editable(text)
-            } else {
-                Revision::from(text)
-            };
-            for _ in 0..4 {
-                revision.set_json_syntax(true);
-                let at = revision.len() - 1;
-                revision = revision.replace(at..at, " ").unwrap();
-                assert_eq!(revision.json_syntax(), JsonSyntax::Unknown);
-                // Joins the pieces, in place where it can.
-                assert!(revision.ends_with(" ]"));
-                assert_eq!(revision.json_syntax(), JsonSyntax::Unknown);
-            }
-            // Deleting down to one piece must not find an old answer either.
-            revision.set_json_syntax(true);
-            let half = revision.len() / 2;
-            let short = revision.replace(half..revision.len(), "").unwrap();
-            assert_eq!(short.json_syntax(), JsonSyntax::Unknown);
-        }
-        // Undo that gives back the first text gives back what it knew.
-        let first = Revision::from("[1]".repeat(4000));
-        first.set_json_syntax(false);
-        let undone = first.replace(1..1, "2").unwrap().replace(1..2, "").unwrap();
-        assert!(undone.same(&first));
-        assert_eq!(undone.json_syntax(), JsonSyntax::HasIssues);
-    }
-
-    #[test]
-    fn compare_across_pieces_without_materializing() {
-        let r = Revision::from("a".repeat(8192))
-            .replace(4000..4001, "é🌿")
-            .unwrap();
-        assert!(r.matches_at(3999, "aé🌿a"));
-        assert!(!r.matches_at(3999, "aé🌿b"));
-        assert!(!r.matches_at(4001, "é"));
-        assert!(r.matches_at(r.len(), ""));
-        assert!(!r.matches_at(r.len(), "a"));
-        assert!(!r.matches_at(usize::MAX, ""));
-        assert!(r.contiguous().is_none());
-    }
-
-    #[test]
-    fn borrowed_ranges_survive_a_concurrent_flat_read() {
-        let original = Revision::editable("a雪\r\n😀".repeat(9000));
-        let split = original.replace(4..4, "😀").unwrap();
-        let borrowed = split.slice(1..4);
-        assert_eq!(borrowed.as_ptr(), original[1..4].as_ptr());
-        assert_eq!(split.slice(4..8), "😀");
-        assert!(split.contiguous().is_none());
-        let copy = split.clone();
-        let reader = std::thread::spawn(move || {
-            assert_eq!(copy.slice(1..10), "雪😀\r\n");
-            assert_eq!(copy.to_arc().as_ref(), copy.as_ref());
-            assert_eq!(copy.contiguous().unwrap().as_ptr(), copy.as_ptr());
-        });
-        reader.join().unwrap();
-        assert_eq!(borrowed, "雪");
-        assert_eq!(&original[..6], "a雪\r\n");
-    }
-
-    #[test]
-    fn markers_and_prefixes_span_several_pieces() {
-        let rev = Revision::from("a雪\r\n😀".repeat(9000))
-            .replace(4..4, "use")
-            .unwrap()
-            .replace(4..4, "@")
-            .unwrap();
-        for marker in [
-            "",
-            "a雪@use",
-            "雪@use\r\n😀",
-            "😀a雪@",
-            "😀a雪\r",
-            "@uses",
-            "a雪u",
-            "a雪@us\n",
-        ] {
-            let expected = "a雪@use\r\n😀a雪\r\n😀".contains(marker);
-            assert_eq!(rev.contains_str(marker), expected, "{marker}");
-        }
-        assert_eq!(rev.read_from(1, |s, _| s.find('😀')), Some(9));
-        assert_eq!(rev.read_from(2, |_, _| Some(())), None);
-        assert!(rev.contiguous().is_none());
-    }
-
-    #[test]
-    fn split_changes_match_flat_utf8_edits_in_both_directions() {
-        let mut text = "aé雪🦀aaaaaaaa".repeat(640);
-        let mut current = Revision::from(text.as_str());
-        let mut state = 101u32;
-        let mut random = || {
-            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
-            state as usize
-        };
-        for i in 0..512 {
-            let mut start = match i % 8 {
-                0 => 0,
-                1 => text.len(),
-                _ => random() % text.len(),
-            };
-            while !text.is_char_boundary(start) {
-                start -= 1;
-            }
-            let mut end = (start + random() % 7).min(text.len());
-            while !text.is_char_boundary(end) {
-                end += 1;
-            }
-            let insert = ["", "aa", "ê", "雪", "🦁", "🦀a", "ab", "aaaa"][random() % 8];
-            let next = current.replace(start..end, insert).unwrap();
-            let mut expected = text.clone();
-            expected.replace_range(start..end, insert);
-            let split = next.contiguous().is_none();
-            assert_eq!(
-                current.change_to(&next),
-                TextChange::between(&text, &expected)
-            );
-            assert_eq!(
-                next.change_to(&current),
-                TextChange::between(&expected, &text)
-            );
-            assert_eq!(next.change_to(&Revision::from(expected.as_str())), None);
-            assert_eq!(next.contiguous().is_none(), split);
-            current = next;
-            text = expected;
-        }
-    }
-
-    #[test]
-    fn undo_rejoins_the_original_and_large_deletes_release_it() {
-        let source = Revision::from("abc".repeat(8192));
-        let weak = allocation(&source);
-        let undo = source
-            .replace(1..1, "雪")
-            .unwrap()
-            .replace(1..4, "")
-            .unwrap();
-        assert!(source.same(&undo));
-        let short = undo.replace(1..18001, "").unwrap();
-        drop((source, undo));
-        assert_eq!(short.len(), 6576);
-        assert!(weak.upgrade().is_none());
-    }
-
-    #[test]
-    fn contiguous_reads_keep_the_long_side_in_place() {
-        let mut expected = "😀a雪".repeat(12_000);
-        let mut revision = Revision::editable(expected.clone());
-        for i in 0..40 {
-            let at = if i % 2 == 0 { 4 } else { expected.len() - 3 };
-            let old = revision.as_ptr() as usize;
-            let edit = if i % 4 < 2 { "é" } else { "" };
-            let start = if i % 4 == 3 { at - 2 } else { at };
-            let end = if i % 4 == 2 { start + 2 } else { at };
-            revision = revision.replace(start..end, edit).unwrap();
-            expected.replace_range(start..end, edit);
-            assert_eq!(revision.as_ref(), expected);
-            let delta = if i % 2 == 0 {
-                end as isize - start as isize - edit.len() as isize
-            } else {
-                0
-            };
-            assert_eq!(revision.as_ptr() as usize, old.wrapping_add_signed(delta));
-        }
-        let previous = revision.clone();
-        revision = revision.replace(4..5, "λ").unwrap();
-        assert_eq!(previous.as_ref(), expected);
-        expected.replace_range(4..5, "λ");
-        assert_eq!(revision.as_ref(), expected);
-        assert_eq!(previous.as_ref(), "😀a雪".repeat(12_000));
-        assert_eq!(revision.to_arc().as_ref(), expected);
-    }
-
-    #[test]
-    fn consecutive_whole_reads_renew_space_after_exhaustion() {
-        let mut expected = "雪".repeat(32_000);
-        let mut rev = Revision::editable(expected.clone());
-        let mut moves = 0;
-        for _ in 0..150 {
-            let old = rev.as_ptr();
-            rev = rev.replace(3..3, "a").unwrap();
-            expected.insert(3, 'a');
-            rev.read(0..rev.len(), |text| {
-                assert_eq!(text, expected);
-                moves += usize::from(text.as_ptr().wrapping_add(1) != old);
-            })
-            .unwrap();
-        }
-        assert_eq!(moves, 2);
-    }
-
-    #[test]
-    fn insertions_at_both_ends_and_same_size_shared_reads_reuse_storage() {
-        let input = "雪".repeat(32_000);
-        let mut rev = Revision::editable(input.clone());
-        let addr = rev.as_ptr();
-        rev = rev.replace(0..0, "α").unwrap();
-        assert_eq!(rev.as_ptr().wrapping_add(2), addr);
-        rev = rev.replace(rev.len()..rev.len(), "β").unwrap();
-        assert_eq!(rev.as_ptr().wrapping_add(2), addr);
-        assert_eq!(rev.as_ref(), format!("α{input}β"));
-        assert_eq!(rev.to_arc().as_ref(), rev.as_ref());
-        let mut exact = Revision::from(input);
-        let ptr = exact.as_ptr();
-        exact = exact.replace(6..9, "abc").unwrap();
-        assert_eq!(exact.as_ptr(), ptr);
-        assert_eq!(&exact[6..9], "abc");
-    }
-
-    #[test]
-    fn full_scans_preserve_pieces_and_allow_reentrant_reads() {
-        let input = Revision::from("😀\r\n".repeat(4096));
-        let weak = allocation(&input);
-        let rev = input.replace(4..6, "雪").unwrap();
-        drop(input);
-        let expected = "😀雪".to_owned() + &"😀\r\n".repeat(4095);
-        let mut output = String::new();
-        rev.for_each_chunk(|chunk| output.push_str(chunk));
-        assert_eq!(output, expected);
-        assert!(weak.upgrade().is_some(), "scan flattened the revision");
-        output.clear();
-        rev.for_each_chunk(|chunk| {
-            assert_eq!(rev.as_ref(), expected);
-            output.push_str(chunk);
-        });
-        assert_eq!(output, expected);
-        assert!(weak.upgrade().is_none());
-    }
-
-    #[test]
-    fn edits_are_independent_and_conversion_releases_old_storage() {
-        let mut rev = Revision::from("😀a\r\n".repeat(4096));
-        let weak = allocation(&rev);
-        let mut expected = rev.to_string();
-        for i in 0..250 {
-            let at = expected.floor_char_boundary((i * 401) % expected.len());
-            let end = expected.ceil_char_boundary(at + i % 4);
-            let inserted = ["x", "雪", "\r\n", ""][i % 4];
-            let next = rev.replace(at..end, inserted).unwrap();
-            assert!(rev.equals(&expected));
-            expected.replace_range(at..end, inserted);
-            assert!(next.equals(&expected));
-            assert_eq!(
-                next.read(at..at + inserted.len(), str::to_owned).as_deref(),
-                Some(inserted)
-            );
-            rev = next;
-        }
-        assert!(weak.upgrade().is_some());
-        assert_eq!(rev.as_ref(), expected);
-        assert!(weak.upgrade().is_none());
-    }
-
-    /// Edits at several places, one after another, some at places that
-    /// earlier ones touched or that put back what was there.
-    #[test]
-    fn recorded_edits_are_the_changes_between_any_two_versions() {
-        let mut seed = 7usize;
-        let mut next = |bound: usize| {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            (seed >> 33) % bound
-        };
-        let mut apart = 0;
-        for round in 0..60 {
-            let mut versions = vec![Revision::editable("ab雪 ".repeat(1500 + round * 400))];
-            for _ in 0..40 {
-                let before = versions.last().unwrap();
-                let (mut text, mut changes) = (before.clone(), TextChanges::default());
-                let mut known = text.to_string();
-                for _ in 0..=next(4) {
-                    let mut start = next(known.len());
-                    let mut end = (start + [0, 0, 3, 40][next(4)]).min(known.len());
-                    while !known.is_char_boundary(start) {
-                        start -= 1;
-                    }
-                    while !known.is_char_boundary(end) {
-                        end += 1;
-                    }
-                    let same = known[start..end].to_owned();
-                    let new = ["x", "", "雪", "ab雪 ", &same][next(5)];
-                    text = text.replace(start..end, new).unwrap();
-                    known.replace_range(start..end, new);
-                    changes.push(TextChange {
-                        start: start as u32,
-                        old_end: end as u32,
-                        new_end: (start + new.len()) as u32,
-                    });
-                }
-                assert_eq!(&*text, known);
-                text.set_edit(before, changes);
-                versions.push(text);
-            }
-            for _ in 0..40 {
-                let old = next(versions.len());
-                let new = (old + next(3)).min(versions.len() - 1);
-                let (old, new) = (&versions[old], &versions[new]);
-                let Some(changes) = old.changes_to(new) else {
-                    assert_eq!(&**old, &**new);
-                    continue;
-                };
-                apart += usize::from(changes.len() > 1);
-                let mut text = old.to_string();
-                let mut end = 0;
-                for change in changes.iter() {
-                    assert!(
-                        change.start >= end && change.start < change.old_end.max(change.new_end)
-                    );
-                    end = change.new_end;
-                    let typed = &new[change.start as usize..change.new_end as usize];
-                    text.replace_range(change.start as usize..change.old_end as usize, typed);
-                }
-                assert_eq!(text, **new);
-                // In repeated text an insertion has several places.
-                let whole = old.change_to(new).unwrap();
-                let mut text = old.to_string();
-                let typed = &new[whole.start as usize..whole.new_end as usize];
-                text.replace_range(whole.start as usize..whole.old_end as usize, typed);
-                assert_eq!(text, **new);
-            }
-        }
-        assert!(apart > 100, "{apart}");
     }
 }

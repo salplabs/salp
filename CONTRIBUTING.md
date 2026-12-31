@@ -56,6 +56,19 @@ pnpm verify full --dry-run           # only show the commands
 - `--profile fast-release` gives you an optimized build that rebuilds in seconds. It can be up to 10% slower than `--release`, so use `cargo bench` to decide whether a change is faster.
 - Set `CARGO_PROFILE_DEV_OPT_LEVEL=0` to step through code in a debugger.
 
+## Unsafe code and untrusted input
+
+The text type in `salp_revision` needs `unsafe` code to edit large texts in place. The comment at each block names the rule it relies on. After changing it, run its tests in [Miri](https://github.com/rust-lang/miri), which finds undefined behavior and data races:
+
+```sh
+rustup toolchain install nightly --component miri,rust-src
+cargo +nightly miri test -p salp_revision
+```
+
+Miri tries one order of threads per run. `MIRIFLAGS=-Zmiri-many-seeds=0..32` tries more of them.
+
+The [fuzz targets](fuzz/README.md) cover the same text type and the parsers and decoders that read files we did not write.
+
 ## Bedrock data
 
 Schemas, commands and other game data live in `crates/bedrock/bedrock_data`. Run `cargo bedrock-data` after you change them. Salp tells you when the compiled file is out of date.
