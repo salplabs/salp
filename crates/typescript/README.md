@@ -24,9 +24,10 @@ and cache directories are excluded during capture.
 ## Standard library
 
 `build.rs` takes TypeScript's `lib.*.d.ts` files from the pinned tsrs crate and
-stores repeated runs of lines once; `lib.webworker.d.ts` is mostly text from
-`lib.dom.d.ts`. `src/library.rs` joins the pieces when the compiler or editor
-reads a file. Every file, its comments and its positions stay identical to
+stores each as a zstd frame of its own. `src/library.rs` decodes a file with
+`salp_zstd` when the compiler or editor reads it, and keeps no decoded copy.
+`lib.webworker.d.ts` is mostly text from `lib.dom.d.ts`, so its frame refers to
+that file. Every file, its comments and its positions stay identical to
 upstream, and no `lib` option is removed. The `noembed` feature of `tsrs_vfs`
 only drops the second, plain copy: Salp never reads libraries from disk.
 

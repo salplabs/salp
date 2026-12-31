@@ -26,10 +26,10 @@ Produces separate `core`, `scene`, and `editor` ES modules.
   either raw geometry or a structured-cloned `CompiledBedrockGeometry` directly.
 - `@salplabs/model-viewer/editor` — `ModelEditorViewport`, the Pyrosome-backed IDE canvas runtime.
 
-## Breaking migration
+## Viewport or renderer
 
-Use `ModelEditorViewport` from the editor entry point instead of constructing
-`StandaloneModelViewer`. Hosts that render models outside an editor should compile
+Use `ModelEditorViewport` from the editor entry point to show a model in an
+editor. Hosts that render models outside an editor should compile
 once with `compileBedrockGeometry` and pass the result through their renderer
 adapter. Block definitions, permutations, placement, culling, and material-instance
 policy remain host responsibilities.

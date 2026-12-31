@@ -88,8 +88,8 @@ edits can reuse unchanged modules and native chunks. Native emission requests us
 numbering and stable per-module helper names; adding a peer does not invalidate
 unrelated static chunks. `LinkQueries` provides retained normalization, interface
 analysis and linked-body stages for both flat linking and native validation.
-Interface results omit bodies and maps, allowing their values to backdate across
-body-only edits. Linked bodies depend on the module's own source and relevant
+Interface results omit bodies and maps, so they stay equal across body-only
+edits. Linked bodies depend on the module's own source and relevant
 binding surfaces. Export-group resolution and final flat emission remain
 entry-scoped. Typed artifacts feed the project's existing output transaction.
 
