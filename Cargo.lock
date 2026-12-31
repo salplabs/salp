@@ -5396,6 +5396,7 @@ dependencies = [
  "salp_project_config",
  "salp_revision",
  "salp_text",
+ "self_cell",
  "serde_json",
  "thiserror 2.0.24",
 ]

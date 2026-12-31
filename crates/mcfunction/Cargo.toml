@@ -12,6 +12,7 @@ salp_bedrock_catalog.workspace = true
 salp_bedrock_data.workspace = true
 salp_language_analysis.workspace = true
 salp_fs = { workspace = true }
+self_cell.workspace = true
 lsp-types = { workspace = true }
 salp_text = { workspace = true }
 salp_json = { workspace = true }

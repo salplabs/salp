@@ -5,6 +5,9 @@
 //! metadata rows are stored once, so equal ids mean equal contents.
 //! [`Table::load`] checks every index, and reads need no further checks.
 
+use std::ops::Range;
+use std::sync::Arc;
+
 use salp_bedrock_data::DataBytes;
 
 /// Changes with the table's layout.
@@ -138,19 +141,22 @@ const RUNS: [(Column, usize, Column); 5] = [
 /// The version, then the rows of each column.
 const HEADER: usize = 4 * (1 + COLUMNS);
 
+/// The bytes of a table and what [`Table::load`] found in them. Clones share both.
 #[derive(Clone)]
-pub(crate) struct Table {
-    /// The rows that binding a command reads, resolved once. They borrow from
-    /// `bytes`: private fields and accessors must not hand them out for longer.
-    hot: Hot<'static>,
-    bytes: DataBytes,
-    /// Where each column starts, then where the text does.
-    starts: [u32; COLUMNS + 1],
-    rows: [u32; COLUMNS],
-}
+pub(crate) struct Table(Arc<Loaded>);
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Hot<'a> {
+self_cell::self_cell!(
+    struct Loaded {
+        owner: DataBytes,
+        #[covariant]
+        dependent: Columns,
+    }
+);
+
+/// Where everything is in the bytes. Binding a command reads thousands of rows,
+/// so the columns it needs are resolved once: finding them through `starts` for
+/// each row took up to a fifth more instructions.
+pub(crate) struct Columns<'a> {
     pub names: &'a [[u8; 10]],
     pub commands: &'a [[u8; 12]],
     pub arguments: &'a [[u8; 8]],
@@ -159,7 +165,12 @@ pub(crate) struct Hot<'a> {
     ends: &'a [[u8; 4]],
     lists: &'a [[u8; 2]],
     items: &'a [[u8; 2]],
-    text: &'a [u8],
+    /// All strings, one after another.
+    text: &'a str,
+    bytes: &'a [u8],
+    /// Where each column starts, then where the text does.
+    starts: [u32; COLUMNS + 1],
+    rows: [u32; COLUMNS],
 }
 
 impl std::fmt::Debug for Table {
@@ -168,9 +179,9 @@ impl std::fmt::Debug for Table {
     }
 }
 
-impl Table {
-    /// The table in `bytes`, or `None` when they are not one of this version.
-    pub(crate) fn load(bytes: DataBytes) -> Option<Self> {
+impl<'a> Columns<'a> {
+    /// `None` when the bytes are too short, of another version or no UTF-8.
+    fn find(bytes: &'a [u8]) -> Option<Self> {
         let word = |at: usize| {
             let bytes = bytes.get(at..at + 4)?;
             Some(u32::from_le_bytes(bytes.try_into().ok()?))
@@ -188,17 +199,7 @@ impl Table {
             at = at.checked_add(size).filter(|&end| end <= bytes.len())?;
         }
         starts[COLUMNS] = at as u32;
-        let mut table = Self {
-            hot: Hot::default(),
-            bytes,
-            starts,
-            rows,
-        };
-        // SAFETY: the bytes are behind an `Arc` that `table` and each of its
-        // clones hold for as long as they have this, and nothing changes or
-        // moves them. `hot` hands them out for a borrow of the table only.
-        let bytes: &'static [u8] = unsafe { &*std::ptr::from_ref::<[u8]>(&table.bytes) };
-        table.hot = Hot {
+        Some(Self {
             names: rows_in(bytes, &starts, Names),
             commands: rows_in(bytes, &starts, Commands),
             arguments: rows_in(bytes, &starts, Arguments),
@@ -207,22 +208,52 @@ impl Table {
             ends: rows_in(bytes, &starts, Strings),
             lists: rows_in(bytes, &starts, Lists),
             items: rows_in(bytes, &starts, Items),
-            text: &bytes[at..],
-        };
+            text: std::str::from_utf8(&bytes[at..]).ok()?,
+            bytes,
+            starts,
+            rows,
+        })
+    }
+
+    /// Where string `id` is in the text. Panics when there is no such string.
+    #[inline]
+    fn span(&self, id: u16) -> Range<usize> {
+        let end = |id: usize| u32::from_le_bytes(self.ends[id]) as usize;
+        let id = usize::from(id);
+        let start = if id == 0 { 0 } else { end(id - 1) };
+        start..end(id)
+    }
+
+    #[inline]
+    fn string(&self, id: u16) -> &'a str {
+        &self.text[self.span(id)]
+    }
+
+    /// Whether string `id` is `value`. Searches ask this of many strings, and
+    /// equal bytes need no check that they are whole characters.
+    #[inline]
+    pub(crate) fn is(&self, id: u16, value: &str) -> bool {
+        self.text.as_bytes()[self.span(id)] == *value.as_bytes()
+    }
+}
+
+impl Table {
+    /// The table in `bytes`, or `None` when they are not one of this version.
+    pub(crate) fn load(bytes: DataBytes) -> Option<Self> {
+        let loaded = Loaded::try_new(bytes, |bytes| Columns::find(bytes).ok_or(())).ok()?;
+        let table = Self(Arc::new(loaded));
         table.check().then_some(table)
     }
 
     #[inline]
-    pub(crate) fn hot(&self) -> &Hot<'_> {
-        &self.hot
+    pub(crate) fn columns(&self) -> &Columns<'_> {
+        self.0.borrow_dependent()
     }
 
     fn check(&self) -> bool {
-        let Ok(text) = std::str::from_utf8(self.hot.text) else {
-            return false;
-        };
+        let text = self.columns().text;
         let mut end = 0;
-        for next in self.hot.ends {
+        for next in self.columns().ends {
             let next = u32::from_le_bytes(*next) as usize;
             if next < end || !text.is_char_boundary(next) {
                 return false;
@@ -255,8 +286,8 @@ impl Table {
 
     /// The ids or numbers in one field of every row.
     fn field(&self, column: usize, field: usize) -> impl Iterator<Item = u16> + '_ {
-        let rows = self.starts[column] as usize..self.starts[column + 1] as usize;
-        self.bytes[rows]
+        let Columns { bytes, starts, .. } = self.columns();
+        bytes[starts[column] as usize..starts[column + 1] as usize]
             .chunks_exact(2 * FIELDS[column].len())
             .map(move |row| u16::from_le_bytes([row[2 * field], row[2 * field + 1]]))
     }
@@ -276,46 +307,42 @@ impl Table {
 
     #[cfg(test)]
     pub(crate) fn shares_bytes_with(&self, other: &Self) -> bool {
-        std::ptr::eq(self.bytes.as_ptr(), other.bytes.as_ptr())
+        std::ptr::eq(self.columns().bytes, other.columns().bytes)
     }
 
     #[inline]
     pub(crate) fn rows(&self, column: Column) -> usize {
-        self.rows[column as usize] as usize
+        self.columns().rows[column as usize] as usize
     }
 
     #[inline]
     pub(crate) fn get(&self, column: Column, row: usize, field: usize) -> u16 {
+        let Columns { bytes, starts, .. } = self.columns();
         let width = FIELDS[column as usize].len();
-        let at = self.starts[column as usize] as usize + 2 * (row * width + field);
-        let word = &self.bytes[at..at + 2];
+        let at = starts[column as usize] as usize + 2 * (row * width + field);
+        let word = &bytes[at..at + 2];
         u16::from_le_bytes([word[0], word[1]])
     }
 
     /// The row of `Names` that holds `name`, or [`NONE`].
     pub(crate) fn name(&self, name: &str) -> u16 {
-        let slots = self.hot.slots;
+        let columns = self.columns();
+        let slots = columns.slots;
         let first = hash(name);
         // Tables have free slots; the bound is for damaged ones.
         for step in 0..slots.len() {
             let id = u16::from_le_bytes(slots[(first + step) & (slots.len() - 1)]);
-            if id == NONE || self.string(field(&self.hot.names[usize::from(id)], 0)) == name {
+            if id == NONE || columns.is(field(&columns.names[usize::from(id)], 0), name) {
                 return id;
             }
         }
         NONE
     }
 
+    /// String `id`. Panics when the table has no such string.
     #[inline]
     pub(crate) fn string(&self, id: u16) -> &str {
-        let Hot { ends, text, .. } = self.hot;
-        let end = |id: usize| u32::from_le_bytes(ends[id]) as usize;
-        let id = usize::from(id);
-        let start = if id == 0 { 0 } else { end(id - 1) };
-        let bytes = &text[start..end(id)];
-        // SAFETY: `check`, which `load` runs, found the text to be UTF-8 and
-        // every end to be a character boundary in it.
-        unsafe { std::str::from_utf8_unchecked(bytes) }
+        self.columns().string(id)
     }
 
     pub(crate) fn maybe_string(&self, id: u16) -> Option<&str> {
@@ -324,13 +351,14 @@ impl Table {
 
     #[inline]
     pub(crate) fn list(&self, id: u16) -> Values<'_> {
-        let Hot { lists, items, .. } = self.hot;
+        let columns = self.columns();
+        let Columns { lists, items, .. } = columns;
         let end = |id: usize| usize::from(u16::from_le_bytes(lists[id]));
         let items = match usize::from(id) {
             0 => &[],
             id => &items[end(id - 1)..end(id)],
         };
-        Values { table: self, items }
+        Values { columns, items }
     }
 }
 
@@ -366,7 +394,7 @@ pub(crate) fn field(row: &[u8], field: usize) -> u16 {
 /// The strings of one list, in order.
 #[derive(Clone)]
 pub struct Values<'a> {
-    table: &'a Table,
+    columns: &'a Columns<'a>,
     items: &'a [[u8; 2]],
 }
 
@@ -377,7 +405,8 @@ impl<'a> Values<'a> {
     }
 
     pub fn contains(&self, value: &str) -> bool {
-        self.clone().any(|item| item == value)
+        let mut items = self.items.iter();
+        items.any(|id| self.columns.is(u16::from_le_bytes(*id), value))
     }
 }
 
@@ -388,7 +417,7 @@ impl<'a> Iterator for Values<'a> {
     fn next(&mut self) -> Option<&'a str> {
         let (id, items) = self.items.split_first()?;
         self.items = items;
-        Some(self.table.string(u16::from_le_bytes(*id)))
+        Some(self.columns.string(u16::from_le_bytes(*id)))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -546,7 +575,7 @@ mod tests {
                         Id(Lists) => table.list(id).map(str::len).sum(),
                         _ => 0,
                     };
-                    assert!(length <= table.bytes.len() * table.rows(Items).max(1));
+                    assert!(length <= table.columns().bytes.len() * table.rows(Items).max(1));
                 }
             }
         }
@@ -558,6 +587,17 @@ mod tests {
         read(&Table::load(bytes.clone().into()).unwrap());
         for end in 0..bytes.len() {
             assert!(Table::load(bytes[..end].to_vec().into()).is_none(), "{end}");
+        }
+    }
+
+    #[test]
+    fn an_id_the_table_does_not_have_never_gives_a_string() {
+        let table = Table::load(bytes().into()).unwrap();
+        let count = table.rows(Strings) as u16;
+        assert!(!table.string(count - 1).is_empty());
+        for id in [count, count + 1, NONE] {
+            let read = std::panic::AssertUnwindSafe(|| table.string(id).len());
+            assert!(std::panic::catch_unwind(read).is_err(), "{id}");
         }
     }
 

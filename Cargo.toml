@@ -25,6 +25,7 @@ salp_image_codec = { path = "crates/image_codec" }
 salp_bundler = { path = "crates/bundler" }
 salp_language_analysis = { path = "crates/language_analysis" }
 smallvec = "1.16.7"
+self_cell = "1.3.0"
 memchr = "2.8.4"
 salp_protocol = { path = "crates/protocol" }
 salp_knowledge = { path = "crates/knowledge" }

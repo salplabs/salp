@@ -183,14 +183,14 @@ impl CommandCatalog {
         Commands {
             catalog: self,
             first: rows.start,
-            rows: &self.table.hot().commands[rows],
+            rows: &self.table.columns().commands[rows],
         }
     }
 
     /// The commands (`first` 1) or subcommands (`first` 3) of a name.
     #[inline]
     fn run(&self, name: u16, first: usize) -> Commands<'_> {
-        let Some(name) = self.table.hot().names.get(usize::from(name)) else {
+        let Some(name) = self.table.columns().names.get(usize::from(name)) else {
             return self.visible(0..0);
         };
         let start = usize::from(field(name, first));
@@ -209,7 +209,7 @@ impl CommandCatalog {
         let first = usize::from(first);
         Arguments {
             catalog: self,
-            rows: &self.table.hot().arguments[first..first + usize::from(count)],
+            rows: &self.table.columns().arguments[first..first + usize::from(count)],
         }
     }
 
@@ -281,7 +281,7 @@ impl<'a> Command<'a> {
     pub fn name(self) -> &'a str {
         let table = &self.catalog.table;
         table.string(field(
-            &table.hot().names[usize::from(field(self.row, 0))],
+            &table.columns().names[usize::from(field(self.row, 0))],
             0,
         ))
     }
@@ -359,8 +359,9 @@ impl<'a> Fields<'a> {
 
     /// The first field called `name`, with a number no other field has.
     pub(crate) fn find(self, name: &str) -> Option<(usize, CommandArgument<'a>)> {
+        let columns = self.0.catalog.table.columns();
         let mut fields = self.0.iter().enumerate();
-        fields.find(|(_, field)| field.name() == name && field.exists())
+        fields.find(|(_, field)| columns.is(field.field(0), name) && field.exists())
     }
 }
 
@@ -402,7 +403,7 @@ impl<'a> CommandArgument<'a> {
     #[inline]
     fn extra(self, field: usize) -> u16 {
         self::field(
-            &self.catalog.table.hot().extras[usize::from(self.field(3))],
+            &self.catalog.table.columns().extras[usize::from(self.field(3))],
             field,
         )
     }
@@ -711,7 +712,7 @@ impl CommandCatalog {
     /// The subcommands of `base` by name, overloads in catalog order.
     pub fn subcommands_for(&self, base: &str) -> impl Iterator<Item = Command<'_>> + use<'_> {
         let base = self.table.name(base);
-        self.visible(self.subcommands..self.table.hot().commands.len())
+        self.visible(self.subcommands..self.table.columns().commands.len())
             .filter(move |command| field(command.row, 5) == base)
     }
 
@@ -731,7 +732,7 @@ impl CommandCatalog {
 
     /// Every distinct command name, in order.
     pub fn all_command_names(&self) -> impl Iterator<Item = &str> {
-        let names = self.table.hot().names.iter().enumerate();
+        let names = self.table.columns().names.iter().enumerate();
         names
             .filter(|&(name, _)| self.run(name as u16, 1).next().is_some())
             .map(|(_, row)| self.table.string(field(row, 0)))
@@ -758,9 +759,10 @@ impl CommandCatalog {
         argument_type: ArgumentType<'_>,
     ) -> Option<CompletionSpec<'_>> {
         let table = &self.table;
+        let columns = table.columns();
         let find = |name: &str| {
             let row = (0..table.rows(Column::Types))
-                .find(|&row| table.string(table.get(Column::Types, row, 0)) == name)?;
+                .find(|&row| columns.is(table.get(Column::Types, row, 0), name))?;
             Some(self.completion(table.get(Column::Types, row, 1)))
         };
         let name = argument_type.name();
