@@ -9,7 +9,7 @@ import {
 } from '@salpland/ui'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import type { DialogueController } from './DialogueChoices'
-import type { DialogueCanvas } from './dialogueCanvas'
+import { DialogueCanvas } from './dialogueCanvas'
 
 const HEIGHT = 30
 export function DialogueScenes(props: { api: DialogueController; readOnly?: boolean }) {
@@ -291,28 +291,15 @@ export function DialogueScenes(props: { api: DialogueController; readOnly?: bool
 export function DialogueMap(props: { api: DialogueController }) {
   let place!: HTMLDivElement
   const [canvas, setCanvas] = createSignal<DialogueCanvas>()
-  const [error, setError] = createSignal(false)
   createEffect(
     () => props.api.file(),
     file => {
-      let disposed = false,
-        instance: DialogueCanvas | undefined
-      void import('./dialogueCanvas')
-        .then(({ DialogueCanvas }) => {
-          if (disposed) return
-          instance = new DialogueCanvas(file, index => props.api.selectedSceneIndex[1](index))
-          place.append(instance.view.element)
-          instance.view.measure()
-          setCanvas(instance)
-          setError(false)
-        })
-        .catch(() => {
-          if (!disposed) setError(true)
-        })
-      return () => {
-        disposed = true
-        instance?.dispose()
-      }
+      const map = new DialogueCanvas(file, index => props.api.selectedSceneIndex[1](index))
+      place.append(map.view.element)
+      // Its own observer would only know the size after this frame.
+      map.view.measure()
+      setCanvas(map)
+      return () => map.dispose()
     }
   )
   createEffect(
@@ -324,11 +311,6 @@ export function DialogueMap(props: { api: DialogueController }) {
   return (
     <div class="relative min-h-0 flex-1 overflow-hidden bg-[var(--salp-graph-canvas)]">
       <div ref={place} class="absolute inset-0" />
-      <Show when={error()}>
-        <p role="alert" class="relative p-4 text-xs">
-          Could not load the scene map.
-        </p>
-      </Show>
       <Show
         when={props.api.scenes().length}
         fallback={<p class="relative p-4 text-xs">Add a scene to see how choices connect.</p>}
