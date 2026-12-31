@@ -59,11 +59,11 @@ export class ProblemTable {
   private changed = new Uint32Array(64)
   /** The row of the folder around each path. */
   private parent = new Int32Array(64).fill(NONE)
-  /** Of the file itself. */
+  /** How many problems each file has itself. */
   private errors = new Uint32Array(64)
   private warnings = new Uint32Array(64)
   private infos = new Uint32Array(64)
-  /** Of everything in a folder. */
+  /** How many problems all files inside each folder have. */
   private errorsInside = new Uint32Array(64)
   private warningsInside = new Uint32Array(64)
   /** The language server reports by far the most, so what it has found is pooled. */

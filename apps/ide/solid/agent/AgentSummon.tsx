@@ -136,7 +136,7 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
     },
     { defer: true }
   )
-  // Asked for before this was here. Once settled, as `status` has to start idle.
+  // Somebody may have asked for the bar before this had loaded. `status` starts idle, so wait.
   onSettled(() =>
     untrack(() => {
       if (ui.state.summonSignal) show()

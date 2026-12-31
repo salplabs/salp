@@ -16,7 +16,7 @@ const MOST_PLACES = 200
 export type SerializedTabState = { version: number; value: JsonValue }
 /** The part of a state that only the editor knows while it is open. */
 export type TextPlace = { textSelection?: unknown; textScroll: unknown }
-/** The parts of a state that change without a word, because only the open editor knows them. */
+/** The parts of a state that change without the store being told. Only the open editor knows them. */
 const PLACES = ['textSelection', 'textScroll', 'jsonForm']
 type Entry = {
   lifetime: Lifetime

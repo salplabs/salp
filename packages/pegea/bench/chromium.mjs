@@ -25,7 +25,7 @@ export const median = values => values.toSorted((a, b) => a - b)[values.length >
 
 /**
  * Starts a browser that ends with this process, however that ends, and deletes its profile then.
- * `close` does both now. The `script` next to this file calls `runBrowser`.
+ * `close` does both earlier. `script` is a file next to this one that calls `runBrowser`.
  */
 export function startBrowser(script, args, pipes = []) {
   const path = fileURLToPath(new URL(script, import.meta.url))
