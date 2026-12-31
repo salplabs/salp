@@ -1,0 +1,272 @@
+//! Completion of `salp-ignore` comments, in every language: the keyword and
+//! the rules it can name, those reported where the comment applies first.
+
+use std::ops::Range;
+
+use lsp_types::{
+    Command, CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind,
+    Position, TextEdit,
+};
+use salp_syntax::{mentions_ignore, IgnoreSlot, IGNORE_KEYWORDS};
+
+use crate::analysis::Analysis;
+use crate::completion::TRIGGER_SUGGEST;
+use crate::documents::{byte_range_with_index, Document, Language};
+use crate::json_document::{line_end_offset, line_start_offset};
+use crate::rules::ignorable_rules;
+
+enum Slot<'a> {
+    /// The start of a comment, up to where a keyword can be typed.
+    Keyword(Range<usize>),
+    Rule(IgnoreSlot<'a>),
+}
+
+fn slot_at(document: &Document, position: Position) -> Option<Slot<'_>> {
+    let snapshot = document.effective_snapshot();
+    let source = document.text.as_ref();
+    let offset = snapshot.position_to_offset(source, position);
+    // Rules stand behind the keyword on its line, so nearly every request
+    // skips reading the file's comments.
+    if mentions_ignore(&source[line_start_offset(source, offset)..offset]) {
+        let trivia = snapshot.trivia(document.language, source);
+        let slot = salp_language_analysis::ignores(&document.uri, source, trivia)
+            .and_then(|ignores| ignores.slot_at(source, offset));
+        if let Some(slot) = slot {
+            return Some(Slot::Rule(slot));
+        }
+    }
+    salp_language_analysis::ignore_keyword_at(&document.uri, source, offset).map(Slot::Keyword)
+}
+
+/// Whether [`ignore_completion`] has the suggestions at `position`.
+pub(crate) fn completes_ignore(document: &Document, position: Position) -> bool {
+    slot_at(document, position).is_some()
+}
+
+/// The suggestions at `position`, or `None` outside of ignore comments.
+pub(crate) fn ignore_completion(
+    analysis: &Analysis,
+    document: &Document,
+    position: Position,
+) -> Option<Vec<CompletionItem>> {
+    let source = document.text.as_ref();
+    let lines = &document.effective_snapshot().line_index;
+    match slot_at(document, position)? {
+        Slot::Keyword(range) => {
+            let line_end = line_end_offset(source, range.end);
+            let has_rules = !source[range.end..line_end].trim().is_empty();
+            let range = byte_range_with_index(source, range, lines);
+            let effects = [
+                "Hides problems on the next line that the rules named here report.",
+                "Hides problems in this file that the rules named here report.",
+            ];
+            let items = IGNORE_KEYWORDS.iter().zip(effects);
+            let items = items.map(|(keyword, effect)| {
+                let mut item = item(keyword, CompletionItemKind::KEYWORD, range, effect.into());
+                if !has_rules {
+                    item.text_edit = Some(TextEdit::new(range, format!("{keyword} ")).into());
+                    item.command = Some(Command {
+                        title: "Suggest".into(),
+                        command: TRIGGER_SUGGEST.into(),
+                        arguments: None,
+                    });
+                }
+                item
+            });
+            Some(items.collect())
+        }
+        Slot::Rule(slot) => {
+            let reported = reported_rules(analysis, document, slot.line.as_ref());
+            let range = byte_range_with_index(source, slot.range, lines);
+            let languages = &analysis.languages;
+            let own = languages.rules().iter().map(|(id, _)| id.as_str());
+            let rules = ignorable_rules(slot.line.is_none(), own);
+            let rules = rules
+                .into_iter()
+                .filter(|rule| !slot.others.contains(&rule.as_str()));
+            let items = rules.map(|rule| {
+                let description = languages.rule_description(&rule).unwrap_or_default();
+                // A group can hide more than intended, so it comes last.
+                let order = match () {
+                    () if reported.contains(&rule) => 0,
+                    () if !rule.ends_with('*') => 1,
+                    () => 2,
+                };
+                CompletionItem {
+                    sort_text: Some(format!("{order}{rule}")),
+                    ..item(
+                        &rule,
+                        CompletionItemKind::VALUE,
+                        range,
+                        description.into_owned(),
+                    )
+                }
+            });
+            Some(items.collect())
+        }
+    }
+}
+
+/// The rules that report something on `line`, or anywhere without one.
+fn reported_rules(
+    analysis: &Analysis,
+    document: &Document,
+    line: Option<&Range<usize>>,
+) -> Vec<String> {
+    // Checking a script can take long, and one rule reports what that finds.
+    if document.language == Language::Script {
+        return vec!["std/typescript/check".into()];
+    }
+    let findings = analysis.text_findings(document, Some(Vec::new()));
+    let covered = findings.into_iter().filter(|finding| {
+        let start = finding.range.start;
+        line.is_none_or(|line| line.start <= start && start <= line.end)
+    });
+    covered.map(|finding| finding.rule).collect()
+}
+
+fn item(
+    label: &str,
+    kind: CompletionItemKind,
+    range: lsp_types::Range,
+    documentation: String,
+) -> CompletionItem {
+    CompletionItem {
+        label: label.into(),
+        kind: Some(kind),
+        documentation: Some(Documentation::MarkupContent(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: documentation,
+        })),
+        text_edit: Some(TextEdit::new(range, label.into()).into()),
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lsp_types::CompletionTextEdit;
+
+    /// The suggestions at `|` in `marked`, in their order, each with the line
+    /// it leaves.
+    fn complete(path: &str, language: &str, marked: &str) -> Vec<(String, String)> {
+        complete_in(&mut Analysis::try_new().unwrap(), path, language, marked)
+    }
+
+    fn complete_in(
+        analysis: &mut Analysis,
+        path: &str,
+        language: &str,
+        marked: &str,
+    ) -> Vec<(String, String)> {
+        let offset = marked.find('|').unwrap();
+        let source = marked.replacen('|', "", 1);
+        let uri = format!("file:///workspace/{path}");
+        analysis.open_document(uri.clone(), language.into(), 1, source.clone(), false);
+        let lines = crate::LineIndex::new(&source);
+        let position = lines.position(&source, offset);
+        let params = serde_json::json!({"textDocument": {"uri": uri}, "position": position});
+        // The server asks the script engine first.
+        let script = analysis.typescript_request("textDocument/completion", &params);
+        assert_eq!(script, None, "{marked}");
+        let (mut items, _) = analysis
+            .shared_completion_items_at(&uri, position, None, false)
+            .map(|(items, incomplete)| (items.to_vec(), incomplete))
+            .unwrap();
+        items.sort_by_key(|item| item.sort_text.clone());
+        let items = items.into_iter().map(|item| {
+            let Some(CompletionTextEdit::Edit(edit)) = item.text_edit else {
+                panic!("an edit");
+            };
+            let mut text = source.clone();
+            let at = |position| lines.offset(source.len(), position);
+            text.replace_range(at(edit.range.start)..at(edit.range.end), &edit.new_text);
+            let line = text.lines().nth(position.line as usize).unwrap();
+            (item.label, line.to_owned())
+        });
+        items.collect()
+    }
+
+    #[test]
+    fn every_language_completes_its_ignores() {
+        for (path, language, marker, rest) in [
+            ("BP/entities/a.json", "jsonc", "//", "{}"),
+            ("BP/functions/a.mcfunction", "mcfunction", "#", "say hi"),
+            ("RP/texts/en_US.lang", "lang", "##", "a=b"),
+            ("BP/scripts/a.ts", "typescript", "//", "let a;"),
+            ("a.molang", "molang", "//", "1"),
+            ("BP/entities/a.yaml", "yaml", "#", "a: 1"),
+        ] {
+            let items = complete(path, language, &format!("{marker} sa|\n{rest}"));
+            let expected = IGNORE_KEYWORDS.map(|word| (word.into(), format!("{marker} {word} ")));
+            assert_eq!(items, expected, "{path}");
+            let items = complete(
+                path,
+                language,
+                &format!("{marker} salp-ignore std/schema/deprecated, std/mo|: why\n{rest}"),
+            );
+            let rule = "std/molang/unknown-query";
+            let line = format!("{marker} salp-ignore std/schema/deprecated, {rule}: why");
+            assert!(items.contains(&(rule.into(), line)), "{path}: {items:?}");
+            let named = |(label, _): &(String, String)| label == "std/schema/deprecated";
+            assert!(!items.iter().any(named), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_keyword_with_rules_changes_alone() {
+        let items = complete("a.json", "jsonc", "// salp-ignore| std/molang/*\n{}");
+        assert_eq!(items[1].1, "// salp-ignore-file std/molang/*");
+    }
+
+    #[test]
+    fn rules_reported_on_the_line_come_first_and_groups_last() {
+        let items = complete(
+            "BP/functions/a.mcfunction",
+            "mcfunction",
+            "# salp-ignore |\nnotacommand",
+        );
+        assert_eq!(items[0].0, "std/mcfunction/command");
+        assert_eq!(items[1].0, "std/controller/array-name");
+        assert!(items.last().unwrap().0.ends_with("/*"));
+    }
+
+    #[test]
+    fn only_rules_the_comment_can_ignore_are_suggested() {
+        let labels = |keyword: &str| {
+            let items = complete("a.json", "jsonc", &format!("// {keyword} |\n{{}}"));
+            items
+                .into_iter()
+                .map(|(label, _)| label)
+                .collect::<Vec<_>>()
+        };
+        let line = labels("salp-ignore");
+        let file = labels("salp-ignore-file");
+        for rule in ["std/asset/unreferenced", "std/asset/*", "std/check/*"] {
+            assert!(!line.contains(&rule.to_owned()), "{rule}");
+            assert!(file.contains(&rule.to_owned()), "{rule}");
+        }
+        for rule in ["std/json/syntax", "std/json/*", "std/molang/parse"] {
+            assert!(!file.contains(&rule.to_owned()), "{rule}");
+        }
+        assert!(line.contains(&"std/*".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn rules_of_extensions_are_suggested() {
+        let manifest = r#"{"id":"todo","name":"Todo","version":"1.0.0","contributes":{"rules":[{"name":"no-todo","path":"todo.wasm","description":"No TODO."}]}}"#;
+        let fs = salp_fs::MemFs::with_files([
+            ("config.json", b"{}".as_slice()),
+            ("salp/extensions/todo/manifest.json", manifest.as_bytes()),
+        ]);
+        let mut analysis = Analysis::try_new().unwrap();
+        assert!(analysis.set_languages(crate::Languages::load(&fs).await));
+        let items = complete_in(&mut analysis, "a.json", "jsonc", "// salp-ignore to|\n{}");
+        for rule in ["todo/no-todo", "todo/*"] {
+            assert!(items.iter().any(|(label, _)| label == rule), "{items:?}");
+        }
+        let description = analysis.languages.rule_description("todo/no-todo");
+        assert_eq!(description.as_deref(), Some("No TODO."));
+    }
+}

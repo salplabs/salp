@@ -9,7 +9,7 @@ use salp_analysis::CompletionOrigin;
 use std::sync::Arc;
 
 use lsp_types::{Command, CompletionItem, CompletionParams, InsertTextFormat};
-use salp_analysis::plain_snippet;
+use salp_analysis::{plain_snippet, TRIGGER_SUGGEST};
 use serde::ser::{SerializeSeq, SerializeStruct};
 use serde_json::{json, Value};
 
@@ -248,9 +248,6 @@ impl Dispatcher {
         data["original"] = original;
     }
 }
-
-/// The standard command that asks the client to reopen completion.
-const TRIGGER_SUGGEST: &str = "editor.action.triggerSuggest";
 
 fn trigger_suggest_command() -> Command {
     Command {

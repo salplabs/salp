@@ -42,6 +42,7 @@ interface List {
   readonly defaults: lsp.CompletionList['itemDefaults']
   readonly isIncomplete: boolean
   readonly about: Snapshot
+  readonly names: readonly string[]
   readonly matcher: Matcher
   readonly isInString: boolean
 }
@@ -244,6 +245,7 @@ export class Completion {
       defaults,
       isIncomplete,
       about,
+      names,
       matcher: new Matcher(
         names,
         order,
@@ -262,7 +264,8 @@ export class Completion {
     const { head } = mainRange(selection)
     if (head < this.from || head - this.from > 256) return this.close()
     this.typed = text.slice(this.from, head)
-    if (!continuesList(this.file.languageId, this.typed, list.isInString)) return this.close()
+    const { languageId } = this.file
+    if (!continuesList(languageId, this.typed, list.isInString, list.names)) return this.close()
     const { matcher } = list
     matcher.filter(this.typed)
     // Nothing matches, but deleting a character can bring the list back.

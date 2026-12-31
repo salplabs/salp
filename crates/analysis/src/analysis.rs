@@ -1381,6 +1381,30 @@ impl Analysis {
                 },
             ));
         }
+        let configuration = (document.language == Language::Json)
+            .then(|| self.script_snapshot(Some(uri)))
+            .flatten()
+            .map_or(Some(Vec::new()), |scripts| {
+                scripts.findings(uri, &document.text)
+            });
+        Some((
+            document.version,
+            crate::FileFindings {
+                path: uri.to_owned(),
+                source: Arc::clone(&document.text),
+                findings: self.text_findings(document, configuration),
+            },
+        ))
+    }
+
+    /// The findings of a document that is no script, with those the script
+    /// engine has about it as `configuration`.
+    pub(crate) fn text_findings(
+        &self,
+        document: &Document,
+        configuration: Option<Vec<crate::Finding>>,
+    ) -> Vec<crate::Finding> {
+        let uri = document.uri.as_str();
         let snapshot =
             document.ensure_analysis_with_db(&self.bedrock, Some(&self.db), self.source_file(uri));
         let project_index = self.project_index_handle(uri);
@@ -1394,21 +1418,7 @@ impl Analysis {
                 self.source_file(uri),
             );
         }
-        let configuration = (document.language == Language::Json)
-            .then(|| self.script_snapshot(Some(uri)))
-            .flatten()
-            .map_or(Some(Vec::new()), |scripts| {
-                scripts.findings(uri, &document.text)
-            });
-        let findings = document_findings(&context, uri, document.language, snapshot, configuration);
-        Some((
-            document.version,
-            crate::FileFindings {
-                path: uri.to_owned(),
-                source: Arc::clone(&document.text),
-                findings,
-            },
-        ))
+        document_findings(&context, uri, document.language, snapshot, configuration)
     }
 }
 

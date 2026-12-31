@@ -229,6 +229,31 @@ it('asks again when nothing in a list matches any more, and keeps it for deletin
   expect(shown()).toEqual(['blightbound:seal_wound'])
 })
 
+it('goes on through names with more than a word, and closes behind them', async () => {
+  const text = '# salp-ignore '
+  const { type, answer, shown, press, model } = await open(text, { languageId: 'yaml' })
+  const start = { line: 0, character: text.length }
+  const items = (character: number) =>
+    ['std/molang/unknown-query', 'std/lang/bom'].map(label => ({
+      label,
+      textEdit: { range: { start, end: { line: 0, character } }, newText: label }
+    }))
+  type('s')
+  await answer(items(text.length + 1))
+  type('td/molang/unknown-')
+  expect(shown()).toEqual(['std/molang/unknown-query'])
+  press('Escape')
+  type('q')
+  await answer(items(text.length + 20))
+  expect(shown()).toEqual(['std/molang/unknown-query'])
+  type(' ')
+  expect(shown()).toBeNull()
+  type('b')
+  await answer([{ label: 'because' }])
+  press('Enter')
+  expect(model.text.toString()).toBe('# salp-ignore std/molang/unknown-q because')
+})
+
 it('closes the menu when the caret goes elsewhere, and at Escape', async () => {
   const { type, answer, shown, press, model, requests } = await open('{ "" }', { caret: 3 })
   type('a')

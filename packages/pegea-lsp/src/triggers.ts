@@ -42,9 +42,21 @@ export function triggerOf(
   return languageId === 'mcfunction' && /[0-9]/.test(character) ? 'word' : null
 }
 
-/** Whether a list still fits after its part of the text became `typed`. */
-export function continuesList(languageId: string, typed: string, isInString: boolean): boolean {
-  if (!isJson(languageId)) return !/[^\p{L}\p{N}_$]/u.test(typed)
+/**
+ * Whether a list still fits after its part of the text became `typed`. Its names can have more than
+ * a word, such as the rules in `// salp-ignore std/molang/unknown-query`.
+ */
+export function continuesList(
+  languageId: string,
+  typed: string,
+  isInString: boolean,
+  names: readonly string[] = []
+): boolean {
+  if (!isJson(languageId)) {
+    if (!/[^\p{L}\p{N}_$]/u.test(typed)) return true
+    const lower = typed.toLowerCase()
+    return names.some(name => name.toLowerCase().includes(lower))
+  }
   if (isInString) return !/["\r\n]/.test(typed)
   return !NO_WORD.test(typed)
 }

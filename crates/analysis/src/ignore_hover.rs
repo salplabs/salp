@@ -8,7 +8,7 @@ use salp_syntax::{is_syntax_rule, mentions_ignore};
 use crate::analysis::Analysis;
 use crate::documents::{byte_range_with_index, Document};
 use crate::json_document::{line_end_offset, line_start_offset};
-use crate::rules::{needs_file_ignore, rule_description};
+use crate::rules::needs_file_ignore;
 
 pub(crate) fn ignore_hover(
     analysis: &Analysis,
@@ -46,8 +46,7 @@ pub(crate) fn ignore_hover(
             &format!("Hides problems {place} that the rules named here report."),
         ),
         Some(rule) => {
-            let installed = analysis.languages.installed().map(AsRef::as_ref);
-            let description = rule_description(rule, installed)?;
+            let description = analysis.languages.rule_description(rule)?;
             let effect = if is_syntax_rule(rule) {
                 "Syntax errors can't be ignored.".to_owned()
             } else if part.line.is_some() && needs_file_ignore(rule) {
