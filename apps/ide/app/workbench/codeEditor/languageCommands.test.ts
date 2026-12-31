@@ -210,7 +210,7 @@ describe('definitions and references', () => {
         cancelable: true
       })
     )
-    expect(doc.text.toString()).toBe('unsaved\nXabc')
+    expect(doc.text.toString()).toBe('unsaved\naXbc')
     field.dispatchEvent(
       new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true, cancelable: true })
     )
@@ -342,6 +342,13 @@ describe('definitions and references', () => {
     }
   })
 
+  it('shortens a long path in its folder, not in the name of the file', async () => {
+    await peekAt([at('BP/entities/cow.json', 0)], { 'BP/entities/cow.json': 'cow' })
+    const [folder, file] = preview()!.parentElement!.querySelectorAll('.truncate')
+    expect([folder!.textContent, file!.textContent]).toEqual(['BP/entities', '/cow.json:1:1'])
+    expect(file!.classList).toContain('shrink-0')
+  })
+
   describe('with several matches', () => {
     const FILES = { 'a.json': 'in a', 'b.json': '1\n2\n3\n4\n5\n6\n7\n8\n9', 'c.json': 'in c' }
     const MATCHES = [at('a.json', 0), at('b.json', 2, 0), at('c.json', 0, 3)]
@@ -418,7 +425,7 @@ describe('definitions and references', () => {
     it('has nothing to go through with a single match', async () => {
       await peekAt([MATCHES[0]!], FILES)
       expect(button('Next definition')).toBeUndefined()
-      expect(header()).toBe('a.json:1:1Open in tab×')
+      expect(header()).toBe('a.json:1:1Open in tab')
       expect(preview()!.style.height).toBe('1lh')
       expect(press('F12')).toBe(false)
       expect(speak).not.toHaveBeenCalled()

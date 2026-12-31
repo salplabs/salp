@@ -46,7 +46,7 @@ it('shares unsaved edits immediately and retains them before releasing the peek'
     release: () => events.push('release'),
     retainUnsaved: () => events.push('keep')
   }
-  const p = peek(view, model.text, model.language, 0, 1, 3, async () => lease)
+  const p = peek(view, model.text, model.language, 0, 'start\n'.length, 3, async () => lease)
   document.body.append(p.element)
   expect(p.view).toBeUndefined()
   await p.edit()
@@ -87,6 +87,25 @@ it('edits a document that is shorter than what the preview showed', async () => 
   expect(model.text.toString()).toBe('abc')
   preview.close()
   view.dispose()
+})
+
+it('starts at its target, and scrolls to the side only for one that is far to the right', async () => {
+  const { view, model } = createEditor(`start\n${'x'.repeat(200)}`)
+  const lease = { document: model.document, release: vi.fn(), retainUnsaved: vi.fn() }
+  const line = model.text.lineStart(1)
+  for (const [column, scrolled] of [
+    [20, 0],
+    [150, 150 * view.charWidth - view.width / 3]
+  ] as const) {
+    const preview = peek(view, model.text, model.language, 0, line + column, 2, async () => lease)
+    document.body.append(preview.element)
+    await preview.edit()
+    expect(preview.view!.model.selection).toEqual(singleSelection(line + column))
+    expect(preview.view!.scrollLeft).toBeCloseTo(scrolled)
+    preview.close()
+  }
+  view.dispose()
+  model.dispose()
 })
 
 it('keeps the most recently requested preview when document loads finish out of order', async () => {

@@ -2,7 +2,7 @@ import { isProjectTypesPath } from '@salplabs/ide-runtime/protocol'
 import { mapPosition, Text, type EditorDocument, type Language } from '@salplabs/pegea'
 import { peek, type PeekLease } from '@salplabs/pegea/extensions/peek'
 import { offsetOf, positionOf } from '@salplabs/pegea-lsp'
-import { announce, hintRef } from '@salplabs/ui'
+import { announce, hintRef, iconSvg } from '@salplabs/ui'
 import { createRoot } from '@solidjs/signals'
 import type { Location, Position } from 'vscode-languageserver-protocol'
 import { editorLanguages } from '../../extensions/languages'
@@ -115,6 +115,8 @@ class DefinitionPeek {
   private readonly places: Places
   private readonly panel = document.createElement('section')
   private readonly label = document.createElement('span')
+  private readonly folder = document.createElement('span')
+  private readonly file = document.createElement('span')
   private readonly counter = document.createElement('span')
   private readonly mostLines: number
   private removeHints?: () => void
@@ -221,8 +223,9 @@ class DefinitionPeek {
     const { uri, path, text, language, isReadonly } = source
     places.follow(uri)
     const count = this.hasSeveral ? mostLines : Math.min(mostLines, text.lines)
-    const target = Math.min(places.positionOf(index).line, text.lines - 1)
-    const first = Math.max(0, Math.min(target - Math.floor(count / 3), text.lines - count))
+    const target = offsetOf(text, places.positionOf(index))
+    const line = text.lineAt(target)
+    const first = Math.max(0, Math.min(line - Math.floor(count / 3), text.lines - count))
     const preview = peek(
       this.editor.view,
       text,
@@ -271,17 +274,23 @@ class DefinitionPeek {
     if (!this.shown) return
     const { index, path, isReadonly } = this.shown
     const { line, character } = this.places.positionOf(index)
-    this.label.textContent = `${path}:${line + 1}:${character + 1}${isReadonly ? ' · Read only' : ''}`
+    const folderEnd = Math.max(0, path.lastIndexOf('/'))
+    this.folder.textContent = path.slice(0, folderEnd)
+    this.file.textContent = `${path.slice(folderEnd)}:${line + 1}:${character + 1}${isReadonly ? ' · Read only' : ''}`
     this.counter.textContent = `${index + 1} of ${this.places.length}`
   }
 
   private build(): void {
-    const { panel, label } = this
+    const { panel, label, folder, file } = this
     panel.className = 'border-y border-[var(--salp-accent)] bg-[var(--salp-surface)]'
     const header = document.createElement('div')
     header.className =
       'flex h-8 items-center gap-2 bg-[var(--salp-surface-elevated)] text-[var(--salp-text-highlighted)] px-2 font-sans text-xs'
-    label.className = 'min-w-0 flex-1 truncate'
+    // A path that is too long loses the end of its folder, never the name of the file.
+    label.className = 'flex min-w-0 flex-1'
+    folder.className = 'truncate'
+    file.className = 'max-w-full shrink-0 truncate'
+    label.append(folder, file)
     header.append(label)
     if (this.hasSeveral) this.addStepper(header)
     const open = button('Open in tab', () => {
@@ -289,9 +298,10 @@ class DefinitionPeek {
       this.editor.commands.closeDefinition()
       void this.client.project.openLocation(path, this.places.positionOf(index), true)
     })
+    open.classList.add('px-2')
     header.append(
       open,
-      iconButton('×', 'Close definition', () => this.close())
+      iconButton('x', 'Close definition', () => this.close())
     )
     panel.append(header)
     panel.onkeydown = event => {
@@ -307,8 +317,8 @@ class DefinitionPeek {
   /** Everything whose width changes is left of the buttons, so they stay under the pointer. */
   private addStepper(header: HTMLElement): void {
     this.counter.className = 'shrink-0 tabular-nums text-[var(--salp-text-muted)]'
-    const previous = iconButton('‹', 'Previous definition', () => this.step(-1))
-    const next = iconButton('›', 'Next definition', () => this.step(1))
+    const previous = iconButton('chevron-left', 'Previous definition', () => this.step(-1))
+    const next = iconButton('chevron-right', 'Next definition', () => this.step(1))
     previous.setAttribute('aria-keyshortcuts', 'Shift+F12')
     next.setAttribute('aria-keyshortcuts', 'F12')
     // A click leaves the keyboard in the code. Safari would take it away from the whole panel.
@@ -337,19 +347,18 @@ class DefinitionPeek {
   }
 }
 
-function button(text: string, run: () => void): HTMLButtonElement {
+function button(content: string, run: () => void): HTMLButtonElement {
   const element = document.createElement('button')
   element.type = 'button'
   element.className =
-    'shrink-0 cursor-pointer rounded-md px-2 py-1 outline-none hover:bg-[var(--salp-state-hover)] focus-visible:bg-[var(--salp-state-focus)]'
-  element.textContent = text
+    'grid h-6 min-w-6 shrink-0 cursor-pointer place-items-center rounded-md outline-none hover:bg-[var(--salp-state-hover)] focus-visible:bg-[var(--salp-state-focus)] [&>svg]:size-4'
+  element.innerHTML = content
   element.onclick = run
   return element
 }
 
 function iconButton(icon: string, name: string, run: () => void): HTMLButtonElement {
-  const element = button(icon, run)
-  element.classList.add('text-lg', 'leading-none')
+  const element = button(iconSvg(icon)!, run)
   element.setAttribute('aria-label', name)
   return element
 }

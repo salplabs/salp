@@ -2,7 +2,7 @@ import { createContext, createSignal, useContext, type ParentProps } from 'solid
 import { builtinIcon, normalizeIconName, type IconData } from './icons'
 
 export type { IconData } from './icons'
-export { registerBundledIcon } from './icons'
+export { iconSvg, registerBundledIcon } from './icons'
 /** Only register trusted application/extension SVG assets, never user-provided markup. */
 export type IconCollection = {
   prefix: string
