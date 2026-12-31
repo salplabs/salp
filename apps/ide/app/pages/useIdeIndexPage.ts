@@ -828,7 +828,7 @@ export function useIdeIndexPage() {
   /** Returns whether everything is saved. If not, the user knows why. */
   const saveAll = () => reportSave(toast, () => editorRef[0]()?.saveAll())
   async function saveAllDirty(): Promise<void> {
-    if (dirtyCount() > 0) await saveAll()
+    if (dirtyGuard.hasDirty()) await saveAll()
   }
   async function withDirtyGuard(
     action: () => void | Promise<void>,
@@ -2428,8 +2428,7 @@ export function useIdeIndexPage() {
   }
   /** Auto save follows focus leaving the whole app, never in-app focus moves, so formatting never runs mid-edit. */
   const autoSaveOnBlur = () => {
-    // Not only with unsaved files: the count of them is a moment behind the last key.
-    if (preferenceSnapshot().autoSave === 'focusChange') void saveAll()
+    if (preferenceSnapshot().autoSave === 'focusChange') void saveAllDirty()
   }
   const onLocationMouse = locationMouseNavigation(
     fileOpeners.navigation,

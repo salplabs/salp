@@ -7,6 +7,7 @@ import { OBSERVE } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
+import { resetPreference, updatePreference } from '~/utils/idePreferences'
 import { setKeybindOverride } from '~/utils/actions'
 import { useIdeIndexPage } from './useIdeIndexPage'
 
@@ -38,6 +39,29 @@ it('constructs the empty IDE page before publishing its eager diagnostics and li
     scope.dispose()
     await page.editor.documents.dispose()
     diagnostics.stop()
+  }
+})
+
+it('saves the first keystroke on blur before the dirty count updates', async () => {
+  const scope = createLifetime()
+  const page = scope.run(useIdeIndexPage)
+  const { documents } = page.editor
+  const saveAll = vi.fn()
+  try {
+    await vi.waitFor(() => expect(page.library.visible).toBe(true))
+    updatePreference('autoSave', 'focusChange')
+    page.editorRef[1]({ saveAll, saveActive: vi.fn(), closeFile: vi.fn() })
+    documents.open({ path: 'first.txt', content: '' })
+    await whenSettled()
+    const file = documents.getResource('first.txt')!.document
+    file.edit({ changes: [{ from: 0, to: 0, insert: file.text.create('a') }] })
+    expect(documents.dirtyCount()).toBe(0)
+    window.dispatchEvent(new Event('blur'))
+    expect(saveAll).toHaveBeenCalledOnce()
+  } finally {
+    resetPreference('autoSave')
+    scope.dispose()
+    await documents.dispose()
   }
 })
 
