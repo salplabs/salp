@@ -56,14 +56,14 @@ const FARTHEST = 10_000
  * one to the next takes no longer than reading its characters.
  */
 export class LineReader {
-  private leaf: Leaf | undefined
+  #leaf: Leaf | undefined
   /** The lines that are whole in the leaf. Each is behind the newline at `line + shift`. */
-  private first = 0
-  private last = -1
-  private shift = 0
+  #first = 0
+  #last = -1
+  #shift = 0
   /** Where the line that was read says something. */
-  private source = ''
-  private at = 0
+  #source = ''
+  #at = 0
 
   constructor(private readonly text: Text) {}
 
@@ -71,22 +71,22 @@ export class LineReader {
   indentOf(line: number): number {
     const { text } = this
     if (line < 0 || line >= text.lines || !text.length) return -1
-    if (line < this.first || line > this.last) {
-      const leaf = (this.leaf = text.leafOf(line))
-      this.first = leafStart && linesBefore + 1
-      this.last = linesBefore + leaf.breaks - 1
-      this.shift = breaksBefore(leaf.chunk, leaf.from) - linesBefore - 1
+    if (line < this.#first || line > this.#last) {
+      const leaf = (this.#leaf = text.leafOf(line))
+      this.#first = leafStart && linesBefore + 1
+      this.#last = linesBefore + leaf.breaks - 1
+      this.#shift = breaksBefore(leaf.chunk, leaf.from) - linesBefore - 1
     }
     let start = 0
-    if (line > this.last) this.source = linePrefix(text, line)
+    if (line > this.#last) this.#source = linePrefix(text, line)
     else {
-      const { chunk, from } = this.leaf!
-      this.source = chunk.text
-      start = (chunk.breaks[line + this.shift] ?? from - 1) + 1
+      const { chunk, from } = this.#leaf!
+      this.#source = chunk.text
+      start = (chunk.breaks[line + this.#shift] ?? from - 1) + 1
     }
-    const { source } = this
+    const source = this.#source
     const end = Math.min(source.length, start + LONGEST_INDENT)
-    for (let at = (this.at = start); at < end; this.at = ++at) {
+    for (let at = (this.#at = start); at < end; this.#at = ++at) {
       const code = source.charCodeAt(at)
       if (code === 10) break
       if (code > 32 && (code < 128 || /\S/.test(source[at]!))) return at - start
@@ -95,7 +95,7 @@ export class LineReader {
   }
 
   startsWith(line: number, marker: string): boolean {
-    return this.indentOf(line) >= 0 && this.source.startsWith(marker, this.at)
+    return this.indentOf(line) >= 0 && this.#source.startsWith(marker, this.#at)
   }
 
   /** The closest line above that is indented less, or -1. */

@@ -50,7 +50,7 @@ interface StickyRow {
  * they are written again when others take their place.
  */
 export class StickyLines {
-  private readonly element = part('sticky')
+  readonly #element = part('sticky')
   readonly #rows: StickyRow[] = []
   #hasColors = false
   /** The first and last lines of the blocks around a line that start above it, from the inside out. */
@@ -58,8 +58,8 @@ export class StickyLines {
   readonly #ends = new Int32Array(DEEPEST)
   /** The line that these are around. */
   #line = 0
-  private text: Text | undefined
-  private top = -1
+  #text: Text | undefined
+  #top = -1
   #layoutVersion = -1
   #options: EditorViewOptions | undefined
   #left = -1
@@ -70,25 +70,19 @@ export class StickyLines {
 
   constructor(
     private readonly view: EditorView,
-    private mostLines = 3
+    private readonly mostLines = 3
   ) {
     installStyle(CSS_TEXT)
-    this.element.setAttribute('aria-hidden', 'true')
-    this.element.addEventListener('mousedown', this.#clicked)
-    view.canvas.prepend(this.element)
+    this.#element.setAttribute('aria-hidden', 'true')
+    this.#element.addEventListener('mousedown', this.#clicked)
+    view.canvas.prepend(this.#element)
     this.#unsubscribe = view.onRendered(this.#update)
-    this.#update()
-  }
-
-  setMostLines(mostLines: number): void {
-    this.mostLines = mostLines
-    this.top = -1
     this.#update()
   }
 
   dispose(): void {
     this.#unsubscribe()
-    this.element.remove()
+    this.#element.remove()
     this.view.stickyHeight = 0
   }
 
@@ -104,17 +98,7 @@ export class StickyLines {
       scrollLeft: left,
       scrollTop: top
     } = view
-    const isSameText = text === this.text
-    if (
-      isSameText &&
-      top === this.top &&
-      left === this.#left &&
-      width === this.#width &&
-      gutterWidth === this.#gutterWidth &&
-      layout.version === this.#layoutVersion &&
-      view.colorsBrackets === this.#hasColors
-    )
-      return
+    const isSameText = text === this.#text
     const hasMoved =
       left !== this.#left ||
       width !== this.#width ||
@@ -122,10 +106,11 @@ export class StickyLines {
       layout.version !== this.#layoutVersion ||
       view.options !== this.#options
     const isRecolored = view.colorsBrackets !== this.#hasColors
+    if (isSameText && top === this.#top && !hasMoved && !isRecolored) return
     this.#hasColors = view.colorsBrackets
     this.#options = view.options
-    this.text = text
-    this.top = top
+    this.#text = text
+    this.#top = top
     this.#left = left
     this.#width = width
     this.#gutterWidth = gutterWidth
@@ -206,7 +191,7 @@ export class StickyLines {
       const from = text.lineStart(line)
       if (!view.knowsBrackets(from)) {
         // Looks again in the next frame.
-        this.text = undefined
+        this.#text = undefined
         return 0
       }
       const openers: number[] = []
@@ -265,7 +250,8 @@ export class StickyLines {
 
   /** The last row is pushed up by the end of its block. */
   #place(count: number, push: number, hasMoved: boolean): void {
-    const { view, element } = this
+    const { view } = this
+    const element = this.#element
     const { lineHeight } = view
     const height = count * lineHeight - push
     view.stickyHeight = height

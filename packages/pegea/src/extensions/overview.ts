@@ -1,4 +1,5 @@
 import { afterPaint, reserveOverview } from '../features/afterPaint'
+import { scrollTo } from '../features/scrollTo'
 import { viewportOnly } from '../features/visibleMarks'
 import type { MarkSet } from '../marks/markSet'
 import type { Update } from '../model/document'
@@ -234,9 +235,7 @@ function mount(view: EditorView, map?: MapModule) {
     rate = 0
   const localY = (e: PointerEvent) => e.clientY - strip.getBoundingClientRect().top
   function scroll(top: number) {
-    const y = Math.max(0, Math.min(layout.height - view.height, top))
-    const line = layout.lineAt(y)
-    view.scrollToLine(line, y - layout.topOf(line))
+    scrollTo(view, Math.max(0, Math.min(layout.height - view.height, top)))
   }
   strip.onpointerdown = e => {
     if (e.button || !rate) return

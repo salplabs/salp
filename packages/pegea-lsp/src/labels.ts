@@ -9,10 +9,10 @@ const DELAY = 400
 
 /** Shows hints and the colors of values between the characters. */
 export class ServerLabels {
-  private readonly hints = new LabelSet()
-  private readonly swatches = new LabelSet()
-  private colors: readonly lsp.ColorInformation[] = []
-  private readonly cleanups: (() => void)[] = []
+  readonly #hints = new LabelSet()
+  readonly #swatches = new LabelSet()
+  #colors: readonly lsp.ColorInformation[] = []
+  readonly #cleanups: (() => void)[] = []
 
   constructor(
     private readonly view: EditorView,
@@ -70,8 +70,8 @@ export class ServerLabels {
               left -= title?.length ?? 0
               labels.push({ position, label: { text: value, title } })
             }
-          if (last && (labels.length || this.hints.length)) {
-            setLabels(this.hints, labels)
+          if (last && (labels.length || this.#hints.length)) {
+            setLabels(this.#hints, labels)
             labels.length = 0
           }
           return last && isCut
@@ -79,7 +79,7 @@ export class ServerLabels {
         view,
         LONGEST_EXAMINED
       )
-      this.cleanups.push(view.showLabels(this.hints), () => hints.dispose())
+      this.#cleanups.push(view.showLabels(this.#hints), () => hints.dispose())
     }
     if (connection.capabilities?.colorProvider) {
       const colors = new AfterPause<lsp.ColorInformation[] | null>(
@@ -87,17 +87,17 @@ export class ServerLabels {
         DELAY,
         () => connection.request('textDocument/documentColor', { textDocument }),
         (text, colors) => {
-          if (!colors?.length && !this.swatches.length) return
-          this.colors = colors ?? []
+          if (!colors?.length && !this.#swatches.length) return
+          this.#colors = colors ?? []
           setLabels(
-            this.swatches,
-            this.colors.map((information, index) => ({
+            this.#swatches,
+            this.#colors.map((information, index) => ({
               position: offsetOf(text, information.range.start),
               label: {
                 text: '  ',
                 swatch: `#${hexOf(information.color)}`,
                 title: 'Pick a color',
-                onClick: position => this.pick(index, position)
+                onClick: position => this.#pick(index, position)
               }
             }))
           )
@@ -105,16 +105,16 @@ export class ServerLabels {
         undefined,
         LONGEST_EXAMINED
       )
-      this.cleanups.push(view.showLabels(this.swatches), () => colors.dispose())
+      this.#cleanups.push(view.showLabels(this.#swatches), () => colors.dispose())
     }
   }
 
   dispose(): void {
-    for (const cleanup of this.cleanups) cleanup()
+    for (const cleanup of this.#cleanups) cleanup()
   }
 
-  private pick(index: number, position: number): void {
-    const { color, range } = this.colors[index]!
+  #pick(index: number, position: number): void {
+    const { color, range } = this.#colors[index]!
     const input = document.createElement('input')
     input.type = 'color'
     input.value = `#${hexOf(color).slice(0, 6)}`
@@ -132,7 +132,7 @@ export class ServerLabels {
         const part = (shift: number) => ((picked >> shift) & 255) / 255
         done()
         if (this.file.document.version === version && range.start.line === range.end.line)
-          void this.replace(position, position + length, {
+          void this.#replace(position, position + length, {
             red: part(16),
             green: part(8),
             blue: part(0),
@@ -145,7 +145,7 @@ export class ServerLabels {
   }
 
   /** Writes a color the way that the value there is written. */
-  private async replace(from: number, to: number, color: lsp.Color): Promise<void> {
+  async #replace(from: number, to: number, color: lsp.Color): Promise<void> {
     const { file } = this
     const { model } = this.view
     const { text } = file.document

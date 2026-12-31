@@ -6,9 +6,9 @@ import { clampSelection, isCaret, mainRange, singleSelection } from '../model/se
 import { EditorView } from '../view/editorView'
 import { inheritRenderer } from '../features/inheritRenderer'
 import { MarkSet } from '../marks/markSet'
-import { defineMark, markValue, SELECTION } from '../view/palette'
+import { defineMark, SELECTION } from '../view/palette'
 
-const TARGET = markValue(defineMark({ place: 'line', paint: SELECTION }), 0)
+const TARGET = defineMark({ place: 'line', paint: SELECTION })
 
 /** The owner must pin unsaved documents before releasing the peek's reference. */
 export interface PeekLease {

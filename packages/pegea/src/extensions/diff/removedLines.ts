@@ -42,7 +42,7 @@ export const installDiffStyle = (): void => installStyle(CSS_TEXT)
 /** Lines of another version of the text. */
 export class RemovedLines {
   readonly element = document.createElement('div')
-  private readonly rows: HTMLElement[] = []
+  readonly #rows: HTMLElement[] = []
 
   constructor(
     private readonly base: Text,
@@ -56,7 +56,7 @@ export class RemovedLines {
     for (let line = from; line < end; line++) {
       const row = part('removed-line')
       state = renderLine(row, base.slice(base.lineStart(line), base.lineEnd(line)), language, state)
-      this.rows.push(row)
+      this.#rows.push(row)
       this.element.append(row)
     }
     if (end === to) return
@@ -68,7 +68,8 @@ export class RemovedLines {
   /** Points out parts of the lines, as pairs of positions that count from the first of them. */
   mark(parts: readonly number[]): void {
     for (const marks of this.element.querySelectorAll('.salp-code-removed-marks')) marks.remove()
-    const { base, from, rows } = this
+    const { base, from } = this
+    const rows = this.#rows
     const start = base.lineStart(from)
     let row = -1
     let shown = 0

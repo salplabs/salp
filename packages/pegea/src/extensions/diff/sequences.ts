@@ -68,8 +68,8 @@ export class Hunks {
  * once, which is fast and reads well. What is between those is compared edit by edit.
  */
 export class SequenceDiff {
-  private reached = empty
-  private readonly oldIndex: Int32Array
+  #reached = empty
+  readonly #oldIndex: Int32Array
 
   constructor(
     private readonly old: Int32Array,
@@ -80,7 +80,7 @@ export class SequenceDiff {
     private readonly oldStart = 0,
     private readonly newStart = 0
   ) {
-    this.oldIndex = new Int32Array(ids)
+    this.#oldIndex = new Int32Array(ids)
   }
 
   compare(oldFrom: number, oldTo: number, newFrom: number, newTo: number): void {
@@ -94,12 +94,12 @@ export class SequenceDiff {
       newTo--
     }
     if (oldFrom === oldTo && newFrom === newTo) return
-    if (oldFrom === oldTo || newFrom === newTo) return this.add(oldFrom, oldTo, newFrom, newTo)
-    const anchors = this.findAnchors(oldFrom, oldTo, newFrom, newTo)
-    if (!anchors) return this.add(oldFrom, oldTo, newFrom, newTo)
-    if (!anchors.length) return this.search(oldFrom, oldTo, newFrom, newTo)
+    if (oldFrom === oldTo || newFrom === newTo) return this.#add(oldFrom, oldTo, newFrom, newTo)
+    const anchors = this.#findAnchors(oldFrom, oldTo, newFrom, newTo)
+    if (!anchors) return this.#add(oldFrom, oldTo, newFrom, newTo)
+    if (!anchors.length) return this.#search(oldFrom, oldTo, newFrom, newTo)
     for (const at of anchors) {
-      const oldAt = -this.oldIndex[next[at]!]! - 1
+      const oldAt = -this.#oldIndex[next[at]!]! - 1
       // The one before may have taken in this one already.
       if (oldAt < oldFrom || at < newFrom) continue
       this.compare(oldFrom, oldAt, newFrom, at)
@@ -114,19 +114,20 @@ export class SequenceDiff {
     this.compare(oldFrom, oldTo, newFrom, newTo)
   }
 
-  private add(oldFrom: number, oldTo: number, newFrom: number, newTo: number): void {
+  #add(oldFrom: number, oldTo: number, newFrom: number, newTo: number): void {
     const { oldStart, newStart } = this
     this.hunks.add(oldFrom + oldStart, oldTo + oldStart, newFrom + newStart, newTo + newStart)
   }
 
   /** Elements that both sides have once, as far as their order is the same. Returns new indices, or undefined if there is no match at all. */
-  private findAnchors(
+  #findAnchors(
     oldFrom: number,
     oldTo: number,
     newFrom: number,
     newTo: number
   ): number[] | undefined {
-    const { old, next, oldIndex } = this
+    const { old, next } = this
+    const oldIndex = this.#oldIndex
     // Only IDs in next are looked up. A parent anchor is unique and outside both ranges.
     for (let at = newFrom; at < newTo; at++) oldIndex[next[at]!] = 0
     for (let at = oldFrom; at < oldTo; at++) {
@@ -169,14 +170,14 @@ export class SequenceDiff {
   }
 
   /** Finds the fewest edits, as described by Myers. */
-  private search(oldFrom: number, oldTo: number, newFrom: number, newTo: number): void {
+  #search(oldFrom: number, oldTo: number, newFrom: number, newTo: number): void {
     const { old, next } = this
     const oldLength = oldTo - oldFrom
     const newLength = newTo - newFrom
     // Row d has d + 1 entries. Column k follows diagonal 2k - d.
     // compare trimmed the common prefix, so row zero always stays at zero.
     // Sibling searches overwrite all other rows before reading them.
-    let reached = this.reached
+    let reached = this.#reached
     let row = 1
     let edits = 1
     search: for (; edits <= MOST_EDITS; edits++) {
@@ -185,7 +186,7 @@ export class SequenceDiff {
       // and (n - 1) * n / 2 slots. Also bound growth by the edit limit
       // when an earlier short range set an uneven starting capacity.
       if (row + edits >= reached.length)
-        this.reached = reached = grow(
+        this.#reached = reached = grow(
           reached,
           Math.min(
             4 * reached.length || 36,
@@ -206,7 +207,7 @@ export class SequenceDiff {
       row += edits + 1
     }
     // So different that a list of all edits would help nobody.
-    if (edits > MOST_EDITS) return this.add(oldFrom, oldTo, newFrom, newTo)
+    if (edits > MOST_EDITS) return this.#add(oldFrom, oldTo, newFrom, newTo)
     const steps: number[] = []
     let k = (oldLength - newLength + edits) / 2
     for (; edits > 0; edits--) {
@@ -223,7 +224,7 @@ export class SequenceDiff {
         oldFrom + x
       )
     }
-    while (steps.length) this.add(steps.pop()!, steps.pop()!, steps.pop()!, steps.pop()!)
+    while (steps.length) this.#add(steps.pop()!, steps.pop()!, steps.pop()!, steps.pop()!)
   }
 }
 

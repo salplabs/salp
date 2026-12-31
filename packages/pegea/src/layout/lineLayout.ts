@@ -37,9 +37,9 @@ interface Hidden {
  */
 export class LineLayout {
   private data = empty
-  private count = 0
+  #count = 0
   /** Index of the first entry behind the gap. */
-  private gap = 0
+  #gap = 0
   readonly #folds = new Map<number, Hidden>()
   #lastFold = 0
   /** Sorted by line. */
@@ -60,7 +60,7 @@ export class LineLayout {
 
   /** Starts over for another text, without folds and blocks. */
   open(lineCount: number): void {
-    this.count = this.gap = 0
+    this.#count = this.#gap = 0
     this.#folds.clear()
     this.blocks = []
     this.lineCount = lineCount
@@ -79,7 +79,7 @@ export class LineLayout {
       pairs[keys.length * 2 + 1] = this.#folds.get(key)!.hidden
       keys.push(key)
     }
-    for (let i = 0; i < this.count; i++) {
+    for (let i = 0; i < this.#count; i++) {
       add(this.#get(i, LINE), this.#get(i, FOLD))
     }
     for (let i = 0; i < keys.length; i++) {
@@ -122,7 +122,7 @@ export class LineLayout {
   }
   fixedBlocks(from: number, to: number, lines: Int32Array, height?: number) {
     // When revalidating, keep current heights for surviving lines, including zero.
-    if (!this.count && lines.length && height) {
+    if (!this.#count && lines.length && height) {
       // Initial placement in one pass, no binary searches or interim gap moves.
       if (this.data.length < lines.length * FIELDS)
         this.data = new Int32Array((lines.length + 16) * FIELDS)
@@ -134,15 +134,15 @@ export class LineLayout {
         this.data[at + ROWS] = 1
         this.data[at + FIXED] = height
       }
-      this.count = this.gap = lines.length
+      this.#count = this.#gap = lines.length
       this.height += height * lines.length
       this.version++
       return
     }
     let i = this.#indexOf(from),
       j = 0
-    while (i < this.count || j < lines.length) {
-      const old = i < this.count ? this.#get(i, LINE) : to
+    while (i < this.#count || j < lines.length) {
+      const old = i < this.#count ? this.#get(i, LINE) : to
       const next = lines[j] ?? to
       const line = Math.min(old, next)
       if (line >= to) break
@@ -209,8 +209,8 @@ export class LineLayout {
       entries[at + LINE]! -= line
       entries[at + TOP]! -= top
     }
-    this.gap = first
-    this.count -= last - first
+    this.#gap = first
+    this.#count -= last - first
     this.height -= height
     this.#set(line, FOLD, ++this.#lastFold)
     this.#folds.set(this.#lastFold, { entries, height, hidden })
@@ -235,8 +235,8 @@ export class LineLayout {
       this.data[at + LINE]! += line
       this.data[at + TOP]! += top
     }
-    this.gap += added
-    this.count += added
+    this.#gap += added
+    this.#count += added
     this.height += height
     this.version++
     this.refreshFixed?.(line + 1, next)
@@ -260,7 +260,7 @@ export class LineLayout {
   }
 
   unfoldAll(): void {
-    for (let index = 0; index < this.count; index++)
+    for (let index = 0; index < this.#count; index++)
       if (this.#get(index, FOLD)) this.unfold(this.#get(index--, LINE))
   }
 
@@ -280,7 +280,7 @@ export class LineLayout {
       const next = this.#indexOf(last + 1)
       // From here on, all entries below count from the end.
       this.#moveGap(this.#indexOf(first + 1))
-      this.count -= next - this.gap
+      this.#count -= next - this.#gap
       this.lineCount += inserted - (last - first)
       this.height += inserted * this.lineHeight - (bottom - top)
       this.version++
@@ -348,7 +348,7 @@ export class LineLayout {
     this.reveal(first)
     if (!isSplit) return
     this.unfold(first)
-    for (let index = this.#indexOf(first + 1); index < this.count; index++) {
+    for (let index = this.#indexOf(first + 1); index < this.#count; index++) {
       const line = this.#get(index, LINE)
       if (line > last) return
       if (this.#get(index, FOLD)) {
@@ -373,7 +373,7 @@ export class LineLayout {
 
   #set(line: number, field: number, value: number): void {
     const index = this.#indexOf(line)
-    const isKnown = index < this.count && this.#get(index, LINE) === line
+    const isKnown = index < this.#count && this.#get(index, LINE) === line
     const old = isKnown ? this.#get(index, field) : Number(field === ROWS)
     if (value === old || (!isKnown && this.isHidden(line))) return
     if (isKnown) this.#moveGap(index + 1)
@@ -385,11 +385,11 @@ export class LineLayout {
       this.data[index * FIELDS + LINE] = line
       this.data[index * FIELDS + TOP] = top
       this.data[index * FIELDS + ROWS] = 1
-      this.gap++
-      this.count++
+      this.#gap++
+      this.#count++
     }
     const at = index * FIELDS
-    const { data } = this
+    const data = this.data
     data[at + field] = value
     if (field === ROWS) this.height += (value - old) * this.lineHeight
     else if (field >= ABOVE) this.height += value - old
@@ -399,18 +399,18 @@ export class LineLayout {
       data[at + ROWS] === 1 &&
       !(data[at + FOLD]! | data[at + ABOVE]! | data[at + BELOW]! | data[at + FIXED]!)
     if (isDefault) {
-      this.gap--
-      this.count--
+      this.#gap--
+      this.#count--
     }
   }
 
   #offsetOf(index: number): number {
-    return index < this.gap ? index * FIELDS : this.data.length - (this.count - index) * FIELDS
+    return index < this.#gap ? index * FIELDS : this.data.length - (this.#count - index) * FIELDS
   }
 
   #get(index: number, field: number): number {
     const value = this.data[this.#offsetOf(index) + field]!
-    if (index < this.gap || field > TOP) return value
+    if (index < this.#gap || field > TOP) return value
     return (field === LINE ? this.lineCount : this.height) - value
   }
 
@@ -436,7 +436,7 @@ export class LineLayout {
   /** The last entry whose line or top is at most `value`, or -1. */
   #lastUpTo(field: number, value: number): number {
     let low = 0
-    let high = this.count
+    let high = this.#count
     while (low < high) {
       const middle = (low + high) >> 1
       if (this.#get(middle, field) <= value) low = middle + 1
@@ -456,7 +456,9 @@ export class LineLayout {
   }
 
   #reserve(added: number): void {
-    const { data, count, gap } = this
+    const data = this.data
+    const count = this.#count
+    const gap = this.#gap
     if ((count + added) * FIELDS <= data.length) return
     const behind = (count - gap) * FIELDS
     this.data = new Int32Array((count + added) * 2 * FIELDS)
@@ -465,12 +467,13 @@ export class LineLayout {
   }
 
   #moveGap(to: number): void {
-    const { data, gap } = this
+    const data = this.data
+    const gap = this.#gap
     if (to === gap) return
     const isDown = to > gap
     const size = Math.abs(to - gap) * FIELDS
     const source = this.#offsetOf(Math.min(to, gap))
-    this.gap = to
+    this.#gap = to
     const target = isDown ? gap * FIELDS : this.#offsetOf(to)
     data.copyWithin(target, source, source + size)
     for (let at = target; at < target + size; at += FIELDS) {

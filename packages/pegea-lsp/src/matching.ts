@@ -108,27 +108,27 @@ export function matchOffsets(name: string, typed: string): number[] {
 /** Finds names while the user types. All arrays are made once per list. */
 export class Matcher {
   count = 0
-  private readonly lower: string[]
+  readonly #lower: string[]
   /** Where each name starts behind its namespace. */
-  private readonly starts: number[]
-  private readonly keys: Uint32Array | Float64Array
-  private typed?: string
+  readonly #starts: number[]
+  readonly #keys: Uint32Array | Float64Array
+  #typed?: string
 
   constructor(
     private readonly names: readonly string[],
     private readonly order: Int32Array,
     private readonly preselected?: number
   ) {
-    this.lower = names.map(name => name.toLowerCase())
-    this.starts = this.lower.map(name => name.lastIndexOf(':') + 1)
+    this.#lower = names.map(name => name.toLowerCase())
+    this.#starts = this.#lower.map(name => name.lastIndexOf(':') + 1)
     // The largest key is 8192 * length + length - 1. Preserve exact
     // server order even for lists beyond the 32-bit packing limit.
-    this.keys = new (names.length <= 0x100000000 / 8193 ? Uint32Array : Float64Array)(names.length)
+    this.#keys = new (names.length <= 0x100000000 / 8193 ? Uint32Array : Float64Array)(names.length)
   }
 
   /** Only decode the entries that the popup actually shows. */
   at(row: number): number {
-    return this.order[this.keys[row]! % this.names.length]!
+    return this.order[this.#keys[row]! % this.names.length]!
   }
 
   /** The name of the first row, if there is one. */
@@ -137,14 +137,17 @@ export class Matcher {
   }
 
   filter(typed: string): void {
-    if (typed === this.typed) return
-    const { names, lower, starts, order, keys } = this
+    if (typed === this.#typed) return
+    const { names, order } = this
+    const lower = this.#lower
+    const starts = this.#starts
+    const keys = this.#keys
     const { length } = names
     // Each key already carries its rank. Narrow the sorted prefix in place:
     // the write cursor never passes the candidate we're reading.
-    const narrow = this.typed !== undefined && typed.startsWith(this.typed)
+    const narrow = this.#typed !== undefined && typed.startsWith(this.#typed)
     const end = narrow ? this.count : length
-    this.typed = typed
+    this.#typed = typed
     const typedLower = typed.toLowerCase()
     let count = 0
     for (let at = 0; at < end; at++) {

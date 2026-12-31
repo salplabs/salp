@@ -1,24 +1,23 @@
 import { part } from '../../view/element'
 import { gitChanges } from '../overviewSources'
+import { register } from '../../features/register'
 import { VisibleMarks } from '../../features/visibleMarks'
 import { MarkBuffer, MarkSet } from '../../marks/markSet'
 import { mainRange, singleSelection } from '../../model/selection'
 import type { BlockHandle } from '../../view/blocks'
 import type { EditorView } from '../../view/editorView'
-import { defineColor, defineMark, markValue, paintOf } from '../../view/palette'
+import { defineColorMark } from '../../view/palette'
 import type { ChangeKind, LineChange, LineChanges } from './lineChanges'
 import { installDiffStyle, RemovedLines } from './removedLines'
 import { changedWords } from './words'
 
-const define = (name: string, place: 'stripe' | 'seam' | 'line' | 'text') =>
-  markValue(defineMark({ place, paint: paintOf(defineColor(name)) }), 0)
 const STRIPES: Record<ChangeKind, number> = {
-  added: define('added', 'stripe'),
-  modified: define('modified', 'stripe'),
-  deleted: define('deleted', 'seam')
+  added: defineColorMark('stripe', 'added'),
+  modified: defineColorMark('stripe', 'modified'),
+  deleted: defineColorMark('seam', 'deleted')
 }
-export const INSERTED = define('inserted', 'line')
-export const INSERTED_TEXT = define('inserted-text', 'text')
+export const INSERTED = defineColorMark('line', 'inserted')
+export const INSERTED_TEXT = defineColorMark('text', 'inserted-text')
 
 const KIND_NAMES: Record<ChangeKind, string> = {
   added: 'Added',
@@ -39,11 +38,11 @@ const ICONS = {
 
 /** Marks the lines that changed since another version, and shows what a change replaced. */
 export class ChangeMarkers {
-  private readonly stripes: VisibleMarks
-  private readonly insertedMarks = new MarkSet()
-  private readonly inserted = new MarkBuffer()
-  private card: ChangeCard | undefined
-  private readonly cleanups: (() => void)[]
+  readonly #stripes: VisibleMarks
+  readonly #insertedMarks = new MarkSet()
+  readonly #inserted = new MarkBuffer()
+  #card: ChangeCard | undefined
+  readonly #cleanups: (() => void)[]
 
   constructor(
     private readonly view: EditorView,
@@ -51,21 +50,13 @@ export class ChangeMarkers {
   ) {
     installDiffStyle()
     gitChanges.set(view, changes)
-    this.stripes = new VisibleMarks(view, (from, to, found) => this.#collect(from, to, found))
-    const onKey = (event: KeyboardEvent) => this.#handleKey(event)
-    view.keyHandlers.push(onKey)
-    const onClick = (line: number, part: string) => {
-      const index = part === 'stripe' ? changes.indexAt(line) : -1
-      if (index >= 0) this.show(index === this.shownIndex ? -1 : index)
-      return index >= 0
-    }
-    view.gutterHandlers.push(onClick)
-    this.cleanups = [
-      view.showMarks(this.insertedMarks),
+    this.#stripes = new VisibleMarks(view, (from, to, found) => this.#collect(from, to, found))
+    this.#cleanups = [
+      view.showMarks(this.#insertedMarks),
       changes.subscribe(() => this.#update()),
-      () => view.keyHandlers.splice(view.keyHandlers.indexOf(onKey), 1),
-      () => view.gutterHandlers.splice(view.gutterHandlers.indexOf(onClick), 1),
-      () => this.stripes.dispose()
+      register(view.keyHandlers, event => this.#handleKey(event)),
+      register(view.gutterHandlers, (line, part) => part === 'stripe' && this.#toggleAt(line)),
+      () => this.#stripes.dispose()
     ]
     this.#update()
   }
@@ -73,25 +64,29 @@ export class ChangeMarkers {
   dispose(): void {
     this.show(-1)
     gitChanges.delete(this.view)
-    for (const cleanup of this.cleanups) cleanup()
+    for (const cleanup of this.#cleanups) cleanup()
+  }
+
+  get #caretLine(): number {
+    const { text, selection } = this.view.model
+    return text.lineAt(mainRange(selection).head)
   }
 
   /** Index of the change that the caret is in, or -1. */
   get currentIndex(): number {
-    const { text, selection } = this.view.model
-    return this.changes.indexAt(text.lineAt(mainRange(selection).head))
+    return this.changes.indexAt(this.#caretLine)
   }
 
   /** Index of the change whose old lines are shown, or -1. */
   get shownIndex(): number {
-    return this.card ? this.changes.indexAt(this.card.line) : -1
+    return this.#card ? this.changes.indexAt(this.#card.line) : -1
   }
 
   /** Shows the old lines of a change, or none with -1. */
   show(index: number): void {
-    this.card?.remove()
-    this.card = undefined
-    if (index >= 0) this.card = new ChangeCard(this.view, this, this.changes.at(index))
+    this.#card?.remove()
+    this.#card = undefined
+    if (index >= 0) this.#card = new ChangeCard(this.view, this, this.changes.at(index))
     this.#update()
   }
 
@@ -99,11 +94,11 @@ export class ChangeMarkers {
   go(direction: -1 | 1): boolean {
     const { changes, view } = this
     if (!changes.length) return false
-    const { text, selection } = view.model
+    const { text } = view.model
     const shown = this.shownIndex
     let index = shown + direction
     if (shown < 0) {
-      const line = text.lineAt(mainRange(selection).head)
+      const line = this.#caretLine
       index = changes.indexFrom(line)
       if (direction < 0) index--
       else if (index < changes.length && changes.at(index).from <= line) index++
@@ -118,7 +113,11 @@ export class ChangeMarkers {
   }
 
   toggle(): boolean {
-    const index = this.currentIndex
+    return this.#toggleAt(this.#caretLine)
+  }
+
+  #toggleAt(line: number): boolean {
+    const index = this.changes.indexAt(line)
     if (index < 0) return false
     this.show(index === this.shownIndex ? -1 : index)
     return true
@@ -134,15 +133,17 @@ export class ChangeMarkers {
   #handleKey(event: KeyboardEvent): boolean {
     if (event.key === 'F5' && event.altKey && !event.ctrlKey && !event.metaKey)
       return this.go(event.shiftKey ? -1 : 1)
-    if (event.key !== 'Escape' || !this.card) return false
+    if (event.key !== 'Escape' || !this.#card) return false
     this.show(-1)
     return true
   }
 
   #update(): void {
     this.view.requestRender()
-    this.stripes.refresh()
-    const { inserted, insertedMarks, card } = this
+    this.#stripes.refresh()
+    const inserted = this.#inserted
+    const insertedMarks = this.#insertedMarks
+    const card = this.#card
     inserted.clear()
     if (card) {
       const index = this.shownIndex
@@ -168,32 +169,32 @@ export class ChangeMarkers {
 
 /** The lines that a change replaced, above those that are there now. */
 class ChangeCard {
-  private readonly element = part('change')
-  private readonly header = part('change-header')
-  private readonly body = document.createElement('div')
-  private block: BlockHandle | undefined
-  private isAtEnd = false
-  private removed: RemovedLines | undefined
-  private described = ''
+  readonly #element = part('change')
+  readonly #header = part('change-header')
+  readonly #body = document.createElement('div')
+  #block: BlockHandle | undefined
+  #isAtEnd = false
+  #removed: RemovedLines | undefined
+  #described = ''
 
   constructor(
     private readonly view: EditorView,
     private readonly markers: ChangeMarkers,
     change: LineChange
   ) {
-    this.element.setAttribute('role', 'region')
+    this.#element.setAttribute('role', 'region')
     const card = part('change-card')
-    card.append(this.header, this.body)
-    this.element.append(card)
+    card.append(this.#header, this.#body)
+    this.#element.append(card)
     this.#place(change)
   }
 
   get line(): number {
-    return this.block!.line
+    return this.#block!.line
   }
 
   remove(): void {
-    this.block?.remove()
+    this.#block?.remove()
   }
 
   update(index: number, inserted: MarkBuffer): void {
@@ -202,16 +203,16 @@ class ChangeCard {
     const { oldFrom, oldTo, from, to, kind } = change
     const { text, language } = this.view.model
     const base = changes.base!
-    if (this.isAtEnd !== from >= text.lines || (!this.isAtEnd && from !== this.line))
+    if (this.#isAtEnd !== from >= text.lines || (!this.#isAtEnd && from !== this.line))
       this.#place(change)
     this.#describe(change, index)
-    const { removed } = this
+    const removed = this.#removed
     if (oldFrom === oldTo) {
-      if (removed) this.body.replaceChildren()
-      this.removed = undefined
+      if (removed) this.#body.replaceChildren()
+      this.#removed = undefined
     } else if (removed?.from !== oldFrom || removed.to !== oldTo) {
-      this.removed = new RemovedLines(base, oldFrom, oldTo, language, MOST_REMOVED_LINES)
-      this.body.replaceChildren(this.removed.element)
+      this.#removed = new RemovedLines(base, oldFrom, oldTo, language, MOST_REMOVED_LINES)
+      this.#body.replaceChildren(this.#removed.element)
     }
     if (from === to) return
     const start = text.lineStart(from)
@@ -219,27 +220,28 @@ class ChangeCard {
     inserted.push(start, end, INSERTED)
     if (kind !== 'modified') return
     const words = changedWords(change, base, text, LONGEST_COMPARED)
-    this.removed!.mark(words.removed)
+    this.#removed!.mark(words.removed)
     for (let at = 0; at < words.added.length; at += 2)
       inserted.push(start + words.added[at]!, start + words.added[at + 1]!, INSERTED_TEXT)
   }
 
   #place({ from }: LineChange): void {
     const { lines } = this.view.model.text
-    this.block?.remove()
-    this.isAtEnd = from >= lines
-    this.block = this.view.addBlock(Math.min(from, lines - 1), !this.isAtEnd, this.element)
+    this.#block?.remove()
+    this.#isAtEnd = from >= lines
+    this.#block = this.view.addBlock(Math.min(from, lines - 1), !this.#isAtEnd, this.#element)
   }
 
   #describe({ kind, oldFrom, oldTo, from, to }: LineChange, index: number): void {
-    const { markers, header, view } = this
+    const { markers, view } = this
+    const header = this.#header
     const { length } = markers.changes
     const isReadOnly = !!view.options.readOnly
     const described = [kind, index, length, to - from, oldTo - oldFrom, isReadOnly].join()
-    if (described === this.described) return
-    this.described = described
+    if (described === this.#described) return
+    this.#described = described
     const position = `${index + 1} of ${length}`
-    this.element.setAttribute('aria-label', `Change ${position}`)
+    this.#element.setAttribute('aria-label', `Change ${position}`)
     const actions = part('change-actions')
     const isOnly = length < 2
     actions.append(

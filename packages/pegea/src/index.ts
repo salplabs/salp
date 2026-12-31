@@ -42,6 +42,7 @@ export type { BlockContent, BlockHandle } from './view/blocks'
 export { LabelSet, type Label } from './view/labels'
 export {
   defineColor,
+  defineColorMark,
   defineMark,
   markData,
   markValue,

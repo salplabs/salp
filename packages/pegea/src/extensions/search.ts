@@ -3,15 +3,12 @@ import { mapPosition, type Change } from '../model/changes'
 import type { Update } from '../model/document'
 import { createSelection, mainRange, rangeFrom, rangeTo } from '../model/selection'
 import type { EditorView } from '../view/editorView'
-import { defineColor, defineMark, markValue, OUTLINE, paintOf } from '../view/palette'
+import { defineColorMark, OUTLINE } from '../view/palette'
 import { LOOK_AHEAD, Matcher, WINDOW, type SearchQuery } from './matcher'
 import { VisibleMarks } from '../features/visibleMarks'
 
-const MATCH = markValue(defineMark({ place: 'text', paint: paintOf(defineColor('match')) }), 0)
-const SELECTED = markValue(
-  defineMark({ place: 'text', paint: paintOf(defineColor('match-selected'), OUTLINE) }),
-  0
-)
+const MATCH = defineColorMark('text', 'match')
+const SELECTED = defineColorMark('text', 'match-selected', OUTLINE)
 
 /** How long a part of the search may take before the page gets its turn. */
 const SLICE_MS = 1

@@ -3,31 +3,31 @@ import type { MarkBuffer } from '../marks/markSet'
 import { findText } from '../model/occurrences'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
 import type { EditorView } from '../view/editorView'
-import { defineColor, defineMark, markValue, paintOf } from '../view/palette'
+import { defineColorMark } from '../view/palette'
 import { VisibleMarks } from '../features/visibleMarks'
 
-const SAME = markValue(defineMark({ place: 'text', paint: paintOf(defineColor('same-text')) }), 0)
+const SAME = defineColorMark('text', 'same-text')
 /** Longer selections are for something else than looking for the same text. */
 const LONGEST = 200
 
 /** Highlights the other places of the selected text on the screen. */
 export class SelectionMatches {
-  private wanted = ''
-  private readonly shown: VisibleMarks
-  private readonly unsubscribe: () => void
+  #wanted = ''
+  readonly #shown: VisibleMarks
+  readonly #unsubscribe: () => void
 
   constructor(private readonly view: EditorView) {
-    this.shown = new VisibleMarks(view, (from, to, found) => this.find(from, to, found))
-    this.unsubscribe = view.model.subscribe(() => this.updated())
+    this.#shown = new VisibleMarks(view, (from, to, found) => this.#find(from, to, found))
+    this.#unsubscribe = view.model.subscribe(() => this.#updated())
   }
 
   dispose(): void {
-    this.unsubscribe()
+    this.#unsubscribe()
     selectedText.delete(this.view)
-    this.shown.dispose()
+    this.#shown.dispose()
   }
 
-  private updated(): void {
+  #updated(): void {
     const { text, selection } = this.view.model
     const range = mainRange(selection)
     const from = rangeFrom(range)
@@ -36,14 +36,14 @@ export class SelectionMatches {
     let wanted = isWanted ? text.slice(from, to) : ''
     if (!wanted.trim() || wanted.includes('\n')) wanted = ''
     // Moving to an identical occurrence changes which match is excluded.
-    if (!wanted && !this.wanted) return
-    this.wanted = wanted
+    if (!wanted && !this.#wanted) return
+    this.#wanted = wanted
     selectedText.set(this.view, wanted)
-    this.shown.refresh()
+    this.#shown.refresh()
   }
 
-  private find(from: number, to: number, found: MarkBuffer): void {
-    const { wanted } = this
+  #find(from: number, to: number, found: MarkBuffer): void {
+    const wanted = this.#wanted
     if (!wanted) return
     const { text, selection } = this.view.model
     const selected = rangeFrom(mainRange(selection))

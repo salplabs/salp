@@ -1,3 +1,4 @@
+import { register } from '../features/register'
 import { FADED } from '../language/tokens'
 import { mainRange } from '../model/selection'
 import { columnAt } from '../text/columns'
@@ -16,11 +17,11 @@ export function guides(view: EditorView) {
       )
         layers.indentStep = -1
   })
-  view.boxPainters.push(layers.paint)
+  const forgetPainter = register(view.boxPainters, layers.paint)
   view.requestRender()
   return () => {
     unsubscribe()
-    view.boxPainters.splice(view.boxPainters.indexOf(layers.paint), 1)
+    forgetPainter()
     view.requestRender()
   }
 }
@@ -61,7 +62,7 @@ class Guides {
     const { all } = this.view.rows
     if (this.indentStep < 0) this.indentStep = indentStep(this.view.model.text, this.view.tabSize)
     const step = this.indentStep || this.view.tabSize
-    const { guideTops } = this
+    const guideTops = this.#guideTops
     let open = 0
     let bottom = 0
     for (let index = plan.firstVisible; index <= plan.lastVisible + 1; index++) {
@@ -87,7 +88,7 @@ class Guides {
     }
     this.#placeActiveGuide(step)
   }
-  private readonly guideTops: number[] = []
+  readonly #guideTops: number[] = []
   /** Columns per level in this file, 0 without any, or -1 if that has to be found out. */
   indentStep = -1
 
@@ -98,16 +99,17 @@ class Guides {
     const { head } = mainRange(selection)
     const seen = Math.max(head, view.endOfView)
     // The end of the block may have come into view.
-    const isUnknown = this.scopeEnd === text.lines && seen > this.#scopeSoughtTo
-    const hasMoved = head !== this.scopedAt || text !== this.scopedText
-    if (hasMoved) this.scopedLine = this.scopeEnd = -1
+    const isUnknown = this.#scopeEnd === text.lines && seen > this.#scopeSoughtTo
+    const hasMoved = head !== this.#scopedAt || text !== this.#scopedText
+    if (hasMoved) this.#scopedLine = this.#scopeEnd = -1
     if ((hasMoved || isUnknown) && (!language.findBrackets || view.knowsBrackets(seen))) {
-      this.scopedAt = head
-      this.scopedText = text
+      this.#scopedAt = head
+      this.#scopedText = text
       this.#scopeSoughtTo = Math.min(text.length, seen + SOUGHT_AHEAD)
       this.#findScope(head)
     }
-    const { scopedLine: line, scopeEnd } = this
+    const line = this.#scopedLine
+    const scopeEnd = this.#scopeEnd
     const { layout } = view
     if (line < 0 || layout.isHidden(line + 1)) return
     const top = Math.max(view.preparedFrom, layout.topOf(line + 1))
@@ -118,11 +120,11 @@ class Guides {
     const x = Math.round(Math.ceil(indent / step) * step * view.charWidth) - view.horizontal.base
     view.under.place(GUIDE_ACTIVE, x, view.onCanvas(top), 1, bottom - top)
   }
-  private scopedAt = -1
-  private scopedText: Text | undefined
+  #scopedAt = -1
+  #scopedText: Text | undefined
   /** First and last line of the block around the caret, if there is more than one between them. */
-  private scopedLine = -1
-  private scopeEnd = -1
+  #scopedLine = -1
+  #scopeEnd = -1
   #scopeSoughtTo = 0
 
   #findScope(head: number): void {
@@ -148,8 +150,8 @@ class Guides {
       end = line + 1 + reader.below(line, inner - line + MOST_GUIDED_LINES)
       end = Math.min(end, text.lines - 1)
     }
-    this.scopedLine = line
-    this.scopeEnd = end
+    this.#scopedLine = line
+    this.#scopeEnd = end
   }
 }
 /** This has to be found out whenever the caret moves, so farther than a few screens is too far. */

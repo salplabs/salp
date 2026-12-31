@@ -62,22 +62,22 @@ export function createBlockLanguage(options: BlockLanguageOptions): Language {
 }
 
 class BlockNewline {
-  private readonly unit: string
-  private readonly rule: NonNullable<BlockIndentation['onEnter']>
-  private readonly increaseAfter: readonly string[]
-  private readonly openers: string
-  private readonly closers: string
+  readonly #unit: string
+  readonly #rule: NonNullable<BlockIndentation['onEnter']>
+  readonly #increaseAfter: readonly string[]
+  readonly #openers: string
+  readonly #closers: string
 
   constructor(
     { width, increaseAfter = [], onEnter = { continuePrefix: '' } }: BlockIndentation,
     private readonly lineComment: string | undefined
   ) {
-    this.unit = ' '.repeat(width)
-    this.rule = onEnter
-    this.increaseAfter = increaseAfter
+    this.#unit = ' '.repeat(width)
+    this.#rule = onEnter
+    this.#increaseAfter = increaseAfter
     const { flowBrackets = ['{}', '[]', '()'] } = onEnter
-    this.openers = flowBrackets.map(pair => pair[0]).join('')
-    this.closers = flowBrackets.map(pair => pair[1]).join('')
+    this.#openers = flowBrackets.map(pair => pair[0]).join('')
+    this.#closers = flowBrackets.map(pair => pair[1]).join('')
   }
 
   readonly insert = (
@@ -87,7 +87,7 @@ class BlockNewline {
     isSmart: boolean
   ): Replacement => {
     const from = rangeFrom(range)
-    const continued = isSmart && from === rangeTo(range) && this.continueItem(text, from)
+    const continued = isSmart && from === rangeTo(range) && this.#continueItem(text, from)
     if (continued) return continued
     const line = text.line(text.lineAt(from))
     const before = text.slice(line.from, from)
@@ -95,15 +95,15 @@ class BlockNewline {
     const end = text.lineEnd(text.lineAt(rangeTo(range)))
     const after = text.slice(rangeTo(range), end)
     const to = rangeTo(range) + spaceAtStart(after).length
-    const indent = this.indentAt(text, start)
-    const closing = this.closers.indexOf(text.slice(to, Math.min(text.length, to + 1)) || '\n')
+    const indent = this.#indentAt(text, start)
+    const closing = this.#closers.indexOf(text.slice(to, Math.min(text.length, to + 1)) || '\n')
     if (closing >= 0) {
-      const { openers, isInString, isInLiteral } = this.read(text, to)
+      const { openers, isInString, isInLiteral } = this.#read(text, to)
       const opener = openers.at(-1)
       if (opener !== undefined && !isInString && !isInLiteral) {
-        const outer = this.indentOf(text, opener)
+        const outer = this.#indentOf(text, opener)
         const isBetween =
-          text.slice(opener, opener + 1) === this.openers[closing] &&
+          text.slice(opener, opener + 1) === this.#openers[closing] &&
           !text.slice(opener + 1, Math.max(opener + 1, start)).trim()
         return isBetween
           ? { from: start, to, insert: `\n${indent}\n${outer}`, caret: indent.length + 1 }
@@ -113,25 +113,28 @@ class BlockNewline {
     return { from: start, to, insert: `\n${indent}` }
   }
 
-  private indentOf(text: Text, position: number): string {
+  #indentOf(text: Text, position: number): string {
     const { from, to } = text.line(text.lineAt(position))
-    return spaceAtStart(text.slice(from, to)).replaceAll('\t', this.unit)
+    return spaceAtStart(text.slice(from, to)).replaceAll('\t', this.#unit)
   }
 
-  private increases(code: string): boolean {
-    return this.increaseAfter.some(suffix => code.endsWith(suffix))
+  #increases(code: string): boolean {
+    return this.#increaseAfter.some(suffix => code.endsWith(suffix))
   }
 
-  private isComment(content: string): boolean {
+  #isComment(content: string): boolean {
     return !!this.lineComment && content.startsWith(this.lineComment)
   }
 
-  private indentAt(text: Text, position: number): string {
-    const { openers, commentAt, isInLiteral, isInString, literalHeader } = this.read(text, position)
+  #indentAt(text: Text, position: number): string {
+    const { openers, commentAt, isInLiteral, isInString, literalHeader } = this.#read(
+      text,
+      position
+    )
     const line = text.line(text.lineAt(position))
     const opener = openers.at(-1)
     if (opener !== undefined) {
-      const nested = this.indentOf(text, opener) + this.unit
+      const nested = this.#indentOf(text, opener) + this.#unit
       let number = line.number
       let above = text.slice(line.from, position)
       while (!above.trim() && number > 0) {
@@ -142,28 +145,28 @@ class BlockNewline {
       if (opener >= from) return nested
       const indent = spaceAtStart(above)
       let start = indent.length
-      while (start < above.length && this.closers.includes(above[start]!)) start++
-      const isSibling = this.read(text, from + start).openers.length === openers.length
+      while (start < above.length && this.#closers.includes(above[start]!)) start++
+      const isSibling = this.#read(text, from + start).openers.length === openers.length
       return isSibling ? indent : nested
     }
     if (literalHeader && !text.slice(position, line.to).trim()) {
       const { column, width } = literalHeader
-      return ' '.repeat(column) + (width < 0 ? this.unit : ' '.repeat(width))
+      return ' '.repeat(column) + (width < 0 ? this.#unit : ' '.repeat(width))
     }
     const before = text.slice(line.from, position)
     const code = commentAt < 0 ? before : text.slice(line.from, commentAt)
     const isIncreased =
-      !isInString && !isInLiteral && !this.isComment(code.trim()) && this.increases(code.trim())
+      !isInString && !isInLiteral && !this.#isComment(code.trim()) && this.#increases(code.trim())
     const indent = spaceAtStart(before)
     if (!isIncreased) return indent
-    return this.rule.continuePrefix && !indent.includes('\t')
-      ? ' '.repeat(this.valueColumn(code)) + this.unit
-      : indent + this.unit
+    return this.#rule.continuePrefix && !indent.includes('\t')
+      ? ' '.repeat(this.#valueColumn(code)) + this.#unit
+      : indent + this.#unit
   }
 
   /** The column where a value begins, behind the starts of items. */
-  private valueColumn(line: string): number {
-    const { continuePrefix } = this.rule
+  #valueColumn(line: string): number {
+    const { continuePrefix } = this.#rule
     let column = 0
     while (line[column] === ' ') column++
     while (continuePrefix && line.startsWith(continuePrefix, column)) {
@@ -174,8 +177,8 @@ class BlockNewline {
   }
 
   /** Starts another item behind the last one, or ends the list in an item without anything. */
-  private continueItem(text: Text, position: number): Replacement | null {
-    const { continuePrefix: prefix } = this.rule
+  #continueItem(text: Text, position: number): Replacement | null {
+    const { continuePrefix: prefix } = this.#rule
     const marker = prefix.trimEnd()
     const line = text.line(text.lineAt(position))
     if (!marker || position !== line.to) return null
@@ -184,34 +187,34 @@ class BlockNewline {
     const body = content.slice(indent.length)
     const isEmpty = body.trimEnd() === marker
     if (indent.includes('\t') || (!isEmpty && !body.startsWith(prefix))) return null
-    const end = this.read(text, line.to)
+    const end = this.#read(text, line.to)
     if (end.openers.length || end.isInString || end.isInLiteral || end.literalHeader) return null
-    const start = this.read(text, line.from)
+    const start = this.#read(text, line.from)
     if (start.isInString || start.openers.length) return null
     const codeEnd = end.commentAt < 0 ? content.length : end.commentAt - line.from
     const code = content.slice(indent.length, codeEnd).trimEnd()
-    if (this.increases(code)) return null
+    if (this.#increases(code)) return null
 
     // What the item has already belongs to it, so its children stay below it.
     const lastBelow = Math.min(text.lines, line.number + MOST_LINES_BELOW)
     for (let number = line.number + 1; number < lastBelow; number++) {
       const { from, to } = text.line(number)
       const below = text.slice(from, to)
-      if (!below.trim() || this.isComment(below.trim())) continue
+      if (!below.trim() || this.#isComment(below.trim())) continue
       const inner = spaceAtStart(below)
       if (inner.length > indent.length)
-        return { from: line.to, to: line.to, insert: `\n${inner.replaceAll('\t', this.unit)}` }
+        return { from: line.to, to: line.to, insert: `\n${inner.replaceAll('\t', this.#unit)}` }
       break
     }
     if (isEmpty)
-      return { from: line.from, to: line.to, insert: this.outerIndent(text, line, indent) }
+      return { from: line.from, to: line.to, insert: this.#outerIndent(text, line, indent) }
     const item = code.slice(prefix.length).trimStart()
     if (!item || item === marker || item.startsWith(prefix)) return null
     return { from: line.to, to: line.to, insert: `\n${indent}${prefix}` }
   }
 
   /** The indentation of what a list is in. */
-  private outerIndent(
+  #outerIndent(
     text: Text,
     { number, from: end }: { number: number; from: number },
     indent: string
@@ -220,20 +223,22 @@ class BlockNewline {
       const { from, to } = text.line(number)
       const above = text.slice(from, to)
       const width = spaceAtStart(above).length
-      if (!above.trim() || this.isComment(above.trim()) || width > indent.length) continue
-      const { openers, isInString, isInLiteral, commentAt } = this.read(text, to)
+      if (!above.trim() || this.#isComment(above.trim()) || width > indent.length) continue
+      const { openers, isInString, isInLiteral, commentAt } = this.#read(text, to)
       if (openers.length || isInString || isInLiteral) continue
       const parent = text.slice(from, commentAt < 0 ? to : commentAt).trimEnd()
-      if (this.increases(parent))
-        return ' '.repeat(Math.min(indent.length, this.valueColumn(parent)))
+      if (this.#increases(parent))
+        return ' '.repeat(Math.min(indent.length, this.#valueColumn(parent)))
       if (width < indent.length) return spaceAtStart(above)
     }
     return ''
   }
 
   /** Goes through the text up to a position. This only happens when Enter is pressed. */
-  private read(text: Text, position: number): Context {
-    const { lineComment, rule, increaseAfter } = this
+  #read(text: Text, position: number): Context {
+    const { lineComment } = this
+    const rule = this.#rule
+    const increaseAfter = this.#increaseAfter
     const { continuePrefix, multilineQuotes = [], valuePrefixes = [] } = rule
     const { literalBlockMarkers = [] } = rule
     const openers: number[] = []
@@ -291,10 +296,10 @@ class BlockNewline {
         ) {
           commentAt = from + at
           break
-        } else if (isValue && this.openers.includes(char)) {
+        } else if (isValue && this.#openers.includes(char)) {
           openers.push(from + at)
           isBehindQuote = false
-        } else if (openers.length && this.closers.includes(char)) {
+        } else if (openers.length && this.#closers.includes(char)) {
           openers.pop()
           isValue = isBehindQuote = false
         } else if (/\S/.test(char)) {
@@ -334,8 +339,8 @@ class BlockNewline {
           if (
             !openers.length &&
             literalBlockMarkers.length &&
-            this.isLiteralHeader(word) &&
-            (!rest || this.isComment(rest))
+            this.#isLiteralHeader(word) &&
+            (!rest || this.#isComment(rest))
           ) {
             const isInline = isMapping || itemColumn >= 0
             const column = isMapping ? blockColumn : itemColumn >= 0 ? itemColumn : indent
@@ -361,8 +366,8 @@ class BlockNewline {
     return { openers, isInString: !!quote, isInLiteral, commentAt, literalHeader }
   }
 
-  private isLiteralHeader(word: string): boolean {
-    const { literalBlockMarkers = [], literalBlockModifiers = '' } = this.rule
+  #isLiteralHeader(word: string): boolean {
+    const { literalBlockMarkers = [], literalBlockModifiers = '' } = this.#rule
     return literalBlockMarkers.some(
       marker =>
         word.startsWith(marker) &&

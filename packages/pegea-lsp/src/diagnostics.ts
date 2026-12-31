@@ -1,11 +1,9 @@
 import {
-  defineColor,
-  defineMark,
+  defineColorMark,
   markData,
   MarkBuffer,
   MarkSet,
   markValue,
-  paintOf,
   WAVE,
   type EditorView,
   type Text
@@ -14,11 +12,10 @@ import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspDocuments, OpenDocument } from './documents'
 import { offsetOf, rangeOf } from './positions'
 
-const underlined = (color: string) =>
-  defineMark({ paint: paintOf(defineColor(color), WAVE), place: 'under' })
+const underlined = (color: string) => defineColorMark('under', color, WAVE)
 /** By severity, which starts at 1. */
 const STYLES = [0, ...['error', 'warning', 'info', 'hint'].map(underlined)]
-const DEPRECATED = defineMark({ paint: paintOf(defineColor('faded')), place: 'through' })
+const DEPRECATED = defineColorMark('through', 'faded')
 const DEPRECATED_TAG = 2
 
 /** A problem, and where it is now. */
@@ -33,16 +30,17 @@ export class FileDiagnostics {
   readonly marks = new MarkSet()
   /** The data of a mark is an index here. */
   private items: readonly lsp.Diagnostic[] = []
-  private readonly found = new MarkBuffer()
-  private readonly untrack: () => void
+  readonly #found = new MarkBuffer()
+  readonly #untrack: () => void
 
   constructor(readonly file: OpenDocument) {
-    this.untrack = file.document.track(this.marks)
+    this.#untrack = file.document.track(this.marks)
   }
 
   /** The problems that touch a part of the text, each at its current place. */
   at(from: number, to: number): Problem[] {
-    const { found, items } = this
+    const found = this.#found
+    const items = this.items
     found.clear()
     this.marks.collect(from, to, found)
     return Array.from({ length: found.length }, (_, index) => ({
@@ -93,7 +91,8 @@ export class FileDiagnostics {
       value[at] = markValue(style, index)
     }
     // Nearly every key brings the same problems again, and setting them draws a frame.
-    const { file, found, marks } = this
+    const { file, marks } = this
+    const found = this.#found
     found.clear()
     marks.collect(0, file.document.text.length, found)
     const isShown = (start: number, at: number) =>
@@ -112,20 +111,20 @@ export class FileDiagnostics {
 
   /** @internal */
   dispose(): void {
-    this.untrack()
+    this.#untrack()
   }
 }
 
 /** Keeps what the server says about the open files, and shows it in their editors. */
 export class Diagnostics {
-  private readonly files = new WeakMap<OpenDocument, FileDiagnostics>()
-  private readonly listeners = new Set<(uri: string, items: readonly lsp.Diagnostic[]) => void>()
+  readonly #files = new WeakMap<OpenDocument, FileDiagnostics>()
+  readonly #listeners = new Set<(uri: string, items: readonly lsp.Diagnostic[]) => void>()
 
   constructor(private readonly documents: LspDocuments) {}
 
   of(file: OpenDocument): FileDiagnostics {
-    let found = this.files.get(file)
-    if (!found) this.files.set(file, (found = new FileDiagnostics(file)))
+    let found = this.#files.get(file)
+    if (!found) this.#files.set(file, (found = new FileDiagnostics(file)))
     return found
   }
 
@@ -135,8 +134,8 @@ export class Diagnostics {
 
   /** Called with the problems of every file, also of those that are not open. */
   subscribe(listener: (uri: string, items: readonly lsp.Diagnostic[]) => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
   }
 
   receive({ uri, version, diagnostics }: lsp.PublishDiagnosticsParams): void {
@@ -147,11 +146,11 @@ export class Diagnostics {
       if (!about || !file.canCatchUp(about.version)) return
       this.of(file).set(about.text, about.version, diagnostics)
     }
-    for (const listener of this.listeners) listener(uri, diagnostics)
+    for (const listener of this.#listeners) listener(uri, diagnostics)
   }
 
   /** Takes all problems away, once there is no server that could correct them. */
   clear(): void {
-    for (const file of this.documents.values()) this.files.get(file)?.clear()
+    for (const file of this.documents.values()) this.#files.get(file)?.clear()
   }
 }

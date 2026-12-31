@@ -1,14 +1,12 @@
 import { Popup } from './popup'
 import {
+  defineColorMark,
   createSelection,
   replaceSelections,
-  defineColor,
-  defineMark,
   mapPosition,
   MarkSet,
   markValue,
   OUTLINE,
-  paintOf,
   rangeFrom,
   rangeTo,
   type Change,
@@ -192,11 +190,8 @@ export function indentSnippet(snippet: Snippet, indent: string, unit: string): S
   return { ...snippet, text: text + snippet.text.slice(read), from, to }
 }
 
-const FIELD = defineMark({ paint: paintOf(defineColor('field')), place: 'text' })
-const ACTIVE_FIELD = defineMark({
-  paint: paintOf(defineColor('field-active'), OUTLINE),
-  place: 'text'
-})
+const FIELD = defineColorMark('text', 'field')
+const ACTIVE_FIELD = defineColorMark('text', 'field-active', OUTLINE)
 
 interface Place {
   readonly from: number
