@@ -6,6 +6,27 @@
 		"name",
 		"packs"
 	],
+	"if": {
+		"required": [
+			"author"
+		],
+		"properties": {
+			"author": {
+				"type": "array",
+				"items": {
+					"type": "null"
+				}
+			}
+		}
+	},
+	"then": {
+		"properties": {
+			"author": {
+				"description": "bridge. writes this for an empty author. Salp reads `authors`.",
+				"doNotSuggest": true
+			}
+		}
+	},
 	"properties": {
 		"$schema": {
 			"type": "string",
@@ -24,13 +45,12 @@
 			]
 		},
 		"authors": {
-			"description": "Who made the project.",
+			"description": "Who made the project. Empty names are ignored.",
 			"type": "array",
 			"items": {
 				"anyOf": [
 					{
-						"type": "string",
-						"minLength": 1
+						"type": "string"
 					},
 					{
 						"type": "object",
@@ -40,8 +60,7 @@
 						"properties": {
 							"name": {
 								"description": "The author's name.",
-								"type": "string",
-								"minLength": 1
+								"type": "string"
 							},
 							"logo": {
 								"description": "Path to the author's logo.",

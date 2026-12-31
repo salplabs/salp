@@ -1751,6 +1751,24 @@ fn the_config_schema_agrees_with_the_config_parser() {
             .unwrap();
         assert_eq!(issues.is_empty(), accepts, "{salp}: {issues:?}");
     }
+    for (authors, accepts) in [
+        (r#"["Ada",{"name":"Ben","logo":"ben.png"}]"#, true),
+        (r#"["", " ", {"name":""}]"#, true),
+        ("[1]", false),
+        ("[null]", false),
+        ("[{}]", false),
+        (r#""Ada""#, false),
+    ] {
+        // bridge. also writes `author`.
+        let source =
+            format!(r#"{{"name":"demo","packs":{{}},"author":[null],"authors":{authors}}}"#);
+        let parsed = salp_project_config::parse_project_config(&source);
+        assert_eq!(parsed.is_ok(), accepts, "{authors}: {parsed:?}");
+        let issues = schema
+            .validate_value(&serde_json::from_str(&source).unwrap())
+            .unwrap();
+        assert_eq!(issues.is_empty(), accepts, "{authors}: {issues:?}");
+    }
     // Other tools write `null` for fields of the shared standard they leave unset.
     let unset = r#"{"name":"demo","packs":{},"description":null,"type":null,"namespace":null,"targetVersion":null,
         "experimentalGameplay":null,"worlds":null,"compiler":null,"authors":[{"name":"A","logo":null}]}"#;
