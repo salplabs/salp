@@ -82,8 +82,6 @@ function FileTabContents(props: FileTabProps) {
     )
     return props.renderLeading ? props.renderLeading(content) : content
   })
-  /** Closing shows on hover, over the end of the label, so the name has the room until then. */
-  const floating = () => !props.dirty && (props.closeVisibility ?? 'hover') === 'hover'
   return (
     <>
       {leading()}
@@ -96,7 +94,7 @@ function FileTabContents(props: FileTabProps) {
           onClick={() => props.onExpand?.()}
         />
       </Show>
-      <TabLabel preview={props.preview} fade={floating()} class={tabStyles.stripLabel}>
+      <TabLabel preview={props.preview} class={tabStyles.stripLabel}>
         {props.label}
       </TabLabel>
       <Show when={props.status}>{status => <span class="sr-only">{status().label}</span>}</Show>
@@ -116,11 +114,9 @@ function FileTabContents(props: FileTabProps) {
           class="border-0 bg-transparent! px-0.5! font-normal text-[var(--salp-text-dimmed)]!"
         />
       </Show>
+      {/* Always takes its room, so a tab keeps its width when it is selected and nothing is covered. */}
       <span
-        class={classes(
-          'inline-flex size-5 shrink-0 items-center justify-center',
-          floating() ? 'absolute end-1' : 'relative'
-        )}
+        class="relative inline-flex size-5 shrink-0 items-center justify-center"
         data-tab-close-slot
       >
         <TabStatus

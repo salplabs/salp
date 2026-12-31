@@ -109,6 +109,30 @@ describe('file tab and tab group', () => {
     }
   })
 
+  it('keeps the room of the close button in every state, so it covers nothing and no tab changes its width', () => {
+    const view = render(() => (
+      <TabsRoot value="selected" onValueChange={() => {}}>
+        <TabList ariaLabel="Files" variant="strip">
+          <FileTab
+            value="selected"
+            label="a.json"
+            kind="Flow"
+            closeVisibility="always"
+            onClose={() => {}}
+          />
+          <FileTab value="other" label="a.json" kind="Flow" onClose={() => {}} />
+          <FileTab value="dirty" label="a.json" kind="Flow" dirty onClose={() => {}} />
+        </TabList>
+      </TabsRoot>
+    ))
+    const slots = [...view.container.querySelectorAll('[data-tab-close-slot]')]
+    expect(slots).toHaveLength(3)
+    for (const slot of slots) {
+      expect(slot.classList.contains('absolute')).toBe(false)
+      expect(slot.className).toBe(slots[0]!.className)
+    }
+  })
+
   it('lazily replaces expanded header and tabs with a counted representative', () => {
     const expandedMounted = vi.fn(),
       expandedRemoved = vi.fn(),

@@ -35,8 +35,7 @@ export const tabStyles = {
   panel: 'salp-tab-panel min-h-0 min-w-0 outline-none',
   panelPadded: 'py-4 text-ui',
   stripLabel: 'transition-[color] duration-[var(--salp-motion-fast)]',
-  label:
-    'salp-tab-label min-w-0 truncate data-[preview]:italic data-[fade]:pe-1.5 data-[fade]:group-hover/tab:[mask-image:linear-gradient(to_left,transparent_1rem,black_2rem)] data-[fade]:group-focus-within/tab:[mask-image:linear-gradient(to_left,transparent_1rem,black_2rem)]',
+  label: 'salp-tab-label min-w-0 truncate data-[preview]:italic',
   action:
     'salp-tab-action size-5! min-h-5! gap-0! rounded-sm! p-0! [&>.salp-button-label]:inline-flex [&>.salp-button-label]:size-full [&>.salp-button-label]:items-center [&>.salp-button-label]:justify-center [&>.salp-button-label]:overflow-visible [&>.salp-button-label]:leading-none',
   revealAction: 'salp-hover-actions',

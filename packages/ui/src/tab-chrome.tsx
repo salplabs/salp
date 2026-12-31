@@ -9,20 +9,15 @@ import { classes } from './classes'
 
 export const TabActionContext = createContext<{ disabled: () => boolean } | null>(null)
 
-const TAB_LABEL_PROPS = ownProps('class', 'children', 'preview', 'fade')
+const TAB_LABEL_PROPS = ownProps('class', 'children', 'preview')
 
 export function TabLabel(
   props: JSX.HTMLAttributes<HTMLSpanElement> & {
     preview?: boolean
-    /** Fades its end on hover, below a control that shows then. */ fade?: boolean
   }
 ) {
   const element = (
-    <span
-      data-preview={props.preview || undefined}
-      data-fade={props.fade ? '' : undefined}
-      class={classes(t.label, props.class)}
-    >
+    <span data-preview={props.preview || undefined} class={classes(t.label, props.class)}>
       {props.children}
     </span>
   ) as HTMLSpanElement
