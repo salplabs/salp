@@ -483,6 +483,24 @@ describe('definitions and references', () => {
       await vi.waitFor(() => expect(header()).toContain('3 of 3'))
     })
 
+    it('gives the keyboard back to where it was after a message', async () => {
+      const { shown } = await peekAt(MATCHES, FILES)
+      const { panels, view } = shown.editor
+      const dismiss = () => {
+        panels.showMessage('Something else failed.', 'error')
+        const button = document.body.appendChild(document.createElement('button'))
+        button.focus()
+        panels.dismissMessage(shown.panels!.messages[0]!.id)
+        button.remove()
+      }
+      dismiss()
+      expect(preview()!.contains(document.activeElement)).toBe(true)
+      view.focus()
+      dismiss()
+      expect(view.hasFocus).toBe(true)
+      expect(preview()!.contains(document.activeElement)).toBe(false)
+    })
+
     it('opens the next one if the first cannot be loaded', async () => {
       const { messages } = await peekAt([at('gone.json', 0), MATCHES[2]!], FILES)
       expect(header()).toContain('2 of 2')
