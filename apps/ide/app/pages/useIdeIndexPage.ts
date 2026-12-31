@@ -71,6 +71,7 @@ import { previewRelease } from '~/shared/preview/layeredFiles'
 import { createProjectLanguageOperations } from '~/composables/projectLanguageOperations'
 import { useIdeFileMutations } from '~/composables/useIdeFileMutations'
 import { createNativeCloseHandler } from '~/utils/nativeClose'
+import { reportSave } from '~/utils/reportSave'
 import { createOpenedFileStore, isOpenedFilePath } from '~/utils/openedFiles'
 import { useOpenedFileServices } from '~/composables/useOpenedFileServices'
 import { useIdeFileIntake } from '~/composables/useIdeFileIntake'
@@ -825,11 +826,10 @@ export function useIdeIndexPage() {
     hasUnsavedChanges: documents.hasUnsavedChanges,
     onDiscard: () => recovery.discard()
   })
+  /** Returns whether everything is saved. If not, the user knows why. */
+  const saveAll = () => reportSave(toast, () => editorRef[0]()?.saveAll())
   async function saveAllDirty(): Promise<void> {
-    if (dirtyCount() === 0) {
-      return
-    }
-    await editorRef[0]()?.saveAll()
+    if (dirtyCount() > 0) await saveAll()
   }
   async function withDirtyGuard(
     action: () => void | Promise<void>,
@@ -1035,8 +1035,7 @@ export function useIdeIndexPage() {
       const operation = captureProjectOperation(workspace.currentProject, documents)
       if (!operation) return
       openConsole()
-      await editorRef[0]()?.saveAll()
-      if (!operation.isCurrent()) return
+      if (!(await saveAll()) || !operation.isCurrent()) return
       await build.runBuild()
     }
   })
@@ -1920,7 +1919,7 @@ export function useIdeIndexPage() {
     if (!bdsServer.eulaAccepted()) return
     await ensureDevelopmentProfile()
     if (!operation.isCurrent()) return
-    await editorRef[0]()?.saveAll()
+    if (!(await saveAll())) return
     await build.runBuild()
     if (!operation.isCurrent()) return
     await bdsServer.start()

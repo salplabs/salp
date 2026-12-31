@@ -11,6 +11,14 @@ import { normalizeDocumentPath } from '../editor/documentIdentity'
 export type EditorResourceFactory<T extends AnyEditorResource> = () => T
 export type EditorResourceHandle<T extends AnyEditorResource> = ResourceHandle<T>
 
+function hasConflict(resource: AnyEditorResource): boolean {
+  const { conflict, sourceConflict } = resource as {
+    conflict?: { value: boolean }
+    sourceConflict?: { value: boolean }
+  }
+  return !!(conflict?.value || sourceConflict?.value)
+}
+
 /** Solid collection observation over the framework-independent resource owner. */
 export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorResource> {
   private readonly lifetime: Lifetime
@@ -55,6 +63,14 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
       })
     )!
     this.unsavedCount = lifetime.run(() => createMemo(() => Object.keys(this.unsavedPaths).length))!
+  }
+
+  /** A resource says no to a save while its file changed on disk. The user has to choose first. */
+  override async save(resources: readonly AnyEditorResource[] = this.list()): Promise<boolean> {
+    const saved = await super.save(resources)
+    if (resources.some(hasConflict))
+      throw new Error('Resolve the external file conflict before saving.')
+    return saved
   }
 
   /** How many users of a document need more than its text. */

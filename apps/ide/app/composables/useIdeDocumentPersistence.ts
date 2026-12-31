@@ -17,6 +17,7 @@ import type { useIdeDocuments } from './useIdeDocuments'
 import type { useProjectWorkspace } from './useProjectWorkspace'
 import type { AssetChange } from '@salplabs/asset-source'
 import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
+import { ReportedSaveError } from '~/utils/reportSave'
 import { ensureProjectParentDirectories, writeProjectAssetBytes } from '~/utils/projectAssetWriter'
 import { createLatestValueQueue, type LatestValueQueue } from '@salplabs/task-queue'
 import {
@@ -356,11 +357,15 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     return submitted
   }
 
+  function refuseSave(): false {
+    toast.add({ title: 'Save failed', description: 'No project is open.', color: 'error' })
+    return false
+  }
+
   async function onSaveImage(payload: { path: string; bytes: Uint8Array }): Promise<boolean> {
     const opened = options.workspace.currentProject()
-    if (!opened) return false
     const scope = currentOverlayScope()
-    if (!scope) return false
+    if (!opened || !scope) return refuseSave()
     type SaveState = { revision: number; conflict?: boolean; sourceConflict?: boolean }
     // Binary transactions stage synchronously before their native publication.
     // Persistence must compare accepted revisions, just as the text save path does.
@@ -444,7 +449,7 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
   async function onSave(payload: { path: string; content: string }): Promise<boolean> {
     const opened = options.workspace.currentProject()
     const scope = currentOverlayScope()
-    if (!opened || !scope) return false
+    if (!opened || !scope) return refuseSave()
     const file = options.documents.getByPath(payload.path)
     if (file) options.documents.setSaving(file.id, true)
     try {
@@ -680,7 +685,7 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       closeConfirmFiles[1]([])
       closeBatch = null
     } catch (error) {
-      if (!isCurrent()) return
+      if (!isCurrent() || error instanceof ReportedSaveError) return
       toast.add({
         title: operation === 'save' ? 'Save failed' : 'Could not discard changes',
         description: describePersistenceError(error),

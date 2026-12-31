@@ -216,7 +216,7 @@ it('does not redirect a command to another pane while the focused pane has not m
   }
 })
 
-it('serves the next project when it opens while the workspace mounts, as after a switch', async () => {
+it('serves and saves the next project when it opens while the workspace mounts, as after a switch', async () => {
   const documents = useIdeWorkspace()
   const [project, setProject] = createSignal<{ id: string; fs: object } | null>(null)
   const [shown, setShown] = createSignal(false)
@@ -235,8 +235,11 @@ it('serves the next project when it opens while the workspace mounts, as after a
     }
   }
   const next = { id: 'next', fs: {} }
+  let view!: SalpEditorWorkspaceView
   const wrapper = mountOwner(() => {
-    createMemo(() => shown() && untrack(() => useSalpEditorWorkspace(input, vi.fn())))
+    createMemo(() => {
+      if (shown()) view = untrack(() => useSalpEditorWorkspace(input, vi.fn()))
+    })
   })
   try {
     setShown(true)
@@ -246,6 +249,13 @@ it('serves the next project when it opens while the workspace mounts, as after a
     expect(bound.getContext!('model')).toEqual(next)
     expect(bound.authoredProject).toEqual(next)
     expect(await bound.readText!('BP/entities/bee.json')).toBe('next')
+
+    const path = 'BP/entities/bee.json'
+    documents.open({ path, content: '{}', preview: false })
+    await documents.getResource(path)!.commit('{"edited":true}')
+    await view.__exposed.saveActive({ format: false })
+    expect(input.saveText).toHaveBeenCalledExactlyOnceWith(path, '{"edited":true}')
+    expect(documents.getResource(path)!.snapshot().dirty).toBe(false)
   } finally {
     wrapper.unmount()
     await documents.disposeActivation()

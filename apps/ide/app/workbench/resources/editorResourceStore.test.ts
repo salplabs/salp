@@ -340,3 +340,25 @@ it('publishes native inventory membership while retaining opaque resource identi
   expect(seen).toEqual([[], ['opaque'], []])
   workspace.dispose()
 })
+
+it('refuses to save a file that changed on disk, until the user has chosen', async () => {
+  const registry = new EditorResourceRegistry()
+  const save = vi.fn(async () => {})
+  const path = 'BP/entities/bee.json'
+  const { resource } = registry.acquire(path, () =>
+    createDocumentResource({
+      identity: path,
+      sourcePath: path,
+      initialSource: '{}',
+      parse: async source => source,
+      save
+    })
+  )
+  await resource.commit('{"mine":true}')
+  resource.detectDiskConflict!('{"theirs":true}')
+  await expect(registry.save()).rejects.toThrow('conflict')
+  expect(save).not.toHaveBeenCalled()
+  await resource.resolveConflict(false)
+  expect(await registry.save()).toBe(true)
+  expect(save).toHaveBeenCalledOnce()
+})
