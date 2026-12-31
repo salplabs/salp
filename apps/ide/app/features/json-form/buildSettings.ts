@@ -41,6 +41,10 @@ const draftOf = ({
   options: { ...options }
 })
 
+/** Reads the option as a build does, which also knows its older name and value. */
+const replacesLists = ({ array, replace_arrays: older }: Record<string, string>) =>
+  ['replace', 'true'].includes(array ?? older ?? '')
+
 /**
  * One item for each file, in the order in which the build merges them. The files of one `@extend`
  * go below this one from the last to the first, so `@extend(a, b)` is `@extend(b) @extend(a)`.
@@ -53,8 +57,8 @@ export function combinedFiles(statements: Statements): CombinedFile[] {
       argument,
       path,
       winner: name === 'extend' ? 'this' : 'other',
-      replacesLists: options.array === 'replace',
-      isLeftOut: name === 'import' && options.omit === 'true'
+      replacesLists: replacesLists(options),
+      isLeftOut: options.omit === 'true'
     }))
     return name === 'extend' ? files.reverse() : files
   })
@@ -72,16 +76,16 @@ export function changeCombinedFile(
   change: CombinedFileChange
 ): TransformerEdit {
   const statement = draftOf(statements[index]!)
-  const { path, winner, replacesLists, isLeftOut } = change
+  const { path, winner, isLeftOut } = change
   const files = [...statement.arguments]
   if (path !== undefined) files[argument] = path
   let { name, options } = statement
   if (winner) name = winner === 'this' ? 'extend' : 'import'
-  if (replacesLists !== undefined)
-    options = withOption(options, 'array', replacesLists ? 'replace' : null)
+  if (change.replacesLists !== undefined) {
+    options = withOption(options, 'array', change.replacesLists ? 'replace' : null)
+    options = withOption(options, 'replace_arrays', null)
+  }
   if (isLeftOut !== undefined) options = withOption(options, 'omit', isLeftOut ? 'true' : null)
-  // Only an import can leave the other file out.
-  if (name === 'extend') options = withOption(options, 'omit', null)
 
   const isWhole = files.length <= 1 || (path !== undefined && Object.keys(change).length === 1)
   if (isWhole) return { kind: 'set', index, statements: [{ name, arguments: files, options }] }

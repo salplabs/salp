@@ -51,6 +51,15 @@ mod tests {
         }
     }
 
+    /// Editors report an option that isn't in the catalog as unknown.
+    #[test]
+    fn import_and_extend_offer_the_options_they_know() {
+        for entry in &transformer_catalog()[..2] {
+            let options: Vec<&str> = entry.options.iter().map(|o| o.name.as_str()).collect();
+            assert_eq!(options, ["omit", "array"], "{}", entry.name);
+        }
+    }
+
     #[test]
     fn import_merges_dependency() {
         let content = ModuleContent::json(json!({"a": 1}));

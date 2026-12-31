@@ -1,5 +1,6 @@
 import { planTransformerEdit, type TransformerEdit } from '@salplabs/editor-json-form'
 import { describe, expect, it } from 'vitest'
+import cases from '../../../../../crates/project/tests/build_settings.json'
 import { readComment } from '../../../test/transformerComment'
 import {
   addCombinedFile,
@@ -40,8 +41,6 @@ describe('files to combine', () => {
   it.each([
     ['@extend(a)', 'a', { winner: 'other' }, '@import(a)'],
     ['@import<array=replace>(a)', 'a', { winner: 'this' }, '@extend<array=replace>(a)'],
-    // Only an import can leave the other file out.
-    ['@import<omit=true>(a)', 'a', { winner: 'this' }, '@extend(a)'],
     ['@extend(a)', 'a', { replacesLists: true }, '@extend<array=replace>(a)'],
     ['@extend<array=replace>(a)', 'a', { replacesLists: false }, '@extend(a)'],
     ['@import(a)', 'a', { isLeftOut: true }, '@import<omit=true>(a)'],
@@ -57,6 +56,29 @@ describe('files to combine', () => {
     ]
   ] as const)('%s: changes %s to %o', (body, path, change, expected) => {
     expect(changed(body, path, change)).toBe(expected)
+  })
+
+  // A test of the build checks what these comments make of the files.
+  it.each(cases)('$name', ({ comment, file, change, expected }) => {
+    expect(changed(comment, file, change as CombinedFileChange)).toBe(expected)
+  })
+
+  it.each([
+    ['@import<array=true>(a)', true],
+    ['@import<replace_arrays=true>(a)', true],
+    ['@import<replace_arrays=replace>(a)', true],
+    // The build takes the newer name if both are there.
+    ['@import<array=concat, replace_arrays=true>(a)', false],
+    ['@import<array=false>(a)', false]
+  ])('%s: knows whether it replaces lists', (body, expected) => {
+    expect(combinedFiles(statementsOf(body))[0]!.replacesLists).toBe(expected)
+  })
+
+  it('may stay out of the build whoever wins', () => {
+    const isLeftOut = (body: string) => combinedFiles(statementsOf(body))[0]!.isLeftOut
+    expect(isLeftOut('@import<omit=true>(a)')).toBe(true)
+    expect(isLeftOut('@extend<omit=true>(a)')).toBe(true)
+    expect(isLeftOut('@extend<omit=false>(a)')).toBe(false)
   })
 
   it('keep their order when one of them changes', () => {

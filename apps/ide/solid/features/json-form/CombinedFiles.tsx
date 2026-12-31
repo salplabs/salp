@@ -124,7 +124,6 @@ function FileRow(props: {
       return props.file.path
     }
   })
-  const isOther = () => props.file.winner === 'other'
   return (
     <li class="flex flex-col gap-0.5">
       <div class="flex items-center gap-1">
@@ -171,17 +170,15 @@ function FileRow(props: {
                 onCheckedChange: () => props.onChange({ replacesLists: true })
               }
             ],
-            isOther()
-              ? [
-                  {
-                    id: 'leave-out',
-                    label: 'Leave the other file out of the build',
-                    checked: props.file.isLeftOut,
-                    closeOnSelect: true,
-                    onCheckedChange: (isLeftOut: boolean) => props.onChange({ isLeftOut })
-                  }
-                ]
-              : [],
+            [
+              {
+                id: 'leave-out',
+                label: 'Leave the other file out of the build',
+                checked: props.file.isLeftOut,
+                closeOnSelect: true,
+                onCheckedChange: isLeftOut => props.onChange({ isLeftOut })
+              }
+            ],
             [
               {
                 id: 'change',
@@ -197,7 +194,7 @@ function FileRow(props: {
                 onSelect: () => props.onRemove()
               }
             ]
-          ].filter(group => group.length)}
+          ]}
           renderTrigger={attributes => (
             <ToolbarButton
               {...attributes}

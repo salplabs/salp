@@ -1,0 +1,29 @@
+[
+  {
+    "name": "another path keeps what the statement says",
+    "comment": "@extend<omit=true>(./a.json, ./b.json)",
+    "file": "./b.json",
+    "change": { "path": "./c.json" },
+    "expected": "@extend<omit=true>(./a.json, ./c.json)",
+    "compiled": { "from": ["a", "c", "bee"], "stats": { "health": 3, "speed": 1 }, "own": true },
+    "published": ["b.json", "bee.json"]
+  },
+  {
+    "name": "a template stays out of the build when this file wins",
+    "comment": "@import<omit=true>(./a.json)",
+    "file": "./a.json",
+    "change": { "winner": "this" },
+    "expected": "@extend<omit=true>(./a.json)",
+    "compiled": { "from": ["a", "bee"], "stats": { "health": 3, "speed": 1 }, "own": true },
+    "published": ["b.json", "bee.json", "c.json"]
+  },
+  {
+    "name": "lists join although an older name of the option replaced them",
+    "comment": "@import<replace_arrays=true>(./a.json)",
+    "file": "./a.json",
+    "change": { "replacesLists": false },
+    "expected": "@import(./a.json)",
+    "compiled": { "from": ["bee", "a"], "stats": { "health": 1, "speed": 1 }, "own": true },
+    "published": ["a.json", "b.json", "bee.json", "c.json"]
+  }
+]
