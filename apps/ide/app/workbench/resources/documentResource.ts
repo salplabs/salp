@@ -1,3 +1,5 @@
+import { Strings } from '@salpland/columns'
+import { SharedTape, Tape } from '@salpland/json-source/tape'
 import {
   changesTo,
   EditorDocument,
@@ -55,6 +57,7 @@ export function createProjectDocumentResource<T>(
     readonly: () => options.readonly?.() || isReadonlyResourcePath(options.path()),
     sourcePath: options.path,
     parse: options.parse,
+    readValue: options.readValue,
     initialSource: options.initialSource,
     initialDirty: options.initialDirty,
     initialRead: options.load,
@@ -139,6 +142,10 @@ function createOwnedDocumentResource<T>(
     previewLength = document.text.length
   let prefix = Infinity,
     suffix = Infinity
+  let parseVersion = 0,
+    parseLength = document.text.length
+  let parsePrefix = Infinity,
+    parseSuffix = Infinity
   const draft = {
     source: new SourceText(document.text, initial.ending, options.initialSource ?? ''),
     parsed: null as T | null,
@@ -237,8 +244,12 @@ function createOwnedDocumentResource<T>(
     !options.readonly?.() && lifecycle.isOpen() && !lifecycle.reserved && !isWriting
   document.subscribe(({ before, after, changes }) => {
     if (changes.length) {
-      prefix = Math.min(prefix, changes[0]!.from)
-      suffix = Math.min(suffix, before.length - changes[changes.length - 1]!.to)
+      const from = changes[0]!.from
+      const tail = before.length - changes[changes.length - 1]!.to
+      prefix = Math.min(prefix, from)
+      suffix = Math.min(suffix, tail)
+      parsePrefix = Math.min(parsePrefix, from)
+      parseSuffix = Math.min(parseSuffix, tail)
     }
     if (isWriting || !changes.length) {
       // Another language only describes the same characters differently.
@@ -273,7 +284,7 @@ function createOwnedDocumentResource<T>(
   let activeParse: ParseRequest | null = null
   const parseRead = createMemo<ParseAnswer | null>(() => {
     const request = parseRequest()
-    if (!request) return null
+    if (!request || !options.parse) return null
     onCleanup(() => request.controller.abort())
     return options
       .parse(request.source, request.controller.signal)
@@ -377,7 +388,54 @@ function createOwnedDocumentResource<T>(
   let isParsedUsed = true
   let isParsedOutdated = false
 
+  function readSharedValue(
+    exactChanges?: Changes
+  ): { ok: true; value: T } | { ok: false; error: string } {
+    const shared = SharedTape.of(document)
+    if (exactChanges) shared.catchUpChanges(document, exactChanges)
+    else if (parsePrefix !== Infinity)
+      shared.catchUp(document, {
+        base: parseVersion,
+        from: parsePrefix,
+        to: parseLength - parseSuffix,
+        added: document.text.length - parsePrefix - parseSuffix
+      })
+    else shared.catchUp(document)
+    parseVersion = document.version
+    parseLength = document.text.length
+    parsePrefix = parseSuffix = Infinity
+    try {
+      return { ok: true, value: options.readValue!(document) }
+    } catch (cause) {
+      return { ok: false, error: cause instanceof Error ? cause.message : String(cause) }
+    }
+  }
+
+  function validateSharedSource(sourceValue: string): { ok: true } | { ok: false; error: string } {
+    if (options.optional && !sourceValue.length) return { ok: true }
+    const { normalized } = readSource(sourceValue)
+    const probe = new Tape(normalized, new Strings())
+    if (probe.isBroken || !probe.count) return { ok: false, error: 'Incomplete JSONC' }
+    return { ok: true }
+  }
+
   async function parseDraft(): Promise<void> {
+    if (options.readValue) {
+      if (lifecycle.isDisposed()) return
+      const result = readSharedValue()
+      isParsedOutdated = false
+      if (result.ok) {
+        draft.parsed = result.value
+        draft.sourceError = null
+        if (!lifecycle.failed) draft.editError = null
+      } else {
+        draft.sourceError = result.error
+        draft.editError = result.error
+      }
+      draft.loading = false
+      publish()
+      return
+    }
     const { revision, source } = draft
     const result = await parseSource(source.toString())
     if (lifecycle.isDisposed() || draft.revision !== revision || (!result.ok && result.aborted))
@@ -481,6 +539,23 @@ function createOwnedDocumentResource<T>(
     if (lifecycle.isDisposed()) return false
     const { revision } = draft
     isParsedOutdated = !isParsedUsed
+    if (options.readValue) {
+      if (lifecycle.isDisposed() || !isCurrent() || draft.revision !== revision) return false
+      writeString(sourceValue, absorb)
+      if (!isParsedUsed) {
+        finishReplaceDraft(null, resetHistory ? sourceValue : undefined)
+        return true
+      }
+      const result = readSharedValue()
+      if (!result.ok) {
+        if (resetHistory) observedDiskSource = sourceValue
+        draft.sourceError = result.error
+        publish()
+        return false
+      }
+      finishReplaceDraft(result.value, resetHistory ? sourceValue : undefined)
+      return true
+    }
     const result = isParsedUsed
       ? await parseSource(sourceValue)
       : { ok: true as const, value: null }
@@ -500,12 +575,7 @@ function createOwnedDocumentResource<T>(
     return true
   }
 
-  /**
-   * Replace the draft with a parsed source. Passing `baseline` also resets
-   * history and records it as the observed disk text (`null` = never on disk).
-   */
-  function replaceDraft(sourceValue: string, parsed: T | null, baseline?: string | null): void {
-    writeString(sourceValue, absorb)
+  function finishReplaceDraft(parsed: T | null, baseline?: string | null): void {
     draft.parsed = parsed
     draft.sourceError = null
     draft.editError = null
@@ -520,6 +590,15 @@ function createOwnedDocumentResource<T>(
       observedDiskSource = baseline
     }
     publish()
+  }
+
+  /**
+   * Replace the draft with a parsed source. Passing `baseline` also resets
+   * history and records it as the observed disk text (`null` = never on disk).
+   */
+  function replaceDraft(sourceValue: string, parsed: T | null, baseline?: string | null): void {
+    writeString(sourceValue, absorb)
+    finishReplaceDraft(parsed, baseline)
   }
 
   function observeWrite(source: string) {
@@ -572,7 +651,8 @@ function createOwnedDocumentResource<T>(
     sourceValue: string | Changes,
     commitOptions: DocumentCommitOptions,
     result: { ok: true; value: T | null } | { ok: false; error: string },
-    deferred: boolean
+    deferred: boolean,
+    readAfter?: () => { ok: true; value: T } | { ok: false; error: string }
   ): void {
     const { addHistory = true, amend, historyGroup, selections, transaction } = commitOptions
     if (historyGroup === undefined) history.close()
@@ -591,12 +671,13 @@ function createOwnedDocumentResource<T>(
       write(draft.source.ending, () => document.apply(sourceValue))
     }
     if (!addHistory) history.close()
-    if (result.ok && !deferred) {
-      draft.parsed = result.value
+    const resolved = readAfter ? readAfter() : result
+    if (resolved.ok && !deferred) {
+      draft.parsed = resolved.value
       isParsedOutdated = false
     }
-    draft.sourceError = result.ok ? null : result.error
-    draft.editError = result.ok ? null : result.error
+    draft.sourceError = resolved.ok ? null : resolved.error
+    draft.editError = resolved.ok ? null : resolved.error
     transactionOwner.changed()
     if (deferred) scheduleDeferredParse()
     publish()
@@ -660,6 +741,28 @@ function createOwnedDocumentResource<T>(
     const deferred = commitOptions.deferParse === true
     if (!deferred && deferredParseTail) await flushParse()
     if (lifecycle.isDisposed()) return false
+    if (options.readValue) {
+      if (!deferred && !allowInvalid) {
+        const valid = validateSharedSource(sourceValue)
+        if (!valid.ok) {
+          draft.editError = valid.error
+          publish()
+          return false
+        }
+      }
+      if (options.readonly?.() || (commitOptions.isCurrent && !commitOptions.isCurrent()))
+        return false
+      if (!isParsedUsed) isParsedOutdated = true
+      writeSource(
+        sourceValue,
+        commitOptions,
+        { ok: true, value: draft.parsed },
+        deferred,
+        !deferred && isParsedUsed ? () => readSharedValue() : undefined
+      )
+      await emitOverlay(() => sourceValue, snapshot().dirty)
+      return true
+    }
     const { revision } = draft
     const result = deferred
       ? { ok: true as const, value: draft.parsed as T }
@@ -690,6 +793,20 @@ function createOwnedDocumentResource<T>(
     if (!deferred && deferredParseTail) await flushParse()
     if (lifecycle.isDisposed()) return false
     const changes = orderedChanges(rawChanges)
+    if (options.readValue) {
+      if (options.readonly?.() || (commitOptions.isCurrent && !commitOptions.isCurrent()))
+        return false
+      if (!isParsedUsed) isParsedOutdated = true
+      writeSource(
+        changes,
+        commitOptions,
+        { ok: true, value: draft.parsed },
+        deferred,
+        !deferred && isParsedUsed ? () => readSharedValue(changes) : undefined
+      )
+      await emitOverlay(() => draft.source.toString(), snapshot().dirty)
+      return true
+    }
     const { revision } = draft
     const needsParse = !deferred && isParsedUsed
     const result = needsParse

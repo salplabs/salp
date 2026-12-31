@@ -1,3 +1,5 @@
+import type { EditorDocument } from '@salpland/pegea/document'
+import { valueOf } from '@salpland/json-source/tape'
 import {
   createProjectDocumentResource,
   createPreviewResource,
@@ -10,6 +12,10 @@ import { isJsonDocumentPath } from '../lsp/documentPathKinds'
 import { materializeJson } from '@salpland/protocol'
 
 let previewResourceSequence = 0
+
+export const readJsonDocument = (document: EditorDocument): unknown => valueOf(document, document)
+export const readOptionalJsonDocument = (document: EditorDocument): unknown =>
+  document.text.length ? valueOf(document, document) : null
 
 /** Shared helpers for feature-owned session factories registered at composition root. */
 export function createSessionTools(context: EditorSessionFactoryContext) {
@@ -41,6 +47,7 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
     readsTextOnly = false
   ) => {
     const identity = `document:${parser}:${normalizeDocumentPath(path)}`
+    const useSharedTape = parser === 'json' && parse === parseJson
     const handle = acquire(
       identity,
       () => {
@@ -48,7 +55,9 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
         const resource = createProjectDocumentResource<unknown>({
           identity,
           path: () => currentPath,
-          parse: async source => await parse(source),
+          ...(useSharedTape
+            ? { readValue: optional ? readOptionalJsonDocument : readJsonDocument }
+            : { parse: async source => await parse(source) }),
           load: () => (load ?? readExternalText)(currentPath),
           revert: () => (revert ?? readExternalText)(currentPath),
           optional,

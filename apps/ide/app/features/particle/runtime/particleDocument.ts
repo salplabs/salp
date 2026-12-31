@@ -1,8 +1,9 @@
 import { createMemo, createStore, type Accessor } from '@solidjs/signals'
-import { editJsonc, valueAtPointer } from '@salpland/json-source'
+import { valueAtPointer } from '@salpland/json-source'
+import { Edits, SharedTape } from '@salpland/json-source/tape'
 import { normalizeMolangExpressions } from '@salpland/molang/json'
 import {
-  applyParticleEffectEdit,
+  collectParticleEffectEdits,
   freeParticleRandomSlots,
   particleField,
   particleValueContext,
@@ -99,13 +100,18 @@ export function createParticleDocument(options: Options) {
     const group = token?.group
     const write = token ? ++token.latest : 0
     let failed = false
-    const committed = await resource.transform(
-      text => {
+    const committed = await resource.edit(
+      doc => {
         // A drag queues many writes; only the newest one needs to land.
         if (token && write !== token.latest) return null
-        const next = editJsonc(text, file => applyParticleEffectEdit(file, change))
-        if (next === null) failed = true
-        return next
+        const shared = SharedTape.of(doc)
+        shared.catchUp()
+        const edits = new Edits(shared.tape)
+        if (!collectParticleEffectEdits(shared.tape, edits, change)) {
+          failed = true
+          return null
+        }
+        return edits.finish()
       },
       {
         historyGroup: group,
