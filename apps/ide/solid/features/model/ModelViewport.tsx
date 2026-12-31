@@ -16,7 +16,7 @@ import {
   MODEL_ROTATION_SNAP_STEPS,
   MODEL_SNAP_STEPS
 } from '../../../app/features/model/runtime/useModelSelectionState'
-import { MissingAssetsNotice } from './MissingAssetsNotice'
+import { MissingAssetsNotice } from '../../vanillaPacks/MissingAssetsNotice'
 import { ModelPlayBar, type ScenarioPanel } from './ModelPlayBar'
 import { ModelItemDisplayMenu, ModelItemDisplayStatus } from './ModelItemDisplay'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
@@ -259,7 +259,7 @@ export function ModelViewport(
               </ViewportNotice>
             )}
           </Show>
-          <MissingAssetsNotice missing={props.preview.missingAssets[0]()} />
+          <MissingAssetsNotice missing={props.preview.missingAssets()} />
         </ViewportSlot>
       </Show>
       <Show when={props.preview.loading[0]()}>

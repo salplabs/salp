@@ -413,12 +413,12 @@ describe('model texture lifecycle', () => {
     async allowEmptyModel => {
       vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
         geometries: [],
-        missing: { geometries: ['geometry.test'] }
+        missing: [{ kind: 'geometry', name: 'geometry.test' }]
       } as never)
       const [revision, setRevision] = createSignal(0)
       const f = fixture(true, { allowEmptyModel, context: { revision } })
       await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
-      expect(f.api.missingAssets[0]()).toEqual({ geometries: ['geometry.test'] })
+      expect(f.api.missingAssets()).toEqual([{ kind: 'geometry', name: 'geometry.test' }])
       expect(f.api.undrawnReason[0]()).toBeNull()
       expect(f.api.error[0]()).toBeNull()
 
@@ -429,10 +429,55 @@ describe('model texture lifecycle', () => {
         ]
       } as never)
       setRevision(1)
-      await vi.waitFor(() => expect(f.api.missingAssets[0]()).toBeNull())
+      await vi.waitFor(() => expect(f.api.missingAssets()).toEqual([]))
       await vi.waitFor(() => expect(viewers.at(-1)?.viewport).toBe('framed geometry.test'))
     }
   )
+
+  it('names a texture that is missing, until a vanilla release brings it', async () => {
+    const [revision, setRevision] = createSignal(0)
+    const f = fixture(false, {
+      textureOverride: 'RP/textures/entity/pig.png',
+      context: { revision }
+    })
+    let image: Uint8Array | null = null
+    f.readBytes.mockImplementation(async () => {
+      if (!image) throw Object.assign(new Error('Missing'), { code: 'not-found' })
+      return image
+    })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    expect(f.api.missingAssets()).toEqual([{ kind: 'texture', name: 'textures/entity/pig' }])
+    // The model is drawn all the same.
+    expect(viewers).toHaveLength(1)
+
+    image = new Uint8Array([1])
+    setRevision(1)
+    await vi.waitFor(() => expect(f.api.missingAssets()).toEqual([]))
+    expect(viewers).toHaveLength(1)
+  })
+
+  it('reports nothing for a complete model, nor while the index is still read', async () => {
+    const complete = fixture(false, { textureOverride: 'RP/textures/entity/pig.png' })
+    complete.readBytes.mockResolvedValue(new Uint8Array([1]))
+    await vi.waitFor(() => expect(complete.api.loading[0]()).toBe(false))
+    expect(complete.api.missingAssets()).toEqual([])
+
+    const [indexReady, setIndexReady] = createSignal(false)
+    const [revision, setRevision] = createSignal(0)
+    const early = fixture(false, {
+      textureOverride: 'RP/textures/entity/pig.png',
+      context: { indexReady, revision }
+    })
+    early.readBytes.mockRejectedValue(new Error('Missing'))
+    await vi.waitFor(() => expect(viewers).toHaveLength(2))
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(early.api.missingAssets()).toEqual([])
+    setIndexReady(true)
+    setRevision(1)
+    await vi.waitFor(() =>
+      expect(early.api.missingAssets()).toEqual([{ kind: 'texture', name: 'textures/entity/pig' }])
+    )
+  })
 
   it('keeps loading without a project and loads once it is there', async () => {
     const f = fixture(true, { allowEmptyModel: true })

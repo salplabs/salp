@@ -139,15 +139,15 @@ it.each([
 )
 
 it.each([
-  [{ geometries: ['geometry.skeleton.stray'] }, 'Missing geometry: geometry.skeleton.stray', true],
-  [{ clientEntity: 'minecraft:bat', geometries: [] }, 'No client entity for minecraft:bat', true],
-  [{ clientEntity: 'demo:turtle', geometries: [] }, 'No client entity for demo:turtle', false]
+  ['geometry', 'geometry.skeleton.stray', 'Missing geometry: geometry.skeleton.stray', true],
+  ['clientEntity', 'minecraft:bat', 'Missing client entity: minecraft:bat', true],
+  ['clientEntity', 'demo:turtle', 'Missing client entity: demo:turtle', false]
 ])(
-  'names what is missing and offers vanilla if it may have it: %o',
-  async (missing, text, offered) => {
+  'names what is missing and offers vanilla if it may have it: %s %s',
+  async (kind, name, text, offered) => {
     vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
       geometries: [],
-      missing
+      missing: [{ kind, name }]
     } as never)
     vi.spyOn(vanillaPacks, 'state').mockReturnValue({
       status: { kind: 'missing' },

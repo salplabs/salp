@@ -5,6 +5,5 @@ export type {
   GroupedGeometryEntry,
   AnimationOwner,
   ResolvedAnimationAssets,
-  MissingModelAssets,
   ResolvedGroupedPreviewAssets
 } from '@salplabs/editor-model'

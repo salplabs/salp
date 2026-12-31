@@ -12,6 +12,7 @@ import { captureOwnedOperation, type CapturedOperation } from '@salplabs/ide-cor
 import type { ParticleDocument } from '@salplabs/particle-renderer/core'
 import type { ParticleRuntime } from '@salplabs/particle-renderer'
 import { assetPathsMatch } from '~/shared/preview/assetStore'
+import type { MissingAsset } from '~/shared/preview/missingAssets'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import {
@@ -83,9 +84,9 @@ export type EntityEffectSet = {
   owners(): EffectOwners
   /** Replace the names `source` needs; resolves once they loaded or failed to. */
   require(source: EffectSource, names: EffectNames): Promise<void>
-  /** The needed names that resolved to nothing, limited to `names` when given. */
-  unresolved(names?: EffectNames): { particles: string[]; sounds: string[] }
-  /** Call `listener` after each pass that resolved names, including ones a file change started. */
+  /** What the needed names stand for and no file has. */
+  missing(): MissingAsset[]
+  /** Call `listener` after each pass over the needed names, including ones a file change started. */
   onResolved(listener: () => void): () => void
   /**
    * Feed `viewer`'s `layer` from this set: a particle runtime and a sound
@@ -132,8 +133,8 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     { path: string; document: ParticleDocument; identifier: string | null }
   >()
   const sounds = new Map<string, AnimationSoundSample[]>()
-  const unresolvedParticles = new Set<string>()
-  const unresolvedSounds = new Set<string>()
+  const missingParticles = new Map<string, MissingAsset>()
+  const missingSounds = new Map<string, MissingAsset>()
 
   let allDirty = false
   let soundsDirty = false
@@ -224,10 +225,10 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     for (const name of [...particleEntries.keys()])
       if (!neededParticles.has(name)) removeParticle(name)
     for (const name of [...sounds.keys()]) if (!neededSounds.has(name)) sounds.delete(name)
-    for (const name of [...unresolvedParticles])
-      if (!neededParticles.has(name)) unresolvedParticles.delete(name)
-    for (const name of [...unresolvedSounds])
-      if (!neededSounds.has(name)) unresolvedSounds.delete(name)
+    for (const name of [...missingParticles.keys()])
+      if (!neededParticles.has(name)) missingParticles.delete(name)
+    for (const name of [...missingSounds.keys()])
+      if (!neededSounds.has(name)) missingSounds.delete(name)
 
     const everything = allDirty
     allDirty = false
@@ -241,6 +242,7 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     soundsDirty = false
     if (particleTodo.length === 0 && soundTodo.length === 0) {
       refreshWatches()
+      for (const listener of [...resolvedListeners]) listener()
       return false
     }
 
@@ -265,25 +267,23 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     particleTodo.forEach((name, index) => {
       if (!wanted('particles').has(name)) return
       removeParticle(name)
-      const result = particleResults[index]
-      if (!result) {
-        unresolvedParticles.add(name)
+      const result = particleResults[index]!
+      if ('kind' in result) {
+        missingParticles.set(name, result)
         return
       }
-      unresolvedParticles.delete(name)
+      missingParticles.delete(name)
       setParticle(name, result)
       loaded.push(name)
     })
     for (const name of soundTodo) {
       if (!wanted('sounds').has(name)) continue
       const samples = soundResult?.sounds.get(name)
-      if (samples) {
-        sounds.set(name, samples)
-        unresolvedSounds.delete(name)
-      } else {
-        sounds.delete(name)
-        unresolvedSounds.add(name)
-      }
+      if (samples) sounds.set(name, samples)
+      else sounds.delete(name)
+      const missing = soundResult?.missing.get(name)
+      if (missing) missingSounds.set(name, missing)
+      else missingSounds.delete(name)
     }
     await refreshTextures(loaded)
     if (!lifetime.isCurrent()) return false
@@ -536,14 +536,7 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
       resolvedListeners.add(listener)
       return lifetime.own(() => resolvedListeners.delete(listener))
     },
-    unresolved(names) {
-      const particleFilter = names ? new Set(names.particles) : null
-      const soundFilter = names ? new Set(names.sounds) : null
-      return {
-        particles: [...unresolvedParticles].filter(name => particleFilter?.has(name) ?? true),
-        sounds: [...unresolvedSounds].filter(name => soundFilter?.has(name) ?? true)
-      }
-    },
+    missing: () => [...missingParticles.values(), ...missingSounds.values()],
     attach,
     detachViewer(viewer) {
       for (const { detach } of [...(attachments.get(viewer)?.values() ?? [])]) detach()

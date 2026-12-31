@@ -1,5 +1,6 @@
 import type { AnimationDocument } from '@salplabs/editor-model'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { MissingAsset } from '~/shared/preview/missingAssets'
 import type { ParticleDocument } from '@salplabs/particle-renderer/core'
 
 /** Collect unique particle effect short names referenced by clip particle_effects stamps. */
@@ -27,23 +28,26 @@ export type ParticleEffectsContext = Pick<
 
 /**
  * Resolve one short name through the owners' `particle_effects` mappings and
- * read its RP particle document; null when it names none.
+ * read its RP particle document, or say which particle it names in vain.
  */
 export async function readParticleEffect(
   context: ParticleEffectsContext,
   name: string,
   ownerPaths: readonly string[]
-): Promise<(ParticleDocument & { path: string }) | null> {
-  const path = await resolveParticlePath(context, name, [...ownerPaths])
-  if (!path) return null
+): Promise<(ParticleDocument & { path: string }) | MissingAsset> {
+  const identifiers = await particleIdentifiers(context, name, ownerPaths)
+  const missing: MissingAsset = { kind: 'particle', name: identifiers[0] ?? name }
+  const path = await particlePath(context, identifiers)
+  if (!path) return missing
   try {
     const source = context.assetStore
       ? (await context.assetStore.readAssetJson(path)).source
       : await context.parseJsonc(await context.readText(path))
-    if (!source || typeof source !== 'object' || !('particle_effect' in source)) return null
+    if (!source || typeof source !== 'object' || !('particle_effect' in source))
+      return { ...missing, unreadable: true }
     return { path, source: source as Record<string, unknown> }
   } catch {
-    return null
+    return { ...missing, unreadable: true }
   }
 }
 
@@ -73,6 +77,15 @@ export async function resolveParticlePath(
   effectName: string,
   ownerPaths: string[] = []
 ): Promise<string | null> {
+  return particlePath(context, await particleIdentifiers(context, effectName, ownerPaths))
+}
+
+/** The identifiers the owners' `particle_effects` give a short name. */
+async function particleIdentifiers(
+  context: Pick<ModelPreviewContext, 'readText' | 'parseJsonc' | 'assetStore'>,
+  effectName: string,
+  ownerPaths: readonly string[]
+): Promise<string[]> {
   const resolvedIdentifiers: string[] = []
   const parseJsonc = 'parseJsonc' in context ? context.parseJsonc : null
   if (parseJsonc) {
@@ -124,8 +137,16 @@ export async function resolveParticlePath(
   if (resolvedIdentifiers.length === 0 && effectName.includes(':')) {
     resolvedIdentifiers.push(effectName)
   }
+  return [...new Set(resolvedIdentifiers)]
+}
+
+/** The file of the first of `identifiers` that has one. */
+async function particlePath(
+  context: Pick<ModelPreviewContext, 'requestLightningFind'>,
+  identifiers: readonly string[]
+): Promise<string | null> {
   const lookupResults = await Promise.all(
-    [...new Set(resolvedIdentifiers)].map(async identifier => {
+    identifiers.map(async identifier => {
       try {
         const candidates = [identifier]
         if (!identifier.includes(':')) candidates.push(`minecraft:${identifier}`)

@@ -355,7 +355,7 @@ export function ModelGeometrySetupCard(props: {
       label="Set up geometry"
       icon="box"
       title={
-        props.api.missingAssets[0]()
+        props.api.missingAssets[0]().some(({ kind }) => kind === 'geometry')
           ? 'Its geometry is missing'
           : block
             ? 'This block draws the default cube'

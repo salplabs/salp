@@ -1119,7 +1119,7 @@ export function useModelEditPanel(
         }
         // Retry failed seed-to-geometry discovery after the Rust index changes,
         // without replacing a successfully loaded or dirty editing session.
-        if (documentValue11 || !(error[0]() || session.missingAssets[0]())) return
+        if (documentValue11 || !(error[0]() || session.missingAssets[0]().length)) return
         if (indexRetryTimer) clearTimeout(indexRetryTimer)
         indexRetryTimer = setTimeout(() => {
           indexRetryTimer = null

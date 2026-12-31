@@ -23,6 +23,7 @@ import type {
 } from '@salplabs/ide-runtime/browser'
 import { isVanillaResourcePath, vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { createSlots } from '~/utils/concurrencySlots'
+import type { MissingAsset } from './missingAssets'
 
 /** Bump when any drawer changes its output, so stored images are drawn again. */
 const RENDERER_VERSION = 3
@@ -73,7 +74,7 @@ export type ThumbnailDrawers = {
     canvas: HTMLCanvasElement
     context: ThumbnailContext
     owner: ModelAssetOwner
-  }): Promise<{ dispose(): void } | null>
+  }): Promise<{ dispose(): void; missing: readonly MissingAsset[] } | null>
   /** A block's inventory icon as PNG bytes. */
   block?(input: {
     context: ThumbnailContext

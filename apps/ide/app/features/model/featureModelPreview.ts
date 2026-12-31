@@ -14,6 +14,7 @@ import type { ModelAssetOwner } from '@salplabs/ide-runtime/protocol'
 import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
 import { readTexture } from '~/shared/featureVisuals/renderFeatureVisual'
 import type { ThumbnailContext } from '~/shared/preview/featureThumbnails'
+import { missingTexture, type MissingAsset } from '~/shared/preview/missingAssets'
 import { agentGeometry } from './agentModelToolkit'
 import { entityQueries, type ScenarioQuery } from './entityScenario'
 import { ownerPreviewAssets } from './previewAssets'
@@ -168,7 +169,12 @@ async function buildFeatureModel(
   context: ThumbnailContext,
   loaded: FeatureModel,
   decode: (path: string, bytes: Uint8Array) => Promise<ImageData>
-): Promise<{ model: PreviewModel; texture(path: string): Promise<string | null> } | null> {
+): Promise<{
+  model: PreviewModel
+  texture(path: string): Promise<string | null>
+  /** The texture it rests in, if there is none to draw. */
+  missing: MissingAsset[]
+} | null> {
   const textures = new Map<string, ImageData>()
   /** Decodes by path, shared by the layers and passes that read the same file. */
   const decoded = new Map<string, Promise<string | null>>()
@@ -212,12 +218,15 @@ async function buildFeatureModel(
     model.dispose()
     throw error
   }
-  return { model, texture }
+  const missing = loaded.texturePath && !main ? [missingTexture(loaded.texturePath)] : []
+  return { model, texture, missing }
 }
 
 /** A client entity or attachable to stand in another studio's scene, run by its clock. */
 export type StageEntity = {
   object: Object3D
+  /** What it needs to look as in the game and no file has. */
+  missing: readonly MissingAsset[]
   /** The queries it reads, for its scenario. */
   queries: readonly ScenarioQuery[]
   /** Locators effects can attach to, by name. */
@@ -277,6 +286,7 @@ export async function createStageEntity(input: {
   }
   return {
     object: model.getGroup(),
+    missing: built.missing,
     queries: entityQueries(loaded.state),
     locators: [
       ...new Set((loaded.geometry.bones ?? []).flatMap(bone => Object.keys(bone.locators ?? {})))
@@ -308,7 +318,7 @@ async function restingModel(
 ) {
   const built = await buildFeatureModel(context, loaded, decode)
   if (!built) return null
-  const { model, texture } = built
+  const { model, texture, missing } = built
   try {
     model.applyEntityState(loaded.state)
     // As the game draws it at rest: the texture layers and passes its render controllers pick.
@@ -326,7 +336,7 @@ async function restingModel(
     if (picked.base) await model.setTexture(picked.base)
     await model.setTextureLayers(picked.layers)
     await model.setGeometryPasses(loadedPasses.filter(pass => !!pass))
-    return model
+    return { model, missing }
   } catch (error) {
     model.dispose()
     throw error
@@ -344,7 +354,7 @@ export async function renderFeatureModelPreview(input: {
   const { context } = input
   const loaded = await loadFeatureModel(context, input.owner)
   if (!loaded) return null
-  const model = await restingModel(context, loaded, input.decode)
+  const model = (await restingModel(context, loaded, input.decode))?.model
   if (!model) return null
   try {
     const [frame] = await renderAgentFrames({
@@ -371,12 +381,13 @@ export async function mountFeatureModelView(input: {
   context: ThumbnailContext
   owner: ModelAssetOwner
   decode(path: string, bytes: Uint8Array): Promise<ImageData>
-}): Promise<{ dispose(): void } | null> {
+}): Promise<{ dispose(): void; missing: readonly MissingAsset[] } | null> {
   const { canvas, context } = input
   const loaded = await loadFeatureModel(context, input.owner)
   if (!loaded) return null
-  const model = await restingModel(context, loaded, input.decode)
-  if (!model) return null
+  const resting = await restingModel(context, loaded, input.decode)
+  if (!resting) return null
+  const { model, missing } = resting
   const surface = new ModelSurface(canvas, model)
   const resize = () =>
     surface.resize(
@@ -394,7 +405,7 @@ export async function mountFeatureModelView(input: {
     resize()
     await surface.open(window.devicePixelRatio < 2)
     observer.observe(canvas)
-    return { dispose }
+    return { dispose, missing }
   } catch (error) {
     dispose()
     throw error

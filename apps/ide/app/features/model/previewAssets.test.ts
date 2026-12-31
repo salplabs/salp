@@ -430,6 +430,7 @@ describe('resolveGroupedPreviewAssets', () => {
     await expect(resolveGroupedPreviewAssets(query, cow.path)).resolves.toEqual({
       seedPath: cow.path,
       seedKind: 'clientEntity',
+      missing: [],
       owners: [
         {
           clientEntityPath: cow.path,
@@ -535,7 +536,7 @@ describe('resolveGroupedPreviewAssets', () => {
 
     const assets = await resolveGroupedPreviewAssets(query, path)
     expect(assets?.geometries.map(entry => entry.geometryId)).toEqual(['geometry.hat'])
-    expect(assets?.missing).toEqual({ geometries: ['geometry.skeleton.stray'] })
+    expect(assets?.missing).toEqual([{ kind: 'geometry', name: 'geometry.skeleton.stray' }])
   })
 
   it('names the missing geometry of an owner that has no other', async () => {
@@ -546,7 +547,7 @@ describe('resolveGroupedPreviewAssets', () => {
 
     await expect(resolveGroupedPreviewAssets(query, skeleton.path)).resolves.toMatchObject({
       geometries: [],
-      missing: { geometries: ['geometry.skeleton.stray'] }
+      missing: [{ kind: 'geometry', name: 'geometry.skeleton.stray' }]
     })
   })
 
@@ -556,7 +557,7 @@ describe('resolveGroupedPreviewAssets', () => {
 
     await expect(resolveGroupedPreviewAssets(query, path)).resolves.toMatchObject({
       geometries: [],
-      missing: { clientEntity: 'demo:red_turtle' }
+      missing: [{ kind: 'clientEntity', name: 'demo:red_turtle' }]
     })
   })
 })

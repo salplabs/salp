@@ -26,7 +26,7 @@ import {
 import type { ModelPaneModel } from './contracts'
 import { StudioOpening } from '../studio/StudioOpening'
 import { useModelRuntime } from './useModelRuntime'
-import { MissingAssetsNotice } from './MissingAssetsNotice'
+import { MissingAssetsNotice } from '../../vanillaPacks/MissingAssetsNotice'
 import { ModelViewport } from './ModelViewport'
 import { ModelAnimationDialogs } from './ModelAnimationDialogs'
 import { ModelCodeContext } from './ModelCodeContext'

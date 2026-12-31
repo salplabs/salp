@@ -159,17 +159,13 @@ describe('createEntityEffectSet', () => {
     const set = createEntityEffectSet(context)
     void set.setOwners('document', blaze)
     await set.require('document', { particles: ['smoke', 'ghost'], sounds: ['roar'] })
-    expect(set.unresolved()).toEqual({ particles: ['ghost'], sounds: [] })
-    expect(set.unresolved({ particles: ['smoke'], sounds: [] })).toEqual({
-      particles: [],
-      sounds: []
-    })
+    expect(set.missing()).toEqual([{ kind: 'particle', name: 'ghost' }])
 
     // The entity's owner wins over the document's.
     await set.setOwners('entity', { paths: ['RP/entity/other.json'] })
     expect(set.hasEntityOwner()).toBe(true)
     expect(set.particles.get('smoke')).toMatchObject({ path: 'RP/particles/flame.json' })
-    expect(set.unresolved().sounds).toEqual(['roar'])
+    expect(set.missing()).toContainEqual({ kind: 'sound', name: 'roar' })
     set.dispose()
   })
 
@@ -361,7 +357,7 @@ describe('createEntityEffectSet', () => {
     const set = createEntityEffectSet(context)
     void set.setOwners('entity', blaze)
     await set.require('document', { particles: [], sounds: ['step'] })
-    expect(set.unresolved().sounds).toEqual(['step'])
+    expect(set.missing()).toEqual([{ kind: 'sound', name: 'step' }])
     const resolved = vi.fn()
     set.onResolved(resolved)
     const owner = files['RP/entity/blaze.json'] as {
@@ -370,7 +366,7 @@ describe('createEntityEffectSet', () => {
     owner['minecraft:client_entity'].description.sound_effects.step = 'mob.blaze.roar'
     change('RP/entity/blaze.json', 'unknown')
     await vi.waitFor(() => expect(resolved).toHaveBeenCalled())
-    expect(set.unresolved().sounds).toEqual([])
+    expect(set.missing()).toEqual([])
     set.dispose()
   })
 

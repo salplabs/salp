@@ -510,7 +510,7 @@ async function fixture(
 }
 it('names a missing geometry and opens the model once a vanilla release brings it', async () => {
   const [revision, setRevision] = createSignal(0)
-  const missing = { geometries: ['geometry.test'] }
+  const missing = [{ kind: 'geometry', name: 'geometry.test' }]
   vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({ geometries: [], missing } as never)
   cleanups.push(() => vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue(null))
   const f = await fixture(true, { block: {}, context: { revision } })
@@ -527,7 +527,7 @@ it('names a missing geometry and opens the model once a vanilla release brings i
   setRevision(1)
   await vi.waitFor(() => {
     flush()
-    expect(api.missingAssets[0]()).toBeNull()
+    expect(api.missingAssets[0]()).toEqual([])
     expect(api.missingGeometry[0]()).toBe(false)
   })
 })

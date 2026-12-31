@@ -182,16 +182,18 @@ it.each(['RP/entity/test.json', 'RP/attachables/test.json', 'BP/blocks/test.json
 it('tells a geometry that is missing from an entity that names none', async () => {
   vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
     geometries: [],
-    missing: { geometries: ['geometry.skeleton.stray'] }
+    missing: [{ kind: 'geometry', name: 'geometry.skeleton.stray' }]
   } as never)
   const { session, scope } = setup('RP/entity/jungle_skeleton.entity.json')
   await session.loadDocument()
   expect(session.missingGeometry[0]()).toBe(true)
-  expect(session.missingAssets[0]()).toEqual({ geometries: ['geometry.skeleton.stray'] })
+  expect(session.missingAssets[0]()).toEqual([
+    { kind: 'geometry', name: 'geometry.skeleton.stray' }
+  ])
 
   vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue(null)
   await session.loadDocument()
-  expect(session.missingAssets[0]()).toBeNull()
+  expect(session.missingAssets[0]()).toEqual([])
   scope.dispose()
 })
 
