@@ -808,8 +808,8 @@ impl ActiveContext {
         template: bool,
     ) -> Arc<Self> {
         let path = file.path(db);
-        let format_version = crate::index_facts::indexes_json(path, file.revision(db))
-            .then(|| json_parse(db, file).document())
+        let format_version = crate::index_facts::indexes_json(path, file_facts::text(db, file))
+            .then(|| file_facts::json(db, file))
             .filter(|document| document.is_tolerant())
             .and_then(|document| document.root())
             .and_then(|root| root.get("format_version"))
