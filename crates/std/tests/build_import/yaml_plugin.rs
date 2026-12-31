@@ -119,7 +119,7 @@ async fn yaml_outputs_read_their_source_and_claim_no_authored_json() {
     let source = Arc::new(MemFs::with_files([("BP/entities/a.yaml", yaml.as_bytes())]));
     let pipeline = plugin_pipeline(&source).await;
     let config = salp_project_config::parse_project_config(CONFIG).unwrap();
-    let (_, session) = ProjectSession::start(
+    let (_, mut session) = ProjectSession::start(
         source,
         Arc::new(MemFs::new()),
         &config,

@@ -275,6 +275,10 @@ impl SourceCapture {
         }
     }
 
+    pub(crate) fn overlay(&self, path: &Utf8Path) -> Option<SourceContent> {
+        self.lanes_of(&key(path)).overlay
+    }
+
     pub(crate) fn disk_source(&self, path: &Utf8Path) -> Option<SourceContent> {
         self.lanes_of(&key(path)).disk
     }

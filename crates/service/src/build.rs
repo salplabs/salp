@@ -278,7 +278,7 @@ impl BuildSession {
         Ok(published.then_some(ticket))
     }
 
-    fn publish_effective_outputs(&self, ticket: Option<u64>) {
+    fn publish_effective_outputs(&mut self, ticket: Option<u64>) {
         let Some(ticket) = ticket else {
             return;
         };
@@ -294,7 +294,9 @@ impl BuildSession {
             salp_std::BuildPipeline::registry(&self.pipeline).has_project_global_hooks(),
         );
         let outputs = match &self.dash {
-            Some(dash) => dash.effective_outputs(outputs, |path| self.sources.saved_revision(path)),
+            Some(dash) => dash
+                .effective_outputs(&outputs, |path| self.sources.saved_revision(path))
+                .into(),
             None => outputs,
         };
         self.artifacts.publish_outputs(

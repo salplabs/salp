@@ -140,7 +140,7 @@ fn benches(c: &mut Criterion) {
                         .is_some_and(|text| text.same(&output.text))
                 })
                 .count();
-            kept.1 += outputs.len();
+            kept.1 += outputs.iter().count();
             previous = outputs
                 .iter()
                 .map(|output| (output.path.clone(), output.text.clone()))

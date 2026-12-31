@@ -178,6 +178,9 @@ pub struct ModuleGraph {
     /// Ids that lost a node or an edge since the last [`Self::reclaim`] and
     /// may no longer be referenced.
     vacated: Vec<FileId>,
+    /// Modules rebuilt since the last [`Self::take_changed_outputs`]; `None`
+    /// before the first, when all count as changed.
+    rebuilt: Option<BTreeSet<FileId>>,
 }
 
 /// Sources paired with `target` in a reverse index.
@@ -409,7 +412,10 @@ impl ModuleGraph {
     }
 
     pub(crate) fn finish_rebuild(&mut self, rollback: bool) {
-        if let Some(journal) = self.journal.take().filter(|_| rollback) {
+        let Some(journal) = self.journal.take() else {
+            return;
+        };
+        if rollback {
             for (id, prior) in journal {
                 match prior {
                     Some(node) => {
@@ -422,7 +428,24 @@ impl ModuleGraph {
                     }
                 }
             }
+        } else if let Some(rebuilt) = &mut self.rebuilt {
+            rebuilt.extend(journal.into_keys());
         }
+    }
+
+    /// The modules rebuilt since the last call and all that read them, whether
+    /// they still exist or not. `None` when that is every module.
+    pub(crate) fn take_changed_outputs(&mut self) -> Option<BTreeSet<FileId>> {
+        let mut changed = self.rebuilt.replace(BTreeSet::new())?;
+        let mut pending = changed.iter().copied().collect::<Vec<_>>();
+        while let Some(id) = pending.pop() {
+            let readers = self
+                .importers_of(id)
+                .chain(self.referencers_of(id))
+                .chain(self.children_of(id));
+            pending.extend(readers.filter(|&reader| changed.insert(reader)));
+        }
+        Some(changed)
     }
 
     /// Journal the first value of `id` in a retained rebuild. A path that was

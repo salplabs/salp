@@ -163,4 +163,6 @@ mod unshared_name_tests;
 mod source_identity_tests;
 
 /// The per-root parse store the build and language engines share.
-pub use salp_source::{ArtifactStore, EffectiveOutput, EffectiveOutputs, OutputProvenance};
+pub use salp_source::{
+    ArtifactStore, EffectiveOutput, EffectiveOutputs, OutputList, OutputProvenance,
+};

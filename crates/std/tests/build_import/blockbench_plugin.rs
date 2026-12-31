@@ -159,7 +159,7 @@ async fn bbmodel_outputs_are_indexed_where_they_land() {
     )]));
     let pipeline = plugin_pipeline(&source).await;
     let config = salp_project_config::parse_project_config(CONFIG).unwrap();
-    let (_, session) = ProjectSession::start(
+    let (_, mut session) = ProjectSession::start(
         source,
         Arc::new(MemFs::new()),
         &config,

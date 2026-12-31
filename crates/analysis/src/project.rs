@@ -875,7 +875,7 @@ impl Project {
 
     /// Install an accepted batch and update index membership.
     pub(crate) fn replace_effective(&mut self, db: &mut SalpDatabase, state: &OutputState) -> bool {
-        let outputs = state.latest.outputs.as_slice();
+        let outputs = &state.latest.outputs;
         self.effective.edited = false;
         // A build on a case-insensitive host can name an authored file in
         // other case: index paths as the project spells them, through one
@@ -964,7 +964,7 @@ impl Project {
             .collect::<Vec<_>>();
         let entries = built_from
             .iter()
-            .zip(outputs)
+            .zip(outputs.iter())
             .map(|((path, _), output)| (path.clone(), output.text.clone(), false))
             .collect::<Vec<_>>();
         let update = self.effective.inputs.sync_effective(db, entries);
@@ -1001,7 +1001,7 @@ impl Project {
     pub(crate) fn set_build(
         &mut self,
         db: &mut SalpDatabase,
-        outputs: Option<&[salp_source::EffectiveOutput]>,
+        outputs: Option<&salp_source::OutputList>,
     ) {
         self.input.set_built(db, Some(outputs.is_some()));
         let Some(outputs) = outputs else {
@@ -1009,15 +1009,11 @@ impl Project {
         };
         self.effective.current = true;
         // A file the build only copied is already here as it was written.
-        let changed = outputs
-            .iter()
-            .filter(|output| {
-                output.authored.as_ref() != Some(&output.text)
-                    || output.inputs.iter().any(|(input, _)| *input != output.path)
-                    || salp_bedrock_catalog::is_transformed_revision(&output.text)
-            })
-            .cloned()
-            .collect::<Vec<_>>();
+        let changed = outputs.filtered(|output| {
+            output.authored.as_ref() != Some(&output.text)
+                || output.inputs.iter().any(|(input, _)| *input != output.path)
+                || salp_bedrock_catalog::is_transformed_revision(&output.text)
+        });
         self.replace_effective(
             db,
             &OutputState {

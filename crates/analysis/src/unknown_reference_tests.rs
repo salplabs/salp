@@ -1052,7 +1052,7 @@ fn declaring_a_reported_name_accepts_it() {
 #[test]
 fn commands_may_use_names_a_failed_build_would_add() {
     let run = "BP/functions/run.mcfunction";
-    let findings = |built: Option<&[salp_source::EffectiveOutput]>| {
+    let findings = |built: Option<&salp_source::OutputList>| {
         let mut analysis = analysis(&[
             ("BP/items/gems.gen.js", "throw new Error();"),
             (run, "give @s demo:ruby"),
@@ -1062,7 +1062,7 @@ fn commands_may_use_names_a_failed_build_would_add() {
         let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{run}"), cancelled);
         run_diagnostics(job.unwrap()).findings.unwrap()
     };
-    assert_eq!(findings(Some(&[])).len(), 1);
+    assert_eq!(findings(Some(&Default::default())).len(), 1);
     assert!(findings(None).is_empty());
 }
 

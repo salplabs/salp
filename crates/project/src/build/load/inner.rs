@@ -439,7 +439,7 @@ async fn discover_and_load_modules(
     let mut virtual_writers = BTreeMap::new();
     let mut load_inputs = Vec::new();
     let registry = pipeline.registry();
-    let reads = registry.prepare_reads(files);
+    let reads = registry.prepare_reads(|| files.into());
     let mut pure: Vec<PureLoad<'_>> = Vec::with_capacity(files.len());
     for (path, &id) in files.iter().zip(&ids) {
         let (loader, overlap) = match_loader(path, loaders)?;

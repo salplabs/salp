@@ -157,7 +157,7 @@ fn imported_entity_parts_reach_completions_and_diagnostics() {
     let source = Arc::new(MemFs::with_files(
         files.map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec())),
     ));
-    let (_, build) = runtime
+    let (_, mut build) = runtime
         .block_on(ProjectBuildHost::start(
             source,
             Arc::new(MemFs::new()),

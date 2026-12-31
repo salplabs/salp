@@ -862,13 +862,17 @@ say demo:cat
         check(&a, &[]);
 
         // A generated sibling exists in the index but has no editor target.
-        a.set_build(Some(&[salp_source::EffectiveOutput {
-            path: "RP/entity/generated.json".into(),
-            text: r#"{"minecraft:client_entity":{"description":{"identifier":"demo:cat"}}}"#.into(),
-            authored: None,
-            inputs: Vec::new(),
-            global: false,
-        }]));
+        a.set_build(Some(
+            &vec![salp_source::EffectiveOutput {
+                path: "RP/entity/generated.json".into(),
+                text: r#"{"minecraft:client_entity":{"description":{"identifier":"demo:cat"}}}"#
+                    .into(),
+                authored: None,
+                inputs: Vec::new(),
+                global: false,
+            }]
+            .into(),
+        ));
         let row = a.lens_places(uri)[0]
             .data
             .as_ref()

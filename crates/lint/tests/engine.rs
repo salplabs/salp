@@ -471,7 +471,7 @@ async fn safe_fixes_preserve_text_saved_during_analysis() {
                 if texts["BP/texts/notes.txt"].as_deref() == Some("TODO") {
                     write(self.0, "BP/texts/notes.txt", "KEEP");
                 }
-                Ok(Vec::new())
+                Ok(BuildOutputs::default())
             })
         }
     }

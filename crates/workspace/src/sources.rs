@@ -166,6 +166,22 @@ impl WorkspaceSources {
         self.publish(owner, SourcePages::from_sorted(sources.into_iter()));
     }
 
+    /// Replace what `owner` has unsaved at the given paths, `None` for nothing.
+    pub fn update_overlays(
+        &self,
+        owner: &str,
+        changes: impl Iterator<Item = (PathKey, Option<SourceContent>)>,
+    ) {
+        let mut overlays = self.overlays_of(owner);
+        for (path, source) in changes {
+            match source {
+                Some(source) => overlays.insert(path, source),
+                None => overlays.remove(&path),
+            };
+        }
+        self.set_overlays(owner, overlays);
+    }
+
     /// Reconcile open documents in URI order. When aliases share a path,
     /// use the last document's project revision if it has one. The native
     /// host also needs to know when single-document updates are ambiguous.

@@ -108,7 +108,7 @@ pub trait LanguageBackend {
 
 /// Every output of a project's build, as the project index reads them.
 #[cfg(feature = "language")]
-pub type BuildOutputs = Vec<salp_analysis::EffectiveOutput>;
+pub type BuildOutputs = salp_analysis::OutputList;
 
 /// Builds the project in memory, so files are checked against what generators,
 /// loaders and transformers make, not only against what is written by hand.
@@ -478,7 +478,7 @@ async fn run_once(
                     build,
                 )
                 .await;
-                let build = build.as_ref().map(Option::as_deref);
+                let build = build.as_ref().map(Option::as_ref);
                 let (snapshot, acquisition, configurations) = snapshot_result?;
                 diagnostics.extend(acquisition);
                 // Pack texts are already in checked_paths. Only the config and

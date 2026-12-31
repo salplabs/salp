@@ -57,6 +57,43 @@ pub struct EffectiveOutput {
     pub global: bool,
 }
 
+/// Every output of a build. Each keeps its place from one build to the next,
+/// and one a rebuild did not touch stays the same allocation.
+#[derive(Debug, Clone, Default)]
+pub struct OutputList(Vec<Option<Arc<EffectiveOutput>>>);
+
+impl OutputList {
+    /// Put `output` at `place`, or leave that empty.
+    pub fn set(&mut self, place: usize, output: Option<EffectiveOutput>) {
+        if self.0.len() <= place {
+            self.0.resize(place + 1, None);
+        }
+        self.0[place] = output.map(Arc::new);
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &EffectiveOutput> {
+        self.0.iter().flatten().map(|output| &**output)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+
+    /// The outputs `keep` accepts, without copying them.
+    pub fn filtered(&self, keep: impl Fn(&EffectiveOutput) -> bool) -> Self {
+        let outputs = self.0.iter().flatten();
+        let kept = outputs.filter(|output| keep(output)).cloned();
+        Self(kept.map(Some).collect())
+    }
+}
+
+impl From<Vec<EffectiveOutput>> for OutputList {
+    fn from(outputs: Vec<EffectiveOutput>) -> Self {
+        let outputs = outputs.into_iter();
+        Self(outputs.map(|output| Some(Arc::new(output))).collect())
+    }
+}
+
 /// The configuration and editor lane that produced an output set.
 #[derive(Debug)]
 pub enum OutputProvenance {
@@ -74,7 +111,7 @@ pub enum OutputProvenance {
 pub struct EffectiveOutputs {
     pub generation: u64,
     pub provenance: Option<OutputProvenance>,
-    pub outputs: Vec<EffectiveOutput>,
+    pub outputs: OutputList,
 }
 
 /// When sources last changed, for changes reported by project path.
@@ -229,7 +266,7 @@ impl ArtifactStore {
         &self,
         ticket: u64,
         provenance: OutputProvenance,
-        outputs: Vec<EffectiveOutput>,
+        outputs: impl Into<OutputList>,
     ) {
         let Ok(mut current) = self.outputs.lock() else {
             return;
@@ -291,7 +328,7 @@ impl ArtifactStore {
         current.latest = Arc::new(EffectiveOutputs {
             generation: current.latest.generation + 1,
             provenance: Some(provenance),
-            outputs,
+            outputs: outputs.into(),
         });
     }
 

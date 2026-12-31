@@ -325,7 +325,7 @@ impl LanguageRun<'_> {
         &mut self,
         snapshot: WorkspaceSnapshot,
         languages: salp_analysis::Languages,
-        build: Option<Option<&[salp_analysis::EffectiveOutput]>>,
+        build: Option<Option<&salp_analysis::OutputList>>,
         config_source: &str,
         authored: impl Fn(&str) -> bool,
     ) -> Result<Vec<LintDiagnostic>, LintError> {
@@ -451,10 +451,14 @@ impl LanguageRun<'_> {
 /// Digests of the outputs a file's findings read besides its own text, by its
 /// path: what transforms made of it, and what holds it as a template.
 fn output_digests(
-    build: Option<Option<&[salp_analysis::EffectiveOutput]>>,
+    build: Option<Option<&salp_analysis::OutputList>>,
 ) -> BTreeMap<&str, Vec<String>> {
     let mut digests = BTreeMap::<&str, Vec<String>>::new();
-    for output in build.flatten().unwrap_or_default() {
+    for output in build
+        .flatten()
+        .into_iter()
+        .flat_map(|outputs| outputs.iter())
+    {
         let authored = output.authored.as_ref();
         let own = authored
             .is_some_and(|authored| *authored != output.text)
@@ -477,7 +481,7 @@ fn output_digests(
 
 /// What a build made, for [`project_hash`]: sources a build reads outside the
 /// snapshot, such as npm packages, change only this.
-fn build_hash(build: Option<Option<&[salp_analysis::EffectiveOutput]>>) -> String {
+fn build_hash(build: Option<Option<&salp_analysis::OutputList>>) -> String {
     let Some(outputs) = build else {
         return "unbuilt".into();
     };

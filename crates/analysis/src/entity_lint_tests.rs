@@ -274,31 +274,30 @@ fn a_translation_key_in_the_keep_list_is_not_used_there() {
 #[test]
 fn findings_wait_for_what_a_build_may_add() {
     let filter = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:pig"},"components":{"minecraft:behavior.nearest_attackable_target":{"entity_types":[{"filters":{"test":"bool_property","subject":"other","domain":"demo:angry"}}]}}}}"#;
-    let rules =
-        |source: &str, text: &str, built: Option<Option<&[salp_source::EffectiveOutput]>>| {
-            let mut analysis = analysis_with(&[
-                (source, text),
-                ("BP/entities/pig.json", filter),
-                ("BP/loot_tables/unused.json", r#"{"pools":[]}"#),
-            ]);
-            if let Some(built) = built {
-                analysis.set_build(built);
-            }
-            let pig = format!("{ROOT}/BP/entities/pig.json");
-            for (uri, text) in [(entity_uri(), entity()), (pig.clone(), filter.to_owned())] {
-                analysis.open_document(uri, "json".into(), 1, text, false);
-            }
-            let mut rules: Vec<_> = unreferenced(&mut analysis)
-                .into_iter()
-                .map(|(rule, _)| rule)
-                .collect();
-            let (_, file) = analysis.findings_at(&pig, None).unwrap();
-            let findings = file.findings.iter().map(|finding| finding.rule.clone());
-            rules.extend(findings.filter(|rule| rule.starts_with("std/entity/")));
-            let (unused, _) = analysis.unused_files();
-            rules.extend(unused.into_iter().map(|file| file.kind));
-            rules
-        };
+    let rules = |source: &str, text: &str, built: Option<Option<&salp_source::OutputList>>| {
+        let mut analysis = analysis_with(&[
+            (source, text),
+            ("BP/entities/pig.json", filter),
+            ("BP/loot_tables/unused.json", r#"{"pools":[]}"#),
+        ]);
+        if let Some(built) = built {
+            analysis.set_build(built);
+        }
+        let pig = format!("{ROOT}/BP/entities/pig.json");
+        for (uri, text) in [(entity_uri(), entity()), (pig.clone(), filter.to_owned())] {
+            analysis.open_document(uri, "json".into(), 1, text, false);
+        }
+        let mut rules: Vec<_> = unreferenced(&mut analysis)
+            .into_iter()
+            .map(|(rule, _)| rule)
+            .collect();
+        let (_, file) = analysis.findings_at(&pig, None).unwrap();
+        let findings = file.findings.iter().map(|finding| finding.rule.clone());
+        rules.extend(findings.filter(|rule| rule.starts_with("std/entity/")));
+        let (unused, _) = analysis.unused_files();
+        rules.extend(unused.into_iter().map(|file| file.kind));
+        rules
+    };
     let event = "std/entity/unreferenced-event";
     let group = "std/entity/unreferenced-component-group";
     let property = "std/entity/unknown-property";
@@ -307,7 +306,10 @@ fn findings_wait_for_what_a_build_may_add() {
     assert_eq!(rules("BP/notes.txt", "", None), all);
     assert!(rules(generator.0, generator.1, None).is_empty());
     assert!(rules(generator.0, generator.1, Some(None)).is_empty());
-    assert_eq!(rules(generator.0, generator.1, Some(Some(&[]))), all);
+    assert_eq!(
+        rules(generator.0, generator.1, Some(Some(&Default::default()))),
+        all
+    );
 
     // A transformed item can run an event, but not change an entity.
     let item = r#"/* @import(./base.json) */ {"minecraft:item":{"description":{"identifier":"demo:wand"}}}"#;

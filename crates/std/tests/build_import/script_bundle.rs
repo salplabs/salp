@@ -1170,9 +1170,9 @@ async fn skipping(files: &[(&str, &str)], config: &str) -> (BuiltinPipeline, Pro
     (pipeline, session)
 }
 
-fn output_paths(session: &ProjectSession) -> Vec<String> {
+fn output_paths(session: &mut ProjectSession) -> Vec<String> {
     let outputs = session.effective_outputs(false);
-    outputs.into_iter().map(|output| output.path).collect()
+    outputs.iter().map(|output| output.path.clone()).collect()
 }
 
 #[tokio::test]
@@ -1192,13 +1192,13 @@ async fn skipped_script_output_still_bundles_what_scripts_import() {
     )
     .await;
     session.prepare_build(&pipeline).await.unwrap();
-    let json_outputs = |session: &ProjectSession| {
+    let json_outputs = |session: &mut ProjectSession| {
         let mut paths = output_paths(session);
         paths.retain(|path| path.ends_with(".json"));
         paths
     };
     assert_eq!(
-        json_outputs(&session),
+        json_outputs(&mut session),
         ["BP/manifest.json", "BP/scripts/b.json"]
     );
 
@@ -1213,13 +1213,13 @@ async fn skipped_script_output_still_bundles_what_scripts_import() {
     );
     session.apply_changes(&[part]).await.unwrap();
     session.prepare_build(&pipeline).await.unwrap();
-    assert_eq!(json_outputs(&session), ["BP/manifest.json"]);
+    assert_eq!(json_outputs(&mut session), ["BP/manifest.json"]);
 
     let main = edit("BP/scripts/main.ts", "export const x = 1;");
     session.apply_changes(&[main]).await.unwrap();
     session.prepare_build(&pipeline).await.unwrap();
     assert_eq!(
-        json_outputs(&session),
+        json_outputs(&mut session),
         ["BP/manifest.json", "BP/scripts/a.json", "BP/scripts/b.json"]
     );
 }
@@ -1251,15 +1251,15 @@ async fn skipped_script_output_lists_the_files_of_a_build() {
         .await
         .unwrap();
         full.prepare_build(&pipeline).await.unwrap();
-        let outputs = |session: &ProjectSession| {
+        let outputs = |session: &mut ProjectSession| {
             let outputs = session.effective_outputs(false);
-            let outputs = outputs.into_iter();
             outputs
-                .map(|output| (output.path, output.text.to_string()))
+                .iter()
+                .map(|output| (output.path.clone(), output.text.to_string()))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(outputs(&session), outputs(&full));
-        assert!(output_paths(&session).contains(&"BP/scripts/main.js.map".to_owned()));
+        assert_eq!(outputs(&mut session), outputs(&mut full));
+        assert!(output_paths(&mut session).contains(&"BP/scripts/main.js.map".to_owned()));
     }
 }
 

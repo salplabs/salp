@@ -1341,15 +1341,16 @@ fn standard_config_target_version_reaches_json_diagnostics() {
 #[test]
 fn switching_roots_drops_generated_files_even_with_identical_config() {
     let mut probe = Probe::new(&[]);
-    probe
-        .analysis
-        .set_build(Some(&[salp_source::EffectiveOutput {
+    probe.analysis.set_build(Some(
+        &vec![salp_source::EffectiveOutput {
             path: PATH.into(),
             text: entity("demo:generated").into(),
             authored: None,
             inputs: vec![],
             global: false,
-        }]));
+        }]
+        .into(),
+    ));
     assert!(probe.identifiers().contains("demo:generated"));
     probe
         .analysis

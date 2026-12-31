@@ -1,8 +1,9 @@
 //! [`PluginRegistry`]: typed loader/transformer/encoder map with cancellation and profiling middleware.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_project_config::builtins::{BuiltinLoader, BuiltinTransformer};
@@ -141,11 +142,13 @@ impl TransformerSource<'_> {
     }
 }
 
-/// Per-build transformer inputs. Only requested bindings scan the file list,
-/// once even when several loaders finish in parallel.
+type ListFiles<'a> = Box<dyn FnOnce() -> Cow<'a, [Utf8PathBuf]> + Send + 'a>;
+
+/// Per-build transformer inputs. Only requested bindings list and scan the
+/// files, once even when several loaders finish in parallel.
 pub struct TransformerReads<'a> {
     registry: &'a PluginRegistry,
-    files: &'a [Utf8PathBuf],
+    files: LazyLock<Cow<'a, [Utf8PathBuf]>, ListFiles<'a>>,
     matches: BTreeMap<&'a str, OnceLock<Vec<String>>>,
 }
 
@@ -248,11 +251,15 @@ impl PluginRegistry {
             .find(|binding| binding.name == name)
     }
 
-    /// Share glob matches across all loads from this exact project file list.
-    pub fn prepare_reads<'a>(&'a self, files: &'a [Utf8PathBuf]) -> TransformerReads<'a> {
+    /// Share glob matches across all loads from the project files that `files`
+    /// lists once a load needs them.
+    pub fn prepare_reads<'a>(
+        &'a self,
+        files: impl FnOnce() -> Cow<'a, [Utf8PathBuf]> + Send + 'a,
+    ) -> TransformerReads<'a> {
         TransformerReads {
             registry: self,
-            files,
+            files: LazyLock::new(Box::new(files)),
             matches: self
                 .reading_bindings()
                 .map(|binding| (binding.name.as_str(), OnceLock::new()))
@@ -854,7 +861,7 @@ mod tests {
         let request = binding.to_applied();
         let registry = PluginRegistry::empty().set_transformer_bindings(vec![binding]);
         let files = ["shared/b.json", "main.json", "shared/a.json"].map(Utf8PathBuf::from);
-        let reads = registry.prepare_reads(&files);
+        let reads = registry.prepare_reads(|| files.as_slice().into());
         let mut applied = vec![request.clone()];
         reads.resolve_requested(
             &mut applied,
@@ -876,11 +883,9 @@ mod tests {
             assert_eq!(applied[0].arguments, ["shared/b.json", "shared/a.json"]);
         }
         let mut applied = vec![request];
-        registry.prepare_reads(&files[1..]).resolve_requested(
-            &mut applied,
-            "main.json",
-            TransformerSource::Bytes(b"@use"),
-        );
+        registry
+            .prepare_reads(|| files[1..].into())
+            .resolve_requested(&mut applied, "main.json", TransformerSource::Bytes(b"@use"));
         assert_eq!(applied[0].arguments, ["shared/a.json"]);
     }
 }

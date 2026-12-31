@@ -17,8 +17,8 @@ mod path;
 mod sparse;
 
 pub use artifacts::{
-    ArtifactStore, EffectiveOutput, EffectiveOutputs, ExpectedOutputs, OutputProvenance,
-    OutputState, SourceChanges,
+    ArtifactStore, EffectiveOutput, EffectiveOutputs, ExpectedOutputs, OutputList,
+    OutputProvenance, OutputState, SourceChanges,
 };
 pub use database::{set_parse_base, Database, SourceFile};
 pub use json::{json_document, json_parse, json_read, last_valid_json, JsonParse, ParseBase};

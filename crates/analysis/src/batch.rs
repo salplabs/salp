@@ -44,7 +44,7 @@ impl ProjectDiagnostics {
     /// Read the project as its build left it; see [`Project::set_build`].
     ///
     /// [`Project::set_build`]: crate::project::Project::set_build
-    pub fn set_build(&mut self, outputs: Option<&[salp_source::EffectiveOutput]>) {
+    pub fn set_build(&mut self, outputs: Option<&salp_source::OutputList>) {
         self.analysis.set_build(outputs);
     }
 

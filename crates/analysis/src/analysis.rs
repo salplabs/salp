@@ -554,7 +554,7 @@ impl Analysis {
     }
 
     /// See [`Project::set_build`].
-    pub(crate) fn set_build(&mut self, outputs: Option<&[salp_source::EffectiveOutput]>) {
+    pub(crate) fn set_build(&mut self, outputs: Option<&salp_source::OutputList>) {
         self.supersede_jobs();
         if let Some(project) = self.project.as_mut() {
             project.set_build(&mut self.db, outputs);

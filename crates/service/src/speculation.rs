@@ -757,7 +757,7 @@ impl SpeculativeBuild {
         self.good.insert(owner.to_owned(), self.applied.clone());
         // An output that may have read any file may have read an older text of
         // one held back, and does not say so.
-        let misses_held = |outputs: &[salp_source::EffectiveOutput]| {
+        let misses_held = |outputs: &salp_source::OutputList| {
             !self.held.is_empty() && outputs.iter().any(|output| output.global)
         };
         if let Some(generation) = self.published_generation(owner) {
@@ -805,7 +805,7 @@ impl<'a, H: Host> CheckBuild<'a, H> {
         &self,
         config_source: Arc<str>,
         texts: BTreeMap<PathKey, salp_source::Revision>,
-    ) -> Result<Vec<salp_source::EffectiveOutput>, HostError> {
+    ) -> Result<salp_source::OutputList, HostError> {
         let config = salp_project_config::parse_project_config(&config_source)
             .map_err(salp_project::host_error_from_config)?;
         let held = Arc::new(HeldTexts {
@@ -842,7 +842,9 @@ impl<'a, H: Host> CheckBuild<'a, H> {
                     .map_err(crate::error::build)?;
                 let outputs = session.effective_outputs(false);
                 let outputs = match &dash {
-                    Some(dash) => dash.effective_outputs(outputs, |path| held.text(path)),
+                    Some(dash) => dash
+                        .effective_outputs(&outputs, |path| held.text(path))
+                        .into(),
                     None => outputs,
                 };
                 Ok(((), outputs))

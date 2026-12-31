@@ -118,10 +118,8 @@ pub struct ProjectBuildHost {
     /// A successful full saved-source read certifies this revision once.
     verified_saved_revision: Option<u64>,
     warning_free: bool,
-    /// The text last published for each edited output, by the content it was
-    /// written from, so an output a rebuild kept publishes the same
-    /// allocation and its consumers skip comparing it.
-    published_texts: std::sync::Mutex<OutputTexts>,
+    /// What [`Self::effective_outputs`] last listed, and for which argument.
+    outputs: (bool, salp_source::OutputList),
     /// When the full build being prepared began reading sources; its commit stamps it.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     stamp_read_started: Option<u128>,
@@ -135,9 +133,6 @@ pub struct ProjectBuildHost {
     #[cfg(not(target_arch = "wasm32"))]
     pending_partial: Option<(crate::build::partial::PartialPlan, Option<u128>)>,
 }
-
-type OutputTexts =
-    std::collections::HashMap<String, (Arc<salp_json::EditedValue>, salp_source::Revision)>;
 
 impl ProjectBuildHost {
     /// Open a project for editing without running the initial full build.
@@ -157,7 +152,7 @@ impl ProjectBuildHost {
             pending_changes: BTreeSet::new(),
             verified_saved_revision: None,
             warning_free: false,
-            published_texts: Default::default(),
+            outputs: Default::default(),
             stamp_read_started: None,
             #[cfg(not(target_arch = "wasm32"))]
             pending_partial: None,
@@ -181,7 +176,7 @@ impl ProjectBuildHost {
                 pending_changes: BTreeSet::new(),
                 verified_saved_revision: None,
                 warning_free: stats.warnings.is_empty(),
-                published_texts: Default::default(),
+                outputs: Default::default(),
                 stamp_read_started: None,
                 #[cfg(not(target_arch = "wasm32"))]
                 pending_partial: None,
@@ -456,16 +451,36 @@ impl ProjectBuildHost {
     /// and script-only dependencies are not outputs. An unwritten document keeps its own text; an edited
     /// or `serde_json` value is written once.
     /// `project_global` marks every output as reading the whole project.
-    pub fn effective_outputs(&self, project_global: bool) -> Vec<salp_source::EffectiveOutput> {
+    /// Only what was rebuilt since the last call is looked at again.
+    pub fn effective_outputs(&mut self, project_global: bool) -> salp_source::OutputList {
+        let changed = self.inner.graph.take_changed_outputs();
+        let (listed_global, mut outputs) = std::mem::take(&mut self.outputs);
+        match changed {
+            Some(changed) if listed_global == project_global => {
+                for id in changed {
+                    outputs.set(id.index(), self.effective_output(id, project_global));
+                }
+            }
+            _ => {
+                outputs = Default::default();
+                for id in self.inner.graph.live_ids() {
+                    outputs.set(id.index(), self.effective_output(id, project_global));
+                }
+            }
+        }
+        self.outputs = (project_global, outputs.clone());
+        outputs
+    }
+
+    /// What the index reads of the module `id`, if it has an output for it.
+    fn effective_output(
+        &self,
+        id: salp_fs::FileId,
+        project_global: bool,
+    ) -> Option<salp_source::EffectiveOutput> {
         use salp_pipeline::ModuleContent;
-        let mut outputs = Vec::new();
         let graph = self.inner.graph();
-        let mut published = self
-            .published_texts
-            .lock()
-            .map(|mut texts| std::mem::take(&mut *texts))
-            .unwrap_or_default();
-        let mut texts = OutputTexts::with_capacity(published.len());
+        let node = graph.node_at(id)?;
         // The authored text the build read for a source: one allocation with
         // the workspace owner's, so a consumer compares it by pointer.
         let read = |path: &Utf8Path| {
@@ -475,87 +490,67 @@ impl ProjectBuildHost {
                 .revision()
                 .cloned()
         };
-        for id in graph.live_ids() {
-            let Some(node) = graph.node_at(id) else {
-                continue;
-            };
-            let generated = node.generated_by.is_some() || node.finalized_by.is_some();
-            let json = node.output_path.extension() == Some("json");
-            // A generated asset, such as a texture a loader unpacked, is
-            // indexed by its presence so references to it resolve.
-            if node.omitted || node.dependency_only || !(json || generated) {
-                continue;
+        let generated = node.generated_by.is_some() || node.finalized_by.is_some();
+        let json = node.output_path.extension() == Some("json");
+        // A generated asset, such as a texture a loader unpacked, is
+        // indexed by its presence so references to it resolve.
+        if node.omitted || node.dependency_only || !(json || generated) {
+            return None;
+        }
+        // Generated outputs and outputs of non-JSON sources (YAML) are
+        // indexed where they land; transformed JSON where it is authored.
+        let at_output = generated || node.source_path.extension() != Some("json");
+        let inputs = graph
+            .inputs_of(id)
+            .into_iter()
+            .chain(
+                node.generated_by
+                    .as_deref()
+                    .and_then(|generator| graph.file_id(generator)),
+            )
+            // A converted source is an input of the output it lands at.
+            .chain((at_output && !generated).then_some(id))
+            .filter_map(|input| {
+                let path = graph.path_of(input);
+                Some((path.to_string(), read(path)?))
+            })
+            .collect::<Vec<_>>();
+        let text: salp_source::Revision = match &node.content {
+            ModuleContent::Source { text, .. } => text.clone(),
+            ModuleContent::Document { document, .. } => document.revision().clone(),
+            ModuleContent::Edited(value) => value
+                .to_json_string(salp_json::JsonWriteOptions::default())
+                .into(),
+            ModuleContent::Lang(value)
+                if node.output_path.extension() == Some("lang") && value.segments().len() == 1 =>
+            {
+                value.segments()[0].clone()
             }
-            // Generated outputs and outputs of non-JSON sources (YAML) are
-            // indexed where they land; transformed JSON where it is authored.
-            let at_output = generated || node.source_path.extension() != Some("json");
-            let inputs = graph
-                .inputs_of(id)
-                .into_iter()
-                .chain(
-                    node.generated_by
-                        .as_deref()
-                        .and_then(|generator| graph.file_id(generator)),
-                )
-                // A converted source is an input of the output it lands at.
-                .chain((at_output && !generated).then_some(id))
-                .filter_map(|input| {
-                    let path = graph.path_of(input);
-                    Some((path.to_string(), read(path)?))
-                })
-                .collect::<Vec<_>>();
-            let text: salp_source::Revision = match &node.content {
-                ModuleContent::Source { text, .. } => text.clone(),
-                ModuleContent::Document { document, .. } => document.revision().clone(),
-                ModuleContent::Edited(value) => {
-                    let key = node.output_path.to_string();
-                    let text = match published.remove(&key) {
-                        Some((written, text)) if Arc::ptr_eq(&written, value) => text,
-                        _ => value
-                            .to_json_string(salp_json::JsonWriteOptions::default())
-                            .into(),
-                    };
-                    texts.insert(key, (Arc::clone(value), text.clone()));
-                    text
-                }
-                ModuleContent::Lang(value)
-                    if node.output_path.extension() == Some("lang")
-                        && value.segments().len() == 1 =>
-                {
-                    value.segments()[0].clone()
-                }
-                _ if !json => match node.output_path.extension() {
-                    // Commands and translations define names as JSON does.
-                    Some("mcfunction" | "lang") => {
-                        String::from_utf8_lossy(&node.content.raw_bytes())
-                            .as_ref()
-                            .into()
-                    }
-                    _ => "".into(),
-                },
-                _ => continue,
-            };
-            // Only an output indexed at its source path has authored text there.
-            let authored = (!at_output)
-                .then(|| node.source_content.json_text().cloned())
-                .flatten();
-            outputs.push(salp_source::EffectiveOutput {
-                path: if at_output {
-                    node.output_path.to_string()
-                } else {
-                    node.source_path.to_string()
-                },
-                text,
-                authored,
-                inputs,
-                // Finalizers read the pack's file list.
-                global: project_global || node.finalized_by.is_some(),
-            });
-        }
-        if let Ok(mut kept) = self.published_texts.lock() {
-            *kept = texts;
-        }
-        outputs
+            _ if !json => match node.output_path.extension() {
+                // Commands and translations define names as JSON does.
+                Some("mcfunction" | "lang") => String::from_utf8_lossy(&node.content.raw_bytes())
+                    .as_ref()
+                    .into(),
+                _ => "".into(),
+            },
+            _ => return None,
+        };
+        // Only an output indexed at its source path has authored text there.
+        let authored = (!at_output)
+            .then(|| node.source_content.json_text().cloned())
+            .flatten();
+        Some(salp_source::EffectiveOutput {
+            path: if at_output {
+                node.output_path.to_string()
+            } else {
+                node.source_path.to_string()
+            },
+            text,
+            authored,
+            inputs,
+            // Finalizers read the pack's file list.
+            global: project_global || node.finalized_by.is_some(),
+        })
     }
 
     pub fn output_session_id(&self) -> &str {
@@ -991,7 +986,12 @@ impl ProjectBuildHost {
                 sources.forget(path);
             }
         }
-        sources.set_overlays(owner, self.overlays());
+        let edited = delta.changed.iter().map(|path| {
+            let path = PathKey::from(path);
+            let overlay = self.inner.capture.overlay(&path);
+            (path, overlay)
+        });
+        sources.update_overlays(owner, edited);
         Ok(delta)
     }
 
@@ -1186,6 +1186,63 @@ mod startup_tests {
         fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
             self.reads.lock().unwrap().push(path.to_owned());
             self.inner.read(path)
+        }
+    }
+
+    /// Listing only what a rebuild touched must add up to the whole list.
+    #[tokio::test]
+    async fn listed_outputs_follow_edits_additions_and_removals() {
+        let child = "/** @extend(./base.json) */\n{\"own\":1}";
+        let source = Arc::new(MemFs::with_files([
+            ("BP/base.json", r#"{"value":1}"#),
+            ("BP/child.json", child),
+            ("BP/other.json", r#"{"other":1}"#),
+        ]));
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"listed","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["json"]}}}"#,
+        )
+        .unwrap();
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let start = || async {
+            let options = BuildOptions {
+                targets: salp_project_config::TargetPlan::folder("out"),
+                ..Default::default()
+            };
+            let output = Arc::new(MemFs::new());
+            ProjectBuildHost::start(source.clone(), output, &config, options, &pipeline)
+                .await
+                .unwrap()
+                .1
+        };
+        fn listed(session: &mut ProjectBuildHost) -> BTreeMap<String, String> {
+            let outputs = session.effective_outputs(false);
+            outputs
+                .iter()
+                .map(|output| {
+                    let read = (&output.text, &output.authored, &output.inputs);
+                    (output.path.clone(), format!("{read:?}"))
+                })
+                .collect()
+        }
+        let mut session = start().await;
+        listed(&mut session);
+        let edits = [
+            ("BP/base.json", Some(r#"{"value":2}"#)),
+            ("BP/new.json", Some(r#"{"new":1}"#)),
+            ("BP/other.json", None),
+            ("BP/child.json", Some(r#"{"own":2}"#)),
+            ("BP/base.json", Some(r#"{"value":3}"#)),
+        ];
+        for (path, text) in edits {
+            let changed = Utf8Path::new(path);
+            match text {
+                Some(text) => source.write(changed, text.as_bytes()).await.unwrap(),
+                None => source.remove_file(changed).await.unwrap(),
+            }
+            let change = BuildChange::Upsert(path.into());
+            session.apply_changes(&[change]).await.unwrap();
+            session.build(&pipeline).await.unwrap();
+            assert_eq!(listed(&mut session), listed(&mut start().await), "{path}");
         }
     }
 

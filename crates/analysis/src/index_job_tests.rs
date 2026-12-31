@@ -93,7 +93,9 @@ fn unstarted_builds_hold_back_no_kind_of_write() {
         ("delete", |analysis| {
             assert!(analysis.apply_workspace_file_change("BP/entities/e2.json", None, None));
         }),
-        ("build", |analysis| analysis.set_build(Some(&[]))),
+        ("build", |analysis| {
+            analysis.set_build(Some(&Default::default()))
+        }),
         ("close", |analysis| {
             analysis.close_document("file:///project/BP/entities/e0.json");
         }),

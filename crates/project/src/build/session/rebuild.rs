@@ -1,6 +1,7 @@
 use super::emit::OutputChanges;
 use super::*;
 use salp_fs::FileId;
+use std::borrow::Cow;
 
 impl BuildHost {
     pub(super) async fn rebuild_inner(
@@ -201,13 +202,7 @@ impl BuildHost {
             }
             self.hydrate_rebuild_sources(&hydrate_targets, txn).await?;
         }
-        // What a full build would discover, for hooks that read the project.
-        let files = if pipeline.registry().reading_bindings().next().is_some() {
-            self.pack_files()
-        } else {
-            Vec::new()
-        };
-        let reads = pipeline.registry().prepare_reads(&files);
+        let reads = pipeline.registry().prepare_reads(self.pack_files());
         self.reload_reading_users(&mut changed, &reads, pipeline);
         // Only snapshot the changed paths: ScriptSession serves host sources
         // directly from `SourceCapture` without copying the whole project.
@@ -716,15 +711,17 @@ impl BuildHost {
 }
 
 impl BuildHost {
-    /// Every source in the packs, text or not, in path order.
-    fn pack_files(&self) -> Vec<Utf8PathBuf> {
-        self.capture
-            .file_states()
-            .as_map()
-            .keys()
-            .filter(|path| self.is_pack_path(path))
-            .map(|path| path.to_path_buf())
-            .collect()
+    /// Lists every source now in the packs, text or not, in path order: what a
+    /// full build would discover. That visits the whole project, so call it
+    /// only for hooks that read it.
+    fn pack_files<'a>(&self) -> impl FnOnce() -> Cow<'a, [Utf8PathBuf]> + Send {
+        let sources = self.capture.shared_file_states();
+        let ignore = self.exclusions.ignore().clone();
+        move || {
+            let paths = sources.as_map().keys().map(|path| path.as_path());
+            let files = paths.filter(|path| ignore.is_pack_source_path(path));
+            files.map(Utf8Path::to_path_buf).collect()
+        }
     }
 
     /// A binding that reads project files took their paths as arguments when
@@ -736,12 +733,17 @@ impl BuildHost {
         files: &salp_pipeline::TransformerReads<'_>,
         pipeline: &dyn BuildPipeline,
     ) {
+        // Editing a file changes nobody's arguments.
+        let listed = changed
+            .iter()
+            .filter(|path| self.graph.contains(path) != self.capture.has_effective_source(path))
+            .collect::<Vec<_>>();
         let mut users = Vec::new();
         for binding in pipeline.registry().reading_bindings() {
             let Some(reads) = &binding.reads else {
                 continue;
             };
-            if !changed.iter().any(|path| reads.is_match(path.as_str())) {
+            if !listed.iter().any(|path| reads.is_match(path.as_str())) {
                 continue;
             }
             let read = files.matching_files(&binding.name);
