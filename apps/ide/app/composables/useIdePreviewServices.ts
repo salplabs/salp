@@ -879,16 +879,15 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   }
 
   /**
-   * Unused project files by path, with why; `null` while the project index
-   * is not ready or the project changed during the request.
+   * Unused project files, with why; `null` while the project index is not
+   * ready or the project changed during the request.
    */
-  async function requestUnusedFilesFor(): Promise<ReadonlyMap<string, string> | null> {
+  async function requestUnusedFilesFor() {
     const opened = workspace.currentProject()
     const connection = opened && indexedConnection(opened)
     if (!opened || !connection) return null
     const files = await requestUnusedFiles(connection)
-    if (workspace.currentProject() !== opened) return null
-    return new Map(files.map(file => [file.path, file.reason]))
+    return workspace.currentProject() === opened ? files : null
   }
 
   /** Bases of a duplicable kind in the language session's index (it follows open buffers). */
