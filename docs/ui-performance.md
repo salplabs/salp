@@ -53,7 +53,7 @@ It also limits what the app downloads to start, what it keeps in memory with a p
 The [Solid rules](solid-frontend.md) apply everywhere. These are about speed.
 
 - **Pass accessors and stores, not snapshots.** A component reads the field it shows. Publishing and `reconcile` are only for data that arrives as a whole, such as an answer from Rust.
-- **Turn "is this the one?" into a lookup by key.** Use `createProjection` for selected, focused, active, dirty and problem states, so that only the old and the new row update.
+- **Turn "is this the one?" into a lookup by key.** Use `createKeySet` for selected, focused, active, dirty and problem states, so that only the old and the new row update. One attribute that reads a shared value updates every row, because an element's attributes are set together.
 - **No counters.** Track the value itself. Where an outside source can only say "changed", read it in one memo that compares its result.
 - **A memo stops changes.** Use one where many inputs lead to a result that rarely changes, not for every small expression.
 - **No spreads in rows.** A component that appears many times names its attributes. `omit`, `merge` and `{...rest}` are fine in a dialog.
