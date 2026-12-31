@@ -1,6 +1,5 @@
 //! Official server downloads, cached once per platform, edition and version.
 
-use salp_syntax::Order as _;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -134,7 +133,7 @@ pub fn installed_versions(
                 .map(str::to_owned)
         })
         .collect();
-    versions.order_by(|a, b| compare_versions(b, a));
+    versions.sort_by(|a, b| compare_versions(b, a));
     versions
 }
 
@@ -181,7 +180,7 @@ pub fn downloads(root: &Path) -> Vec<ServerDownload> {
             })
         })
         .collect();
-    downloads.order_by(|a, b| {
+    downloads.sort_by(|a, b| {
         a.platform
             .slug()
             .cmp(b.platform.slug())
@@ -426,14 +425,14 @@ fn plan_extraction(archive: &Path, target: &Path) -> Result<Option<Vec<ArchivedF
             path: target.join(name),
         });
     }
-    names.order();
+    names.sort_unstable();
     if names.windows(2).any(|pair| pair[0] == pair[1]) {
         return Ok(None);
     }
     for directory in directories {
         std::fs::create_dir_all(target.join(directory)).map_err(archive_error)?;
     }
-    files.order_by_key(|file| std::cmp::Reverse(file.size));
+    files.sort_by_key(|file| std::cmp::Reverse(file.size));
     Ok(Some(files))
 }
 

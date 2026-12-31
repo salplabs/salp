@@ -2,7 +2,6 @@
 //! the files in the build.
 
 use salp_pipeline::{FinalizeCx, FinalizedFile, Finalizer, ModuleContent, PipelineError};
-use salp_syntax::Order as _;
 use serde_json::{json, Value};
 
 pub const CONTENTS: &str = "contents.json";
@@ -42,7 +41,7 @@ pub fn pack_contents(files: &[String]) -> Vec<(&'static str, Value)> {
         .map(String::as_str)
         .chain(written.iter().copied())
         .collect::<Vec<_>>();
-    listed.order();
+    listed.sort_unstable();
     listed.dedup();
     let contents = json!({
         "content": listed.iter().map(|path| json!({ "path": path })).collect::<Vec<_>>()

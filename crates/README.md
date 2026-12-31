@@ -31,7 +31,7 @@ project module. The shared source crate keeps input definitions independent.
 | `world` | `salp_world` | World discovery, LevelDB storage/editing, preview and Minecraft sync |
 | `bds` | `salp_bds` | Bedrock Dedicated Server installs, test worlds, dev-pack deploys and native/VM runtimes |
 | `json` | `salp_json` | Logos JSONC parsing, source operations and transformer-comment syntax |
-| `syntax` | `salp_syntax` | Spans, typed indices, issues, trivia and `salp-ignore` matching shared by language parsers; the one sort routine cold code shares |
+| `syntax` | `salp_syntax` | Spans, typed indices, issues, trivia and `salp-ignore` matching shared by language parsers |
 | `text` | `salp_text` | Shared text positions and line indexes |
 | `extension` | `salp_extension` | Dependency-free SDK for Rust language extensions and their byte protocol; published for extension authors |
 | `extension_host` | `salp_extension_host` | Runs extension languages: linked Rust, wasmtime guests natively, `WebAssembly` in the browser; compiled-module cache |

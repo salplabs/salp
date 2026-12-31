@@ -6,7 +6,6 @@ license.workspace = true
 description = "Live Bedrock reference knowledge: docs search, page reading and vanilla samples"
 
 [dependencies]
-salp_syntax = { workspace = true }
 salp_protocol = { workspace = true }
 salp_json = { workspace = true }
 

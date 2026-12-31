@@ -1,7 +1,6 @@
 //! Find the Minecraft installs on this computer and resolve the `minecraft`
 //! and `minecraftPreview` build targets to them.
 
-use salp_syntax::Order as _;
 use std::path::{Path, PathBuf};
 
 use salp_project_config::{TargetName, TargetResolver};
@@ -225,7 +224,7 @@ pub(crate) fn windows_world_roots(
             .map(|user| user.path().join("games/com.mojang/minecraftWorlds"))
             .filter(|worlds| worlds.is_dir())
             .collect();
-        accounts.order();
+        accounts.sort();
         if accounts.is_empty() {
             let store = local_app_data.map(|local| {
                 local

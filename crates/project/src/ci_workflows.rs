@@ -6,7 +6,6 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{FsError, ProjectFs, ProjectFsExt};
-use salp_syntax::Order as _;
 
 const FOLDER: &str = ".github/workflows";
 pub const BUILD_WORKFLOW_PATH: &str = ".github/workflows/salp-build.yml";
@@ -93,7 +92,7 @@ async fn read_workflows(fs: &dyn ProjectFs) -> Result<Vec<(Utf8PathBuf, String)>
         let text = fs.read_to_string(&path).await?.replace("\r\n", "\n");
         workflows.push((path, text));
     }
-    workflows.order();
+    workflows.sort();
     Ok(workflows)
 }
 

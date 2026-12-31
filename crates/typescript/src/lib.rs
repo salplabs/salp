@@ -3,7 +3,6 @@
 //! The host supplies text; analysis never reads the machine's filesystem, runs
 //! project code, installs packages, or emits JavaScript. Builds continue to use oxc.
 
-use salp_syntax::{CollectSorted as _, Order as _};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -180,7 +179,7 @@ impl TypeScriptProject {
             .files
             .iter()
             .map(|(path, source)| (absolute(path), source.clone()))
-            .into_map();
+            .collect::<BTreeMap<_, _>>();
         let setup_diagnostics = typings::inject(&mut files);
         let config = sources.config.as_deref().map(absolute).or_else(|| {
             ["/tsconfig.json", "/jsconfig.json"].into_iter().find(|path| files.contains_key(*path)).map(str::to_owned)
@@ -659,7 +658,7 @@ impl TypeScriptProject {
                     }
                 }));
         }
-        report.diagnostics.order_by(|a, b| {
+        report.diagnostics.sort_by(|a, b| {
             a.path
                 .cmp(&b.path)
                 .then(a.diagnostic.range.start.cmp(&b.diagnostic.range.start))

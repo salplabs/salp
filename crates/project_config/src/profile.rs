@@ -1,7 +1,6 @@
 //! Build profiles: named combinations of compile mode, targets, export and
 //! server settings, chosen per command with `--profile`.
 
-use salp_syntax::Order as _;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -365,7 +364,7 @@ impl ProjectConfig {
                 .iter()
                 .flat_map(|profiles| profiles.keys().cloned()),
         );
-        names.order();
+        names.sort();
         names.dedup();
         names
     }

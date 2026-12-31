@@ -10,7 +10,6 @@ use oxc::ast_visit::{walk, Visit};
 use oxc::parser::Parser;
 use oxc::semantic::SemanticBuilder;
 use oxc::span::{GetSpan, SourceType, Span};
-use salp_syntax::Order as _;
 use thiserror::Error;
 
 /// Local binding that holds an anonymous or expression `export default`.
@@ -219,7 +218,7 @@ fn lower(source: &str, awaits_imports: bool) -> Result<LoweredModule, ModuleErro
         }
     }
     let mut body = source.to_owned();
-    edits.order_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
     for (span, replacement) in edits {
         body.replace_range(span.start as usize..span.end as usize, &replacement);
     }

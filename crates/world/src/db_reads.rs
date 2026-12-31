@@ -8,7 +8,6 @@
 
 use crate::db_env::Damage;
 use crate::error::{Result, WorldError};
-use salp_syntax::Order as _;
 
 /// Stored `(key, value)` records.
 pub(crate) type Records = Vec<(Vec<u8>, Vec<u8>)>;
@@ -33,7 +32,7 @@ pub(crate) fn read_records(
     };
     let mut iterator = db.new_iter().map_err(read_error)?;
     let mut order: Vec<usize> = (0..keys.len()).collect();
-    order.order_by(|&a, &b| keys[a].cmp(&keys[b]));
+    order.sort_unstable_by(|&a, &b| keys[a].cmp(&keys[b]));
     let mut values: Vec<Option<Vec<u8>>> = vec![None; keys.len()];
     let mut previous: Option<&[u8]> = None;
     for index in order {

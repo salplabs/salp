@@ -35,7 +35,6 @@ pub(crate) struct ColdScope {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use salp_syntax::Order as _;
     use std::collections::{BTreeMap, BTreeSet};
 
     use camino::{Utf8Path, Utf8PathBuf};
@@ -137,9 +136,9 @@ mod native {
             }
         }
         for module in modules.values_mut() {
-            module.imports.order();
+            module.imports.sort();
             module.imports.dedup();
-            module.outputs.order();
+            module.outputs.sort();
             module.outputs.dedup();
         }
         let scripts = host

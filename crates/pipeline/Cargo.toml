@@ -7,7 +7,6 @@ license.workspace = true
 description = "Build pipeline SPI: typed loaders/transformers, LoadOutput, and leaf errors"
 
 [dependencies]
-salp_syntax = { workspace = true }
 globset = { workspace = true }
 memchr = { workspace = true }
 salp_bundler = { workspace = true }

@@ -16,7 +16,6 @@ mod ignore;
 mod index;
 mod issue;
 mod json_string;
-mod order;
 mod span;
 mod trivia;
 
@@ -29,6 +28,5 @@ pub use ignore::{
 pub use index::{Idx, IndexVec};
 pub use issue::{Issue, IssueKind, Severity};
 pub use json_string::{decode_escaped, decode_string_literal};
-pub use order::{order_positions, CollectSorted, Order};
 pub use span::Span;
 pub use trivia::{Comment, CommentKind, Trivia};

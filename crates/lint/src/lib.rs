@@ -14,7 +14,6 @@
 //! Per-file results persist in the `salp_cache` store (`PersistKey::for_lint`),
 //! so unchanged files are not analyzed again across runs.
 
-use salp_syntax::{CollectSorted as _, Order as _};
 mod fix;
 #[cfg(feature = "language")]
 mod language;
@@ -26,7 +25,7 @@ mod plugins;
 mod project;
 mod text;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use camino::Utf8Path;
@@ -396,7 +395,7 @@ async fn run_once(
     let mut checked_paths = discovered
         .iter()
         .map(|path| normalize_path(path.as_str()))
-        .into_set();
+        .collect::<BTreeSet<_>>();
     let standalone_language = run_language && backend.is_none();
     let mut texts: BTreeMap<String, Option<salp_json::Revision>> = BTreeMap::new();
     let mut assets = Vec::new();
@@ -702,7 +701,7 @@ fn finish_report(
     fixed_files: Vec<String>,
     profile: LintProfile,
 ) -> LintReport {
-    diagnostics.order_by(|left, right| {
+    diagnostics.sort_by(|left, right| {
         (
             &left.path,
             left.range.map(|range| range.start),

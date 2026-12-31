@@ -17,7 +17,6 @@ native-quickjs = [
 wasm = ["salp_script/wasm", "salp_workspace/wasm"]
 
 [dependencies]
-salp_syntax = { workspace = true }
 salp_molang_syntax.workspace = true
 salp_language_analysis.workspace = true
 salp_bedrock_data.workspace = true

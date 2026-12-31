@@ -1,4 +1,3 @@
-use salp_syntax::{CollectSorted as _, Order as _};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -95,7 +94,7 @@ pub async fn load_sources_with_captured(
     // Only a config reached through extends can introduce more inputs.
     // Read each discovered path at most once, even in a cycle.
     if !names.extended.is_empty() {
-        data_json.order();
+        data_json.sort_unstable();
         let mut visited = BTreeSet::new();
         while let Some(path) = names.extended.pop_first() {
             if !visited.insert(path.clone()) || files.contains_key(&path) {
@@ -179,7 +178,7 @@ pub async fn load_sources_with_captured(
         // resolved path, never a fixture with the same basename.
         if !data.is_empty() {
             let mut extra = BTreeSet::new();
-            data.order();
+            data.sort_unstable();
             for (root, suffixes) in configs {
                 for suffix in suffixes {
                     let path = package_config_path(&wave, root.as_str(), &suffix);
@@ -330,7 +329,7 @@ pub fn select_inputs(candidates: &BTreeMap<String, Revision>) -> BTreeMap<String
     let names = candidates
         .iter()
         .flat_map(|(path, source)| json_names(path, source, |path| candidates.get(path)))
-        .into_set();
+        .collect::<BTreeSet<_>>();
     candidates
         .iter()
         .filter(|(path, _)| required(path) || names.contains(basename(path)))
@@ -346,7 +345,7 @@ struct DataFiles(Vec<(Box<str>, Revision)>);
 
 impl DataFiles {
     fn new(mut files: Vec<(Box<str>, Revision)>) -> Self {
-        files.order_by(|(a, _), (b, _)| Self::key(a).cmp(&Self::key(b)));
+        files.sort_unstable_by(|(a, _), (b, _)| Self::key(a).cmp(&Self::key(b)));
         files.shrink_to_fit();
         Self(files)
     }
@@ -404,7 +403,7 @@ impl InputSelection {
                 }
                 Some((path, source))
             })
-            .into_map();
+            .collect();
         let data = DataFiles::new(data);
         for (path, source) in &files {
             for name in json_names(path, source, |key| files.get(key).or_else(|| data.get(key))) {
@@ -902,7 +901,7 @@ fn string_literals<'a>(
             }
             skipped.push(comment.span);
         }
-        skipped.order_by_key(|span| span.start);
+        skipped.sort_unstable_by_key(|span| span.start);
     }
     let full = source;
     let mut skipped = skipped.into_iter().peekable();
@@ -966,11 +965,12 @@ impl NodeModules {
         directory: Utf8PathBuf,
     ) -> Option<&BTreeSet<String>> {
         if !self.listings.contains_key(&directory) {
-            let names = fs
-                .read_dir(&directory)
-                .await
-                .ok()
-                .map(|entries| entries.into_iter().map(|entry| entry.name).into_set());
+            let names = fs.read_dir(&directory).await.ok().map(|entries| {
+                entries
+                    .into_iter()
+                    .map(|entry| entry.name)
+                    .collect::<BTreeSet<_>>()
+            });
             self.listings
                 .insert(directory.clone(), names.filter(|names| !names.is_empty()));
         }

@@ -5,7 +5,6 @@
 //! Builds that know the machine use [`OutputTargets`] with a
 //! [`TargetResolver`](crate::target::TargetResolver).
 
-use salp_syntax::Order as _;
 use std::collections::BTreeMap;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -79,7 +78,7 @@ pub fn project_output_roots(config: &ProjectConfig) -> Vec<Utf8PathBuf> {
             );
         }
     }
-    roots.order();
+    roots.sort();
     roots.dedup();
     roots
 }

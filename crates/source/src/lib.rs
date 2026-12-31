@@ -9,7 +9,6 @@
 //! Bedrock, build, filesystem, or transport dependency, so any engine database
 //! can compose it.
 
-use salp_syntax::Order as _;
 mod artifacts;
 pub use salp_json::Revision;
 mod database;
@@ -342,7 +341,7 @@ impl SourceInputs {
             .map(|(path, text, overlay)| (path, (text, overlay)));
         let mut rows = rows.into_iter().collect::<Vec<_>>();
         // The sort is stable; dedup keeps the last row of a repeated path.
-        rows.order_by(|left, right| left.0.cmp(&right.0));
+        rows.sort_by(|left, right| left.0.cmp(&right.0));
         rows.dedup_by(|later, kept| {
             let same = later.0 == kept.0;
             if same {

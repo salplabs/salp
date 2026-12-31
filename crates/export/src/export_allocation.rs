@@ -40,14 +40,12 @@ struct Record {
 /// The channels `ledger` has allocated versions on.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn channels(ledger: &str) -> Option<Vec<String>> {
-    use salp_syntax::CollectSorted as _;
-
     let ledger: Ledger = serde_json::from_str(ledger).ok()?;
     let labels: BTreeSet<_> = ledger
         .records
         .values()
         .map(|record| &record.label)
-        .into_set();
+        .collect();
     Some(
         labels
             .into_iter()

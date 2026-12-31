@@ -1,6 +1,5 @@
 //! Arena-backed Minecraft Bedrock `.lang` documents.
 
-use salp_syntax::Order as _;
 pub use salp_syntax::Severity as LangIssueSeverity;
 use salp_syntax::{Comment, CommentKind, Issue, IssueKind, Span, Trivia};
 use std::ops::Range;
@@ -212,7 +211,7 @@ impl LangDocument {
         self.key_order.0.get_or_init(|| {
             let mut order: Box<[u32]> = (0..self.entries.len() as u32).collect();
             // By key, then index: the stable order, sorted unstably.
-            order.order_by(|&a, &b| {
+            order.sort_unstable_by(|&a, &b| {
                 self.entry(a as usize)
                     .key()
                     .cmp(self.entry(b as usize).key())

@@ -15,7 +15,6 @@ use oxc::{
     syntax::symbol::SymbolId,
 };
 use oxc_sourcemap::{SourceMap, SourceMapBuilder};
-use salp_syntax::Order as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -830,7 +829,7 @@ pub(super) fn settle_comments(program: &mut Program<'_>) {
         .map(|statement| (statement.span().start, statement.node_id()))
         .collect();
     // The transform may add statements out of source order, or several for one.
-    statements.order_by_key(|(start, _)| *start);
+    statements.sort_by_key(|(start, _)| *start);
     statements.dedup_by_key(|(start, _)| *start);
     for comment in &mut program.comments {
         if comment.is_trailing() {

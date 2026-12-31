@@ -1,7 +1,6 @@
 //! Persistent ownership and fingerprints of successfully published outputs.
 //! Loads and compiled scripts stay with the build session's sources.
 
-use salp_syntax::Order as _;
 use std::borrow::Cow;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
@@ -558,7 +557,7 @@ impl BuildCache {
             .map(|(path, record)| (entry_key(path), record))
             .collect::<Vec<_>>();
         // Stable, so the last record of a path is the last of its run.
-        updates.order_by(|left, right| left.0.cmp(&right.0));
+        updates.sort_by(|left, right| left.0.cmp(&right.0));
         let mut updates = updates.into_iter().peekable();
         let mut previous = std::mem::take(&mut self.entries).into_iter().peekable();
         let mut merged = Vec::with_capacity(previous.len() + updates.len());

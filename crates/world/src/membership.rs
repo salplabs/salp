@@ -2,7 +2,6 @@
 use crate::{SyncDirection, SyncPlan, WorldEntry};
 use base64::Engine;
 use rayon::prelude::*;
-use salp_syntax::Order as _;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
@@ -114,7 +113,7 @@ pub fn mark_project_worlds(project: &Path, worlds: &mut [WorldEntry], packs: &[S
             !copies.is_empty() && copy_key(&world.path).is_some_and(|key| copies.contains(&key));
         world.belongs_to_project = Some(copied || uses_pack(&world.path, &packs));
     });
-    worlds.order_by_key(|world| world.belongs_to_project != Some(true));
+    worlds.sort_by_key(|world| world.belongs_to_project != Some(true));
 }
 
 #[cfg(test)]

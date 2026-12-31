@@ -4,7 +4,6 @@
 
 use salp_export::SourceManifest;
 use salp_project_config::reload::{PackReload, ReloadNeed};
-use salp_syntax::{CollectSorted as _, Order as _};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -92,7 +91,7 @@ fn scan_packs(instance: &Instance, authored: &BTreeSet<String>) -> Result<Instal
                 Err(error) => unreadable.push(format!("{}: {error}", parent.display())),
             }
         }
-        dirs.order();
+        dirs.sort();
         for dir in dirs {
             let pack = match read_pack(&dir) {
                 Ok(Some(pack)) => pack,
@@ -126,7 +125,7 @@ fn scan_packs(instance: &Instance, authored: &BTreeSet<String>) -> Result<Instal
         .iter()
         .filter(|(pack, _)| !authored.contains(&pack.uuid))
         .map(|(pack, _)| ours[&pack.uuid].clone())
-        .into_set();
+        .collect();
     // Activating both copies would let an old authored folder stand in
     // for a lost channel on the next scan.
     found.retain(|(pack, _)| !replaced.contains(&pack.uuid));
@@ -389,9 +388,9 @@ fn activate_packs(
         .unwrap_or_default()
         .into_iter()
         .map(|id| canonical_pack_id(&id))
-        .into_set();
+        .collect();
     let outputs = &installed.packs;
-    let ids: BTreeSet<String> = outputs.iter().map(|pack| pack.uuid.clone()).into_set();
+    let ids: BTreeSet<String> = outputs.iter().map(|pack| pack.uuid.clone()).collect();
     // A complete publication replaces every configured world pack, even
     // across an authority change. An unrelated unreadable folder cannot
     // invalidate those verified replacements.
@@ -433,7 +432,7 @@ fn activate_packs(
                 .map_err(|error| BdsError::InvalidInput(error.to_string()))?
                 .into_iter()
                 .map(|(exported, original)| (exported, canonical_pack_id(&original)))
-                .into_map()
+                .collect::<BTreeMap<_, _>>()
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
         Err(error) => {

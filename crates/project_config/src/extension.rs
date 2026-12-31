@@ -1,7 +1,6 @@
 //! The extension package contract shared by build and editor hosts.
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{project_child, FsError, ProjectFs};
-use salp_syntax::Order as _;
 use serde::{Deserialize, Serialize};
 
 mod hooks;
@@ -364,7 +363,7 @@ pub async fn project_manifests(
             manifests.push((entry.name, path));
         }
     }
-    manifests.order_by(|left, right| left.1.cmp(&right.1));
+    manifests.sort_by(|left, right| left.1.cmp(&right.1));
     Ok(manifests)
 }
 

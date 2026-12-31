@@ -1,7 +1,6 @@
 //! The version a project's packs are released with, which their manifests hold.
 //! Edits replace only the version's own text, so comments and formatting stay.
 
-use salp_syntax::Order as _;
 use std::collections::BTreeSet;
 
 use miette::{miette, Result};
@@ -69,7 +68,7 @@ impl SourceManifest {
             .filter_map(|holder| holder.get("version"))
             .flat_map(|node| version_edits(node, version))
             .collect::<Vec<_>>();
-        edits.order_by_key(|(start, ..)| std::cmp::Reverse(*start));
+        edits.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
         let mut source = self.document.source().to_owned();
         for (start, end, text) in edits {
             source.replace_range(start..end, &text);

@@ -12,7 +12,6 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use salp_syntax::Order as _;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
@@ -258,7 +257,7 @@ impl WebWorldSnapshot {
             if let Some(sub_chunk_y) = sub_chunk_y {
                 if !keys.contains(&sub_chunk_y) {
                     keys.push(sub_chunk_y);
-                    keys.order();
+                    keys.sort_unstable();
                 }
             }
         }

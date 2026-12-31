@@ -1,6 +1,5 @@
 //! Discovery, parallel load, and virtual-file insertion.
 
-use salp_syntax::Order as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -199,7 +198,7 @@ pub(crate) async fn capture_build_snapshot(
     }
     if !overlay_paths.is_empty() {
         files.extend(overlay_paths.iter().map(|path| path.to_path_buf()));
-        files.order_by(|left, right| {
+        files.sort_by(|left, right| {
             salp_fs::PathStr::new(left.as_str()).cmp(salp_fs::PathStr::new(right.as_str()))
         });
         files.dedup();
@@ -267,7 +266,7 @@ pub(crate) async fn capture_build_snapshot(
         .zip(modified)
         .collect::<Vec<_>>();
     if !kept.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-        kept.order_by(|left, right| left.0.cmp(&right.0));
+        kept.sort_by(|left, right| left.0.cmp(&right.0));
         kept.dedup_by(|right, left| left.0 == right.0);
     }
     let inventory = sources.shared_file_states();

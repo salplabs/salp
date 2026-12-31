@@ -1,7 +1,6 @@
 //! Minecraft's own settings, `minecraftpe/options.txt`: one `name:value` per
 //! line. Salp changes only those that connect worlds to it as they open.
 
-use salp_syntax::Order as _;
 use std::io::{Error, Result};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -135,7 +134,7 @@ fn options_files(settings: &MachineSettings, installs: &[MinecraftInstall]) -> V
         )
         .flat_map(|com_mojang| options_in(&com_mojang))
         .collect();
-    files.order();
+    files.sort();
     files.dedup();
     files
 }

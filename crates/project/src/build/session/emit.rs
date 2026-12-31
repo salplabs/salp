@@ -5,7 +5,6 @@ use salp_fs::{
     any_within_sorted, project_child, FileId, PathKey, PathStr, PathSubtreeExt, SharedSource,
 };
 use salp_project_config::target::BrandedPack;
-use salp_syntax::Order as _;
 
 pub(crate) struct OutputChanges<'a> {
     pub(super) dirty: &'a BTreeSet<FileId>,
@@ -313,7 +312,7 @@ impl BuildHost {
                     }
                 });
         }
-        folders.order();
+        folders.sort();
         folders.dedup();
         folders
     }

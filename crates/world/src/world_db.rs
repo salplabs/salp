@@ -13,7 +13,6 @@
 //! `rusty_leveldb::DB` is not `Send`, so each [`WorldDb`] owns a dedicated
 //! thread that holds the handle and answers requests over a channel.
 
-use salp_syntax::Order as _;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::ops::{Deref, DerefMut};
@@ -963,7 +962,7 @@ fn sub_chunk_index(keys: &[Vec<u8>]) -> SubChunkIndex {
             .push(sub_chunk_y);
     }
     for entries in index.values_mut() {
-        entries.order();
+        entries.sort_unstable();
         entries.dedup();
     }
     index

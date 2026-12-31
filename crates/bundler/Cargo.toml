@@ -7,7 +7,6 @@ license.workspace = true
 description = "Portable Oxc-based JavaScript and TypeScript ESM bundling"
 
 [dependencies]
-salp_syntax = { workspace = true }
 salp_molang_syntax.workspace = true
 salp_language_analysis.workspace = true
 salp_fs = { workspace = true, default-features = false }

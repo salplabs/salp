@@ -4,7 +4,6 @@
 //! Names of files and commits come from the pull request, so Git only takes
 //! them as data: no external diff tools, and revisions never as options.
 
-use salp_syntax::CollectSorted as _;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -220,7 +219,7 @@ fn count(
     let categories = catalog
         .file_feature_views()
         .map(|(kind, view)| (kind, view.category.as_str()))
-        .into_map();
+        .collect::<BTreeMap<_, _>>();
     let roots = pack_roots(config);
     let mut kinds = BTreeMap::<&str, CiChange>::new();
     for ChangedFile { change, path, .. } in files {

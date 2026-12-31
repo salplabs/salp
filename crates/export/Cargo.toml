@@ -7,7 +7,6 @@ license.workspace = true
 description = "Export allocation, identity rewriting and zip helpers shared by project and BDS"
 
 [dependencies]
-salp_syntax = { workspace = true }
 salp_protocol = { workspace = true }
 salp_bedrock_formats = { workspace = true }
 salp_fs = { workspace = true, default-features = false }

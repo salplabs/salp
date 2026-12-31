@@ -19,7 +19,6 @@ native = [
 wasm = ["salp_fs/wasm", "salp_workspace/wasm"]
 
 [dependencies]
-salp_syntax = { workspace = true }
 salp_bedrock_data.workspace = true
 salp_protocol.workspace = true
 salp_export = { workspace = true }
