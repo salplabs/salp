@@ -277,6 +277,19 @@ it('adds to a selection with Shift, but not what is in a selected frame', () => 
   expect(isSelected(inside)).toBe(false)
 })
 
+it('moves the others by whole steps when Shift took the pressed card out of the selection', () => {
+  const { graph, card, drag } = open()
+  const [other, pressed] = [card(600, 100), card(100, 100)]
+  graph.setFlag(pressed, SELECTED, true)
+  graph.setFlag(other, SELECTED, true)
+  drag([150, 110], [187, 142], { shiftKey: true })
+  const place = (node: number) => [...graph.box.slice(node * 4, node * 4 + 2)]
+  expect([place(pressed), place(other)]).toEqual([
+    [100, 100],
+    [640, 140]
+  ])
+})
+
 it('stacks elements as the graph does, also those that come into view later', () => {
   const { graph, card, view } = open()
   const first = card(100, 100)

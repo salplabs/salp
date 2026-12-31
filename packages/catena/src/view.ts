@@ -853,8 +853,9 @@ export class GraphView {
       // It leaves its frame, and the one below the pointer is where it would go.
       scene.hoveredNode = this.frameAt(scene.wireX, scene.wireY)
     } else if (this.isSnapping !== this.#isFree) {
-      // Only the node under the pointer snaps. The others keep their distance to it.
-      const at = moving.indexOf(pressed) * 2
+      // Only the node under the pointer snaps. The others keep their distance to it. Shift can
+      // have taken it out of the selection, and then the first of them snaps.
+      const at = Math.max(moving.subarray(0, this.#movingCount).indexOf(pressed), 0) * 2
       dx = Math.round((origins[at]! + dx) / GRID_STEP) * GRID_STEP - origins[at]!
       dy = Math.round((origins[at + 1]! + dy) / GRID_STEP) * GRID_STEP - origins[at + 1]!
     }
