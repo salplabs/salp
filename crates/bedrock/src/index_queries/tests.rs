@@ -45,13 +45,30 @@ fn replaced(
         .collect()
 }
 
-/// Write `text` as an editor does, which knows the version before.
+/// Write `text` as an editor does, which knows the parse before. The path says
+/// what that is a parse of; `set_parse_base` asserts it.
 fn edit(db: &mut IndexDatabase, file: SourceFile, text: impl Into<salp_revision::Revision>) {
+    use salp_source::ParseBase;
     let older = file.parse_base(db).clone();
-    let parse = json_parse(db, file);
-    let base = salp_source::ParseBase::json(parse.document().clone(), Some(parse.tokens().clone()));
+    let base = match file.path(db).rsplit('.').next() {
+        Some("json" | "jsonc" | "material") => {
+            let parse = json_parse(db, file);
+            let tokens = Some(parse.tokens().clone());
+            Some(ParseBase::json(parse.document().clone(), tokens).after(older.as_ref()))
+        }
+        Some("mcfunction") => Some(ParseBase::document(mcfunction_analysis(db, file).clone())),
+        Some("lang") => Some(ParseBase::document(lang_analysis(db, file).clone())),
+        _ => None,
+    };
     file.set_revision(db, text.into());
-    salp_source::set_parse_base(db, file, Some(base.after(older.as_ref())));
+    salp_source::set_parse_base(db, file, base);
+}
+
+/// Move `file`. The parse before belongs to the path an editor opened, so no
+/// host moves a file that has one; `set_path` asserts it.
+fn rename(db: &mut IndexDatabase, file: SourceFile, path: &str) {
+    salp_source::set_parse_base(db, file, None);
+    file.set_path(db, path.into());
 }
 
 /// The project as a database that never held anything else has it. A file an
@@ -121,11 +138,206 @@ fn assert_matches_fresh(db: &IndexDatabase, workspace: IndexWorkspace) {
         pack_unused_files(db, workspace),
         pack_unused_files(&fresh, copied)
     );
-    for (&file, &other) in workspace.files(db).iter().zip(copied.files(&fresh)) {
+    let jigsaw = |db: &IndexDatabase, workspace| match &jigsaw_pack(db, workspace).pack {
+        Ok(pack) => {
+            let views = pack
+                .structure_files()
+                .map(|path| {
+                    let file = workspace.state(db).file(db, path);
+                    file.map(|file| jigsaw_template(db, file).template.clone())
+                })
+                .collect::<Vec<_>>();
+            Ok((format!("{pack:?}"), views))
+        }
+        Err(error) => Err(error.clone()),
+    };
+    assert_eq!(jigsaw(db, workspace), jigsaw(&fresh, copied));
+    assert_eq!(
+        project_has_scripts(db, workspace),
+        project_has_scripts(&fresh, copied)
+    );
+    assert_eq!(
+        project_declarations(db, workspace).digest(),
+        project_declarations(&fresh, copied).digest()
+    );
+    let kinds: Vec<String> = workspace
+        .state(db)
+        .facts
+        .store
+        .kinds()
+        .map(str::to_owned)
+        .collect();
+    for kind in &kinds {
         assert_eq!(
-            built_output(db, workspace, file).is_some(),
-            built_output(&fresh, copied, other).is_some()
+            pack_feature_catalog(db, workspace, kind),
+            pack_feature_catalog(&fresh, copied, kind)
         );
+        assert_eq!(
+            cache_data(db, workspace, kind, None, None),
+            cache_data(&fresh, copied, kind, None, None)
+        );
+    }
+    let context = &schema_context(db, workspace).context;
+    let expected = &schema_context(&fresh, copied).context;
+    assert_eq!(
+        facts_of(context, &kinds, db, workspace),
+        facts_of(expected, &kinds, db, workspace)
+    );
+    for (&file, &other) in workspace.files(db).iter().zip(copied.files(&fresh)) {
+        let path = file.path(db).as_str();
+        let text = |db, file| crate::facts::Input::Database(db, file).text();
+        assert_eq!(
+            built_output(db, workspace, file).map(|file| text(db, file)),
+            built_output(&fresh, copied, other).map(|file| text(&fresh, file)),
+        );
+        let roots = workspace.pack_roots(db);
+        let kind = file_definition(db, file, roots);
+        assert_eq!(kind, file_definition(&fresh, other, roots), "{path}");
+        assert_eq!(
+            pack_feature_group(db, workspace, path),
+            pack_feature_group(&fresh, copied, path)
+        );
+        assert_eq!(
+            pack_file_references(db, workspace, path),
+            pack_file_references(&fresh, copied, path)
+        );
+        assert_eq!(
+            pack_model_assets(db, workspace, path),
+            pack_model_assets(&fresh, copied, path)
+        );
+        assert_eq!(
+            pack_feature_visual(db, workspace, path),
+            pack_feature_visual(&fresh, copied, path)
+        );
+        // Questions at the caret of a file that typing broke read its current
+        // text, which the fresh copy does not have.
+        if salp_source::last_valid_json(db, file).is_some() {
+            continue;
+        }
+        for pointer in pointers(db, file) {
+            assert_eq!(
+                definition_targets(db, workspace, path, &pointer),
+                definition_targets(&fresh, copied, path, &pointer),
+                "{path} {pointer}"
+            );
+        }
+        let context = &active_schema_context(db, workspace, file).context;
+        let expected = &active_schema_context(&fresh, copied, other).context;
+        assert_eq!(
+            facts_of(context, &kinds, db, workspace),
+            facts_of(expected, &kinds, db, workspace),
+            "{path}"
+        );
+        assert_eq!(
+            problems(db, file, kind, context),
+            problems(&fresh, other, kind, expected),
+            "{path}"
+        );
+        assert_eq!(
+            problems(db, file, kind, &unscoped_schema_context(db, file).context),
+            problems(
+                &fresh,
+                other,
+                kind,
+                &unscoped_schema_context(&fresh, other).context
+            ),
+            "{path}"
+        );
+    }
+}
+
+/// Derive one result, so the next write finds it without the others.
+fn read_one(db: &IndexDatabase, workspace: IndexWorkspace, which: usize) {
+    match which {
+        0 => drop(index_snapshot(db, workspace).clone()),
+        1 => drop(schema_context(db, workspace).clone()),
+        2 => drop(pack_layer(db, workspace)),
+        3 => drop(pack_feature_groups(db, workspace).clone()),
+        4 => drop(pack_reference_graph(db, workspace).clone()),
+        5 => drop(pack_unused_files(db, workspace).clone()),
+        6 => drop(jigsaw_pack(db, workspace).clone()),
+        7 => {
+            for &file in workspace.files(db) {
+                active_schema_context(db, workspace, file);
+            }
+        }
+        _ => {
+            workspace.state(db);
+        }
+    }
+}
+
+/// The pointers of every string of a JSON file.
+fn pointers(db: &IndexDatabase, file: SourceFile) -> Vec<String> {
+    fn visit(value: &serde_json::Value, at: &str, found: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Object(members) => {
+                for (name, value) in members {
+                    let name = name.replace('~', "~0").replace('/', "~1");
+                    visit(value, &format!("{at}/{name}"), found);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for (index, value) in items.iter().enumerate() {
+                    visit(value, &format!("{at}/{index}"), found);
+                }
+            }
+            serde_json::Value::String(_) => found.push(at.to_owned()),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    if let Ok(value) = serde_json::from_str(file.revision(db).as_ref()) {
+        visit(&value, "", &mut found);
+    }
+    found
+}
+
+/// What a schema context answers for every name the project has.
+fn facts_of(
+    context: &crate::BedrockSchemaContext,
+    kinds: &[String],
+    db: &IndexDatabase,
+    workspace: IndexWorkspace,
+) -> Vec<(String, bool, Vec<String>)> {
+    use salp_bedrock_catalog::{IndexQuery, QueryScope};
+    let mut facts = vec![(String::new(), context.is_built(), Vec::new())];
+    for kind in kinds {
+        facts.push((kind.clone(), context.may_change(kind), Vec::new()));
+        let values = cache_data(db, workspace, kind, None, None).values;
+        for key in values.keys() {
+            for scope in [QueryScope::Project, QueryScope::Document] {
+                let query = IndexQuery {
+                    kind: kind.clone(),
+                    key: key.clone(),
+                    scope,
+                    ..Default::default()
+                };
+                let values = context.reference_values(&query);
+                let may_miss = context.may_miss(&query, values.is_empty(), None);
+                facts.push((format!("{kind} {key} {scope:?}"), may_miss, values));
+            }
+        }
+    }
+    facts
+}
+
+/// What the schema of `kind` says about the file in `context`.
+fn problems(
+    db: &IndexDatabase,
+    file: SourceFile,
+    kind: Option<&str>,
+    context: &Arc<crate::BedrockSchemaContext>,
+) -> String {
+    let document = json_parse(db, file).document();
+    let Some(kind) = kind.filter(|_| document.is_strict()) else {
+        return String::new();
+    };
+    let catalog = salp_bedrock_catalog::BedrockCatalog::bundled().unwrap();
+    let context = catalog.validation_context(Arc::clone(context));
+    match catalog.resolve_schema(kind, Some(&context)) {
+        Ok(schema) => format!("{:?}", schema.validate_shared(document)),
+        Err(_) => String::new(),
     }
 }
 
@@ -2306,8 +2518,9 @@ fn a_new_generator_may_use_every_translation() {
 
 #[test]
 fn random_edits_on_branches_match_fresh_databases() {
-    let pool = crate::project_index_session::tests::edit_pool();
-    for seed in 1_u64..=6 {
+    use crate::project_index_session::tests::{edit_pool, seeds};
+    let pool = edit_pool();
+    for seed in seeds(6) {
         let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut random = |n: usize| {
             x ^= x << 13;
@@ -2324,9 +2537,13 @@ fn random_edits_on_branches_match_fresh_databases() {
             let text = texts[random(texts.len())].as_str();
             let mut files = workspace.files(&db).clone();
             let at = files.iter().position(|file| file.path(&db) == path);
-            let action = random(16);
+            let action = random(19);
             eprintln!("seed {seed} step {step}: {action} {path} {text:?}");
             match (action, at) {
+                (0..=7, Some(at)) if path.ends_with(".mcstructure") => {
+                    let bytes = (!text.is_empty()).then(|| jigsaw_bytes(text));
+                    files[at].set_bytes(&mut db, bytes);
+                }
                 (0..=7, Some(at)) => {
                     let before = files[at].revision(&db).clone();
                     let text = crate::project_index_session::tests::typed(&before, text);
@@ -2345,13 +2562,13 @@ fn random_edits_on_branches_match_fresh_databases() {
                     workspace.set_files(&mut db, files);
                 }
                 (9 | 10, None) if !files.is_empty() => {
-                    files[random(files.len())].set_path(&mut db, (*path).into());
+                    rename(&mut db, files[random(files.len())], path);
                 }
                 (9 | 10, Some(at)) => {
                     let other = files[random(files.len())];
                     let held = other.path(&db).clone();
-                    other.set_path(&mut db, (*path).into());
-                    files[at].set_path(&mut db, held);
+                    rename(&mut db, other, path);
+                    rename(&mut db, files[at], &held);
                 }
                 (11, Some(at)) => {
                     // A build changed this file. Its output stands for it, or
@@ -2375,7 +2592,39 @@ fn random_edits_on_branches_match_fresh_databases() {
                     inputs.keep = vec![(*path).into()];
                     inputs.custom_sources = random(4) == 0;
                     inputs.resource_pack = (random(4) != 0).then(|| "RP".into());
+                    inputs.behavior_pack = [Some("BP".into()), None, Some("other".into())]
+                        [random(12).saturating_sub(9)]
+                    .clone();
+                    inputs.namespace = (random(6) != 0).then(|| "demo".into());
+                    inputs.config_only = random(8) == 0;
                     workspace.replace(&mut db, inputs);
+                }
+                (16, _) => {
+                    // A template with the outputs that hold its text, or none.
+                    let mut fragments = workspace.fragments(&db).clone();
+                    fragments.retain(|(held, _)| held != path);
+                    if random(3) != 0 {
+                        let users = workspace.built_outputs(&db).iter().copied();
+                        let users = users.filter(|_| random(2) == 0).collect();
+                        fragments.push(((*path).into(), users));
+                        fragments.sort_by(|a, b| a.0.cmp(&b.0));
+                    }
+                    workspace.set_fragments(&mut db, fragments);
+                }
+                (17, Some(at)) => {
+                    // Two files at one path: the last counts.
+                    let other = files[random(files.len())];
+                    if other != files[at] {
+                        rename(&mut db, other, path);
+                    }
+                }
+                (18, _) => {
+                    // The text of a stale output changes.
+                    let outputs = workspace.built_outputs(&db);
+                    if !outputs.is_empty() {
+                        let output = outputs[random(outputs.len())];
+                        output.set_revision(&mut db, text.into());
+                    }
                 }
                 (14, _) if branches.len() < 3 => branches.push(db.clone()),
                 (15, _) if !branches.is_empty() => {
@@ -2385,9 +2634,12 @@ fn random_edits_on_branches_match_fresh_databases() {
                 }
                 _ => {}
             }
-            // Some writes land before anything reads the previous one.
-            if random(3) != 0 {
-                assert_matches_fresh(&db, workspace);
+            // Some writes land before anything reads the previous one, or after
+            // only one result was read.
+            match random(4) {
+                0 => {}
+                1 => read_one(&db, workspace, random(9)),
+                _ => assert_matches_fresh(&db, workspace),
             }
         }
         for branch in &branches {

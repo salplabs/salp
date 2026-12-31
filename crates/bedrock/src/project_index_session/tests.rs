@@ -253,6 +253,16 @@ pub(crate) fn typed(before: &Revision, text: &str) -> Revision {
     revision
 }
 
+/// The seeds of a random test: `SALP_INDEX_SEEDS=<first>..<last>` picks others,
+/// so that separate processes can each run a part of many.
+pub(crate) fn seeds(default: u64) -> std::ops::RangeInclusive<u64> {
+    let Ok(range) = std::env::var("SALP_INDEX_SEEDS") else {
+        return 1..=default;
+    };
+    let (first, last) = range.split_once("..").expect("<first>..<last>");
+    first.parse().expect("first seed")..=last.parse().expect("last seed")
+}
+
 /// Paths with texts whose edits affect each other.
 pub(crate) fn edit_pool() -> Vec<(&'static str, Vec<String>)> {
     let block = |id: &str, tex: &str| {
@@ -291,6 +301,11 @@ pub(crate) fn edit_pool() -> Vec<(&'static str, Vec<String>)> {
         )
     };
     let traded = trader("demo:cow", "g1x", "demo:wake", "mob");
+    let pool = |id: &str, location: &str| {
+        format!(
+            r#"{{"minecraft:template_pool":{{"description":{{"identifier":"{id}"}},"elements":[{{"element":{{"element_type":"minecraft:single_pool_element","location":"{location}"}},"weight":1}}]}}}}"#
+        )
+    };
     vec![
         ("BP/entities/trader.json", vec![traded.clone(), trader("demo:cow", "g2x", "demo:wake", "cow"), trader("demo:bee", "g1x", "demo:walk", "mob"),
             trader("demo:cow", "g1x", "demo:other", "mob"), traded.replacen(':', ":\n", 9), traded.replacen("\"mob\"", "\"mob", 1)]),
@@ -331,13 +346,38 @@ pub(crate) fn edit_pool() -> Vec<(&'static str, Vec<String>)> {
         ("BP/loot_tables/a.json", vec![s(r#"{"pools":[{"entries":[{"type":"item","name":"demo:hat"}]}]}"#)]),
         ("RP/ui/hud.json", vec![s(r#"{"a":{"texture":"textures/blocks/gold","text":"demo.quest.text"}}"#), s("{}")]),
         ("RP/particles/p.json", vec![s(r#"{"particle_effect":{"description":{"identifier":"demo:p","basic_render_parameters":{"material":"x","texture":"textures/blocks/gold"}}}}"#), s(r#"{"particle_effect":{"description":{"identifier":"demo:p","basic_render_parameters":{"material":"x","texture":"textures/blocks/data.json"}}}}"#)]),
+        // The content of these decides what they are.
+        ("BP/odd/thing.json", vec![pool("demo:start", "demo/house"), block("demo:lamp", "glow"), entity("demo:bee", ""), s(r#"{"minecraft:cubemap_settings":{}}"#), s(r#"{"minecraft:point_light_settings":{}}"#), s("{}"), s("{bad")]),
+        ("RP/odd/thing.json", vec![s(r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.bee"}}]}"#), s(r#"{"minecraft:cubemap_settings":{}}"#), s(r#"{"minecraft:fog":{"description":{"identifier":"demo:fog"}}}"#), s("")]),
+        ("RP/textures/ui/panel.json", vec![s(r#"{"nineslice_size":2,"base_size":[4,4]}"#), s("{}"), s("{bad")]),
+        ("RP/textures/ui/panel.png", vec![s("")]),
+        ("BP/worldgen/structures/town.json", vec![s(r#"{"minecraft:jigsaw":{"description":{"identifier":"demo:town"},"start_pool":"demo:start"}}"#), s(r#"{"minecraft:jigsaw":{"description":{"identifier":"demo:town"},"start_pool":"demo:street"}}"#), s("{bad"), s("")]),
+        ("BP/worldgen/template_pools/start.json", vec![pool("demo:start", "demo/house"), pool("demo:street", "demo/road"), s("{bad")]),
+        ("BP/worldgen/processors/ruins.json", vec![s(r#"{"minecraft:processor_list":{"description":{"identifier":"demo:ruins"},"processors":[]}}"#), s("{}")]),
+        ("BP/worldgen/structure_sets/set.json", vec![s(r#"{"minecraft:structure_set":{"description":{"identifier":"demo:set"},"placement":{"type":"minecraft:random_spread","salt":1,"spacing":8,"separation":4},"structures":[{"structure":"demo:town","weight":1}]}}"#), s("{}")]),
+        ("BP/structures/demo/house.mcstructure", vec![s(""), s("demo:start"), s("demo:street")]),
+        ("BP/features/tree.json", vec![s(r#"{"minecraft:structure_template_feature":{"description":{"identifier":"demo:tree"},"structure_name":"demo:house"}}"#), s("{}")]),
+        ("BP/feature_rules/tree.json", vec![s(r#"{"minecraft:feature_rules":{"description":{"identifier":"demo:tree_rule","places_feature":"demo:tree"}}}"#), s("{}")]),
+        ("BP/trading/t.json", vec![s(r#"{"tiers":[{"trades":[{"wants":[{"item":"demo:hat"}],"gives":[{"item":"demo:lamp"}]}]}]}"#)]),
+        ("BP/entities/merchant.json", vec![entity("demo:merchant", r#","components":{"minecraft:loot":{"table":"loot_tables/a.json"},"minecraft:economy_trade_table":{"table":"trading/t.json"}}"#), entity("demo:merchant", r#","components":{"minecraft:loot":{"table":"odd/thing.json"}}"#), entity("demo:merchant", r#","$component:x":{}"#)]),
+        ("RP/animations/bee.json", vec![s(r#"{"format_version":"1.8.0","animations":{"animation.bee.walk":{"bones":{}}}}"#), s("{}")]),
+        ("RP/render_controllers/bee.json", vec![s(r#"{"format_version":"1.8.0","render_controllers":{"controller.render.bee":{"geometry":"Geometry.default","textures":["Texture.default"]}}}"#), s("{}")]),
+        ("RP/materials/bee.material", vec![s(r#"{"materials":{"version":"1.0.0","bee:entity":{}}}"#), s("{}")]),
+        // Files only a build reads.
+        ("BP/models/bee.bbmodel", vec![s("{}")]),
+        ("BP/blocks/made.gen.ts", vec![s("export default []")]),
+        ("BP/blocks/extra.yaml", vec![s("a: b")]),
+        ("BP/functions/tick.json", vec![s(r#"{"values":["demo/start"]}"#), s(r#"{"values":[]}"#)]),
+        ("BP/functions/say.mcfunction", vec![s("playanimation @a animation.bee.walk\nparticle demo:p ~~~"), s("function demo/start")]),
+        ("other/ui/hud.json", vec![s(r#"{"a":"textures/items/hat"}"#)]),
+        ("config.json", vec![s(r#"{"name":"demo.quest.text"}"#)]),
     ]
 }
 
 #[test]
 fn random_edits_match_the_database() {
     let pool = edit_pool();
-    for seed in 1u64..=4 {
+    for seed in seeds(4) {
         let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut random = |n: usize| {
             x ^= x << 13;
@@ -378,6 +418,12 @@ fn random_edits_match_the_database() {
 /// same order and at the same places.
 #[test]
 fn random_edits_inside_documents_equal_full_extraction() {
+    for seed in seeds(1) {
+        edit_inside_documents(seed as u32);
+    }
+}
+
+fn edit_inside_documents(seed: u32) {
     let entity = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:bee","animations":{"walk":"animation.bee.walk"},"scripts":{"animate":["walk"]},"properties":{"demo:mode":{"type":"enum","values":["a","b"],"default":"a"},"demo:level":{"type":"int","range":[0,4],"default":0}}},"component_groups":{"g1":{"minecraft:variant":{"value":1}},"g2":{"minecraft:transformation":{"into":"demo:cow<demo:wake>","add":{"component_groups":["g1"]}}}},"components":{"minecraft:type_family":{"family":["bee","mob"]},"minecraft:health":{"value":10,"max":20},"minecraft:timer":{"time":[1,2],"time_down_event":{"event":"demo:wake"}},"minecraft:loot":{"table":"loot_tables/entities/bee.json"}},"events":{"demo:wake":{"add":{"component_groups":["g1"]},"queue_command":{"command":["function demo/start","tag @s add tired"]},"set_property":{"demo:level":"q.variant + 1"}},"demo:sleep":{"sequence":[{"remove":{"component_groups":["g1"]}},{"trigger":"demo:wake"}]}}}}"#;
     // The same names again and again, as large entities have them.
     let groups: Vec<_> = (0..30)
@@ -408,7 +454,7 @@ fn random_edits_inside_documents_equal_full_extraction() {
     ];
     let atlas = r#"{"texture_data":{"glow":{"textures":"textures/blocks/gold"},"glow2":{"textures":["textures/blocks/a","textures/blocks/b"]}}}"#;
     super::super::facts::EDITS.take();
-    let mut seed = 0x6b8b_4567_u32;
+    let mut seed = 0x6b8b_4567_u32.wrapping_mul(2 * seed - 1);
     let mut next = move |bound: usize| {
         seed ^= seed << 13;
         seed ^= seed >> 17;
