@@ -99,16 +99,15 @@ fn load_schemas(
 #[cfg(test)]
 pub(crate) use crate::catalog::sources::json_sources;
 
-/// Every bundle `cargo bedrock-data` writes carries this artifact, and
-/// installers run [`check`] before a bundle is used, so a missing or invalid
-/// one is a bundle built by other code and fails loudly.
-pub(crate) fn index_graphs() -> &'static crate::catalog::IndexGraphs {
-    INDEX.get_or_init(|| {
-        salp_bedrock_data::BedrockDataHandle::current()
-            .map_err(|error| error.to_string())
-            .and_then(|data| load_index_graphs(&data, crate::catalog::IndexGraphs::load))
-            .unwrap_or_else(|error| panic!("{error}"))
-    })
+pub(crate) fn index_graphs(
+) -> Result<&'static crate::catalog::IndexGraphs, crate::BedrockSchemaError> {
+    if let Some(graphs) = INDEX.get() {
+        return Ok(graphs);
+    }
+    let data = salp_bedrock_data::BedrockDataHandle::current()?;
+    let graphs = load_index_graphs(&data, crate::catalog::IndexGraphs::load)
+        .map_err(crate::BedrockSchemaError::Data)?;
+    Ok(INDEX.get_or_init(|| graphs))
 }
 
 fn load_index_graphs(

@@ -11,6 +11,12 @@ use super::reference_graph::ReferenceSchemaGraph;
 type SymbolEdge = ((String, String), (String, String));
 
 impl BedrockCatalog {
+    /// Load what [`Self::schema_index_values`] reads. It panics when that
+    /// can't be read, so an index calls this first.
+    pub fn load_index_graphs() -> Result<(), BedrockSchemaError> {
+        crate::compiled::index_graphs().map(|_| ())
+    }
+
     pub fn schema_index_values(
         &self,
         definition_id: &str,
@@ -41,7 +47,7 @@ impl BedrockCatalog {
             let table = self.compile_index_graphs().unwrap();
             return read(&super::IndexGraphs::decode(&table).unwrap());
         }
-        read(crate::compiled::index_graphs())
+        read(crate::compiled::index_graphs().unwrap_or_else(|error| panic!("{error}")))
     }
 
     /// The table [`crate::compiled::INDEX_GRAPHS`] holds.
