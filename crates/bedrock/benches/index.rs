@@ -85,13 +85,18 @@ fn schema_validation(c: &mut Criterion) {
         use salp_bedrock::index_queries::{classify_file, IndexDatabase, SourceFile};
 
         let mut db = IndexDatabase::default();
-        let file = SourceFile::new(&mut db, "BP/entities/bench.json".into(), "{}".into(), false);
+        let file = SourceFile::new(
+            db.write(),
+            "BP/entities/bench.json".into(),
+            "{}".into(),
+            false,
+        );
         black_box(classify_file(&db, file));
         let sources = ["{}", "{\"minecraft:entity\":{}}"];
         let mut edit = 0;
         b.iter(|| {
             edit ^= 1;
-            file.set_revision(&mut db, sources[edit].into());
+            file.set_revision(db.write(), sources[edit].into());
             black_box(classify_file(&db, file));
         });
     });
@@ -201,27 +206,27 @@ fn resolved_cache_edits(c: &mut Criterion) {
         cache_data, IndexDatabase, IndexWorkspace, IndexWorkspaceInputs, SourceFile,
     };
     let mut db = IndexDatabase::default();
-    let files: Vec<_> = (0..500).map(|i| SourceFile::new(&mut db,
+    let files: Vec<_> = (0..500).map(|i| SourceFile::new(db.write(),
         format!("BP/blocks/block_{i}.json"),
         format!(r#"{{"minecraft:block":{{"description":{{"identifier":"demo:block_{i}"}},"components":{{"minecraft:material_instances":{{"*":{{"texture":"bench"}}}},"minecraft:destroy_time":1}}}}}}"#).into(), false)).collect();
     let edited = files[499];
     let mut files = files;
     files.push(SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/textures/terrain_texture.json".into(),
         r#"{"texture_data":{"bench":{"textures":["textures/bench_a","textures/bench_b"]}}}"#.into(),
         false,
     ));
     for name in ["a", "b"] {
         files.push(SourceFile::new(
-            &mut db,
+            db.write(),
             format!("RP/textures/bench_{name}.png"),
             String::new().into(),
             false,
         ));
     }
     let workspace = IndexWorkspace::new(
-        &mut db,
+        db.write(),
         IndexWorkspaceInputs {
             behavior_pack: Some("BP".into()),
             resource_pack: Some("RP".into()),
@@ -243,7 +248,7 @@ fn resolved_cache_edits(c: &mut Criterion) {
     c.bench_function("project_index/all-key-cache-body-edit/500-blocks", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_revision(&mut db, sources[edit].clone());
+            edited.set_revision(db.write(), sources[edit].clone());
             black_box(cache_data(&db, workspace, "block", None, None));
         })
     });
@@ -252,7 +257,7 @@ fn resolved_cache_edits(c: &mut Criterion) {
     c.bench_function("project_index/pack-groups-body-edit/500-blocks", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_revision(&mut db, sources[edit].clone());
+            edited.set_revision(db.write(), sources[edit].clone());
             black_box(pack_feature_groups(&db, workspace));
         });
     });
@@ -274,7 +279,7 @@ fn keystroke_index_snapshot(c: &mut Criterion) {
     let files: Vec<_> = (0..db_files)
         .map(|i| {
             SourceFile::new(
-                &mut db,
+                db.write(),
                 format!("BP/blocks/block_{i:05}.json"),
                 block(i, 1).into(),
                 false,
@@ -283,7 +288,7 @@ fn keystroke_index_snapshot(c: &mut Criterion) {
         .collect();
     let edited = files[db_files / 2];
     let workspace = IndexWorkspace::new(
-        &mut db,
+        db.write(),
         IndexWorkspaceInputs {
             behavior_pack: Some("BP".into()),
             resource_pack: Some("RP".into()),
@@ -296,7 +301,7 @@ fn keystroke_index_snapshot(c: &mut Criterion) {
     c.bench_function("project_index/keystroke-index-snapshot/4000-blocks", |b| {
         b.iter(|| {
             time += 1;
-            edited.set_revision(&mut db, block(db_files / 2, time).into());
+            edited.set_revision(db.write(), block(db_files / 2, time).into());
             black_box(index_snapshot(&db, workspace));
         });
     });
@@ -306,7 +311,7 @@ fn keystroke_index_snapshot(c: &mut Criterion) {
             b.iter(|| {
                 time += 1;
                 let reader = db.clone();
-                edited.set_revision(&mut db, block(db_files / 2, time).into());
+                edited.set_revision(db.write(), block(db_files / 2, time).into());
                 black_box(index_snapshot(&db, workspace));
                 drop(reader);
             });

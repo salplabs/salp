@@ -6,7 +6,9 @@
 //! database updates are therefore always its own earlier ones, a snapshot
 //! keeps its answers, and neither waits for the other.
 
-use super::{FeatureGroups, IndexDatabase, IndexSnapshot, SchemaContextView, UnusedFilesView};
+use super::{
+    FeatureGroups, IndexDatabase, IndexInputs, IndexSnapshot, SchemaContextView, UnusedFilesView,
+};
 use crate::facts::{position, Change, Facts, Files, Input, Memo, Outputs, Pack};
 use crate::pack_spider::SharedLightningEntry;
 use crate::{BedrockProjectSettings, PackRoots};
@@ -74,7 +76,7 @@ pub(super) struct Data {
 static MEMBERSHIP: AtomicU64 = AtomicU64::new(0);
 
 impl Data {
-    fn new(db: &IndexDatabase, inputs: IndexWorkspaceInputs) -> Self {
+    fn new(db: &IndexInputs, inputs: IndexWorkspaceInputs) -> Self {
         Self {
             ordered_at: inputs
                 .built_outputs
@@ -593,7 +595,7 @@ fn is_reseed(held: &[SourceFile], files: &[SourceFile]) -> bool {
 }
 
 impl IndexWorkspace {
-    pub fn new(db: &mut IndexDatabase, inputs: IndexWorkspaceInputs) -> Self {
+    pub fn new(db: &mut IndexInputs, inputs: IndexWorkspaceInputs) -> Self {
         let id = u32::try_from(db.workspaces.len()).expect("workspace handles fit in 32 bits");
         db.workspaces.push(Workspace {
             data: Arc::new(Data::new(db, inputs)),
@@ -604,15 +606,15 @@ impl IndexWorkspace {
         Self(id)
     }
 
-    fn get(self, db: &IndexDatabase) -> &Workspace {
+    fn get(self, db: &IndexInputs) -> &Workspace {
         &db.workspaces[self.0 as usize]
     }
 
-    fn data(self, db: &IndexDatabase) -> &Arc<Data> {
+    fn data(self, db: &IndexInputs) -> &Arc<Data> {
         &self.get(db).data
     }
 
-    pub(super) fn output(self, db: &IndexDatabase, path: &str) -> Option<SourceFile> {
+    pub(super) fn output(self, db: &IndexInputs, path: &str) -> Option<SourceFile> {
         let workspace = self.get(db);
         let data = &workspace.data;
         let mut files = data.inputs.built_outputs.as_slice();
@@ -673,16 +675,20 @@ impl IndexWorkspace {
         state
     }
 
-    /// Read one file's rows ahead of the first state. Later states update an
-    /// earlier one and need no warmup.
-    pub(super) fn warm(self, db: &IndexDatabase, file: SourceFile) {
+    /// The rows to read ahead of the first state. Later states update an
+    /// earlier one and need none.
+    fn warm_rows(self, db: &IndexDatabase) -> Option<Arc<WarmRows>> {
         let Workspace {
             data, cell, warmup, ..
         } = self.get(db);
         if cell.current.get().is_some() || lock(&cell.base).is_some() {
-            return;
+            return None;
         }
-        let Some(rows) = warmup.as_ref().and_then(|warmup| warmup.rows(db, data)) else {
+        warmup.as_ref()?.rows(db, data)
+    }
+
+    pub(super) fn warm(self, db: &IndexDatabase, file: SourceFile) {
+        let Some(rows) = self.warm_rows(db) else {
             return;
         };
         if let Some(at) = position(db, &rows.files, file.path(db)) {
@@ -692,11 +698,26 @@ impl IndexWorkspace {
         }
     }
 
+    pub(super) fn warm_from(
+        self,
+        db: &IndexDatabase,
+        from: usize,
+        is_enough: &dyn Fn() -> bool,
+    ) -> Option<usize> {
+        let rows = self.warm_rows(db)?;
+        for at in from..rows.files.len() {
+            rows.row(db, at);
+            if is_enough() {
+                return Some(at + 1);
+            }
+        }
+        None
+    }
+
     /// Take over every input at once, as when a project is installed again.
     /// Facts of files both have are kept, unless little else would be.
-    pub fn replace(self, db: &mut IndexDatabase, inputs: IndexWorkspaceInputs) {
+    pub fn replace(self, db: &mut IndexInputs, inputs: IndexWorkspaceInputs) {
         let mut data = Data::new(db, inputs);
-        db.before_write();
         let workspace = &mut db.workspaces[self.0 as usize];
         let held = &workspace.data;
         let moved = held.inputs.root_uri != data.inputs.root_uri || held.roots != data.roots;
@@ -714,7 +735,7 @@ impl IndexWorkspace {
         workspace.data = Arc::new(data);
     }
 
-    fn write(self, db: &mut IndexDatabase, change: impl FnOnce(&mut IndexWorkspaceInputs)) {
+    fn write(self, db: &mut IndexInputs, change: impl FnOnce(&mut IndexWorkspaceInputs)) {
         let mut inputs = self.data(db).inputs.clone();
         change(&mut inputs);
         self.replace(db, inputs);
@@ -723,15 +744,15 @@ impl IndexWorkspace {
     /// Stamps the root and file list: equal stamps, also from other databases,
     /// mean the same files. A member's own changes, its path included, show in
     /// [`salp_source::Database::changed_since`] instead.
-    pub fn membership_generation(self, db: &IndexDatabase) -> u64 {
+    pub fn membership_generation(self, db: &IndexInputs) -> u64 {
         self.data(db).membership
     }
 
-    pub fn settings(self, db: &IndexDatabase) -> &BedrockProjectSettings {
+    pub fn settings(self, db: &IndexInputs) -> &BedrockProjectSettings {
         &self.data(db).settings
     }
 
-    pub fn pack_roots(self, db: &IndexDatabase) -> &PackRoots {
+    pub fn pack_roots(self, db: &IndexInputs) -> &PackRoots {
         &self.data(db).roots
     }
 }
@@ -740,12 +761,12 @@ macro_rules! inputs {
     ($($name:ident, $set:ident: $type:ty;)*) => {
         impl IndexWorkspace {
             $(
-                pub fn $name(self, db: &IndexDatabase) -> &$type {
+                pub fn $name(self, db: &IndexInputs) -> &$type {
                     &self.data(db).inputs.$name
                 }
 
                 /// Equal values change nothing.
-                pub fn $set(self, db: &mut IndexDatabase, value: $type) {
+                pub fn $set(self, db: &mut IndexInputs, value: $type) {
                     if *self.$name(db) != value {
                         self.write(db, |inputs| inputs.$name = value);
                     }
@@ -784,11 +805,11 @@ mod tests {
         let files: Vec<_> = (0..4)
             .map(|i| {
                 let path = format!("BP/functions/f{i}.mcfunction");
-                SourceFile::new(&mut db, path, format!("tag @s add t{i}").into(), false)
+                SourceFile::new(db.write(), path, format!("tag @s add t{i}").into(), false)
             })
             .collect();
         let workspace = IndexWorkspace::new(
-            &mut db,
+            db.write(),
             IndexWorkspaceInputs {
                 behavior_pack: Some("BP".into()),
                 files: files.clone(),
@@ -810,15 +831,15 @@ mod tests {
             unreachable!()
         };
         let path = a.path(&db).clone();
-        workspace.set_built_outputs(&mut db, vec![a, b, c, d]);
+        workspace.set_built_outputs(db.write(), vec![a, b, c, d]);
         let old = db.clone();
-        c.set_path(&mut db, path.clone());
+        c.set_path(db.write(), path.clone());
         assert_eq!(workspace.output(&db, &path), Some(c));
         assert_eq!(workspace.output(&old, &path), Some(a));
-        workspace.set_built_outputs(&mut db, vec![d, c, b, a]);
+        workspace.set_built_outputs(db.write(), vec![d, c, b, a]);
         assert_eq!(workspace.output(&db, &path), Some(a));
         assert_eq!(super::super::built_output(&db, workspace, a), None);
-        a.set_path(&mut db, "new".into());
+        a.set_path(db.write(), "new".into());
         assert_eq!(workspace.output(&db, &path), Some(c));
         assert_eq!(workspace.output(&db, "missing"), None);
     }
@@ -841,7 +862,7 @@ mod tests {
         }
         let rows: Vec<_> = (0..3).map(|at| warmed(&reader, workspace, at)).collect();
         // Reading ahead goes on across an edit; only that row is made again.
-        files[1].set_revision(&mut db, "tag @s add edited".into());
+        files[1].set_revision(db.write(), "tag @s add edited".into());
         workspace.warm(&db, files[3]);
         let last = warmed(&db, workspace, 3);
         let state = workspace.state(&db);
@@ -861,7 +882,7 @@ mod tests {
         let old = db.clone();
         workspace.warm(&old, files[0]);
         let held = Arc::downgrade(&rows(&old, workspace).unwrap());
-        files[1].set_revision(&mut db, "say 1".into());
+        files[1].set_revision(db.write(), "say 1".into());
         workspace.state(&db);
         // The rows went into the state, and a late warmup makes no others.
         assert!(held.upgrade().is_none());
@@ -870,7 +891,7 @@ mod tests {
         // The snapshot can still be read.
         assert_eq!(workspace.state(&old).files(), files);
         // Another root starts over.
-        workspace.set_root_uri(&mut db, "elsewhere".into());
+        workspace.set_root_uri(db.write(), "elsewhere".into());
         assert!(rows(&db, workspace).is_some());
     }
 
@@ -879,12 +900,12 @@ mod tests {
     fn a_superseded_first_build_leaves_its_rows_to_the_live_database() {
         let (mut db, workspace, mut files) = project();
         let first = db.clone();
-        files[1].set_revision(&mut db, "tag @s add edited".into());
+        files[1].set_revision(db.write(), "tag @s add edited".into());
         let second = db.clone();
         let path = "BP/functions/new.mcfunction";
-        let added = SourceFile::new(&mut db, path.into(), "tag @s add new".into(), false);
+        let added = SourceFile::new(db.write(), path.into(), "tag @s add new".into(), false);
         files.push(added);
-        workspace.set_files(&mut db, files.clone());
+        workspace.set_files(db.write(), files.clone());
         // Both snapshots finish late. Neither is what the live one starts from.
         let old = workspace.state(&first);
         let row = |state: &State, db: &IndexDatabase, at: usize| state.rows(db, files[at]).unwrap();
@@ -912,12 +933,12 @@ mod tests {
     fn rows_a_newer_branch_never_used_go_with_the_next_write() {
         let (mut db, workspace, files) = project();
         let mut branch = db.clone();
-        files[0].set_revision(&mut branch, "say 1".into());
+        files[0].set_revision(branch.write(), "say 1".into());
         drop(branch);
         workspace.state(&db);
         let warm = Arc::downgrade(&rows(&db, workspace).unwrap());
         assert!(warm.upgrade().is_some());
-        files[0].set_revision(&mut db, "say 2".into());
+        files[0].set_revision(db.write(), "say 2".into());
         assert!(warm.upgrade().is_none());
     }
 
@@ -930,7 +951,7 @@ mod tests {
                 scope.spawn(move || {
                     workspace.state(&reader);
                 });
-                files[0].set_revision(&mut db, "say 1".into());
+                files[0].set_revision(db.write(), "say 1".into());
             });
             let cell = &workspace.get(&db).cell;
             assert!(lock(&cell.base).is_some() || rows(&db, workspace).is_some());
@@ -942,10 +963,10 @@ mod tests {
         let (mut db, workspace, files) = project();
         let address = |db: &IndexDatabase| std::ptr::from_ref(workspace.state(db)) as usize;
         let first = address(&db);
-        files[0].set_revision(&mut db, "say 1".into());
+        files[0].set_revision(db.write(), "say 1".into());
         assert_eq!(address(&db), first);
         let snapshot = db.clone();
-        files[0].set_revision(&mut db, "say 2".into());
+        files[0].set_revision(db.write(), "say 2".into());
         assert_ne!(address(&db), first);
         assert_eq!(address(&snapshot), first);
         // A branch shares even the largest answers its edit left alone.
@@ -954,7 +975,7 @@ mod tests {
         };
         let held = groups(&db);
         let snapshot = db.clone();
-        files[0].set_revision(&mut db, "say 3".into());
+        files[0].set_revision(db.write(), "say 3".into());
         assert_eq!(groups(&db), held);
         assert_eq!(groups(&snapshot), held);
     }

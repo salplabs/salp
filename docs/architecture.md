@@ -24,7 +24,7 @@ Web app (WASM) ──┘
 One thread owns the analysis of a project. It applies edits and hands out work. Everything that takes longer runs as a job on its own snapshot, so an edit never waits for a job, and a job never sees half an edit.
 
 1. **The edit.** Changing a file writes its new text into the source database (`salp_source`) and stamps it. The text is a list of shared pieces, so a letter in a large file does not copy the file.
-2. **Outdated jobs stop.** Every job got a flag together with its snapshot. A write sets that flag, and jobs check it between steps.
+2. **Outdated jobs stop.** Every job got a flag together with its snapshot. A write sets that flag, and jobs check it between steps. That includes the first index of a project: it stops between two files, and the next one goes on from there.
 3. **The next question derives what it needs.** What belongs to a single file, such as its parse or the names it declares, goes away with the old text. What belongs to the project, such as the index, is updated from the list of files that changed since it was last read.
 4. **An outdated answer is dropped** before it reaches the editor.
 
@@ -37,6 +37,7 @@ One thread owns the analysis of a project. It applies edits and hands out work. 
 
 ### Rules
 
+- **`write()` is the only way to change anything** (`LiveDatabase` in `salp_analysis`, `IndexDatabase` in `salp_bedrock`). It tells outdated jobs to stop and returns the files and settings to change. As long as you hold them, nothing can be derived, so no answer is ever made from half a change.
 - Deriving something must not read files or have other side effects. Load the content first and pass it in as an input.
 - Only the host publishes changes. Changes to texts and changes to the list of files are separate.
 - Nothing records who reads what. **Whoever derives something new from several files also has to say what makes it stale.** The rules are in `facts.rs` and `index_queries/workspace.rs` of `salp_bedrock`. The random tests there compare an updated index with a new one, so add your result to that comparison.

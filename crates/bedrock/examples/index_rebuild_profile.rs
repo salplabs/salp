@@ -78,11 +78,11 @@ fn main() {
     paths.sort();
     let files = paths
         .into_iter()
-        .map(|(path, source)| SourceFile::new(&mut db, path, source.into(), false))
+        .map(|(path, source)| SourceFile::new(db.write(), path, source.into(), false))
         .collect::<Vec<_>>();
     let edited = files[0];
     let workspace = IndexWorkspace::new(
-        &mut db,
+        db.write(),
         IndexWorkspaceInputs {
             behavior_pack: Some("BP".into()),
             resource_pack: Some("RP".into()),
@@ -107,7 +107,7 @@ fn main() {
                 let index = Arc::downgrade(&index_snapshot(&db, workspace).index);
                 let reader = shared.then(|| db.clone());
                 let started = Instant::now();
-                edited.set_revision(&mut db, source.into());
+                edited.set_revision(db.write(), source.into());
                 write += started.elapsed();
                 let times = stages(&db, workspace);
                 for (sum, time) in sums.iter_mut().zip(times) {

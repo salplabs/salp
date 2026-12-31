@@ -2321,7 +2321,8 @@ mod document_cache_tests {
             ("lang", "en_US.lang", "action.real=Use\n"),
         ] {
             let uri = format!("file:///{path}");
-            let file = crate::queries::SourceFile::new(&mut db, path.into(), source.into(), false);
+            let file =
+                crate::queries::SourceFile::new(db.write(), path.into(), source.into(), false);
             let document = Document::new(
                 uri.clone(),
                 language.into(),
@@ -2344,7 +2345,7 @@ mod document_cache_tests {
                     crate::queries::mcfunction_analysis(&db, file)
                 ));
             }
-            file.set_revision(&mut db, "# newer version".into());
+            file.set_revision(db.write(), "# newer version".into());
             let queued = Document::new(
                 uri.clone(),
                 language.into(),
@@ -2379,7 +2380,7 @@ mod document_cache_tests {
         let source = r#"{"minecraft:entity":{"description":{"identifier":"demo:test"},"events":{"go":{"queue_command":{"command":" /function demo/start"}}}}}"#;
         let uri = "file:///BP/entities/demo.json";
         let file = crate::queries::SourceFile::new(
-            &mut db,
+            db.write(),
             "BP/entities/demo.json".into(),
             source.into(),
             false,
@@ -2414,7 +2415,10 @@ mod document_cache_tests {
         assert!(Arc::ptr_eq(&parsed, &embedded.index));
         assert_eq!(embedded.embedded.command_offset, 2);
         assert_eq!(embedded.embedded.command(), "function demo/start");
-        file.set_revision(&mut db, source.replace("demo/start", "demo/changed").into());
+        file.set_revision(
+            db.write(),
+            source.replace("demo/start", "demo/changed").into(),
+        );
         let queued = Document::new(
             uri.into(),
             "json".into(),
@@ -2446,7 +2450,7 @@ mod molang_analysis_tests {
         let source = "query.life_time+1";
         let mut db = crate::queries::SalpDatabase::default();
         let file =
-            crate::queries::SourceFile::new(&mut db, "test.molang".into(), source.into(), false);
+            crate::queries::SourceFile::new(db.write(), "test.molang".into(), source.into(), false);
         let document = |text: &str| {
             Document::new(
                 uri.into(),
@@ -2467,7 +2471,7 @@ mod molang_analysis_tests {
             &parsed,
             open.effective_snapshot().molang().unwrap()
         ));
-        file.set_revision(&mut db, "2".into());
+        file.set_revision(db.write(), "2".into());
         let queued = document(source);
         let snapshot = queued.ensure_analysis_with_db(&None, Some(&db), Some(file));
         assert_eq!(snapshot.molang().unwrap().expression, parsed.expression);

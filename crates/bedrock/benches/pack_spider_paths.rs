@@ -48,7 +48,7 @@ fn texture_path_resolve(c: &mut Criterion) {
             })
             .to_string();
             SourceFile::new(
-                &mut db,
+                db.write(),
                 format!("BP/blocks/block_{i}.json"),
                 source.into(),
                 false,
@@ -57,7 +57,7 @@ fn texture_path_resolve(c: &mut Criterion) {
         .collect();
     let edited = files[block_count - 1];
     files.push(SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/textures/terrain_texture.json".into(),
         terrain.into(),
         false,
@@ -65,7 +65,7 @@ fn texture_path_resolve(c: &mut Criterion) {
     for key in 0..key_count {
         for path_i in 0..paths_per_key {
             files.push(SourceFile::new(
-                &mut db,
+                db.write(),
                 format!("RP/textures/bench_{key}_{path_i}.png"),
                 String::new().into(),
                 false,
@@ -73,7 +73,7 @@ fn texture_path_resolve(c: &mut Criterion) {
         }
     }
     let workspace = IndexWorkspace::new(
-        &mut db,
+        db.write(),
         IndexWorkspaceInputs {
             behavior_pack: Some("BP".into()),
             resource_pack: Some("RP".into()),
@@ -107,14 +107,14 @@ fn texture_path_resolve(c: &mut Criterion) {
     group.bench_function("cache_data_body_edit/500-blocks-shared-terrain", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_revision(&mut db, sources[edit].clone());
+            edited.set_revision(db.write(), sources[edit].clone());
             black_box(cache_data(&db, workspace, "block", None, None));
         })
     });
     group.bench_function("feature_groups_body_edit/500-blocks-shared-terrain", |b| {
         b.iter(|| {
             edit ^= 1;
-            edited.set_revision(&mut db, sources[edit].clone());
+            edited.set_revision(db.write(), sources[edit].clone());
             black_box(pack_feature_groups(&db, workspace));
         })
     });

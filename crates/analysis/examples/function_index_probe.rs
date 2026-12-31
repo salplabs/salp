@@ -20,12 +20,12 @@ fn main() {
             } else {
                 (format!("BP/entities/e{i:04}.json"), "{}".to_owned())
             };
-            SourceFile::new(&mut db, path, text.into(), false)
+            SourceFile::new(db.write(), path, text.into(), false)
         })
         .collect();
     let edited = files[2048];
     let input = ProjectWorkspaceInput::new(
-        &mut db,
+        db.write(),
         ProjectWorkspaceInputs {
             root_uri: "file:///probe".into(),
             behavior_pack: Some("BP".into()),
@@ -39,7 +39,7 @@ fn main() {
         let before = heap::sample();
         let start = Instant::now();
         if round != 0 {
-            edited.set_revision(&mut db, format!("function {name}\n").into());
+            edited.set_revision(db.write(), format!("function {name}\n").into());
         }
         let index = functions.update(&db, input);
         assert_eq!(index.file_count(), 4096);

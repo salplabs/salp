@@ -7,12 +7,14 @@
 //! reads the files they have not reached. The threads read a snapshot: an edit
 //! never waits for them, and they go on for all other files.
 //!
-//! Threadless hosts (WASM) warm the same facts cooperatively instead: the
-//! host's idle poll advances an [`IndexWarmup`] a few milliseconds at a time,
-//! so foreground requests run between steps and only compute what is left.
+//! An [`IndexWarmup`] builds the index in small steps that can stop between
+//! any two files. A background job stops once an edit outdates it, and what it
+//! read stays for the next one. Threadless hosts (WASM) advance one from their
+//! idle poll, a few milliseconds at a time, so requests run in between.
 
-use salp_bedrock::index_queries::{warm_file, warm_index_stage};
-use web_time::Instant;
+#[cfg(not(target_arch = "wasm32"))]
+use salp_bedrock::index_queries::warm_file;
+use salp_bedrock::index_queries::{warm_files, warm_index_stage};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::queries::SourceFile;
@@ -165,7 +167,7 @@ fn interleave_directories(db: &SalpDatabase, files: &[SourceFile]) -> Vec<Source
     order
 }
 
-/// Cursor of a cooperative warmup over one installed project.
+/// How far the index of one installed project is built.
 #[derive(Debug, Default)]
 pub(crate) struct IndexWarmup {
     /// Next file whose facts are not yet warmed.
@@ -175,23 +177,17 @@ pub(crate) struct IndexWarmup {
 }
 
 impl IndexWarmup {
-    /// Warm files, then the project-wide folds, until `deadline`. Returns
-    /// `true` when work remains. Every step warms at least one file or fold
-    /// and overruns the deadline by at most one.
+    /// Warm files, then the project-wide folds, until `is_enough`. Returns
+    /// `true` when work remains. Every step warms at least one file or fold.
     pub(crate) fn step(
         &mut self,
         db: &SalpDatabase,
         input: ProjectWorkspaceInput,
-        deadline: Option<Instant>,
+        is_enough: impl Fn() -> bool,
     ) -> bool {
-        let files = input.files(db);
-        let expired = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
-        while let Some(file) = files.get(self.next) {
-            warm_file(db, input, *file);
-            self.next += 1;
-            if expired() {
-                return true;
-            }
+        if let Some(next) = warm_files(db, input, self.next, &is_enough) {
+            self.next = next;
+            return true;
         }
         loop {
             let more = warm_index_stage(db, input, self.stage);
@@ -199,7 +195,7 @@ impl IndexWarmup {
             if !more {
                 return false;
             }
-            if expired() {
+            if is_enough() {
                 return true;
             }
         }
@@ -209,9 +205,10 @@ impl IndexWarmup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::queries::{project_index, test_workspace, SourceFile};
+    use crate::queries::{project_index, test_workspace, IndexInputs, SourceFile};
+    use web_time::Instant;
 
-    fn workspace(db: &mut SalpDatabase) -> ProjectWorkspaceInput {
+    fn workspace(db: &mut IndexInputs) -> ProjectWorkspaceInput {
         let files = (0..64)
             .map(|index| {
                 let (path, source) = match index % 4 {
@@ -251,7 +248,7 @@ mod tests {
         ];
         let files = paths
             .iter()
-            .map(|path| SourceFile::new(&mut db, (*path).into(), "".into(), false))
+            .map(|path| SourceFile::new(db.write(), (*path).into(), "".into(), false))
             .collect::<Vec<_>>();
         let order = interleave_directories(&db, &files)
             .into_iter()
@@ -274,11 +271,11 @@ mod tests {
     #[test]
     fn warmed_index_matches_serial_index() {
         let mut serial_db = SalpDatabase::default();
-        let serial_input = workspace(&mut serial_db);
+        let serial_input = workspace(serial_db.write());
         let serial = project_index(&serial_db, serial_input).index.clone();
 
         let mut warmed_db = SalpDatabase::default();
-        let input = workspace(&mut warmed_db);
+        let input = workspace(warmed_db.write());
         warm_with(&warmed_db, input, 0, 4).unwrap().join();
         let warmed = project_index(&warmed_db, input).index.clone();
 
@@ -289,8 +286,8 @@ mod tests {
         let serial_file = serial_input.files(&serial_db)[0];
         let warmed_file = input.files(&warmed_db)[0];
         let edited = r#"{"minecraft:entity":{"description":{"identifier":"demo:changed"}}}"#;
-        serial_file.set_revision(&mut serial_db, edited.into());
-        warmed_file.set_revision(&mut warmed_db, edited.into());
+        serial_file.set_revision(serial_db.write(), edited.into());
+        warmed_file.set_revision(warmed_db.write(), edited.into());
         let serial_after = project_index(&serial_db, serial_input).index.clone();
         let warmed_after = project_index(&warmed_db, input).index.clone();
         assert_ne!(*serial, *serial_after);
@@ -347,23 +344,43 @@ mod tests {
     }
 
     #[test]
+    fn an_outdated_first_build_stops_at_the_next_file() {
+        let mut db = SalpDatabase::default();
+        let input = workspace(db.write());
+        let mut warmup = IndexWarmup::default();
+        let read = std::cell::Cell::new(0);
+        let is_outdated = || {
+            read.set(read.get() + 1);
+            read.get() == 10
+        };
+        assert!(warmup.step(&db, input, is_outdated));
+        assert_eq!((warmup.next, warmup.stage), (10, 0));
+        // Once there is an index, no build goes through the files again.
+        project_index(&db, input);
+        let mut later = IndexWarmup::default();
+        read.set(0);
+        assert!(!later.step(&db, input, is_outdated));
+        assert!(read.get() < 3);
+    }
+
+    #[test]
     fn cooperative_warmup_resumes_and_matches_serial_index() {
         let mut serial_db = SalpDatabase::default();
-        let serial_input = workspace(&mut serial_db);
+        let serial_input = workspace(serial_db.write());
         let serial = project_index(&serial_db, serial_input).index.clone();
 
         let mut db = SalpDatabase::default();
-        let input = workspace(&mut db);
+        let input = workspace(db.write());
         let mut warmup = IndexWarmup::default();
-        // An expired deadline still warms one file per step, then one fold.
+        // A step that has to stop at once still warms one file, then one fold.
         let mut steps = 0;
-        while warmup.step(&db, input, Some(Instant::now())) {
+        while warmup.step(&db, input, || true) {
             steps += 1;
         }
         assert_eq!(warmup.next, 64);
         assert_eq!(steps, 64 + 2);
         assert_eq!(*serial, *project_index(&db, input).index);
         // A finished warmup stays finished.
-        assert!(!warmup.step(&db, input, None));
+        assert!(!warmup.step(&db, input, || false));
     }
 }

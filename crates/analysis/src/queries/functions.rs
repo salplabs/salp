@@ -142,10 +142,10 @@ fn read_page(db: &SalpDatabase, files: &[(SourceFile, u64)]) -> Arc<FunctionWork
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_workspace;
+    use super::super::{test_workspace, IndexInputs};
     use super::*;
 
-    fn file(db: &mut SalpDatabase, path: String, text: &str) -> SourceFile {
+    fn file(db: &mut IndexInputs, path: String, text: &str) -> SourceFile {
         SourceFile::new(db, path, text.into(), false)
     }
 
@@ -180,18 +180,22 @@ mod tests {
         let mut files = (0..200)
             .map(|index| {
                 let text = format!("function f{}\n", (index + 1) % 200);
-                file(&mut db, format!("BP/functions/f{index}.mcfunction"), &text)
+                file(
+                    db.write(),
+                    format!("BP/functions/f{index}.mcfunction"),
+                    &text,
+                )
             })
             .collect::<Vec<_>>();
-        let workspace = test_workspace(&mut db, files.clone());
+        let workspace = test_workspace(db.write(), files.clone());
         let first = index.update(&db, workspace);
         assert_rebuilt(&db, workspace, &first);
 
         // Without a relevant change the same pages answer.
-        let other = file(&mut db, "BP/other.json".into(), "{}");
+        let other = file(db.write(), "BP/other.json".into(), "{}");
         assert!(Arc::ptr_eq(&first, &index.update(&db, workspace)));
 
-        files[1].set_revision(&mut db, "function new\nfunction f2\n".into());
+        files[1].set_revision(db.write(), "function new\nfunction f2\n".into());
         let edited = index.update(&db, workspace);
         assert_rebuilt(&db, workspace, &edited);
         assert_eq!(edited.references("new").len(), 1);
@@ -202,24 +206,24 @@ mod tests {
         assert!(first.references("new").is_empty(), "an old answer is fixed");
 
         let added = file(
-            &mut db,
+            db.write(),
             "BP/functions/new.mcfunction".into(),
             "function f0\n",
         );
         files.extend([other, added]);
         files.remove(39);
-        workspace.set_files(&mut db, files.clone());
+        workspace.set_files(db.write(), files.clone());
         let updated = index.update(&db, workspace);
         assert_rebuilt(&db, workspace, &updated);
         assert!(updated.definition("f39").is_none());
         assert!(updated.definition("new").is_some());
 
         // An input keeps its place in the list under another path.
-        other.set_path(&mut db, "BP/functions/old.mcfunction".into());
+        other.set_path(db.write(), "BP/functions/old.mcfunction".into());
         let renamed = index.update(&db, workspace);
         assert_rebuilt(&db, workspace, &renamed);
         assert!(renamed.definition("old").is_some());
-        other.set_path(&mut db, "BP/other.json".into());
+        other.set_path(db.write(), "BP/other.json".into());
         let back = index.update(&db, workspace);
         assert_rebuilt(&db, workspace, &back);
         assert!(back.definition("old").is_none());
@@ -231,17 +235,21 @@ mod tests {
         let files = (0..70)
             .map(|index| {
                 let text = format!("function f{}\n", index + 1);
-                file(&mut db, format!("BP/functions/f{index}.mcfunction"), &text)
+                file(
+                    db.write(),
+                    format!("BP/functions/f{index}.mcfunction"),
+                    &text,
+                )
             })
             .collect::<Vec<_>>();
-        let workspace = test_workspace(&mut db, files.clone());
+        let workspace = test_workspace(db.write(), files.clone());
         let mut index = FunctionIndex::default();
         index.update(&db, workspace);
         let mut branch = db.clone();
-        files[0].set_revision(&mut branch, "function new\n".into());
-        files[1].set_revision(&mut db, "function f39\n".into());
+        files[0].set_revision(branch.write(), "function new\n".into());
+        files[1].set_revision(db.write(), "function f39\n".into());
         let mut fewer = db.clone();
-        workspace.set_files(&mut fewer, files[2..].to_vec());
+        workspace.set_files(fewer.write(), files[2..].to_vec());
         // Later and earlier generations, in turn.
         for db in [&branch, &db, &fewer, &branch, &fewer, &db] {
             let pages = index.update(db, workspace);
@@ -265,10 +273,10 @@ mod tests {
                 } else {
                     "say"
                 };
-                file(&mut db, path, text)
+                file(db.write(), path, text)
             })
             .collect();
-        let workspace = test_workspace(&mut db, files.clone());
+        let workspace = test_workspace(db.write(), files.clone());
         let before = index.update(&db, workspace);
         let winner = |index: &FunctionPages| Arc::clone(&index.definition("same").unwrap().path);
         let same = before
@@ -288,7 +296,7 @@ mod tests {
             ]
         );
         files.remove(0);
-        workspace.set_files(&mut db, files);
+        workspace.set_files(db.write(), files);
         let updated = index.update(&db, workspace);
         assert_eq!(winner(&updated).as_ref(), "RP/functions/same.mcfunction");
         assert_eq!(updated.references("same").len(), 1);

@@ -24,22 +24,43 @@ pub use salp_source::{json_parse, JsonParse, SourceFile};
 pub(crate) use salp_source::{json_read, last_valid_json};
 pub use workspace::{IndexWorkspace, IndexWorkspaceInputs};
 
-/// Source files, projects of them, and what both derive. A clone is a
-/// snapshot: it costs a few pointers, keeps its answers, and shares what it
-/// derives with the original until either is written.
+/// What a host writes: source files, and projects made of them.
+///
+/// [`IndexDatabase::write`] is the only way to change it. Whoever holds it
+/// cannot derive anything, so no answer is ever made between two writes.
+#[derive(Clone, Default)]
+pub struct IndexInputs {
+    source: salp_source::Database,
+    workspaces: Vec<workspace::Workspace>,
+}
+
+impl std::ops::Deref for IndexInputs {
+    type Target = salp_source::Database;
+    fn deref(&self) -> &Self::Target {
+        &self.source
+    }
+}
+
+impl std::ops::DerefMut for IndexInputs {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.source
+    }
+}
+
+/// The inputs and what is derived from them. A clone is a snapshot: it costs
+/// a few pointers, keeps its answers, and shares what it derives with the
+/// original until either is written.
 #[derive(Default)]
 pub struct IndexDatabase {
-    source: salp_source::Database,
+    inputs: IndexInputs,
     files: FileTable,
-    workspaces: Vec<workspace::Workspace>,
 }
 
 impl Clone for IndexDatabase {
     fn clone(&self) -> Self {
         Self {
-            source: self.source.clone(),
-            files: self.files.share(&self.source),
-            workspaces: self.workspaces.clone(),
+            inputs: self.inputs.clone(),
+            files: self.files.share(self),
         }
     }
 }
@@ -47,24 +68,16 @@ impl Clone for IndexDatabase {
 impl std::fmt::Debug for IndexDatabase {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("IndexDatabase")
-            .field("source", &self.source)
-            .field("workspaces", &self.workspaces.len())
+            .field("source", &self.inputs.source)
+            .field("workspaces", &self.inputs.workspaces.len())
             .finish_non_exhaustive()
     }
 }
 
 impl std::ops::Deref for IndexDatabase {
-    type Target = salp_source::Database;
+    type Target = IndexInputs;
     fn deref(&self) -> &Self::Target {
-        &self.source
-    }
-}
-
-/// Every write to the sources passes here first.
-impl std::ops::DerefMut for IndexDatabase {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.before_write();
-        &mut self.source
+        &self.inputs
     }
 }
 
@@ -73,22 +86,26 @@ impl IndexDatabase {
         Self::default()
     }
 
-    fn before_write(&mut self) {
-        self.files.park(self.source.generation());
-        for workspace in &mut self.workspaces {
+    /// Change the inputs. What was derived so far becomes what the next
+    /// answers start from; it never waits for a reader of a snapshot. Make
+    /// changes that belong together with one call.
+    pub fn write(&mut self) -> &mut IndexInputs {
+        self.files.park(self.inputs.generation());
+        for workspace in &mut self.inputs.workspaces {
             workspace.before_write();
         }
+        &mut self.inputs
     }
 
     /// Keep what this snapshot parses of `file` to itself, so it goes when the
     /// snapshot does. What others already parsed stays shared.
     pub fn detach_parses(&mut self, file: SourceFile) {
-        self.files.detach(&self.source, file);
-        file.detach_parse(&mut self.source);
+        self.files.detach(&self.inputs, file);
+        file.detach_parse(&mut self.inputs);
     }
 
     fn node(&self, file: SourceFile) -> &Node {
-        self.files.node(&self.source, file)
+        self.files.node(self, file)
     }
 }
 
@@ -205,10 +222,7 @@ pub fn mcfunction_read(
     if is_edited(db, file) {
         return Arc::clone(mcfunction_analysis(db, file));
     }
-    let held = db
-        .files
-        .held(&db.source, file)
-        .and_then(Node::held_commands);
+    let held = db.files.held(db, file).and_then(Node::held_commands);
     held.cloned().unwrap_or_else(|| {
         Arc::new(salp_language_analysis::CommandDocument::parse(
             file.revision(db).clone(),
@@ -224,7 +238,7 @@ pub(crate) fn shared_embedded_commands(
     definition: &'static str,
 ) -> Option<Arc<EmbeddedCommands>> {
     let held = || {
-        let node = db.files.held(&db.source, file);
+        let node = db.files.held(db, file);
         node.is_some_and(|node| node.embedded.get().is_some() || node.previous_embedded.is_some())
     };
     (is_edited(db, file) || held()).then(|| embedded_commands(db, file, definition))
@@ -365,6 +379,18 @@ fn name_words(db: &IndexDatabase, file: SourceFile, plain: bool) -> Arc<NameWord
 /// holding a clone of the database.
 pub fn warm_file(db: &IndexDatabase, workspace: IndexWorkspace, file: SourceFile) {
     workspace.warm(db, file);
+}
+
+/// [`warm_file`] for all files in path order, from the one at `from` until
+/// `is_enough`. Returns where to go on, `None` when nothing is left to read
+/// ahead.
+pub fn warm_files(
+    db: &IndexDatabase,
+    workspace: IndexWorkspace,
+    from: usize,
+    is_enough: &dyn Fn() -> bool,
+) -> Option<usize> {
+    workspace.warm_from(db, from, is_enough)
 }
 
 /// Derive one part of the project index, in dependency order, so threadless

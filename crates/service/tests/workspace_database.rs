@@ -40,13 +40,13 @@ fn read_all(db: &IndexDatabase, file: SourceFile) -> Arc<salp_json::JsonDocument
 fn edits_replace_only_the_changed_parse() {
     let mut db = IndexDatabase::new();
     let file = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/entities/demo.json".into(),
         entity("demo:a").into(),
         false,
     );
     let other = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/entities/other.json".into(),
         entity("demo:b").into(),
         false,
@@ -54,7 +54,7 @@ fn edits_replace_only_the_changed_parse() {
     let before = read_all(&db, file);
     let untouched = read_all(&db, other);
     assert!(Arc::ptr_eq(&before, &read_all(&db, file)));
-    file.set_revision(&mut db, entity("demo:c").into());
+    file.set_revision(db.write(), entity("demo:c").into());
     let after = read_all(&db, file);
     assert_eq!(after.source(), entity("demo:c").as_ref());
     assert!(!Arc::ptr_eq(&before, &after));
@@ -65,7 +65,7 @@ fn edits_replace_only_the_changed_parse() {
 fn held_reader_shares_the_parse_and_never_blocks_an_edit() {
     let mut db = IndexDatabase::new();
     let file = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/entities/demo.json".into(),
         entity("demo:a").into(),
         false,
@@ -84,7 +84,7 @@ fn held_reader_shares_the_parse_and_never_blocks_an_edit() {
     });
     let shared = parsed.recv().unwrap();
     assert!(Arc::ptr_eq(&shared, &read_all(&db, file)));
-    file.set_revision(&mut db, entity("demo:b").into());
+    file.set_revision(db.write(), entity("demo:b").into());
     assert_eq!(read_all(&db, file).source(), entity("demo:b").as_ref());
     release.send(()).unwrap();
     worker.join().unwrap();
@@ -94,7 +94,7 @@ fn held_reader_shares_the_parse_and_never_blocks_an_edit() {
 fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
     let mut db = IndexDatabase::new();
     let file = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/entities/demo.json".into(),
         entity("demo:a").into(),
         false,
@@ -104,7 +104,7 @@ fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
     let broken = salp_revision::Revision::from(
         r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:b""#,
     );
-    file.set_revision(&mut db, broken.clone());
+    file.set_revision(db.write(), broken.clone());
     let broken_load = load(&db, file);
     assert!(broken_load.is_err(), "the build accepts strict JSON only");
     assert!(!json_diagnostics(&db, file).is_empty());
@@ -123,7 +123,7 @@ fn a_malformed_revision_is_parsed_once_and_rejected_only_by_strict_consumers() {
         &parsed_document(&db, file).document
     ));
 
-    file.set_revision(&mut db, entity("demo:b").into());
+    file.set_revision(db.write(), entity("demo:b").into());
     assert!(load(&db, file).is_ok());
     assert!(json_diagnostics(&db, file).is_empty());
     assert!(parsed_document(&db, file).tolerant().is_some());

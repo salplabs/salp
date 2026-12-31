@@ -66,7 +66,7 @@ mod tests {
     fn json_queries_follow_the_content_and_old_snapshots_keep_theirs() {
         let mut db = SalpDatabase::default();
         let file = SourceFile::new(
-            &mut db,
+            db.write(),
             "pack/manifest.json".into(),
             r#"{"format_version":1}"#.into(),
             false,
@@ -77,7 +77,7 @@ mod tests {
         assert!(json_diagnostics(&db, file).is_empty());
 
         let before = db.clone();
-        file.set_revision(&mut db, r#"{"format_version":1"#.into());
+        file.set_revision(db.write(), r#"{"format_version":1"#.into());
         assert!(!json_parse(&db, file).syntax_ok);
         let diagnostics = json_diagnostics(&db, file);
         assert_eq!(diagnostics.len(), 1);

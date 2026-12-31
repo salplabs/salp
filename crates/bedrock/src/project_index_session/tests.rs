@@ -28,10 +28,10 @@ fn compare(session: &ProjectIndexSession) {
     let files = session
         .files()
         .into_iter()
-        .map(|file| SourceFile::new(&mut db, file.path, file.source, false))
+        .map(|file| SourceFile::new(db.write(), file.path, file.source, false))
         .collect();
     let workspace = IndexWorkspace::new(
-        &mut db,
+        db.write(),
         IndexWorkspaceInputs {
             namespace: session.settings.namespace.clone(),
             behavior_pack: roots.behavior_pack.clone(),
@@ -173,15 +173,15 @@ fn held_views_are_immutable_and_deleted_sources_are_released() {
 fn a_reader_of_an_old_build_output_cannot_publish_its_rows() {
     let mut db = IndexDatabase::new();
     let path = "BP/entities/generated.json";
-    let authored = SourceFile::new(&mut db, path.into(), "{}".into(), false);
+    let authored = SourceFile::new(db.write(), path.into(), "{}".into(), false);
     let output = SourceFile::new(
-        &mut db,
+        db.write(),
         path.into(),
         r#"{"minecraft:entity":{"description":{"identifier":"demo:generated","properties":{"demo:old":{"type":"bool","default":false}}}}}"#.into(),
         false,
     );
     let workspace = IndexWorkspace::new(
-        &mut db,
+        db.write(),
         IndexWorkspaceInputs {
             namespace: Some("demo".into()),
             behavior_pack: Some("BP".into()),
@@ -200,7 +200,7 @@ fn a_reader_of_an_old_build_output_cannot_publish_its_rows() {
     assert_eq!(declares(&first), crate::Lookup::Found);
 
     // The output is stale: its names count, its rows do not.
-    workspace.set_files(&mut db, vec![authored]);
+    workspace.set_files(db.write(), vec![authored]);
     let reader = db.clone();
     session.apply_file_change(path, Some(authored.revision(&db).clone()));
     let stale = index(&db);
@@ -209,12 +209,12 @@ fn a_reader_of_an_old_build_output_cannot_publish_its_rows() {
 
     // The reader derives the stale output after the next one is written.
     output.set_revision(
-        &mut db,
+        db.write(),
         r#"{"minecraft:entity":{"description":{"identifier":"demo:replacement"}}}"#.into(),
     );
     let late = reader.clone();
     assert!(Arc::ptr_eq(&stale, &index(&reader)));
-    workspace.set_files(&mut db, vec![output]);
+    workspace.set_files(db.write(), vec![output]);
     assert_eq!(declares(&index(&late)), crate::Lookup::Found);
     session.apply_file_change(path, Some(output.revision(&db).clone()));
     let fresh = index(&db);

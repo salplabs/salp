@@ -92,7 +92,10 @@ impl EagerIndex {
     }
 }
 
-fn workspace(db: &mut SalpDatabase, files: &[(String, String)]) -> ProjectWorkspaceInput {
+fn workspace(
+    db: &mut crate::queries::IndexInputs,
+    files: &[(String, String)],
+) -> ProjectWorkspaceInput {
     let files = files
         .iter()
         .map(|(path, source)| SourceFile::new(db, path.clone(), source.as_str().into(), false))
@@ -194,7 +197,7 @@ fn corpus() -> Vec<(String, String)> {
 fn search_first_lookups_match_the_eager_index() {
     let mut db = SalpDatabase::default();
     let files = corpus();
-    let input = workspace(&mut db, &files);
+    let input = workspace(db.write(), &files);
     assert!(assert_parity(&db, input, &files, 1) > 50);
     // Spot checks that the corpus exercises the interesting paths.
     assert_eq!(translation_locations(&db, input, "shared").len(), 7);
@@ -203,7 +206,7 @@ fn search_first_lookups_match_the_eager_index() {
     // A Unicode escape is part of the decoded translation, not a raw word.
     assert!(word_locations(&db, input, "u0073hared").is_empty());
     let literal = workspace(
-        &mut db,
+        db.write(),
         &[("BP/literal.json".into(), r#"{"key":"\\u0073hared"}"#.into())],
     );
     assert_eq!(word_locations(&db, literal, "u0073hared").len(), 1);
@@ -219,17 +222,17 @@ fn search_first_lookups_follow_file_changes() {
             format!("say demo:zombie shared\nfunction gen/f{}\n", index % 7),
         )
     }));
-    let input = workspace(&mut db, &files);
+    let input = workspace(db.write(), &files);
     assert_eq!(word_locations(&db, input, "demo:zombie").len(), 157);
     assert_eq!(translation_locations(&db, input, "renamed"), Vec::new());
     let file = input.files(&db)[0];
     files[0].1 = "renamed=First\nshared=Again\n".into();
-    file.set_revision(&mut db, files[0].1.as_str().into());
+    file.set_revision(db.write(), files[0].1.as_str().into());
     assert_eq!(translation_locations(&db, input, "renamed").len(), 1);
     assert_parity(&db, input, &files, 1);
     let last = *input.files(&db).last().unwrap();
     files.last_mut().unwrap().1 = "say demo:zombie demo:zombie\n".into();
-    last.set_revision(&mut db, files.last().unwrap().1.as_str().into());
+    last.set_revision(db.write(), files.last().unwrap().1.as_str().into());
     assert_eq!(word_locations(&db, input, "demo:zombie").len(), 157);
     assert_parity(&db, input, &files, 1);
 
@@ -240,27 +243,32 @@ fn search_first_lookups_follow_file_changes() {
     let joined = ("BP/a.json".to_owned(), r#"{"k":"shared"}"#.to_owned());
     handles.insert(
         0,
-        SourceFile::new(&mut db, joined.0.clone(), joined.1.as_str().into(), false),
+        SourceFile::new(
+            db.write(),
+            joined.0.clone(),
+            joined.1.as_str().into(),
+            false,
+        ),
     );
     files.insert(0, joined);
-    input.set_files(&mut db, handles.clone());
+    input.set_files(db.write(), handles.clone());
     assert_parity(&db, input, &files, 1);
     gone.0
-        .set_revision(&mut db, "{\"k\":\"shared demo:zombie\"}".into());
+        .set_revision(db.write(), "{\"k\":\"shared demo:zombie\"}".into());
     assert_parity(&db, input, &files, 1);
     handles.insert(2, gone.0);
     files.insert(2, (gone.1 .0, "{\"k\":\"shared demo:zombie\"}".into()));
-    input.set_files(&mut db, handles.clone());
+    input.set_files(db.write(), handles.clone());
     assert_parity(&db, input, &files, 1);
 
     // The input stays in the list under another path.
-    handles[0].set_path(&mut db, "BP/a.txt".into());
+    handles[0].set_path(db.write(), "BP/a.txt".into());
     files[0].0 = "BP/a.txt".into();
     assert_parity(&db, input, &files, 1);
 
     handles.truncate(1);
     files.truncate(1);
-    input.set_files(&mut db, handles);
+    input.set_files(db.write(), handles);
     assert_parity(&db, input, &files, 1);
 }
 
@@ -324,7 +332,7 @@ fn escaped_keys_are_found_in_file_order_and_leave_no_parse() {
         (format!("BP/items/{index:04}.json"), text)
     }));
     let mut db = SalpDatabase::default();
-    let input = workspace(&mut db, &files);
+    let input = workspace(db.write(), &files);
     let indices = eager(&files);
     for key in keys {
         // Every file's parse, without a check of its text first.
@@ -404,7 +412,7 @@ fn navigation_parity_on_project() {
     }
     files.sort();
     let mut db = SalpDatabase::default();
-    let input = workspace(&mut db, &files);
+    let input = workspace(db.write(), &files);
     let sample = std::env::var("SALP_NAVIGATION_PARITY_SAMPLE")
         .ok()
         .and_then(|value| value.parse().ok())
@@ -438,7 +446,7 @@ fn project_search_cost() {
             })
             .collect::<Vec<_>>();
         let mut db = SalpDatabase::default();
-        let input = workspace(&mut db, &files);
+        let input = workspace(db.write(), &files);
         let bytes = files.iter().map(|(_, text)| text.len()).sum::<usize>();
         let best = |search: &mut dyn FnMut(usize)| {
             let mut times = (0..15)

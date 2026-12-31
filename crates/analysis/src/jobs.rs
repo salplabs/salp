@@ -1,4 +1,5 @@
 //! Immutable computations submitted by host schedulers.
+use crate::index_warmup::IndexWarmup;
 use crate::queries::{ProjectWorkspaceInput, SalpDatabase, SourceFile};
 use crate::{
     analysis::Analysis,
@@ -631,8 +632,9 @@ pub fn run_index(job: IndexJob) -> IndexResult {
         revision,
         superseded,
     } = job;
-    if !superseded.load(Ordering::Acquire) {
-        salp_bedrock::index_queries::project_declarations(&db, input);
+    let is_superseded = || superseded.load(Ordering::Acquire);
+    if !is_superseded() {
+        IndexWarmup::default().step(&db, input, is_superseded);
     }
     // Before the result is seen: a snapshot left behind would make the next
     // write copy what it changes.
@@ -706,7 +708,7 @@ impl Analysis {
             db: self.db.clone(),
             input,
             revision: self.project_revision(),
-            superseded: self.superseded(),
+            superseded: self.db.superseded(),
         })
     }
 

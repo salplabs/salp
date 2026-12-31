@@ -91,16 +91,16 @@ fn sources(processors: bool) -> JigsawPreviewSources {
             json!({"minecraft:processor_list": {"description": {"identifier": "demo:aging"}, "processors": [{"processor_type": "minecraft:rule", "rules": [{"input_predicate": {"predicate_type": "minecraft:random_block_match", "block": "minecraft:furnace", "probability": 0.3}, "output_state": {"name": "minecraft:cobblestone"}}]}]}}),
         ),
     ]
-    .map(|(path, value)| SourceFile::new(&mut db, path.into(), value.to_string().into(), false))
+    .map(|(path, value)| SourceFile::new(db.write(), path.into(), value.to_string().into(), false))
     .to_vec();
     files.extend((0..6).map(|index| {
         let path = format!("BP/structures/demo/building_{index}.mcstructure");
-        let file = SourceFile::new(&mut db, path, "".into(), false);
-        file.set_bytes(&mut db, Some(building(index)));
+        let file = SourceFile::new(db.write(), path, "".into(), false);
+        file.set_bytes(db.write(), Some(building(index)));
         file
     }));
     let workspace = IndexWorkspace::new(
-        &mut db,
+        db.write(),
         IndexWorkspaceInputs {
             behavior_pack: Some("BP".into()),
             files,

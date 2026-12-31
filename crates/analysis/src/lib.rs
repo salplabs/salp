@@ -23,6 +23,7 @@ mod json_document;
 mod lang;
 mod languages;
 mod lifecycle;
+mod live_database;
 mod lsp_findings;
 mod material_hover;
 mod material_lints;

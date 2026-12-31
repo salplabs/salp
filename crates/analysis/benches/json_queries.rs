@@ -47,7 +47,7 @@ fn json_query_latency(c: &mut Criterion) {
         b.iter_batched(
             || {
                 let mut db = SalpDatabase::default();
-                let file = SourceFile::new(&mut db, path.into(), source.clone().into(), false);
+                let file = SourceFile::new(db.write(), path.into(), source.clone().into(), false);
                 (db, file)
             },
             |(db, file)| {
@@ -62,7 +62,7 @@ fn json_query_latency(c: &mut Criterion) {
 
     group.bench_function("warm", |b| {
         let mut db = SalpDatabase::default();
-        let file = SourceFile::new(&mut db, path.into(), source.clone().into(), false);
+        let file = SourceFile::new(db.write(), path.into(), source.clone().into(), false);
         let _ = json_diagnostics(&db, file);
         b.iter(|| {
             let parse = json_parse(&db, file);
@@ -76,14 +76,14 @@ fn json_query_latency(c: &mut Criterion) {
         b.iter_batched(
             || {
                 let mut db = SalpDatabase::default();
-                let file = SourceFile::new(&mut db, path.into(), source.clone().into(), false);
+                let file = SourceFile::new(db.write(), path.into(), source.clone().into(), false);
                 let _ = json_diagnostics(&db, file);
                 // Flip one digit.
                 let mut edited = source.clone();
                 if let Some(ch) = edited.find('0') {
                     edited.replace_range(ch..ch + 1, "1");
                 }
-                file.set_revision(&mut db, edited.into());
+                file.set_revision(db.write(), edited.into());
                 (db, file)
             },
             |(db, file)| {

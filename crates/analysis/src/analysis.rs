@@ -1,7 +1,6 @@
 //! Retained document and project analysis shared by editor features and lint.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::queries::{
@@ -21,6 +20,7 @@ use crate::diagnostics::{document_findings, DiagnosticsContext};
 use crate::documents::{uri_path_string, Document, DocumentInput, DocumentSnapshot, Language};
 use crate::indexed_json::IndexedJson;
 use crate::languages::Languages;
+use crate::live_database::LiveDatabase;
 use crate::project::{Project, ProjectConfig, PROJECT_UPDATE_DEBOUNCE};
 use crate::transformer::{load_transformers, load_transformers_from_sources, TransformerInfo};
 use crate::workspace::{relative_path_in, WorkspaceSnapshot};
@@ -71,7 +71,7 @@ impl WorkspaceChanges {
 
 /// Language analysis state: open documents, the index database, and feature helpers.
 pub struct Analysis {
-    pub(crate) db: SalpDatabase,
+    pub(crate) db: LiveDatabase,
     /// Inputs of documents outside the project, by URI. A document inside it
     /// reads the project's own input for its path instead. Entries outlive a
     /// close so reopening reuses them.
@@ -91,9 +91,6 @@ pub struct Analysis {
     pub(crate) transformers: Arc<[TransformerInfo]>,
     /// `salp.check.rules` severity overrides applied to every published diagnostic.
     pub(crate) rules: Arc<RuleSet>,
-    /// Shared with the jobs prepared since the last write, which sets it: what
-    /// they would answer is out of date, so they stop.
-    superseded: Arc<AtomicBool>,
     functions: Mutex<FunctionIndex>,
     pub(crate) documents: BTreeMap<String, Document>,
     pub(crate) scripts: crate::typescript::ScriptCache,
@@ -134,9 +131,8 @@ impl Analysis {
         store: Arc<salp_source::ArtifactStore>,
         editor: Option<String>,
     ) {
-        self.supersede_jobs();
         self.artifact_editor = editor;
-        self.db.set_artifacts(store);
+        self.db.write().set_artifacts(store);
     }
 
     fn try_with_database(db: SalpDatabase) -> Result<Self, AnalysisError> {
@@ -146,7 +142,7 @@ impl Analysis {
             mcfunction: McfunctionLanguageService::default(),
         };
         Ok(Self {
-            db,
+            db: LiveDatabase::new(db),
             detached: BTreeMap::new(),
             project: None,
             project_revision: 0,
@@ -157,7 +153,6 @@ impl Analysis {
             transformers: load_transformers().into(),
             languages: Languages::bundled(),
             rules: Arc::default(),
-            superseded: Arc::default(),
             functions: Mutex::default(),
             documents: BTreeMap::new(),
             scripts: Default::default(),
@@ -167,20 +162,6 @@ impl Analysis {
             case_insensitive_paths: false,
             artifact_editor: None,
         })
-    }
-
-    /// Set once a write made this revision's answers out of date.
-    pub(crate) fn superseded(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.superseded)
-    }
-
-    /// Call before every write. Jobs read snapshots, so the write waits for
-    /// none of them; those whose answer it outdates stop early.
-    fn supersede_jobs(&mut self) {
-        if Arc::strong_count(&self.superseded) > 1 {
-            self.superseded.store(true, Ordering::Release);
-            self.superseded = Arc::default();
-        }
     }
 
     /// Write an open buffer's text into its one input: the overlay of the
@@ -194,19 +175,19 @@ impl Analysis {
         due: Instant,
         opening: bool,
     ) -> DocumentInput {
-        self.supersede_jobs();
+        let db = self.db.write();
         if let Some(project) = self.project.as_mut() {
             if let Some(path) = project.editor_path(uri).filter(|path| !path.is_empty()) {
                 if let Some(file) = self.detached.remove(uri) {
-                    file.set_revision(&mut self.db, "".into());
-                    salp_source::set_parse_base(&mut self.db, file, None);
+                    file.set_revision(db, "".into());
+                    salp_source::set_parse_base(db, file, None);
                 }
                 if opening {
                     project.open_editor(&path, uri, &self.documents);
                 }
                 return DocumentInput {
                     file: project
-                        .set_overlay(&mut self.db, path, content, base, due)
+                        .set_overlay(db, path, content, base, due)
                         .expect("an overlay keeps its path's input"),
                     workspace: Some(project.input),
                 };
@@ -214,14 +195,14 @@ impl Analysis {
         }
         let file = match self.detached.get(uri) {
             Some(&file) => {
-                if !file.revision(&self.db).same(&content) {
-                    file.set_revision(&mut self.db, content);
-                    salp_source::set_parse_base(&mut self.db, file, base);
+                if !file.revision(db).same(&content) {
+                    file.set_revision(db, content);
+                    salp_source::set_parse_base(db, file, base);
                 }
                 file
             }
             None => {
-                let file = SourceFile::new(&mut self.db, uri_path_string(uri), content, true);
+                let file = SourceFile::new(db, uri_path_string(uri), content, true);
                 self.detached.insert(uri.to_owned(), file);
                 file
             }
@@ -236,9 +217,9 @@ impl Analysis {
     /// promotion so the identity doesn't keep obsolete source bytes.
     pub(crate) fn release_detached(&mut self, uri: &str) {
         if let Some(&file) = self.detached.get(uri) {
-            self.supersede_jobs();
-            file.set_revision(&mut self.db, "".into());
-            salp_source::set_parse_base(&mut self.db, file, None);
+            let db = self.db.write();
+            file.set_revision(db, "".into());
+            salp_source::set_parse_base(db, file, None);
         }
     }
 
@@ -283,8 +264,6 @@ impl Analysis {
         snapshot: WorkspaceSnapshot,
         config_only: bool,
     ) -> Result<(), AnalysisError> {
-        self.supersede_jobs();
-
         let snapshot = snapshot.normalized();
         let config = {
             let files = snapshot.files.iter();
@@ -311,7 +290,7 @@ impl Analysis {
             })
             .collect::<Vec<_>>();
         let project = Project::new(
-            &mut self.db,
+            self.db.write(),
             snapshot,
             config_only,
             &config,
@@ -330,7 +309,7 @@ impl Analysis {
             }
         }
         let project = self.project.as_mut().expect("installed above");
-        project.commit_due(&mut self.db, None);
+        project.commit_due(self.db.write(), None);
         let (input, source_revision) = (project.input, project.source_revision());
         // WASM has no threads to warm on; idle polls do it in steps.
         self.index_warmup =
@@ -358,7 +337,8 @@ impl Analysis {
         if self.languages == languages {
             return false;
         }
-        self.supersede_jobs();
+        // Jobs read the old languages.
+        self.db.write();
         let redetect = !self.languages.same_languages(&languages);
         self.languages = languages;
         let uris = if redetect {
@@ -406,7 +386,8 @@ impl Analysis {
 
     /// Point the catalog and the language services at `config`.
     fn apply_project_config(&mut self, config: &ProjectConfig) {
-        self.supersede_jobs();
+        // Jobs read the old configuration.
+        self.db.write();
         if *self.rules != config.rules {
             self.rules = Arc::new(config.rules.clone());
         }
@@ -468,9 +449,7 @@ impl Analysis {
                 let text = document.text.clone();
                 let path = path.to_owned();
                 // Saving can clear the input's unsaved flag: a write.
-                self.supersede_jobs();
-                let project = self.project.as_mut().expect("checked above");
-                project.set_saved(&mut self.db, path, text);
+                project.set_saved(self.db.write(), path, text);
                 false
             }
             _ => false,
@@ -494,12 +473,12 @@ impl Analysis {
             return false;
         }
         let path = path.clone();
-        self.supersede_jobs();
+        let db = self.db.write();
         let project = self.project.as_mut().expect("checked above");
         if let Some(other) = surviving.and_then(|uri| self.documents.get(&uri)) {
-            project.set_overlay(&mut self.db, path, other.text.clone(), None, Instant::now());
+            project.set_overlay(db, path, other.text.clone(), None, Instant::now());
         } else {
-            project.remove_overlay(&mut self.db, path);
+            project.remove_overlay(db, path);
         }
         self.commit_project(None)
     }
@@ -509,14 +488,10 @@ impl Analysis {
         let Some(project) = self.project.as_mut() else {
             return false;
         };
-        // A debounce may expire between this check and publication. Never
-        // publish unless this poll already superseded the jobs.
         let mut changed = project.has_due();
         let extensions_changed = changed && project.has_transformer_changes();
         if changed {
-            self.supersede_jobs();
-            let project = self.project.as_mut().expect("checked above");
-            changed = project.commit_due(&mut self.db, deadline);
+            changed = project.commit_due(self.db.write(), deadline);
         }
         if changed && extensions_changed {
             self.refresh_transformers();
@@ -556,9 +531,8 @@ impl Analysis {
 
     /// See [`Project::set_build`].
     pub(crate) fn set_build(&mut self, outputs: Option<&salp_source::OutputList>) {
-        self.supersede_jobs();
         if let Some(project) = self.project.as_mut() {
-            project.set_build(&mut self.db, outputs);
+            project.set_build(self.db.write(), outputs);
             self.bump_project_revision(0);
             #[cfg(not(target_arch = "wasm32"))]
             self.resume_background_warmup();
@@ -582,16 +556,12 @@ impl Analysis {
         }
         let state = store.output_state(self.artifact_editor.as_deref());
         if project.accept_effective(&state.latest, self.artifact_editor.as_deref()) {
-            self.supersede_jobs();
-            let project = self.project.as_mut().expect("checked above");
-            return project.replace_effective(&mut self.db, &state);
+            return project.replace_effective(self.db.write(), &state);
         }
         if !project.follow_outputs(&state) {
             return false;
         }
-        self.supersede_jobs();
-        let project = self.project.as_mut().expect("checked above");
-        project.publish_build(&mut self.db)
+        project.publish_build(self.db.write())
     }
 
     fn artifacts(&self) -> Option<Arc<salp_source::ArtifactStore>> {
@@ -653,7 +623,8 @@ impl Analysis {
             self.index_warmup = None;
             return;
         };
-        if !warmup.step(&self.db, project.input, deadline) {
+        let expired = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
+        if !warmup.step(&self.db, project.input, expired) {
             self.index_warmup = None;
         }
     }
@@ -1118,7 +1089,6 @@ impl Analysis {
         source: Option<salp_revision::Revision>,
         revision: Option<u64>,
     ) {
-        self.supersede_jobs();
         let relative = normalize_slashes(relative_path.trim_start_matches('/'));
         if relative.is_empty() {
             return;
@@ -1130,22 +1100,23 @@ impl Analysis {
         let Some(project) = self.project.as_mut() else {
             return;
         };
+        let db = self.db.write();
         let before = project.journal_cursor();
         let mut changed = changes.note_revision(project, revision);
         if relative == "config.json" {
             let source = source.as_deref();
             // Config edits retarget the language services.
-            changed |= project.observe_config_source(&mut self.db, source);
-            let extensions = project.extension_files(&self.db);
+            changed |= project.observe_config_source(db, source);
+            let extensions = project.extension_files(db);
             let config = source.and_then(|source| ProjectConfig::parse(source, &extensions).ok());
             if let Some(config) = config {
-                project.set_config(&mut self.db, &config);
+                project.set_config(db, &config);
                 changes.config = Some(config);
                 changed = true;
             }
         } else {
             for path in &removed {
-                project.set_disk(&mut self.db, path.clone(), None);
+                project.set_disk(db, path.clone(), None);
             }
             // A document that spells the path in another case was reopened for
             // a rename, and only its new file is to hold its text.
@@ -1156,13 +1127,13 @@ impl Analysis {
                     })
                 });
                 if respelled {
-                    project.retire_editors(&mut self.db, &relative);
+                    project.retire_editors(db, &relative);
                 }
             }
         }
         // `config.json` is a file with problems of its own, too, also while
         // its text does not parse.
-        project.set_disk(&mut self.db, relative.clone(), source);
+        project.set_disk(db, relative.clone(), source);
         if changed || project.journal_cursor() != before {
             changes.changed = true;
             let first = changes.files.len();
@@ -1184,14 +1155,13 @@ impl Analysis {
         bytes: Option<Arc<[u8]>>,
         revision: Option<u64>,
     ) {
-        self.supersede_jobs();
         let relative = normalize_slashes(relative_path.trim_start_matches('/'));
         if relative.is_empty() {
             return;
         }
         if let Some(project) = self.project.as_mut() {
             changes.changed |= changes.note_revision(project, revision);
-            project.set_disk_bytes(&mut self.db, relative, bytes);
+            project.set_disk_bytes(self.db.write(), relative, bytes);
         }
     }
 
@@ -1203,11 +1173,10 @@ impl Analysis {
         if !changes.changed && !project.has_due() {
             return None;
         }
-        self.supersede_jobs();
         let project = self.project.as_mut()?;
         // This can commit an edited manifest as well.
         let extensions = changes.extensions || project.has_transformer_changes();
-        let changed = project.commit_due(&mut self.db, None) || changes.changed;
+        let changed = project.commit_due(self.db.write(), None) || changes.changed;
         if let Some(config) = &changes.config {
             self.apply_project_config(config);
         }

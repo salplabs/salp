@@ -27,7 +27,7 @@ pub use json_editor::{validation_context_for_parsed, JsonEditorDiagnostic, JsonE
 pub(crate) use molang::EmbeddedParses;
 pub use salp_bedrock::index_queries::{
     embedded_commands, index_snapshot as project_index, lang_analysis, mcfunction_analysis,
-    parsed_document, IndexDatabase as SalpDatabase, IndexSnapshot as ProjectIndexView,
+    parsed_document, IndexDatabase as SalpDatabase, IndexInputs, IndexSnapshot as ProjectIndexView,
     IndexWorkspace as ProjectWorkspaceInput, IndexWorkspaceInputs as ProjectWorkspaceInputs,
     ParsedDocument,
 };
@@ -79,7 +79,7 @@ mod tests {
 
     /// A project with packs in `BP` and `RP` for tests of single queries.
     pub(crate) fn test_workspace(
-        db: &mut SalpDatabase,
+        db: &mut IndexInputs,
         files: Vec<SourceFile>,
     ) -> ProjectWorkspaceInput {
         ProjectWorkspaceInput::new(
@@ -97,7 +97,7 @@ mod tests {
     }
 
     fn file(
-        db: &mut SalpDatabase,
+        db: &mut IndexInputs,
         path: &str,
         text: impl Into<salp_revision::Revision>,
     ) -> SourceFile {
@@ -111,14 +111,14 @@ mod tests {
     #[test]
     fn project_index_tracks_file_edits() {
         let mut db = SalpDatabase::default();
-        let file = file(&mut db, "BP/functions/demo.mcfunction", "say hi\n");
-        let workspace = test_workspace(&mut db, vec![file]);
+        let file = file(db.write(), "BP/functions/demo.mcfunction", "say hi\n");
+        let workspace = test_workspace(db.write(), vec![file]);
         let first = Arc::clone(&project_index(&db, workspace).index);
         assert_eq!(first.paths().count(), 1);
         // Command text that declares nothing other files read keeps the index.
-        file.set_revision(&mut db, "say bye\n".into());
+        file.set_revision(db.write(), "say bye\n".into());
         assert!(Arc::ptr_eq(&first, &project_index(&db, workspace).index));
-        file.set_revision(&mut db, "tag @s add visible\n".into());
+        file.set_revision(db.write(), "tag @s add visible\n".into());
         assert_ne!(first, project_index(&db, workspace).index);
     }
 
@@ -136,9 +136,9 @@ mod tests {
         };
         let project = |first: &str| {
             let mut db = SalpDatabase::default();
-            let edited = file(&mut db, "BP/entities/a.json", entity(first));
-            let untouched = file(&mut db, "BP/entities/b.json", entity("demo:b"));
-            let workspace = test_workspace(&mut db, vec![edited, untouched]);
+            let edited = file(db.write(), "BP/entities/a.json", entity(first));
+            let untouched = file(db.write(), "BP/entities/b.json", entity("demo:b"));
+            let workspace = test_workspace(db.write(), vec![edited, untouched]);
             (db, workspace, edited, untouched)
         };
         let (mut db, workspace, edited, untouched) = project("demo:a");
@@ -146,7 +146,7 @@ mod tests {
         // One snapshot has read the index before the edit; the other has not.
         let (read, unread) = (db.clone(), db.clone());
         identifiers(&read, workspace);
-        edited.set_revision(&mut db, entity("demo:c").into());
+        edited.set_revision(db.write(), entity("demo:c").into());
         assert!(untouched_before.same(untouched.revision(&db)));
         let (fresh, fresh_workspace, ..) = project("demo:c");
         assert_eq!(

@@ -1276,7 +1276,7 @@ fn a_due_membership_write_always_supersedes_its_readers() {
             Instant::now() + Duration::from_millis(2),
             true,
         );
-        let superseded = analysis.superseded();
+        let superseded = analysis.db.superseded();
         while !analysis.commit_project(None) {
             std::thread::yield_now();
         }

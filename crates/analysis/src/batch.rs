@@ -167,7 +167,7 @@ pub(crate) fn prepare(analysis: &Analysis, paths: &[String]) -> LintJobs {
         .collect();
     LintJobs {
         context: JobContext::new(analysis, None, true),
-        superseded: analysis.superseded(),
+        superseded: analysis.db.superseded(),
         files,
     }
 }

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::queries::{ProjectWorkspaceInput, ProjectWorkspaceInputs, SalpDatabase, SourceFile};
+use crate::queries::{IndexInputs, ProjectWorkspaceInput, ProjectWorkspaceInputs, SourceFile};
 use salp_bedrock::{bedrock_pack_roots, bedrock_project_settings};
 use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
 use salp_fs::normalize_slashes;
@@ -330,7 +330,7 @@ impl Project {
     /// inputs of `previous` so a re-seed does not allocate a second input
     /// per file, and what the index holds of it when most files stay. Unchanged text keeps its existing allocation.
     pub(crate) fn new<'a>(
-        db: &mut SalpDatabase,
+        db: &mut IndexInputs,
         snapshot: WorkspaceSnapshot,
         config_only: bool,
         config: &ProjectConfig,
@@ -519,7 +519,7 @@ impl Project {
     /// stale one stays as the last good result until the next build replaces
     /// it, its source or an input is deleted, or an authored file claims its
     /// path.
-    fn fresh(&self, db: &SalpDatabase, built: &BuiltFrom, authored: Option<SourceFile>) -> bool {
+    fn fresh(&self, db: &IndexInputs, built: &BuiltFrom, authored: Option<SourceFile>) -> bool {
         let same =
             |built: &Revision, held: Option<&Revision>| held.is_some_and(|held| built == held);
         match &built.authored {
@@ -546,7 +546,7 @@ impl Project {
     /// Whether the outputs held are all a build makes of the sources held
     /// here, so that a name missing from both is missing. False for sources
     /// that need no build, which define their names themselves.
-    fn is_built(&self, db: &SalpDatabase) -> bool {
+    fn is_built(&self, db: &IndexInputs) -> bool {
         if self.effective.outdated {
             return false;
         }
@@ -730,7 +730,7 @@ impl Project {
 
     /// Tell the index whether the project is built. Returns whether that
     /// changed.
-    pub(crate) fn publish_build(&mut self, db: &mut SalpDatabase) -> bool {
+    pub(crate) fn publish_build(&mut self, db: &mut IndexInputs) -> bool {
         let built = self.is_built(db).then_some(true);
         let fragments = match built {
             Some(_) => self.fragments(db),
@@ -747,7 +747,7 @@ impl Project {
     }
 
     /// What the project's extensions read, from the manifests held here.
-    pub(crate) fn extension_files(&self, db: &SalpDatabase) -> ExtensionFiles {
+    pub(crate) fn extension_files(&self, db: &IndexInputs) -> ExtensionFiles {
         ExtensionFiles::from_manifests(
             self.sources
                 .members()
@@ -763,7 +763,7 @@ impl Project {
             .filter(|path| self.loaders.reads((*path).into()))
     }
 
-    fn publish_custom_sources(&mut self, db: &mut SalpDatabase) {
+    fn publish_custom_sources(&mut self, db: &mut IndexInputs) {
         let custom = self.custom_sources().next().is_some();
         if *self.input.custom_sources(db) != custom {
             self.input.set_custom_sources(db, custom);
@@ -771,7 +771,7 @@ impl Project {
     }
 
     /// Files whose text ends up in the outputs listed with them, by path.
-    fn fragments(&self, db: &SalpDatabase) -> Vec<(String, Vec<SourceFile>)> {
+    fn fragments(&self, db: &IndexInputs) -> Vec<(String, Vec<SourceFile>)> {
         let mut fragments = BTreeMap::<String, Vec<SourceFile>>::new();
         for Place {
             path,
@@ -796,7 +796,7 @@ impl Project {
 
     /// Publish the file list, the transformed outputs and whether they are
     /// what a build makes. Returns whether the project changed by that.
-    fn publish_files(&mut self, db: &mut SalpDatabase) -> bool {
+    fn publish_files(&mut self, db: &mut IndexInputs) -> bool {
         self.publish_custom_sources(db);
         // `set_build` already said so for a build of these very sources.
         let state_changed = !self.effective.current && self.publish_build(db);
@@ -813,7 +813,7 @@ impl Project {
 
     /// Publish authored members followed by fresh outputs. Also collect the
     /// latest transformed outputs, even stale ones, for editor checks.
-    fn published_files(&self, db: &SalpDatabase) -> (Vec<SourceFile>, Vec<SourceFile>) {
+    fn published_files(&self, db: &IndexInputs) -> (Vec<SourceFile>, Vec<SourceFile>) {
         let mut files = Vec::new();
         let mut fresh = Vec::new();
         let mut outputs = Vec::new();
@@ -842,7 +842,7 @@ impl Project {
         (files, outputs)
     }
 
-    fn malformed_output(db: &SalpDatabase, built: &BuiltFrom) -> bool {
+    fn malformed_output(db: &IndexInputs, built: &BuiltFrom) -> bool {
         built.transformed
             && crate::queries::analysis_file_kind(db, built.file)
                 == crate::queries::AnalysisFileKind::Json
@@ -853,7 +853,7 @@ impl Project {
 
     /// The latest build can still be available to diagnostics after the
     /// index has switched back to the authored file.
-    pub(crate) fn indexes_transformed_text(&self, db: &SalpDatabase, path: &str) -> bool {
+    pub(crate) fn indexes_transformed_text(&self, db: &IndexInputs, path: &str) -> bool {
         self.effective.built_from.get(path).is_some_and(|built| {
             built.transformed
                 && self.fresh(db, built, self.sources.file(path))
@@ -894,7 +894,7 @@ impl Project {
 
     pub(crate) fn observe_config_source(
         &mut self,
-        db: &mut SalpDatabase,
+        db: &mut IndexInputs,
         source: Option<&str>,
     ) -> bool {
         if self.config_source.as_deref() == source {
@@ -911,7 +911,7 @@ impl Project {
     }
 
     /// Install an accepted batch and update index membership.
-    pub(crate) fn replace_effective(&mut self, db: &mut SalpDatabase, state: &OutputState) -> bool {
+    pub(crate) fn replace_effective(&mut self, db: &mut IndexInputs, state: &OutputState) -> bool {
         let outputs = &state.latest.outputs;
         self.effective.edited = false;
         let previous = std::mem::replace(&mut self.effective.held, Arc::clone(&state.latest));
@@ -1052,7 +1052,7 @@ impl Project {
     /// that is not edited afterwards.
     pub(crate) fn set_build(
         &mut self,
-        db: &mut SalpDatabase,
+        db: &mut IndexInputs,
         outputs: Option<&salp_source::OutputList>,
     ) {
         self.input.set_built(db, Some(outputs.is_some()));
@@ -1081,7 +1081,7 @@ impl Project {
     }
 
     /// Apply a changed `config.json` to the existing inputs.
-    pub(crate) fn set_config(&mut self, db: &mut SalpDatabase, config: &ProjectConfig) {
+    pub(crate) fn set_config(&mut self, db: &mut IndexInputs, config: &ProjectConfig) {
         self.loader_names.clone_from(&config.loader_names);
         self.loaders = config.loaders.clone();
         self.publish_custom_sources(db);
@@ -1200,7 +1200,7 @@ impl Project {
 
     /// A case-only rename retired `path`: drop its overlay, and its owners,
     /// so closing one of them cannot restore the deleted file.
-    pub(crate) fn retire_editors(&mut self, db: &mut SalpDatabase, path: &str) {
+    pub(crate) fn retire_editors(&mut self, db: &mut IndexInputs, path: &str) {
         self.shared_editors.remove(path);
         self.remove_overlay(db, path.to_owned());
     }
@@ -1209,7 +1209,7 @@ impl Project {
     /// republishes it at `due`. Returns the path's one input.
     pub(crate) fn set_overlay(
         &mut self,
-        db: &mut SalpDatabase,
+        db: &mut IndexInputs,
         relative_path: String,
         source: salp_revision::Revision,
         base: Option<salp_source::ParseBase>,
@@ -1228,7 +1228,7 @@ impl Project {
     }
 
     /// Stop overlaying a closed buffer; its disk text returns immediately.
-    pub(crate) fn remove_overlay(&mut self, db: &mut SalpDatabase, relative_path: String) {
+    pub(crate) fn remove_overlay(&mut self, db: &mut IndexInputs, relative_path: String) {
         let transformed = self.is_unbuilt_transformed(&relative_path);
         let update = self.sources.close_editor(db, &relative_path);
         if update.changed() {
@@ -1240,7 +1240,7 @@ impl Project {
     /// Record the saved text as the file's disk contribution.
     pub(crate) fn set_saved(
         &mut self,
-        db: &mut SalpDatabase,
+        db: &mut IndexInputs,
         relative_path: String,
         source: Revision,
     ) {
@@ -1253,7 +1253,7 @@ impl Project {
     /// bytes, behind an empty path stub; `None` deletes it.
     pub(crate) fn set_disk_bytes(
         &mut self,
-        db: &mut SalpDatabase,
+        db: &mut IndexInputs,
         relative_path: String,
         bytes: Option<Arc<[u8]>>,
     ) {
@@ -1274,7 +1274,7 @@ impl Project {
     /// Text equal to the held disk text is not copied again.
     pub(crate) fn set_disk(
         &mut self,
-        db: &mut SalpDatabase,
+        db: &mut IndexInputs,
         relative_path: String,
         source: Option<Revision>,
     ) {
@@ -1420,7 +1420,7 @@ impl Project {
     /// republishes membership and reports whether project analysis must be
     /// refreshed. `deadline` bounds nothing left to write; it is kept for
     /// hosts that pass a poll budget.
-    pub(crate) fn commit_due(&mut self, db: &mut SalpDatabase, _deadline: Option<Instant>) -> bool {
+    pub(crate) fn commit_due(&mut self, db: &mut IndexInputs, _deadline: Option<Instant>) -> bool {
         let changed = self.pending.drain_due(Instant::now());
         if changed && std::mem::take(&mut self.membership) {
             self.publish_files(db);

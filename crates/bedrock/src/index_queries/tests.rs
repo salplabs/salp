@@ -2,7 +2,7 @@ use super::*;
 use crate::pack_spider::LightningStore;
 use std::collections::BTreeSet;
 
-fn workspace(db: &mut IndexDatabase, files: Vec<SourceFile>) -> IndexWorkspace {
+fn workspace(db: &mut IndexInputs, files: Vec<SourceFile>) -> IndexWorkspace {
     IndexWorkspace::new(
         db,
         IndexWorkspaceInputs {
@@ -60,15 +60,15 @@ fn edit(db: &mut IndexDatabase, file: SourceFile, text: impl Into<salp_revision:
         Some("lang") => Some(ParseBase::document(lang_analysis(db, file).clone())),
         _ => None,
     };
-    file.set_revision(db, text.into());
-    salp_source::set_parse_base(db, file, base);
+    file.set_revision(db.write(), text.into());
+    salp_source::set_parse_base(db.write(), file, base);
 }
 
 /// Move `file`. The parse before belongs to the path an editor opened, so no
 /// host moves a file that has one; `set_path` asserts it.
 fn rename(db: &mut IndexDatabase, file: SourceFile, path: &str) {
-    salp_source::set_parse_base(db, file, None);
-    file.set_path(db, path.into());
+    salp_source::set_parse_base(db.write(), file, None);
+    file.set_path(db.write(), path.into());
 }
 
 /// The project as a database that never held anything else has it. A file an
@@ -80,7 +80,7 @@ fn copy(db: &IndexDatabase, workspace: IndexWorkspace) -> (IndexDatabase, IndexW
     let mut copy = |file: &mut SourceFile| {
         *file = *copies.entry(*file).or_insert_with(|| {
             let copy = SourceFile::new(
-                &mut fresh,
+                fresh.write(),
                 file.path(db).clone(),
                 salp_source::last_valid_json(db, *file)
                     .map_or(file.revision(db), |valid| valid.revision())
@@ -88,7 +88,7 @@ fn copy(db: &IndexDatabase, workspace: IndexWorkspace) -> (IndexDatabase, IndexW
                     .into(),
                 *file.overlay(db),
             );
-            copy.set_bytes(&mut fresh, file.bytes(db).clone());
+            copy.set_bytes(fresh.write(), file.bytes(db).clone());
             copy
         });
     };
@@ -97,7 +97,7 @@ fn copy(db: &IndexDatabase, workspace: IndexWorkspace) -> (IndexDatabase, IndexW
     for (_, users) in &mut inputs.fragments {
         users.iter_mut().for_each(&mut copy);
     }
-    let workspace = IndexWorkspace::new(&mut fresh, inputs);
+    let workspace = IndexWorkspace::new(fresh.write(), inputs);
     (fresh, workspace)
 }
 
@@ -396,7 +396,7 @@ fn hosts_load_bytes_only_for_files_whose_cache_reads_nbt() {
 fn jigsaw_groups_follow_pools_named_by_structure_connectors() {
     let mut db = IndexDatabase::default();
     let mut json = |path: &str, value: serde_json::Value| {
-        SourceFile::new(&mut db, path.into(), value.to_string().into(), false)
+        SourceFile::new(db.write(), path.into(), value.to_string().into(), false)
     };
     let pool = |identifier: &str, location: &str| {
         serde_json::json!({"format_version": "1.21.20", "minecraft:template_pool": {
@@ -419,21 +419,21 @@ fn jigsaw_groups_follow_pools_named_by_structure_connectors() {
             pool("demo:street", "demo:road"),
         ),
         SourceFile::new(
-            &mut db,
+            db.write(),
             "BP/structures/demo/road.mcstructure".into(),
             "".into(),
             false,
         ),
     ];
     let house = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/structures/demo/house.mcstructure".into(),
         "".into(),
         false,
     );
-    house.set_bytes(&mut db, Some(jigsaw_bytes("demo:street")));
+    house.set_bytes(db.write(), Some(jigsaw_bytes("demo:street")));
     files.push(house);
-    let workspace = workspace(&mut db, files);
+    let workspace = workspace(db.write(), files);
     let members = |db: &IndexDatabase| {
         let groups = pack_feature_groups(db, workspace);
         let [group] = groups.groups.as_slice() else {
@@ -459,7 +459,7 @@ fn jigsaw_groups_follow_pools_named_by_structure_connectors() {
         assert!(reached.contains(path), "missing {path}: {reached:?}");
     }
     // Retargeting the connector drops the pool it named.
-    house.set_bytes(&mut db, Some(jigsaw_bytes("minecraft:empty")));
+    house.set_bytes(db.write(), Some(jigsaw_bytes("minecraft:empty")));
     let reached = members(&db);
     assert!(!reached.contains("BP/worldgen/template_pools/street.json"));
     assert!(reached.contains("BP/structures/demo/house.mcstructure"));
@@ -469,26 +469,26 @@ fn jigsaw_groups_follow_pools_named_by_structure_connectors() {
 fn jigsaw_previews_assemble_from_indexed_sources_and_reuse_the_pack_view() {
     use crate::jigsaw_assembly::tests::piece;
     let mut db = IndexDatabase::default();
-    let json = |db: &mut IndexDatabase, path: &str, value: &str| {
+    let json = |db: &mut IndexInputs, path: &str, value: &str| {
         SourceFile::new(db, path.into(), value.into(), false)
     };
-    let template = |db: &mut IndexDatabase, path: &str, bytes: Vec<u8>| {
+    let template = |db: &mut IndexInputs, path: &str, bytes: Vec<u8>| {
         let file = SourceFile::new(db, path.into(), "".into(), false);
         file.set_bytes(db, Some(Arc::from(bytes)));
         file
     };
     let child = template(
-        &mut db,
+        db.write(),
         "BP/structures/demo/child.mcstructure",
         piece(("minecraft:gold_block", 1), 0, 4, &[("name", "demo:door")]),
     );
     let unrelated = json(
-        &mut db,
+        db.write(),
         "BP/entities/cow.json",
         r#"{"minecraft:entity":{}}"#,
     );
     let root_template = template(
-        &mut db,
+        db.write(),
         "BP/structures/demo/root.mcstructure",
         piece(
             ("minecraft:stone", 0),
@@ -499,22 +499,22 @@ fn jigsaw_previews_assemble_from_indexed_sources_and_reuse_the_pack_view() {
     );
     let files = vec![
         json(
-            &mut db,
+            db.write(),
             "BP/worldgen/structure_sets/root.json",
             r#"{"format_version":"1.21.20","minecraft:structure_set":{"description":{"identifier":"demo:root_set"},"placement":{"type":"minecraft:random_spread","salt":1,"spacing":8,"separation":4},"structures":[{"structure":"demo:root","weight":1}]}}"#,
         ),
         json(
-            &mut db,
+            db.write(),
             "BP/worldgen/structures/root.json",
             r#"{"minecraft:jigsaw":{"description":{"identifier":"demo:root"},"start_pool":"demo:start","max_depth":1}}"#,
         ),
         json(
-            &mut db,
+            db.write(),
             "BP/worldgen/template_pools/start.json",
             r#"{"minecraft:template_pool":{"description":{"identifier":"demo:start"},"elements":[{"element":{"element_type":"minecraft:single_pool_element","location":"demo/root"},"weight":1}]}}"#,
         ),
         json(
-            &mut db,
+            db.write(),
             "BP/worldgen/template_pools/children.json",
             r#"{"minecraft:template_pool":{"description":{"identifier":"demo:children"},"elements":[{"element":{"element_type":"minecraft:single_pool_element","location":"demo/child"},"weight":1}]}}"#,
         ),
@@ -522,7 +522,7 @@ fn jigsaw_previews_assemble_from_indexed_sources_and_reuse_the_pack_view() {
         child,
         unrelated,
     ];
-    let workspace = workspace(&mut db, files);
+    let workspace = workspace(db.write(), files);
     let preview = |db: &IndexDatabase| {
         jigsaw_preview_sources(db, workspace, "BP/worldgen/structures/root.json")
             .unwrap()
@@ -556,7 +556,10 @@ fn jigsaw_previews_assemble_from_indexed_sources_and_reuse_the_pack_view() {
 
     // An edit outside the jigsaw sources keeps the same view.
     let before = jigsaw_pack(&db, workspace).pack.clone().unwrap();
-    unrelated.set_revision(&mut db, r#"{"minecraft:entity":{"components":{}}}"#.into());
+    unrelated.set_revision(
+        db.write(),
+        r#"{"minecraft:entity":{"components":{}}}"#.into(),
+    );
     assert!(Arc::ptr_eq(
         &before,
         &jigsaw_pack(&db, workspace).pack.clone().unwrap()
@@ -564,7 +567,7 @@ fn jigsaw_previews_assemble_from_indexed_sources_and_reuse_the_pack_view() {
 
     // New blocks show up even when the connectors stay the same.
     child.set_bytes(
-        &mut db,
+        db.write(),
         Some(Arc::from(piece(
             ("minecraft:diamond_block", 1),
             0,
@@ -580,7 +583,7 @@ fn jigsaw_previews_assemble_from_indexed_sources_and_reuse_the_pack_view() {
     // The templates are saved compressed, as Salp writes them. The child's
     // bytes are read from the index: without them it is a template that
     // could not be read, and assembly stops there.
-    child.set_bytes(&mut db, None);
+    child.set_bytes(db.write(), None);
     assert_eq!(preview(&db).piece_count, 1);
 
     // An unsaved buffer stands in for the template for one preview.
@@ -609,7 +612,7 @@ fn jigsaw_previews_assemble_from_indexed_sources_and_reuse_the_pack_view() {
 fn facts_reuse_path_classification_and_keep_content_guessing_live() {
     let mut db = IndexDatabase::default();
     let file = SourceFile::new(
-        &mut db,
+        db.write(),
         "outside.json".into(),
         entity("demo:one").into(),
         false,
@@ -628,7 +631,7 @@ fn facts_reuse_path_classification_and_keep_content_guessing_live() {
     assert_eq!(first.data("identifier").unwrap().to_vec(), ["demo:one"]);
 
     file.set_revision(
-        &mut db,
+        db.write(),
         r#"{"minecraft:item":{"description":{"identifier":"demo:two"}}}"#.into(),
     );
     let second = facts(&db).unwrap();
@@ -636,11 +639,11 @@ fn facts_reuse_path_classification_and_keep_content_guessing_live() {
     assert_eq!(second.data("identifier").unwrap().to_vec(), ["demo:two"]);
 
     // A recognized path wins over content guesses, including after rename.
-    file.set_path(&mut db, "BP/entities/renamed.json".into());
+    file.set_path(db.write(), "BP/entities/renamed.json".into());
     assert_eq!(classify_file(&db, file).kind(), Some("entity"));
     assert_eq!(facts(&db).unwrap().file_type, "entity");
     // Empty asset stubs still have no lightning entry.
-    file.set_revision(&mut db, "".into());
+    file.set_revision(db.write(), "".into());
     assert!(facts(&db).is_none());
 }
 
@@ -648,7 +651,7 @@ fn facts_reuse_path_classification_and_keep_content_guessing_live() {
 fn configured_pack_classification_changes_with_roots_and_ignores_content() {
     let mut db = IndexDatabase::default();
     let path = "custom/items/sword.json";
-    let file = SourceFile::new(&mut db, path.into(), "{}".into(), false);
+    let file = SourceFile::new(db.write(), path.into(), "{}".into(), false);
     let behavior = PackRoots {
         behavior_pack: Some("custom".into()),
         ..Default::default()
@@ -658,7 +661,7 @@ fn configured_pack_classification_changes_with_roots_and_ignores_content() {
         ..Default::default()
     };
     for text in ["{}".to_owned(), entity("demo:sword"), "{broken".to_owned()] {
-        file.set_revision(&mut db, text.into());
+        file.set_revision(db.write(), text.into());
         for (roots, kind) in [(&behavior, "item"), (&resource, "clientItem")] {
             assert_eq!(classify_pack_file(&db, file, roots).kind(), Some(kind));
             assert_eq!(file_definition(&db, file, roots), Some(kind));
@@ -669,16 +672,16 @@ fn configured_pack_classification_changes_with_roots_and_ignores_content() {
 #[test]
 fn function_sites_name_only_the_function_they_call() {
     let mut db = IndexDatabase::default();
-    let file = |db: &mut IndexDatabase, path: &str, content: &str| {
+    let file = |db: &mut IndexInputs, path: &str, content: &str| {
         SourceFile::new(db, path.into(), content.into(), false)
     };
     let caller = "function main\nfunction sub/main\n";
     let files = vec![
-        file(&mut db, "BP/functions/caller.mcfunction", caller),
-        file(&mut db, "BP/functions/main.mcfunction", "say main\n"),
-        file(&mut db, "BP/functions/sub/main.mcfunction", "say sub\n"),
+        file(db.write(), "BP/functions/caller.mcfunction", caller),
+        file(db.write(), "BP/functions/main.mcfunction", "say main\n"),
+        file(db.write(), "BP/functions/sub/main.mcfunction", "say sub\n"),
     ];
-    let workspace = workspace(&mut db, files);
+    let workspace = workspace(db.write(), files);
     let outgoing = pack_file_references(&db, workspace, "BP/functions/caller.mcfunction").outgoing;
     let sites = outgoing
         .iter()
@@ -708,10 +711,10 @@ fn only_behavior_pack_scripts_count_as_project_scripts() {
         "BP/types/env.d.ts",
         "BP/scripts/main.mts",
     ]
-    .map(|path| SourceFile::new(&mut db, path.into(), "export {}".into(), false));
-    let tooling = workspace(&mut db, vec![files[0], files[1]]);
+    .map(|path| SourceFile::new(db.write(), path.into(), "export {}".into(), false));
+    let tooling = workspace(db.write(), vec![files[0], files[1]]);
     assert!(!project_has_scripts(&db, tooling));
-    let scripted = workspace(&mut db, vec![files[0], files[2]]);
+    let scripted = workspace(db.write(), vec![files[0], files[2]]);
     assert!(project_has_scripts(&db, scripted));
 }
 
@@ -719,10 +722,10 @@ fn only_behavior_pack_scripts_count_as_project_scripts() {
 fn file_references_keep_direct_block_texture_paths() {
     let mut db = IndexDatabase::default();
     let image = "RP/textures/blocks/direct.png";
-    let block = SourceFile::new(&mut db, "BP/blocks/demo.json".into(),
+    let block = SourceFile::new(db.write(), "BP/blocks/demo.json".into(),
         r#"{"format_version":"1.21.0","minecraft:block":{"description":{"identifier":"demo:block"},"components":{"minecraft:material_instances":{"*":{"texture":"textures/blocks/direct"}}}}}"#.into(), false);
-    let texture = SourceFile::new(&mut db, image.into(), "png".into(), false);
-    let workspace = workspace(&mut db, vec![block, texture]);
+    let texture = SourceFile::new(db.write(), image.into(), "png".into(), false);
+    let workspace = workspace(db.write(), vec![block, texture]);
     let result = pack_file_references(&db, workspace, image);
     let incoming = &result.incoming;
     assert_eq!(incoming.len(), 1);
@@ -736,34 +739,38 @@ fn file_references_keep_direct_block_texture_paths() {
 #[test]
 fn file_references_follow_pack_spider_edges_both_ways() {
     let mut db = IndexDatabase::default();
-    let file = |db: &mut IndexDatabase, path: &str, content: &str| {
+    let file = |db: &mut IndexInputs, path: &str, content: &str| {
         SourceFile::new(db, path.into(), content.into(), false)
     };
     let main = file(
-        &mut db,
+        db.write(),
         "BP/functions/main.mcfunction",
         "say hi\nfunction demo/start\n",
     );
     let start = file(
-        &mut db,
+        db.write(),
         "BP/functions/demo/start.mcfunction",
         "function main\n",
     );
-    let tick = file(&mut db, "BP/functions/tick.json", r#"{"values":["main"]}"#);
+    let tick = file(
+        db.write(),
+        "BP/functions/tick.json",
+        r#"{"values":["main"]}"#,
+    );
     let client = file(
-        &mut db,
+        db.write(),
         "RP/entity/cow.json",
         r#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:cow","geometry":{"default":"geometry.demo.cow"},"textures":{"default":"textures/entity/cow"},"materials":{"default":"cow"}}}}"#,
     );
     let geometry = file(
-        &mut db,
+        db.write(),
         "RP/models/entity/cow.geo.json",
         r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.demo.cow"}}]}"#,
     );
-    let texture = file(&mut db, "RP/textures/entity/cow.png", "png");
-    let unused = file(&mut db, "RP/textures/entity/unused.png", "png");
+    let texture = file(db.write(), "RP/textures/entity/cow.png", "png");
+    let unused = file(db.write(), "RP/textures/entity/unused.png", "png");
     let workspace = workspace(
-        &mut db,
+        db.write(),
         vec![main, start, tick, client, geometry, texture, unused],
     );
     let references = |db: &IndexDatabase, path: &str| pack_file_references(db, workspace, path);
@@ -820,11 +827,11 @@ fn file_references_follow_pack_spider_edges_both_ways() {
         .is_empty());
 
     // An unsaved edit that drops the call drops the edge.
-    start.set_revision(&mut db, "say bye\n".into());
+    start.set_revision(db.write(), "say bye\n".into());
     let main_refs = references(&db, "BP/functions/main.mcfunction");
     assert_eq!(paths(&main_refs.incoming), ["BP/functions/tick.json"]);
     // A cycle is two edges, not a walk.
-    start.set_revision(&mut db, "function main\n".into());
+    start.set_revision(db.write(), "function main\n".into());
     let start_refs = references(&db, "BP/functions/demo/start.mcfunction");
     assert_eq!(
         paths(&start_refs.incoming),
@@ -885,15 +892,15 @@ fn loot_tables_named_by_any_loot_table_field_are_used() {
         .map(|(path, source)| (path, source.replace("used.json", "used")));
     for (path, source) in sources.into_iter().chain(bare) {
         let files = vec![
-            SourceFile::new(&mut db, path.into(), source.as_str().into(), false),
+            SourceFile::new(db.write(), path.into(), source.as_str().into(), false),
             SourceFile::new(
-                &mut db,
+                db.write(),
                 "BP/loot_tables/used.json".into(),
                 r#"{"pools":[]}"#.into(),
                 false,
             ),
         ];
-        let workspace = workspace(&mut db, files);
+        let workspace = workspace(db.write(), files);
         let unused = pack_unused_files(&db, workspace);
         assert!(unused.files.is_empty(), "{source}: {:?}", unused.files);
     }
@@ -911,11 +918,11 @@ fn texture_set_reference_survives_an_image_with_the_same_stem() {
         }}})
         .to_string();
         let files = vec![
-            SourceFile::new(&mut db, owner.into(), source.into(), false),
-            SourceFile::new(&mut db, sidecar.clone(), "{}".into(), false),
-            SourceFile::new(&mut db, format!("{sidecar}.png"), "".into(), false),
+            SourceFile::new(db.write(), owner.into(), source.into(), false),
+            SourceFile::new(db.write(), sidecar.clone(), "{}".into(), false),
+            SourceFile::new(db.write(), format!("{sidecar}.png"), "".into(), false),
         ];
-        let workspace = workspace(&mut db, files);
+        let workspace = workspace(db.write(), files);
         assert_eq!(
             cache_data(
                 &db,
@@ -935,19 +942,19 @@ fn unused_files_follow_jsonc_ui_textures() {
     let mut db = IndexDatabase::default();
     let files = vec![
         SourceFile::new(
-            &mut db,
+            db.write(),
             "RP/textures/custom_ui/panel.png".into(),
             "png".into(),
             false,
         ),
         SourceFile::new(
-            &mut db,
+            db.write(),
             "RP/ui/hud_screen.jsonc".into(),
             r#"{/* HUD */"panel":{"type":"image","texture":"textures/custom_ui/panel"}}"#.into(),
             false,
         ),
     ];
-    let workspace = workspace(&mut db, files);
+    let workspace = workspace(db.write(), files);
     let unused = pack_unused_files(&db, workspace);
     assert!(unused.files.is_empty(), "{:?}", unused.files);
 }
@@ -955,7 +962,7 @@ fn unused_files_follow_jsonc_ui_textures() {
 #[test]
 fn unused_files_skip_references_vanilla_replacements_mentions_and_kept_files() {
     let mut db = IndexDatabase::default();
-    let file = |db: &mut IndexDatabase, path: &str, content: &str| {
+    let file = |db: &mut IndexInputs, path: &str, content: &str| {
         SourceFile::new(db, path.into(), content.into(), false)
     };
     let geometry = |identifier: &str| {
@@ -965,60 +972,60 @@ fn unused_files_skip_references_vanilla_replacements_mentions_and_kept_files() {
     };
     let files = vec![
         file(
-            &mut db,
+            db.write(),
             "RP/entity/cow.json",
             r#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:cow","geometry":{"default":"geometry.demo.cow"},"textures":{"default":"textures/entity/cow"}}}}"#,
         ),
         file(
-            &mut db,
+            db.write(),
             "RP/models/entity/cow.geo.json",
             &geometry("geometry.demo.cow"),
         ),
         file(
-            &mut db,
+            db.write(),
             "RP/models/entity/orphan.geo.json",
             &geometry("geometry.demo.orphan"),
         ),
         file(
-            &mut db,
+            db.write(),
             "RP/models/entity/pig.geo.json",
             &geometry("geometry.pig.v1.8"),
         ),
-        file(&mut db, "RP/textures/entity/cow.png", "png"),
-        file(&mut db, "RP/textures/entity/orphan.png", "png"),
-        file(&mut db, "RP/textures/entity/pig/pig.png", "png"),
-        file(&mut db, "RP/textures/entity/scripted.png", "png"),
-        file(&mut db, "RP/textures/custom_ui/panel.png", "png"),
+        file(db.write(), "RP/textures/entity/cow.png", "png"),
+        file(db.write(), "RP/textures/entity/orphan.png", "png"),
+        file(db.write(), "RP/textures/entity/pig/pig.png", "png"),
+        file(db.write(), "RP/textures/entity/scripted.png", "png"),
+        file(db.write(), "RP/textures/custom_ui/panel.png", "png"),
         file(
-            &mut db,
+            db.write(),
             "RP/ui/hud_screen.json",
             r#"{"panel":{"type":"image","texture":"textures/custom_ui/panel"}}"#,
         ),
-        file(&mut db, "RP/textures/entity/kept.png", "png"),
-        file(&mut db, "RP/textures/ui/button.png", "png"),
+        file(db.write(), "RP/textures/entity/kept.png", "png"),
+        file(db.write(), "RP/textures/ui/button.png", "png"),
         file(
-            &mut db,
+            db.write(),
             "BP/loot_tables/entities/drop.json",
             r#"{"pools":[]}"#,
         ),
         file(
-            &mut db,
+            db.write(),
             "BP/loot_tables/entities/orphan.json",
             r#"{"pools":[]}"#,
         ),
         file(
-            &mut db,
+            db.write(),
             "BP/functions/drop.mcfunction",
             "loot spawn ~ ~ ~ loot \"entities/drop\"\n",
         ),
         file(
-            &mut db,
+            db.write(),
             "BP/scripts/main.js",
             "form.button('Go', 'textures/entity/scripted');\n",
         ),
     ];
-    let workspace = workspace(&mut db, files);
-    workspace.set_keep(&mut db, vec!["RP/textures/entity/kept.png".into()]);
+    let workspace = workspace(db.write(), files);
+    workspace.set_keep(db.write(), vec!["RP/textures/entity/kept.png".into()]);
     let unused = |db: &IndexDatabase| {
         pack_unused_files(db, workspace)
             .files
@@ -1044,7 +1051,7 @@ fn unused_files_skip_references_vanilla_replacements_mentions_and_kept_files() {
         ]
     );
     // Editing the keep list updates the answer.
-    workspace.set_keep(&mut db, Vec::new());
+    workspace.set_keep(db.write(), Vec::new());
     assert!(unused(&db)
         .iter()
         .any(|(path, _)| path == "RP/textures/entity/kept.png"));
@@ -1054,9 +1061,9 @@ fn unused_files_skip_references_vanilla_replacements_mentions_and_kept_files() {
 fn pack_spider_uses_workspace_classification_for_unindexed_members() {
     let mut db = IndexDatabase::default();
     let path = "custom/items/tool.json";
-    let file = SourceFile::new(&mut db, path.into(), "".into(), false);
+    let file = SourceFile::new(db.write(), path.into(), "".into(), false);
     let workspace = IndexWorkspace::new(
-        &mut db,
+        db.write(),
         IndexWorkspaceInputs {
             resource_pack: Some("custom".into()),
             files: vec![file],
@@ -1097,7 +1104,7 @@ fn shared_definition_agrees_with_catalog_path_and_content_routing() {
         ("other/readme.txt", entity, None),
     ];
     for (path, source, expected) in cases {
-        let file = SourceFile::new(&mut db, path.into(), source.into(), false);
+        let file = SourceFile::new(db.write(), path.into(), source.into(), false);
         let id = &roots;
         let definition = file_definition(&db, file, id);
         assert_eq!(definition, expected, "{path}");
@@ -1113,7 +1120,7 @@ fn shared_definition_agrees_with_catalog_path_and_content_routing() {
         );
         if path == "other/mislabeled.json" {
             assert_eq!(file_definition(&db, file, id), Some("entity"));
-            file.set_revision(&mut db, "{}".into());
+            file.set_revision(db.write(), "{}".into());
             assert_eq!(file_definition(&db, file, &roots), None);
         }
     }
@@ -1123,21 +1130,21 @@ fn shared_definition_agrees_with_catalog_path_and_content_routing() {
 fn classification_depends_only_on_the_file_path() {
     let mut db = IndexDatabase::default();
     let file = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/animations/walk.json".into(),
         "{}".into(),
         false,
     );
     assert_eq!(classify_file(&db, file).kind(), Some("animation"));
 
-    file.set_revision(&mut db, "{\"animations\":{}}".into());
-    file.set_overlay(&mut db, true);
+    file.set_revision(db.write(), "{\"animations\":{}}".into());
+    file.set_overlay(db.write(), true);
     assert_eq!(classify_file(&db, file).kind(), Some("animation"));
 
-    file.set_path(&mut db, "RP/animations/walk.json".into());
+    file.set_path(db.write(), "RP/animations/walk.json".into());
     assert_eq!(classify_file(&db, file).kind(), Some("clientAnimation"));
 
-    file.set_path(&mut db, "notes.txt".into());
+    file.set_path(db.write(), "notes.txt".into());
     assert_eq!(classify_file(&db, file).kind(), None);
 }
 
@@ -1153,12 +1160,12 @@ fn swapping_transformation_groups_changes_the_declarations() {
         )
     };
     let zombie = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/entities/zombie.json".into(),
         body("g1", "g2").into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![zombie]);
+    let workspace = workspace(db.write(), vec![zombie]);
     let before = project_declarations(&db, workspace).clone();
     let index = Arc::clone(&index_snapshot(&db, workspace).index);
     assert_eq!(
@@ -1170,7 +1177,7 @@ fn swapping_transformation_groups_changes_the_declarations() {
         .is_missing());
 
     // The same values, paired the other way round.
-    zombie.set_revision(&mut db, body("g2", "g1").into());
+    zombie.set_revision(db.write(), body("g2", "g1").into());
     assert_ne!(before, project_declarations(&db, workspace));
     let index = Arc::clone(&index_snapshot(&db, workspace).index);
     assert_eq!(
@@ -1191,30 +1198,30 @@ fn value_only_edits_keep_the_index_allocation_and_identifier_edits_replace_it() 
         )
     };
     let edited = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/entities/one.json".into(),
         body("demo:one", 10).into(),
         false,
     );
     let language = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/texts/en_US.lang".into(),
         "entity.demo:one.name=One\n".into(),
         false,
     );
     let script = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/scripts/main.js".into(),
         "blockComponentRegistry.registerCustomComponent('demo:a', {});\n".into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![edited, language, script]);
+    let workspace = workspace(db.write(), vec![edited, language, script]);
     let index = Arc::clone(&index_snapshot(&db, workspace).index);
     let context = Arc::clone(&schema_context(&db, workspace).context);
     let signature = project_declarations(&db, workspace).clone();
 
     // A body edit re-parses one file, and every cross-file query backdates.
-    edited.set_revision(&mut db, body("demo:one", 20).into());
+    edited.set_revision(db.write(), body("demo:one", 20).into());
     assert!(Arc::ptr_eq(&index, &index_snapshot(&db, workspace).index));
     assert!(Arc::ptr_eq(
         &context,
@@ -1230,7 +1237,7 @@ fn value_only_edits_keep_the_index_allocation_and_identifier_edits_replace_it() 
     // A whitespace-only script edit keeps registration names. Provenance
     // ranges may move, so component Arc identity need not be reused.
     script.set_revision(
-        &mut db,
+        db.write(),
         "\nblockComponentRegistry.registerCustomComponent('demo:a', {});\n".into(),
     );
     let after_whitespace = Arc::clone(&index_snapshot(&db, workspace).index);
@@ -1243,7 +1250,7 @@ fn value_only_edits_keep_the_index_allocation_and_identifier_edits_replace_it() 
         *after_whitespace.custom_components
     );
 
-    edited.set_revision(&mut db, body("demo:renamed", 20).into());
+    edited.set_revision(db.write(), body("demo:renamed", 20).into());
     let renamed = Arc::clone(&index_snapshot(&db, workspace).index);
     assert!(!Arc::ptr_eq(&after_whitespace, &renamed));
     assert_eq!(
@@ -1260,7 +1267,7 @@ fn value_only_edits_keep_the_index_allocation_and_identifier_edits_replace_it() 
     ));
     assert_ne!(signature, project_declarations(&db, workspace));
 
-    language.set_revision(&mut db, "entity.demo:one.name=Renamed\n".into());
+    language.set_revision(db.write(), "entity.demo:one.name=Renamed\n".into());
     let translated = Arc::clone(&index_snapshot(&db, workspace).index);
     assert_eq!(
         translated.translation_matches("entity.demo:one.name")[0].value,
@@ -1277,7 +1284,7 @@ fn value_only_edits_keep_the_index_allocation_and_identifier_edits_replace_it() 
     assert!(Arc::ptr_eq(&renamed.lightning, &translated.lightning));
 
     script.set_revision(
-        &mut db,
+        db.write(),
         "itemComponentRegistry.registerCustomComponent('demo:b', {});\n".into(),
     );
     let registered = Arc::clone(&index_snapshot(&db, workspace).index);
@@ -1292,14 +1299,14 @@ fn value_only_edits_keep_the_index_allocation_and_identifier_edits_replace_it() 
 #[test]
 fn file_membership_and_roots_update_resolved_asset_relationships() {
     let mut db = IndexDatabase::default();
-    let item=SourceFile::new(&mut db,"RP/entity/demo.json".into(),r#"{"minecraft:client_entity":{"description":{"identifier":"demo:item","textures":{"default":"textures/demo"}}}}"#.into(),false);
+    let item=SourceFile::new(db.write(),"RP/entity/demo.json".into(),r#"{"minecraft:client_entity":{"description":{"identifier":"demo:item","textures":{"default":"textures/demo"}}}}"#.into(),false);
     let png = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/textures/demo.png".into(),
         String::new().into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![item, png]);
+    let workspace = workspace(db.write(), vec![item, png]);
     let before = Arc::clone(&index_snapshot(&db, workspace).index);
     assert!(
         before
@@ -1312,7 +1319,7 @@ fn file_membership_and_roots_update_resolved_asset_relationships() {
             .len()
             == 1
     );
-    workspace.set_files(&mut db, vec![item]);
+    workspace.set_files(db.write(), vec![item]);
     assert!(!index_snapshot(&db, workspace)
         .index
         .contains_file("RP/textures/demo.png"));
@@ -1321,13 +1328,13 @@ fn file_membership_and_roots_update_resolved_asset_relationships() {
         "retained snapshots keep their original inventory"
     );
     let tga = SourceFile::new(
-        &mut db,
+        db.write(),
         "custom/resources/textures/demo.tga".into(),
         String::new().into(),
         false,
     );
-    workspace.set_resource_pack(&mut db, Some("custom/resources".into()));
-    workspace.set_files(&mut db, vec![item, tga]);
+    workspace.set_resource_pack(db.write(), Some("custom/resources".into()));
+    workspace.set_files(db.write(), vec![item, tga]);
     assert_eq!(
         index_snapshot(&db, workspace).index.lightning_find(
             "clientEntity",
@@ -1345,18 +1352,18 @@ fn text_analysis_is_shared_by_declarative_facts_and_updates_without_stale_values
     let mut db = IndexDatabase::default();
     let command_source = "execute as @s run function demo:next\r\ntag @s add visible\nscoreboard objectives add count dummy\n";
     let function = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/functions/main.mcfunction".into(),
         command_source.into(),
         false,
     );
     let language = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/texts/en_US.lang".into(),
         "# action.fake=x\r\naction.real=Use=now\r\nother=ignored\n".into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![function, language]);
+    let workspace = workspace(db.write(), vec![function, language]);
     let commands = Arc::clone(mcfunction_analysis(&db, function));
     let translations = Arc::clone(lang_analysis(&db, language));
     let command_again = mcfunction_analysis(&db, function);
@@ -1407,7 +1414,7 @@ fn text_analysis_is_shared_by_declarative_facts_and_updates_without_stale_values
             }
         );
     }
-    function.set_revision(&mut db, "tag @s remove changed".into());
+    function.set_revision(db.write(), "tag @s remove changed".into());
     let updated = index_snapshot(&db, workspace).index.clone();
     assert!(updated
         .lightning_cache_data_for("function", None, Some("functionPath"))
@@ -1443,12 +1450,12 @@ fn embedded_command_analysis_survives_unrelated_host_edits() {
         )
     };
     let file = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/entities/demo.json".into(),
         host(10).into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![file]);
+    let workspace = workspace(db.write(), vec![file]);
     let command = |db: &IndexDatabase| {
         let document = json_parse(db, file).document();
         let node = document
@@ -1474,10 +1481,10 @@ fn embedded_command_analysis_survives_unrelated_host_edits() {
             .lightning_cache_data_for("entity", None, Some("functionPath"))["functionPath"],
         vec!["BP/functions/demo/start.mcfunction".to_owned()]
     );
-    file.set_revision(&mut db, host(20).into());
+    file.set_revision(db.write(), host(20).into());
     assert!(Arc::ptr_eq(&table, &embedded_commands(&db, file, "entity")));
     let shifted = host(20).replace(r#""events":"#, r#""extra":true,"events":"#);
-    file.set_revision(&mut db, shifted.into());
+    file.set_revision(db.write(), shifted.into());
     assert!(!Arc::ptr_eq(
         &table,
         &embedded_commands(&db, file, "entity")
@@ -1494,7 +1501,7 @@ fn embedded_command_analysis_survives_unrelated_host_edits() {
     );
     assert!(provenance.range.is_none());
     file.set_revision(
-        &mut db,
+        db.write(),
         host(20).replace("demo:start", "demo:changed").into(),
     );
     assert!(!Arc::ptr_eq(&before, &command(&db)));
@@ -1510,24 +1517,24 @@ fn normalized_function_cache_paths_match_navigation_and_keep_nested_functions_fo
     let mut db = IndexDatabase::default();
     let source = "function functions/foo.mcfunction\nfunction demo:next\n";
     let main = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/functions/main.mcfunction".into(),
         source.into(),
         false,
     );
     let nested = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/functions/functions/foo.mcfunction".into(),
         "".into(),
         false,
     );
     let next = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/functions/demo/next.mcfunction".into(),
         "".into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![main, nested, next]);
+    let workspace = workspace(db.write(), vec![main, nested, next]);
     let index = index_snapshot(&db, workspace).index.clone();
     let mut targets = mcfunction_analysis(&db, main)
         .function_references()
@@ -1563,18 +1570,18 @@ fn thin_lookups_ignore_body_edits_and_offline_contexts_share_command_semantics()
     let mut db = IndexDatabase::default();
     let source = r#"{"minecraft:entity":{"description":{"identifier":"demo:test"},"events":{"go":{"queue_command":{"command":" /function functions/foo.mcfunction"}}}}}"#;
     let file = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/entities/demo.json".into(),
         source.into(),
         false,
     );
     let spawn = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/spawn_rules/demo.json".into(),
         r#"{"minecraft:spawn_rules":{"description":{"identifier":"demo:test"}}}"#.into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![file, spawn]);
+    let workspace = workspace(db.write(), vec![file, spawn]);
     let index = index_snapshot(&db, workspace).index.clone();
     let active = crate::BedrockProjectFile {
         path: file.path(&db).clone(),
@@ -1615,7 +1622,7 @@ fn thin_lookups_ignore_body_edits_and_offline_contexts_share_command_semantics()
         .any(|target| target.path == "BP/entities/demo.json"));
     let mut edited: serde_json::Value = serde_json::from_str(source).unwrap();
     edited["minecraft:entity"]["components"] = serde_json::json!({"minecraft:health":{"value":20}});
-    file.set_revision(&mut db, edited.to_string().into());
+    file.set_revision(db.write(), edited.to_string().into());
     assert_eq!(
         original,
         cache_data(&db, workspace, "entity", None, Some("identifier"))
@@ -1638,17 +1645,22 @@ fn active_schema_context_survives_edits_that_change_none_of_its_inputs() {
             r#"{{"minecraft:entity":{{"description":{{"identifier":"demo:a","properties":{{"demo:size":{{"type":"int","range":[0,3]}}}}}},"components":{{"minecraft:health":{{"value":{health}}}}}}}}}"#
         )
     };
-    let file = SourceFile::new(&mut db, "BP/entities/a.json".into(), body(10).into(), false);
-    let workspace = workspace(&mut db, vec![file]);
+    let file = SourceFile::new(
+        db.write(),
+        "BP/entities/a.json".into(),
+        body(10).into(),
+        false,
+    );
+    let workspace = workspace(db.write(), vec![file]);
     let first = Arc::clone(&active_schema_context(&db, workspace, file).context);
 
     // A component value is neither a reference nor a provider input.
-    file.set_revision(&mut db, body(20).into());
+    file.set_revision(db.write(), body(20).into());
     let same = Arc::clone(&active_schema_context(&db, workspace, file).context);
     assert!(Arc::ptr_eq(&first, &same));
 
     // Renaming the entity changes its document references.
-    file.set_revision(&mut db, body(20).replace("demo:a", "demo:b").into());
+    file.set_revision(db.write(), body(20).replace("demo:a", "demo:b").into());
     let renamed = active_schema_context(&db, workspace, file);
     assert!(!Arc::ptr_eq(&first, &renamed.context));
     let entry = workspace.state(&db).rows(&db, file).unwrap();
@@ -1668,18 +1680,18 @@ fn active_schema_context_survives_edits_that_change_none_of_its_inputs() {
 fn active_schema_contexts_are_per_document_and_memoized() {
     let mut db = IndexDatabase::default();
     let first = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/entities/a.json".into(),
         entity("demo:a").into(),
         false,
     );
     let second = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/entities/b.json".into(),
         entity("demo:b").into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![first, second]);
+    let workspace = workspace(db.write(), vec![first, second]);
     let first_file = first;
     let first = active_schema_context(&db, workspace, first);
     let second = active_schema_context(&db, workspace, second);
@@ -1693,26 +1705,31 @@ fn active_schema_contexts_are_per_document_and_memoized() {
 fn resolved_texture_and_pack_queries_survive_body_edits_and_track_catalogs() {
     let mut db = IndexDatabase::default();
     let source = r#"{"minecraft:block":{"description":{"identifier":"demo:block"},"components":{"minecraft:material_instances":{"*":{"texture":"demo"}},"minecraft:destroy_time":1}}}"#;
-    let block = SourceFile::new(&mut db, "BP/blocks/demo.json".into(), source.into(), false);
+    let block = SourceFile::new(
+        db.write(),
+        "BP/blocks/demo.json".into(),
+        source.into(),
+        false,
+    );
     let catalog = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/textures/terrain_texture.json".into(),
         r#"{"texture_data":{"demo":{"textures":["textures/z","textures/a"]}}}"#.into(),
         false,
     );
     let z = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/textures/z.png".into(),
         String::new().into(),
         false,
     );
     let a = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/textures/a.png".into(),
         String::new().into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![block, catalog, z, a]);
+    let workspace = workspace(db.write(), vec![block, catalog, z, a]);
     let entry = rows(&db, workspace)[block.path(&db)].clone();
     let cache = cache_data(&db, workspace, "block", None, None).clone();
     assert_eq!(
@@ -1754,7 +1771,7 @@ fn resolved_texture_and_pack_queries_survive_body_edits_and_track_catalogs() {
     }
     assert_eq!(single, groups.groups);
     block.set_revision(
-        &mut db,
+        db.write(),
         source
             .replace("destroy_time\":1", "destroy_time\":2")
             .into(),
@@ -1768,7 +1785,7 @@ fn resolved_texture_and_pack_queries_survive_body_edits_and_track_catalogs() {
     assert_eq!(group, pack_feature_group(&db, workspace, block.path(&db)));
     assert_eq!(&groups, pack_feature_groups(&db, workspace));
     catalog.set_revision(
-        &mut db,
+        db.write(),
         r#"{"texture_data":{"demo":{"textures":"textures/a"}}}"#.into(),
     );
     assert_eq!(
@@ -1782,17 +1799,17 @@ fn resolved_texture_and_pack_queries_survive_body_edits_and_track_catalogs() {
     );
     // Extension probing and root changes also invalidate derived textures.
     let tga = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/textures/a.tga".into(),
         String::new().into(),
         false,
     );
-    workspace.set_files(&mut db, vec![block, catalog, z, tga]);
+    workspace.set_files(db.write(), vec![block, catalog, z, tga]);
     assert_eq!(
         cache_data(&db, workspace, "block", None, None).values["texturePath"],
         ["RP/textures/a.tga"]
     );
-    workspace.set_resource_pack(&mut db, Some("AlternateRP".into()));
+    workspace.set_resource_pack(db.write(), Some("AlternateRP".into()));
     assert_eq!(
         cache_data(&db, workspace, "block", None, None).values["texturePath"],
         ["AlternateRP/textures/a.png"]
@@ -1808,47 +1825,47 @@ fn block(identifier: &str, texture: &str) -> String {
 fn file_set_and_root_changes_match_a_fresh_build() {
     let mut db = IndexDatabase::default();
     let one = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/blocks/one.json".into(),
         block("demo:one", "one").into(),
         false,
     );
     let catalog = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/textures/terrain_texture.json".into(),
         r#"{"texture_data":{"one":{"textures":"textures/one"},"two":{"textures":"textures/two"}}}"#
             .into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![one, catalog]);
+    let workspace = workspace(db.write(), vec![one, catalog]);
     assert_matches_fresh(&db, workspace);
     let before = Arc::clone(&workspace.state(&db).facts.store);
 
     // Inventory: the image now exists, with sidecar and alternate extension.
     let png = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/textures/one.png".into(),
         String::new().into(),
         false,
     );
     let sidecar = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/textures/one.texture_set.json".into(),
         "{}".into(),
         false,
     );
-    workspace.set_files(&mut db, vec![one, catalog, png, sidecar]);
+    workspace.set_files(db.write(), vec![one, catalog, png, sidecar]);
     assert_matches_fresh(&db, workspace);
     assert_ne!(*before, *workspace.state(&db).facts.store);
 
     // Adding a dependent file resolves it against the retained catalogs.
     let two = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/blocks/two.json".into(),
         block("demo:two", "one").into(),
         false,
     );
-    workspace.set_files(&mut db, vec![one, catalog, png, sidecar, two]);
+    workspace.set_files(db.write(), vec![one, catalog, png, sidecar, two]);
     assert_matches_fresh(&db, workspace);
     assert_eq!(
         cache_data(
@@ -1863,7 +1880,7 @@ fn file_set_and_root_changes_match_a_fresh_build() {
     );
 
     // Removing the catalog leaves every block unresolved.
-    workspace.set_files(&mut db, vec![one, png, sidecar, two]);
+    workspace.set_files(db.write(), vec![one, png, sidecar, two]);
     assert_matches_fresh(&db, workspace);
     assert!(
         cache_data(&db, workspace, "block", None, Some("texturePath"))
@@ -1873,8 +1890,8 @@ fn file_set_and_root_changes_match_a_fresh_build() {
     );
 
     // Pack roots re-resolve everything.
-    workspace.set_files(&mut db, vec![one, catalog, png, sidecar, two]);
-    workspace.set_resource_pack(&mut db, Some("AlternateRP".into()));
+    workspace.set_files(db.write(), vec![one, catalog, png, sidecar, two]);
+    workspace.set_resource_pack(db.write(), Some("AlternateRP".into()));
     assert_matches_fresh(&db, workspace);
 }
 
@@ -1885,25 +1902,25 @@ fn an_edit_reads_only_its_file_and_keeps_every_other_table() {
         .map(|i| {
             let source = block(&format!("demo:b{i}"), "one");
             let path = format!("BP/blocks/b{i:03}.json");
-            SourceFile::new(&mut db, path, source.into(), false)
+            SourceFile::new(db.write(), path, source.into(), false)
         })
         .collect();
     files.push(SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/texts/en_US.lang".into(),
         "tile.demo:b1.name=One\n".into(),
         false,
     ));
     let edited = files[70];
     let path = edited.path(&db).clone();
-    let workspace = workspace(&mut db, files.clone());
+    let workspace = workspace(db.write(), files.clone());
     assert_matches_fresh(&db, workspace);
     let before = rows(&db, workspace);
     let index = Arc::clone(&index_snapshot(&db, workspace).index);
     let paths = Arc::clone(&workspace.state(&db).facts.paths);
     let parsed = Arc::clone(json_parse(&db, files[71]).document());
 
-    edited.set_revision(&mut db, block("demo:renamed", "one").into());
+    edited.set_revision(db.write(), block("demo:renamed", "one").into());
     assert_eq!(replaced(&before, &db, workspace), [path]);
     assert!(Arc::ptr_eq(&parsed, json_parse(&db, files[71]).document()));
     let next = &index_snapshot(&db, workspace).index;
@@ -1928,12 +1945,12 @@ fn body_edits_keep_the_schema_context() {
         )
     };
     let path = "BP/entities/one.json";
-    let file = SourceFile::new(&mut db, path.into(), body(1).into(), false);
-    let workspace = workspace(&mut db, vec![file]);
+    let file = SourceFile::new(db.write(), path.into(), body(1).into(), false);
+    let workspace = workspace(db.write(), vec![file]);
     let context = Arc::clone(&schema_context(&db, workspace).context);
     let snapshot = db.clone();
     for health in 2..6 {
-        file.set_revision(&mut db, body(health).into());
+        file.set_revision(db.write(), body(health).into());
         assert!(Arc::ptr_eq(
             &context,
             &schema_context(&db, workspace).context
@@ -1949,8 +1966,8 @@ fn body_edits_keep_the_schema_context() {
 fn strict_diagnostics_and_tolerant_facts_share_one_parse() {
     let mut db = IndexDatabase::default();
     let path = "BP/entities/one.json";
-    let file = SourceFile::new(&mut db, path.into(), entity("demo:one").into(), false);
-    let workspace = workspace(&mut db, vec![file]);
+    let file = SourceFile::new(db.write(), path.into(), entity("demo:one").into(), false);
+    let workspace = workspace(db.write(), vec![file]);
     let parsed = Arc::clone(parsed_document(&db, file).strict().unwrap());
     index_snapshot(&db, workspace);
     assert!(Arc::ptr_eq(&parsed, json_parse(&db, file).document()));
@@ -1960,7 +1977,7 @@ fn strict_diagnostics_and_tolerant_facts_share_one_parse() {
     ));
 
     file.set_revision(
-        &mut db,
+        db.write(),
         r#"{"minecraft:entity":{"description":{"identifier":"demo:edited",}}}"#.into(),
     );
     let parsed = parsed_document(&db, file);
@@ -1976,18 +1993,18 @@ fn strict_diagnostics_and_tolerant_facts_share_one_parse() {
 fn a_new_image_changes_only_the_files_that_name_it() {
     let mut db = IndexDatabase::default();
     let entity_file = SourceFile::new(
-        &mut db,
+        db.write(),
         "BP/entities/demo.json".into(),
         entity("demo:test").into(),
         false,
     );
     let client = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/entity/demo.json".into(),
         r#"{"minecraft:client_entity":{"description":{"identifier":"demo:test","textures":{"default":"textures/entity/demo"}}}}"#.into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![entity_file, client]);
+    let workspace = workspace(db.write(), vec![entity_file, client]);
     let texture = |db: &IndexDatabase| {
         let rows = rows(db, workspace);
         rows["RP/entity/demo.json"]
@@ -1998,8 +2015,8 @@ fn a_new_image_changes_only_the_files_that_name_it() {
     let before = rows(&db, workspace);
     assert_eq!(texture(&db), ["RP/textures/entity/demo.png"]);
     let path = "RP/textures/entity/demo.tga";
-    let image = SourceFile::new(&mut db, path.into(), "".into(), false);
-    workspace.set_files(&mut db, vec![entity_file, client, image]);
+    let image = SourceFile::new(db.write(), path.into(), "".into(), false);
+    workspace.set_files(db.write(), vec![entity_file, client, image]);
     assert_eq!(texture(&db), [path]);
     assert_eq!(replaced(&before, &db, workspace), ["RP/entity/demo.json"]);
 }
@@ -2016,10 +2033,10 @@ fn unsorted_projects_with_empty_files_match_and_warm_nothing_project_wide() {
                 entity(&format!("demo:e{i}"))
             };
             let path = format!("BP/entities/e{i:03}.json");
-            SourceFile::new(&mut db, path, source.into(), false)
+            SourceFile::new(db.write(), path, source.into(), false)
         })
         .collect();
-    let workspace = workspace(&mut db, files.clone());
+    let workspace = workspace(db.write(), files.clone());
     for &file in &files {
         warm_file(&db, workspace, file);
     }
@@ -2028,8 +2045,8 @@ fn unsorted_projects_with_empty_files_match_and_warm_nothing_project_wide() {
     assert!(state.graph.get().is_none() && state.references.get().is_none());
     assert!(state.snapshot.get().is_none());
     assert_matches_fresh(&db, workspace);
-    files[0].set_revision(&mut db, entity("demo:added").into());
-    files[1].set_revision(&mut db, "".into());
+    files[0].set_revision(db.write(), entity("demo:added").into());
+    files[1].set_revision(db.write(), "".into());
     assert_matches_fresh(&db, workspace);
 }
 
@@ -2041,12 +2058,12 @@ fn growing_and_shrinking_projects_keep_path_order() {
         .map(|i| {
             let source = block("demo:shared", "textures/shared");
             let path = format!("BP/blocks/{i:04}.json");
-            SourceFile::new(&mut db, path, source.into(), false)
+            SourceFile::new(db.write(), path, source.into(), false)
         })
         .collect();
-    let workspace = workspace(&mut db, vec![]);
+    let workspace = workspace(db.write(), vec![]);
     for len in [64, 65, 1024, 1025, 1024, 65, 64] {
-        workspace.set_files(&mut db, files[..len].to_vec());
+        workspace.set_files(db.write(), files[..len].to_vec());
         let expected: Vec<_> = files[..len]
             .iter()
             .rev()
@@ -2073,7 +2090,7 @@ fn catalog_language_and_new_file_edits_touch_only_what_they_change() {
     let mut db = IndexDatabase::default();
     let mut files = Vec::new();
     let mut entries = Vec::new();
-    let mut add = |db: &mut IndexDatabase, path: String, text: String| {
+    let mut add = |db: &mut IndexInputs, path: String, text: String| {
         let file = SourceFile::new(db, path, text.into(), false);
         files.push(file);
         file
@@ -2081,26 +2098,26 @@ fn catalog_language_and_new_file_edits_touch_only_what_they_change() {
     for i in 0..80 {
         let name = format!("tex_{i:03}");
         let path = format!("BP/blocks/b_{i:03}.json");
-        add(&mut db, path, block(&format!("demo:b_{i:03}"), &name));
+        add(db.write(), path, block(&format!("demo:b_{i:03}"), &name));
         let path = format!("RP/textures/blocks/b_{i:03}.png");
-        add(&mut db, path, String::new());
+        add(db.write(), path, String::new());
         entries.push(format!(
             r#""{name}":{{"textures":"textures/blocks/b_{i:03}"}}"#
         ));
     }
     let atlas_text = format!(r#"{{"texture_data":{{{}}}}}"#, entries.join(","));
     let atlas_path = "RP/textures/terrain_texture.json";
-    let atlas = add(&mut db, atlas_path.into(), atlas_text.clone());
+    let atlas = add(db.write(), atlas_path.into(), atlas_text.clone());
     let lang_text = "tile.demo:b_000.name=Zero\ntile.demo:b_001.name=One\n";
-    let lang = add(&mut db, "RP/texts/en_US.lang".into(), lang_text.into());
-    let workspace = workspace(&mut db, files.clone());
-    workspace.set_namespace(&mut db, Some("demo".into()));
+    let lang = add(db.write(), "RP/texts/en_US.lang".into(), lang_text.into());
+    let workspace = workspace(db.write(), files.clone());
+    workspace.set_namespace(db.write(), Some("demo".into()));
     assert_matches_fresh(&db, workspace);
 
     // One key of the atlas, which one block names.
     let before = rows(&db, workspace);
     let edit = atlas_text.replace("textures/blocks/b_005", "textures/blocks/b_006");
-    atlas.set_revision(&mut db, edit.into());
+    atlas.set_revision(db.write(), edit.into());
     assert_eq!(
         replaced(&before, &db, workspace),
         ["BP/blocks/b_005.json", atlas_path]
@@ -2111,7 +2128,7 @@ fn catalog_language_and_new_file_edits_touch_only_what_they_change() {
     let before = rows(&db, workspace);
     let index = Arc::clone(&index_snapshot(&db, workspace).index);
     let paths = Arc::clone(&workspace.state(&db).facts.paths);
-    lang.set_revision(&mut db, lang_text.replace("Zero", "Nought").into());
+    lang.set_revision(db.write(), lang_text.replace("Zero", "Nought").into());
     assert!(replaced(&before, &db, workspace)
         .iter()
         .all(|path| path == "RP/texts/en_US.lang"));
@@ -2126,9 +2143,9 @@ fn catalog_language_and_new_file_edits_touch_only_what_they_change() {
     // A new entity.
     let before = rows(&db, workspace);
     let path = "BP/entities/new.json";
-    let added = SourceFile::new(&mut db, path.into(), entity("demo:new").into(), false);
+    let added = SourceFile::new(db.write(), path.into(), entity("demo:new").into(), false);
     files.push(added);
-    workspace.set_files(&mut db, files);
+    workspace.set_files(db.write(), files);
     assert!(replaced(&before, &db, workspace).is_empty());
     assert_eq!(
         cache_data(&db, workspace, "entity", None, Some("identifier")).values["identifier"],
@@ -2147,19 +2164,19 @@ fn commands(db: &IndexDatabase, file: SourceFile) -> std::sync::Weak<impl Sized 
 #[test]
 fn dropped_branches_leave_nothing_in_the_database_they_came_from() {
     let mut db = IndexDatabase::default();
-    let file = SourceFile::new(&mut db, COMMANDS.into(), "say master".into(), false);
-    let workspace = workspace(&mut db, vec![file]);
+    let file = SourceFile::new(db.write(), COMMANDS.into(), "say master".into(), false);
+    let workspace = workspace(db.write(), vec![file]);
     let master = commands(&db, file);
     let index = Arc::clone(&index_snapshot(&db, workspace).index);
     let mut held = Vec::new();
     for i in 0..50 {
         let mut branch = db.clone();
-        file.set_revision(&mut branch, format!("say {i}").into());
+        file.set_revision(branch.write(), format!("say {i}").into());
         held.push(commands(&branch, file));
         // A branch of the branch, and one more text on it.
         let mut second = branch.clone();
         assert!(held[held.len() - 1].ptr_eq(&commands(&second, file)));
-        file.set_revision(&mut second, format!("say again {i}").into());
+        file.set_revision(second.write(), format!("say again {i}").into());
         held.push(commands(&second, file));
         index_snapshot(&second, workspace);
         assert_eq!(file.revision(&branch).as_ref(), format!("say {i}"));
@@ -2176,12 +2193,12 @@ fn replaced_results_go_with_the_first_read_or_clone_after_any_number_of_writes()
     let files: Vec<_> = (0..200)
         .map(|i| {
             let path = format!("BP/functions/f{i:03}.mcfunction");
-            SourceFile::new(&mut db, path, format!("say {i}").into(), false)
+            SourceFile::new(db.write(), path, format!("say {i}").into(), false)
         })
         .collect();
     let read =
         |db: &IndexDatabase| -> Vec<_> { files.iter().map(|file| commands(db, *file)).collect() };
-    let edit = |db: &mut IndexDatabase, text: &str| {
+    let edit = |db: &mut IndexInputs, text: &str| {
         // One borrow of the sources, as when an owner syncs all of them.
         let sources: &mut salp_source::Database = db;
         for file in &files[1..] {
@@ -2189,13 +2206,13 @@ fn replaced_results_go_with_the_first_read_or_clone_after_any_number_of_writes()
         }
     };
     let first = read(&db);
-    edit(&mut db, "say one");
+    edit(db.write(), "say one");
     let kept = commands(&db, files[0]);
     assert!(first[0].ptr_eq(&kept));
     assert!(first[1..].iter().all(|held| held.upgrade().is_none()));
 
     let second = read(&db);
-    edit(&mut db, "say two");
+    edit(db.write(), "say two");
     let snapshots: Vec<_> = (0..20).map(|_| db.clone()).collect();
     assert!(second[1..].iter().all(|held| held.upgrade().is_none()));
     // Snapshots of one text share its results, whoever reads first.
@@ -2203,7 +2220,7 @@ fn replaced_results_go_with_the_first_read_or_clone_after_any_number_of_writes()
     assert!(third.iter().zip(read(&db)).all(|(a, b)| a.ptr_eq(&b)));
 
     // A snapshot keeps its results, and only until it goes.
-    edit(&mut db, "say three");
+    edit(db.write(), "say three");
     read(&db);
     assert!(third.iter().all(|held| held.upgrade().is_some()));
     drop(snapshots);
@@ -2215,10 +2232,10 @@ fn replaced_results_go_with_the_first_read_or_clone_after_any_number_of_writes()
 fn indexing_keeps_no_parse_of_files_only_it_reads() {
     let mut db = IndexDatabase::default();
     let events = r#"{"minecraft:entity":{"description":{"identifier":"demo:one"},"events":{"go":{"queue_command":{"command":"/function demo:start"}}}}}"#;
-    let function = SourceFile::new(&mut db, COMMANDS.into(), "tag @s add a".into(), false);
+    let function = SourceFile::new(db.write(), COMMANDS.into(), "tag @s add a".into(), false);
     let path = "BP/entities/one.json";
-    let entity = SourceFile::new(&mut db, path.into(), events.into(), false);
-    let workspace = workspace(&mut db, vec![function, entity]);
+    let entity = SourceFile::new(db.write(), path.into(), events.into(), false);
+    let workspace = workspace(db.write(), vec![function, entity]);
     let kept = |db: &IndexDatabase, file| db.files.held(&db.source, file).is_some();
     let tags = |db: &IndexDatabase| {
         cache_data(db, workspace, "function", None, Some("entityTag")).values["entityTag"].clone()
@@ -2233,8 +2250,8 @@ fn indexing_keeps_no_parse_of_files_only_it_reads() {
 
     // The same holds for later texts, and a branch keeps its own answers.
     let snapshot = db.clone();
-    function.set_revision(&mut db, "tag @s add b".into());
-    entity.set_revision(&mut db, events.replace("start", "next").into());
+    function.set_revision(db.write(), "tag @s add b".into());
+    entity.set_revision(db.write(), events.replace("start", "next").into());
     assert_eq!(tags(&db), ["b"]);
     assert_eq!(calls(&db), ["BP/functions/demo/next.mcfunction"]);
     assert_eq!(tags(&snapshot), ["a"]);
@@ -2245,8 +2262,8 @@ fn indexing_keeps_no_parse_of_files_only_it_reads() {
     // What a reader kept is taken, and an editor's text is parsed for all.
     let held = Arc::clone(mcfunction_analysis(&db, function));
     assert!(Arc::ptr_eq(&held, &mcfunction_read(&db, function)));
-    function.set_revision(&mut db, "tag @s add c".into());
-    function.set_overlay(&mut db, true);
+    function.set_revision(db.write(), "tag @s add c".into());
+    function.set_overlay(db.write(), true);
     assert_eq!(tags(&db), ["c"]);
     assert!(kept(&db, function));
     assert!(Arc::ptr_eq(
@@ -2258,7 +2275,7 @@ fn indexing_keeps_no_parse_of_files_only_it_reads() {
 #[test]
 fn a_file_two_frontends_read_keeps_both_results() {
     let mut db = IndexDatabase::default();
-    let file = SourceFile::new(&mut db, COMMANDS.into(), "a.b=c".into(), false);
+    let file = SourceFile::new(db.write(), COMMANDS.into(), "a.b=c".into(), false);
     let commands = Arc::clone(mcfunction_analysis(&db, file));
     let lang = Arc::clone(lang_analysis(&db, file));
     assert!(Arc::ptr_eq(&commands, mcfunction_analysis(&db, file)));
@@ -2271,9 +2288,14 @@ fn snapshots_and_branches_keep_their_own_answers() {
     let mut db = IndexDatabase::default();
     let files = ["one", "two"].map(|name| {
         let path = format!("BP/entities/{name}.json");
-        SourceFile::new(&mut db, path, entity(&format!("demo:{name}")).into(), false)
+        SourceFile::new(
+            db.write(),
+            path,
+            entity(&format!("demo:{name}")).into(),
+            false,
+        )
     });
-    let workspace = workspace(&mut db, files.to_vec());
+    let workspace = workspace(db.write(), files.to_vec());
     let active = Arc::clone(&active_schema_context(&db, workspace, files[0]).context);
     let index = Arc::clone(&index_snapshot(&db, workspace).index);
     let snapshot = db.clone();
@@ -2283,11 +2305,11 @@ fn snapshots_and_branches_keep_their_own_answers() {
     ));
 
     // Neither of these has been read since its write when it is cloned.
-    files[0].set_revision(&mut db, entity("demo:left").into());
+    files[0].set_revision(db.write(), entity("demo:left").into());
     let unread = db.clone();
     let mut right = snapshot.clone();
-    files[0].set_revision(&mut right, entity("demo:right").into());
-    workspace.set_files(&mut right, vec![files[0]]);
+    files[0].set_revision(right.write(), entity("demo:right").into());
+    workspace.set_files(right.write(), vec![files[0]]);
 
     let names = |db: &IndexDatabase| {
         cache_data(db, workspace, "entity", None, Some("identifier")).values["identifier"].clone()
@@ -2316,10 +2338,15 @@ fn a_clone_that_indexes_in_the_background_answers_for_the_live_database() {
     let files: Vec<_> = (0..8)
         .map(|i| {
             let path = format!("BP/entities/e{i}.json");
-            SourceFile::new(&mut db, path, entity(&format!("demo:e{i}")).into(), false)
+            SourceFile::new(
+                db.write(),
+                path,
+                entity(&format!("demo:e{i}")).into(),
+                false,
+            )
         })
         .collect();
-    let workspace = workspace(&mut db, files.clone());
+    let workspace = workspace(db.write(), files.clone());
     for (round, file) in files[..3].iter().enumerate() {
         let reader = db.clone();
         let index = std::thread::spawn(move || {
@@ -2332,7 +2359,7 @@ fn a_clone_that_indexes_in_the_background_answers_for_the_live_database() {
         .join()
         .unwrap();
         assert!(Arc::ptr_eq(&index, &index_snapshot(&db, workspace).index));
-        file.set_revision(&mut db, entity(&format!("demo:r{round}")).into());
+        file.set_revision(db.write(), entity(&format!("demo:r{round}")).into());
         assert_matches_fresh(&db, workspace);
     }
 }
@@ -2343,10 +2370,15 @@ fn replacing_a_project_keeps_shared_facts_and_drops_foreign_ones() {
     let mut files: Vec<_> = (0..200)
         .map(|i| {
             let path = format!("BP/entities/e{i:03}.json");
-            SourceFile::new(&mut db, path, entity(&format!("demo:e{i}")).into(), false)
+            SourceFile::new(
+                db.write(),
+                path,
+                entity(&format!("demo:e{i}")).into(),
+                false,
+            )
         })
         .collect();
-    let workspace = workspace(&mut db, files.clone());
+    let workspace = workspace(db.write(), files.clone());
     let inputs = |files: &[SourceFile]| IndexWorkspaceInputs {
         behavior_pack: Some("BP".into()),
         resource_pack: Some("RP".into()),
@@ -2358,7 +2390,7 @@ fn replacing_a_project_keeps_shared_facts_and_drops_foreign_ones() {
     let members = workspace.membership_generation(&db);
 
     // The same project again.
-    workspace.replace(&mut db, inputs(&files));
+    workspace.replace(db.write(), inputs(&files));
     assert_eq!(workspace.membership_generation(&db), members);
     assert!(replaced(&before, &db, workspace).is_empty());
 
@@ -2367,7 +2399,7 @@ fn replacing_a_project_keeps_shared_facts_and_drops_foreign_ones() {
     let mut next = inputs(&files);
     next.namespace = Some("demo".into());
     next.keep = vec!["BP/**".into()];
-    workspace.replace(&mut db, next);
+    workspace.replace(db.write(), next);
     let relisted = workspace.membership_generation(&db);
     assert!(relisted > members);
     assert_eq!(replaced(&before, &db, workspace), [gone.path(&db).clone()]);
@@ -2381,21 +2413,21 @@ fn replacing_a_project_keeps_shared_facts_and_drops_foreign_ones() {
     let other: Vec<_> = (0..200)
         .map(|i| {
             let path = format!("BP/blocks/b{i:03}.json");
-            SourceFile::new(&mut db, path, block("demo:b", "one").into(), false)
+            SourceFile::new(db.write(), path, block("demo:b", "one").into(), false)
         })
         .collect();
-    workspace.replace(&mut db, inputs(&other));
+    workspace.replace(db.write(), inputs(&other));
     assert!(held.upgrade().is_none());
     assert_matches_fresh(&db, workspace);
 
     let held = Arc::downgrade(&index_snapshot(&db, workspace).index);
-    workspace.set_behavior_pack(&mut db, Some("Other".into()));
+    workspace.set_behavior_pack(db.write(), Some("Other".into()));
     assert!(held.upgrade().is_none());
     assert_matches_fresh(&db, workspace);
 
     let held = Arc::downgrade(&index_snapshot(&db, workspace).index);
     let members = workspace.membership_generation(&db);
-    workspace.set_root_uri(&mut db, "file:///elsewhere".into());
+    workspace.set_root_uri(db.write(), "file:///elsewhere".into());
     assert!(held.upgrade().is_none());
     assert!(workspace.membership_generation(&db) > members);
     assert_matches_fresh(&db, workspace);
@@ -2407,22 +2439,22 @@ fn replacing_a_project_keeps_shared_facts_and_drops_foreign_ones() {
 fn membership_generations_are_unique_across_branches() {
     let mut left = IndexDatabase::default();
     let files = ["a.json", "b.json"]
-        .map(|path| SourceFile::new(&mut left, path.into(), "{}".into(), false));
-    let workspace = workspace(&mut left, files.to_vec());
+        .map(|path| SourceFile::new(left.write(), path.into(), "{}".into(), false));
+    let workspace = workspace(left.write(), files.to_vec());
     let mut right = left.clone();
     let first = workspace.membership_generation(&left);
     assert_eq!(first, workspace.membership_generation(&right));
     // Texts and settings are no part of it.
-    files[0].set_revision(&mut left, "[]".into());
-    workspace.set_keep(&mut left, vec!["a".into()]);
-    workspace.set_files(&mut left, files.to_vec());
+    files[0].set_revision(left.write(), "[]".into());
+    workspace.set_keep(left.write(), vec!["a".into()]);
+    workspace.set_files(left.write(), files.to_vec());
     assert_eq!(first, workspace.membership_generation(&left));
-    workspace.set_files(&mut left, vec![files[0]]);
-    workspace.set_files(&mut right, vec![files[1]]);
+    workspace.set_files(left.write(), vec![files[0]]);
+    workspace.set_files(right.write(), vec![files[1]]);
     let stamps = [&left, &right].map(|db| workspace.membership_generation(db));
     assert!(stamps[0] != stamps[1] && !stamps.contains(&first));
     // Going back is a change too.
-    workspace.set_files(&mut left, files.to_vec());
+    workspace.set_files(left.write(), files.to_vec());
     assert!(workspace.membership_generation(&left) > stamps[0]);
 }
 
@@ -2430,32 +2462,32 @@ fn membership_generations_are_unique_across_branches() {
 fn files_that_trade_paths_keep_translation_uses_right() {
     let mut db = IndexDatabase::default();
     let mut file =
-        |path: &str, text: &str| SourceFile::new(&mut db, path.into(), text.into(), false);
+        |path: &str, text: &str| SourceFile::new(db.write(), path.into(), text.into(), false);
     let one = file("RP/ui/one.json", r#"{"a":"demo.quest.one"}"#);
     let two = file("RP/ui/two.json", r#"{"a":"demo.quest.two"}"#);
     let lang = file(
         "RP/texts/en_US.lang",
         "demo.quest.one=1\ndemo.quest.two=2\ndemo.quest.three=3\n",
     );
-    let workspace = workspace(&mut db, vec![one, two, lang]);
-    workspace.set_namespace(&mut db, Some("demo".into()));
-    workspace.set_built(&mut db, Some(true));
+    let workspace = workspace(db.write(), vec![one, two, lang]);
+    workspace.set_namespace(db.write(), Some("demo".into()));
+    workspace.set_built(db.write(), Some(true));
     let unused = |db: &IndexDatabase| -> Vec<String> {
         let index = &index_snapshot(db, workspace).index;
         let names = index.unreferenced_translations().iter();
         names.map(str::to_owned).collect()
     };
     assert_eq!(unused(&db), ["demo.quest.three"]);
-    one.set_path(&mut db, "RP/ui/two.json".into());
-    two.set_path(&mut db, "RP/ui/one.json".into());
+    one.set_path(db.write(), "RP/ui/two.json".into());
+    two.set_path(db.write(), "RP/ui/one.json".into());
     assert_eq!(unused(&db), ["demo.quest.three"]);
     assert_matches_fresh(&db, workspace);
     // Out of the project's texts, and back.
-    one.set_path(&mut db, "node_modules/x/two.json".into());
+    one.set_path(db.write(), "node_modules/x/two.json".into());
     assert_eq!(unused(&db), ["demo.quest.one", "demo.quest.three"]);
     assert_matches_fresh(&db, workspace);
-    one.set_path(&mut db, "RP/ui/three.json".into());
-    two.set_revision(&mut db, r#"{"a":"demo.quest.three"}"#.into());
+    one.set_path(db.write(), "RP/ui/three.json".into());
+    two.set_revision(db.write(), r#"{"a":"demo.quest.three"}"#.into());
     assert_eq!(unused(&db), ["demo.quest.two"]);
     assert_matches_fresh(&db, workspace);
 }
@@ -2465,31 +2497,14 @@ fn a_file_hidden_by_another_at_its_path_appears_once_it_moves() {
     let mut db = IndexDatabase::default();
     let path = "BP/entities/one.json";
     let [hidden, shown] = ["demo:hidden", "demo:shown"]
-        .map(|name| SourceFile::new(&mut db, path.into(), entity(name).into(), false));
-    let workspace = workspace(&mut db, vec![hidden, shown]);
+        .map(|name| SourceFile::new(db.write(), path.into(), entity(name).into(), false));
+    let workspace = workspace(db.write(), vec![hidden, shown]);
     let names = |db: &IndexDatabase| {
         cache_data(db, workspace, "entity", None, Some("identifier")).values["identifier"].clone()
     };
     assert_eq!(names(&db), ["demo:shown"]);
-    hidden.set_path(&mut db, "BP/entities/two.json".into());
+    hidden.set_path(db.write(), "BP/entities/two.json".into());
     assert_eq!(names(&db), ["demo:hidden", "demo:shown"]);
-    assert_matches_fresh(&db, workspace);
-}
-
-#[test]
-fn words_follow_the_pack_a_file_is_in() {
-    let mut db = IndexDatabase::default();
-    let mut file =
-        |path: &str, text: &str| SourceFile::new(&mut db, path.into(), text.into(), false);
-    // Only the user interface of a resource pack names textures in its text.
-    let files = vec![
-        file("other/ui/hud.json", r#"{"a":"textures/items/hat"}"#),
-        file("other/textures/items/hat.png", ""),
-    ];
-    let workspace = workspace(&mut db, files);
-    pack_unused_files(&db, workspace);
-    name_words(&db, workspace.files(&db)[0], false);
-    workspace.set_resource_pack(&mut db, Some("other".into()));
     assert_matches_fresh(&db, workspace);
 }
 
@@ -2497,22 +2512,39 @@ fn words_follow_the_pack_a_file_is_in() {
 fn a_new_generator_may_use_every_translation() {
     let mut db = IndexDatabase::default();
     let lang = SourceFile::new(
-        &mut db,
+        db.write(),
         "RP/texts/en_US.lang".into(),
         "demo.quest.a=A".into(),
         false,
     );
-    let workspace = workspace(&mut db, vec![lang]);
-    workspace.set_namespace(&mut db, Some("demo".into()));
+    let workspace = workspace(db.write(), vec![lang]);
+    workspace.set_namespace(db.write(), Some("demo".into()));
     let unused = |db: &IndexDatabase| {
         let index = &index_snapshot(db, workspace).index;
         index.unreferenced_translations().iter().count()
     };
     assert_eq!(unused(&db), 1);
     let path = "BP/entities/made.gen.ts";
-    let generator = SourceFile::new(&mut db, path.into(), "".into(), false);
-    workspace.set_files(&mut db, vec![lang, generator]);
+    let generator = SourceFile::new(db.write(), path.into(), "".into(), false);
+    workspace.set_files(db.write(), vec![lang, generator]);
     assert_eq!(unused(&db), 0);
+    assert_matches_fresh(&db, workspace);
+}
+
+#[test]
+fn words_follow_the_pack_a_file_is_in() {
+    let mut db = IndexDatabase::default();
+    let mut file =
+        |path: &str, text: &str| SourceFile::new(db.write(), path.into(), text.into(), false);
+    // Only the user interface of a resource pack names textures in its text.
+    let files = vec![
+        file("other/ui/hud.json", r#"{"a":"textures/items/hat"}"#),
+        file("other/textures/items/hat.png", ""),
+    ];
+    let workspace = workspace(db.write(), files);
+    pack_unused_files(&db, workspace);
+    name_words(&db, workspace.files(&db)[0], false);
+    workspace.set_resource_pack(db.write(), Some("other".into()));
     assert_matches_fresh(&db, workspace);
 }
 
@@ -2529,8 +2561,8 @@ fn random_edits_on_branches_match_fresh_databases() {
             (x >> 20) as usize % n
         };
         let mut db = IndexDatabase::default();
-        let workspace = workspace(&mut db, Vec::new());
-        workspace.set_namespace(&mut db, Some("demo".into()));
+        let workspace = workspace(db.write(), Vec::new());
+        workspace.set_namespace(db.write(), Some("demo".into()));
         let mut branches: Vec<IndexDatabase> = Vec::new();
         for step in 0..120 {
             let (path, texts) = &pool[random(pool.len())];
@@ -2542,7 +2574,7 @@ fn random_edits_on_branches_match_fresh_databases() {
             match (action, at) {
                 (0..=7, Some(at)) if path.ends_with(".mcstructure") => {
                     let bytes = (!text.is_empty()).then(|| jigsaw_bytes(text));
-                    files[at].set_bytes(&mut db, bytes);
+                    files[at].set_bytes(db.write(), bytes);
                 }
                 (0..=7, Some(at)) => {
                     let before = files[at].revision(&db).clone();
@@ -2550,16 +2582,21 @@ fn random_edits_on_branches_match_fresh_databases() {
                     if action < 5 {
                         edit(&mut db, files[at], text);
                     } else {
-                        files[at].set_revision(&mut db, text);
+                        files[at].set_revision(db.write(), text);
                     }
                 }
                 (0..=8, None) => {
-                    files.push(SourceFile::new(&mut db, (*path).into(), text.into(), false));
-                    workspace.set_files(&mut db, files);
+                    files.push(SourceFile::new(
+                        db.write(),
+                        (*path).into(),
+                        text.into(),
+                        false,
+                    ));
+                    workspace.set_files(db.write(), files);
                 }
                 (8, Some(at)) => {
                     files.swap_remove(at);
-                    workspace.set_files(&mut db, files);
+                    workspace.set_files(db.write(), files);
                 }
                 (9 | 10, None) if !files.is_empty() => {
                     rename(&mut db, files[random(files.len())], path);
@@ -2573,19 +2610,19 @@ fn random_edits_on_branches_match_fresh_databases() {
                 (11, Some(at)) => {
                     // A build changed this file. Its output stands for it, or
                     // is already stale.
-                    let output = SourceFile::new(&mut db, (*path).into(), text.into(), false);
+                    let output = SourceFile::new(db.write(), (*path).into(), text.into(), false);
                     let mut outputs = workspace.built_outputs(&db).clone();
                     outputs.retain(|output| output.path(&db) != path);
                     outputs.push(output);
-                    workspace.set_built_outputs(&mut db, outputs);
+                    workspace.set_built_outputs(db.write(), outputs);
                     if random(2) == 0 {
                         files[at] = output;
-                        workspace.set_files(&mut db, files);
+                        workspace.set_files(db.write(), files);
                     }
                 }
                 (12, _) => {
                     let built = [None, Some(false), Some(true)][random(3)];
-                    workspace.set_built(&mut db, built);
+                    workspace.set_built(db.write(), built);
                 }
                 (13, _) => {
                     let mut inputs = workspace.state(&db).inputs().clone();
@@ -2597,7 +2634,7 @@ fn random_edits_on_branches_match_fresh_databases() {
                     .clone();
                     inputs.namespace = (random(6) != 0).then(|| "demo".into());
                     inputs.config_only = random(8) == 0;
-                    workspace.replace(&mut db, inputs);
+                    workspace.replace(db.write(), inputs);
                 }
                 (16, _) => {
                     // A template with the outputs that hold its text, or none.
@@ -2609,7 +2646,7 @@ fn random_edits_on_branches_match_fresh_databases() {
                         fragments.push(((*path).into(), users));
                         fragments.sort_by(|a, b| a.0.cmp(&b.0));
                     }
-                    workspace.set_fragments(&mut db, fragments);
+                    workspace.set_fragments(db.write(), fragments);
                 }
                 (17, Some(at)) => {
                     // Two files at one path: the last counts.
@@ -2623,7 +2660,7 @@ fn random_edits_on_branches_match_fresh_databases() {
                     let outputs = workspace.built_outputs(&db);
                     if !outputs.is_empty() {
                         let output = outputs[random(outputs.len())];
-                        output.set_revision(&mut db, text.into());
+                        output.set_revision(db.write(), text.into());
                     }
                 }
                 (14, _) if branches.len() < 3 => branches.push(db.clone()),
@@ -2654,8 +2691,8 @@ fn random_edits_on_branches_match_fresh_databases() {
 fn a_broken_file_keeps_its_names_until_it_is_valid_again() {
     let mut db = IndexDatabase::default();
     let path = "BP/entities/cow.json";
-    let file = SourceFile::new(&mut db, path.into(), entity("demo:cow").into(), true);
-    let workspace = workspace(&mut db, vec![file]);
+    let file = SourceFile::new(db.write(), path.into(), entity("demo:cow").into(), true);
+    let workspace = workspace(db.write(), vec![file]);
     let names = |db: &IndexDatabase| {
         let mut data = index_snapshot(db, workspace)
             .index
@@ -2673,7 +2710,7 @@ fn a_broken_file_keeps_its_names_until_it_is_valid_again() {
     edit(&mut db, file, entity("demo:pig"));
     assert_eq!(names(&db), ["demo:pig"]);
     // Text from disk says what the names are, broken or not.
-    file.set_revision(&mut db, "{".into());
+    file.set_revision(db.write(), "{".into());
     assert!(names(&db).is_empty());
     edit(&mut db, file, "{{");
     assert!(names(&db).is_empty());
@@ -2683,7 +2720,7 @@ fn a_broken_file_keeps_its_names_until_it_is_valid_again() {
 fn detached_parses_go_with_their_snapshot() {
     let mut db = IndexDatabase::default();
     let mut file =
-        |path: &str, text: &str| SourceFile::new(&mut db, path.into(), text.into(), false);
+        |path: &str, text: &str| SourceFile::new(db.write(), path.into(), text.into(), false);
     let lang = file("a.lang", "a=b");
     let json = file("a.json", "[1]");
     let commands = file(COMMANDS, "say a");
@@ -2727,15 +2764,15 @@ fn a_file_first_read_after_a_snapshot_has_its_own_results_on_each_side() {
     for neighbour in [false, true] {
         for snapshot_first in [false, true] {
             let mut db = IndexDatabase::default();
-            let other = SourceFile::new(&mut db, "a.lang".into(), "a=b".into(), false);
-            let file = SourceFile::new(&mut db, COMMANDS.into(), "say old".into(), false);
-            let json = SourceFile::new(&mut db, "a.json".into(), "[1]".into(), false);
+            let other = SourceFile::new(db.write(), "a.lang".into(), "a=b".into(), false);
+            let file = SourceFile::new(db.write(), COMMANDS.into(), "say old".into(), false);
+            let json = SourceFile::new(db.write(), "a.json".into(), "[1]".into(), false);
             if neighbour {
                 lang_analysis(&db, other);
             }
             let snapshot = db.clone();
-            file.set_revision(&mut db, "say new".into());
-            json.set_revision(&mut db, "[2]".into());
+            file.set_revision(db.write(), "say new".into());
+            json.set_revision(db.write(), "[2]".into());
             let check = |db: &IndexDatabase| {
                 for file in [file, json] {
                     let text = file.revision(db);
@@ -2757,15 +2794,15 @@ fn a_file_first_read_after_a_snapshot_has_its_own_results_on_each_side() {
 fn branches_adding_different_files_at_one_index_keep_their_own_results() {
     for neighbour in [false, true] {
         let mut left = IndexDatabase::default();
-        let first = SourceFile::new(&mut left, "a.lang".into(), "a=b".into(), false);
+        let first = SourceFile::new(left.write(), "a.lang".into(), "a=b".into(), false);
         if neighbour {
             lang_analysis(&left, first);
         }
         let mut right = left.clone();
-        let add = |db: &mut IndexDatabase, text: &str| {
+        let add = |db: &mut IndexInputs, text: &str| {
             SourceFile::new(db, COMMANDS.into(), text.into(), false)
         };
-        let (one, two) = (add(&mut left, "say 1"), add(&mut right, "say 2"));
+        let (one, two) = (add(left.write(), "say 1"), add(right.write(), "say 2"));
         assert_eq!(one, two);
         assert_eq!(
             mcfunction_analysis(&left, one).ast().revision().as_ref(),

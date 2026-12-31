@@ -192,7 +192,7 @@ impl Analysis {
         Ok(JsonEditorModelJob {
             db: self.db.clone(),
             workspace: self.project_input(uri),
-            superseded: self.superseded(),
+            superseded: self.db.superseded(),
             uri: uri.into(),
             revision: self.project_revision(),
             source,

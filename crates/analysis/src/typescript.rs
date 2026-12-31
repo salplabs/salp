@@ -1166,10 +1166,14 @@ mod tests {
         let project = analysis.project.as_mut().unwrap();
         for index in 0..crate::project::JOURNAL_LIMIT {
             let text = format!("{{\"value\":{index}}}");
-            project.set_disk(&mut analysis.db, "BP/data.json".into(), Some(text.into()));
+            project.set_disk(
+                analysis.db.write(),
+                "BP/data.json".into(),
+                Some(text.into()),
+            );
         }
         project.set_disk(
-            &mut analysis.db,
+            analysis.db.write(),
             helper.into(),
             Some("export const count = 9;".into()),
         );
