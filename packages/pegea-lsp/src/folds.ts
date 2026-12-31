@@ -35,7 +35,10 @@ export function showFolds(
     undefined,
     LONGEST_EXAMINED
   )
-  folds.listeners.push(view.requestRender)
+  // Their arrows only show under the pointer, and entering the gutter draws anyway.
+  folds.listeners.push(() => {
+    if (view.canvas.matches(':hover')) view.requestRender()
+  })
   view.foldSource = line => {
     const { text } = file.document
     const fold = folds.nearest(text.lineStart(line), 1)

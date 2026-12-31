@@ -141,6 +141,7 @@ it('colors what continues a name like the server will', async () => {
 
 it('draws again only if other lines can be folded', async () => {
   const { view, edit, framesOf } = await open('a {\nb\n}\nc\nd', { foldingRangeProvider: true })
+  const isHovered = vi.spyOn(view.canvas, 'matches').mockReturnValue(true)
   expect(await framesOf(FOLDS, [{ startLine: 0, endLine: 2 }])).toBe(1)
   expect(view.foldSource!(0)).toBe(2)
   // A line more inside of it, and it is as long as the server will say.
@@ -151,6 +152,14 @@ it('draws again only if other lines can be folded', async () => {
   expect(await framesOf(FOLDS, null)).toBe(1)
   expect(await framesOf(FOLDS, [])).toBe(0)
   expect(view.foldSource!(0)).toBe(0)
+  // Nobody sees them without the pointer, and they are there as soon as it comes.
+  isHovered.mockReturnValue(false)
+  expect(await framesOf(FOLDS, [{ startLine: 1, endLine: 2 }])).toBe(0)
+  const arrows = () => view.canvas.textContent.split('⌄').length - 1
+  expect(arrows()).toBe(0)
+  view.canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 1, clientY: 1 }))
+  view.flush()
+  expect(arrows()).toBe(1)
 })
 
 it('keeps the last of the folds that start in one line', async () => {
