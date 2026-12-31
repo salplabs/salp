@@ -6,28 +6,28 @@ The installed `solid-js` package explains Solid itself: `CHEATSHEET.md` lists ev
 
 ## State
 
-- **One owner per file.** Components show documents, undo history and saves; they never keep their own copy. Use `resource.read()` in JSX and `resource.snapshot()` in a command.
-- **Read signals where they are.** Give a component the model that owns the signals, such as `SourceControl`, and call `scm.busy()`. Don't add a layer that passes the same values on, and don't keep a plain copy that you publish as `{ ...draft }`: every reader updates for every field. Use one signal per value and `createStore` for a form. For state that starts over with a project, use `createSignal(() => (revision(), null))`.
-- **State is read, not published.** Where an object reads better than functions, such as for a row or the shell's `state`, write getters: `get title() { return thread().title }`. In the setup of a component or hook, don't copy it with `{ ...state }` and don't destructure it: the copy never updates (`salp/no-state-copy`).
+- **`app/` holds state and logic, `solid/` holds components.** `solid/` imports `app/`, never the other way round (`salp/no-solid-in-app`).
+- **One owner per file.** Components show documents, undo history and saves; they never keep their own copy. Use `resource.read()` in JSX and `resource.snapshot()` in a command. Change a document with `edit`, and use `commit` only for a whole new text.
+- **Name both parts of a signal** where you make it: `const [busy, setBusy] = createSignal(false)` (`salp/no-signal-tuple`). Return `busy` and a command such as `close()`. Return the setter only if another module has to write the value.
+- **Read signals where they are.** Give a component the model that owns the signals, such as `SourceControl`, and call `scm.busy()`. Don't add a layer that passes the same values on. Use one signal per value and `createStore` for a form. For state that starts over with a project, use `createSignal(() => (revision(), null))`.
+- **Publish only what a command must read at once.** Solid applies a change later, so the owner of such a value keeps it and publishes it: `Cell` for one value, `EditorGroupStore` for the tabs.
+- **Write getters for state that looks like an object.** Where an object reads better than functions, such as for a row or the shell's `state`, write getters: `get title() { return thread().title }`. In the setup of a component or hook, don't copy it with `{ ...state }` and don't destructure it: the copy never updates (`salp/no-state-copy`).
 - **Call the service.** A model offers the service it shows (`ui.agent.stop(id)`) and has functions of its own only for what the service doesn't do. There is no list of command types to dispatch.
-- **Look up by id in a map.** When rows, tabs or threads find something by id, make one `createMemo(() => new Map(…))` where the list lives. `list().find(…)` in a component searches the whole list for each reader, each time the list changes.
+- **Look up by id in a map.** When rows, tabs or threads find something by id, make one `createMemo(() => new Map(…))` where the list lives. `list().find(…)` in a component searches the whole list for each reader.
 - **Test what a change reaches.** `followChanges` in `solid/testState.ts` names every value that a change updated, so a new panel can check that nothing else did.
 - **Keep list items the same object.** Make them with `mapArray` and a key, and give them getters, so that a change reaches one row and focus stays where it is.
-- **An effect runs again even if its value is the same.** When it resets something, such as a draft when a dialog opens, read the value through a memo: `createEffect(createMemo(() => props.state.open), …)`.
-- **Set the initial value when you create a signal or store.** Don't write to it later in the same setup.
 - **Effects have two parts**, `createEffect(compute, apply)`. Read every value in `compute`. If you return a whole store and read its fields in `apply`, the effect won't run when they change.
 - **Clean up in `onSettled`.** Return a cleanup function for every listener, timer and observer.
 - **Read a JSX slot once.** To check whether a slot is filled and also render it, use `children(() => props.children)`. Each read can create the content again.
 - **Load data with `createMemo(() => promise)`**, and show it inside `Loading` and `Errored`. Use `refresh` to try again. Give the memo a `loadingValue` if setup code reads it straight away.
-- **After an `await`, check that the project and file are still the same**, or use `CapturedOperation`. An answer for a closed file must never show up in the next one.
+- **After an `await`, check that the project and file are still the same**, or use `captureProjectOperation`. An answer for a closed file must never show up in the next one.
 - **Use `createOptimistic` only for state you can undo.** Never show a file as saved before it is.
-- Solid freezes objects in stores. Wrap class instances and other data you don't want tracked in `markRaw`.
-- **Publish long lists raw** (`markRaw`), and keep each item the same object until it changes. A store creates a signal for every field that someone reads.
+- **Publish long lists raw** (`markRaw`), and keep each item the same object until it changes. A store creates a signal for every field that someone reads. It also freezes what you put in, so class instances need `markRaw` as well.
 - Never hide a Solid warning. It points to a bug.
 
 ## Loading
 
-- Studios load when someone opens one. `apps/ide/build/check_web_build.mjs` fails the build if one ends up in the startup code.
+- Studios load when someone opens one. `apps/ide/build/checkWebBuild.mjs` fails the build if one ends up in the startup code.
 - Show a loading state only where something is loading, not over the whole app.
 
 ## Components
