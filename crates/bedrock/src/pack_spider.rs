@@ -1431,7 +1431,15 @@ fn key_links(
                             && reads_values(other.source)
                             && other_paths.contains(path)
                     });
-                if !named_like_target || &entry.cache_key == key {
+                let takes_reference = if !named_like_target {
+                    true
+                } else if kind == file_type {
+                    // `name:parent`: the parent refers, the name doesn't.
+                    &entry.cache_key != key
+                } else {
+                    &entry.cache_key == key
+                };
+                if takes_reference {
                     add(
                         &entry.cache_key,
                         KeyLink::Names {

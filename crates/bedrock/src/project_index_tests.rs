@@ -2145,6 +2145,75 @@ fn entity_and_attachable_materials_link_their_material_files() {
 }
 
 #[test]
+fn a_geometry_that_inherits_is_named_before_the_colon() {
+    let index = crate::ProjectIndexSession::from_files(
+        Default::default(),
+        vec![
+            BedrockProjectFile {
+                path: "RP/entity/king.entity.json".into(),
+                source: r#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:king","geometry":{"default":"geometry.king"}}}}"#.into(),
+            },
+            BedrockProjectFile {
+                path: "RP/models/entity/king.json".into(),
+                source: r#"{"format_version":"1.8.0","geometry.king:geometry.knight":{"bones":[]}}"#.into(),
+            },
+            BedrockProjectFile {
+                path: "RP/models/entity/knight.json".into(),
+                source: r#"{"format_version":"1.8.0","geometry.knight":{"bones":[]}}"#.into(),
+            },
+        ],
+        salp_bedrock_catalog::PackRoots {
+            resource_pack: Some("RP".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        index.lightning_cache_data_for("geometry", None, Some("identifier")),
+        BTreeMap::from([(
+            "identifier".into(),
+            vec!["geometry.king".into(), "geometry.knight".into()]
+        )]),
+    );
+    let entity = "RP/entity/king.entity.json";
+    let used = "/minecraft:client_entity/description/geometry/default";
+    let declared = "/geometry.king:geometry.knight";
+    assert_eq!(
+        index
+            .definition_paths_for(entity, used)
+            .iter()
+            .map(|target| (target.path.as_str(), target.pointer.as_deref()))
+            .collect::<Vec<_>>(),
+        [("RP/models/entity/king.json", Some(declared))]
+    );
+    // References and rename see the use and the name half of the key.
+    let symbol = index
+        .typed_symbol_at(entity, used)
+        .expect("geometries are typed symbols");
+    assert_eq!(
+        index.typed_occurrences(&symbol),
+        [
+            (entity.to_owned(), used.to_owned()),
+            ("RP/models/entity/king.json".to_owned(), declared.to_owned()),
+        ]
+    );
+    // The base is in use through the model that inherits it.
+    let knight = crate::TypedSymbol {
+        value: "geometry.knight".into(),
+        ..symbol
+    };
+    assert_eq!(
+        index.typed_occurrences(&knight),
+        [
+            ("RP/models/entity/king.json".to_owned(), declared.to_owned()),
+            (
+                "RP/models/entity/knight.json".to_owned(),
+                "/geometry.knight".to_owned()
+            ),
+        ]
+    );
+}
+
+#[test]
 fn unwrapped_material_files_declare_their_materials_to_particles() {
     let index = crate::ProjectIndexSession::from_files(
         Default::default(),

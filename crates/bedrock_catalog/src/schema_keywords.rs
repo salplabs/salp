@@ -20,6 +20,8 @@ pub(crate) const COMPLETION_SET_KEYWORD: &str = "x-salp-completion-set";
 /// Marks a schema for something Minecraft no longer accepts: any value fails.
 /// A sibling `deprecationMessage` names the replacement.
 pub(crate) const REMOVED_KEYWORD: &str = "x-salp-removed";
+/// The lightning-cache key of the names a definition inherits from.
+const PARENT_KEY: &str = "parentIdentifier";
 
 use salp_json::{JsonPathSegment, JsonRead};
 use serde::{Deserialize, Serialize};
@@ -1680,9 +1682,37 @@ impl BedrockSchemaContext {
         self.settings.declared.get(query.declare.as_ref()?)
     }
 
+    /// `identifier` and what it inherits from, nearest first, such as the parent
+    /// of `geometry.king:geometry.knight`. Names nobody defines are in it too.
+    pub fn lineage(&self, kind: &str, identifier: &str) -> Vec<String> {
+        let mut lineage = vec![identifier.to_owned()];
+        let mut at = 0;
+        while let Some(name) = lineage.get(at) {
+            let parents = self.own_members(kind, name, PARENT_KEY);
+            for parent in parents.unwrap_or_default() {
+                // Models may inherit from each other in a circle.
+                if !lineage.contains(&parent) {
+                    lineage.push(parent);
+                }
+            }
+            at += 1;
+        }
+        lineage
+    }
+
+    /// The `key` values of `identifier` with those it inherits; `None` when
+    /// neither the project nor vanilla defines it or one of its parents.
+    pub fn members(&self, kind: &str, identifier: &str, key: &str) -> Option<Vec<String>> {
+        let mut members = Vec::new();
+        for name in self.lineage(kind, identifier) {
+            members.extend(self.own_members(kind, &name, key)?);
+        }
+        Some(members)
+    }
+
     /// The `key` values of `identifier`'s files, or of vanilla's definition;
     /// `None` when neither has it.
-    fn members(&self, kind: &str, identifier: &str, key: &str) -> Option<Vec<String>> {
+    fn own_members(&self, kind: &str, identifier: &str, key: &str) -> Option<Vec<String>> {
         self.references
             .as_ref()
             .and_then(|references| references.owned_values(kind, identifier, key))
@@ -1778,14 +1808,16 @@ impl BedrockSchemaContext {
                     None => {}
                     Some(through) => {
                         for owner in values(through) {
-                            let files = owners.paths(&owner);
-                            if files.len() == 0 {
-                                user.vanilla.extend(
-                                    self.members(&query.kind, &owner, &query.key)
-                                        .unwrap_or_default(),
-                                );
+                            for owner in self.lineage(&query.kind, &owner) {
+                                let files = owners.paths(&owner);
+                                if files.len() == 0 {
+                                    user.vanilla.extend(
+                                        self.own_members(&query.kind, &owner, &query.key)
+                                            .unwrap_or_default(),
+                                    );
+                                }
+                                user.files.extend(files.map(str::to_owned));
                             }
-                            user.files.extend(files.map(str::to_owned));
                         }
                     }
                 }
@@ -1804,24 +1836,25 @@ impl BedrockSchemaContext {
     fn owner_paths(&self, query: &IndexQuery) -> Option<Vec<String>> {
         let owner = query.owned_by.as_ref()?;
         let references = self.references.as_ref()?;
-        let defining = |kind: &str, key: &str, name: &str| {
-            let names = references.names(kind, key);
-            let paths: Vec<String> = names.paths(name).map(str::to_owned).collect();
-            paths
+        let defining = |name: &str| {
+            let names = references.names(&query.kind, "identifier");
+            let lineage = self.lineage(&query.kind, name);
+            let paths = lineage.iter().flat_map(|name| names.paths(name));
+            paths.map(str::to_owned).collect::<Vec<_>>()
         };
         let Some(used_by) = &query.used_by else {
-            return Some(defining(&query.kind, "identifier", owner));
+            return Some(defining(owner));
         };
         let mut owners = Vec::new();
         for kind in &used_by.kinds {
-            for path in defining(kind, &used_by.key, owner) {
+            for path in references.names(kind, &used_by.key).paths(owner) {
                 match &used_by.through {
                     Some(through) => {
-                        for name in references.reference_values(kind, Some(&path), through) {
-                            owners.extend(defining(&query.kind, "identifier", &name));
+                        for name in references.reference_values(kind, Some(path), through) {
+                            owners.extend(defining(&name));
                         }
                     }
-                    None if *kind == query.kind => owners.push(path),
+                    None if *kind == query.kind => owners.push(path.to_owned()),
                     None => {}
                 }
             }
@@ -1898,6 +1931,7 @@ impl BedrockSchemaContext {
         read(&query.kind, &query.key);
         if query.owned_by.is_some() {
             read(&query.kind, "identifier");
+            read(&query.kind, PARENT_KEY);
             if let Some(used_by) = &query.used_by {
                 read(&query.kind, TRANSFORMED_KEY);
                 for kind in &used_by.kinds {
