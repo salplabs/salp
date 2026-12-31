@@ -148,7 +148,10 @@ impl LineInfo<'_> {
             let characters = (utf16_column - run.utf16_start) / run.character_units();
             return run.byte_start + characters as usize * usize::from(run.character_bytes);
         }
-        (run.byte_end + (utf16_column - run.utf16_end) as usize).min(self.byte_len)
+        // A client can send any column, which 32 bits may not hold in bytes.
+        run.byte_end
+            .saturating_add((utf16_column - run.utf16_end) as usize)
+            .min(self.byte_len)
     }
 }
 
