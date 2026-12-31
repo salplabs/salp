@@ -9,6 +9,7 @@ use crate::derived::Effect;
 use crate::facts::{position, Change, Facts, Outputs, Pack};
 use crate::file_facts;
 use crate::pack_spider::SharedLightningEntry;
+use crate::reads::{narrowed, note, TEXTS};
 use crate::{BedrockProjectIndex, BedrockProjectSettings, PackRoots};
 use salp_source::SourceFile;
 use std::collections::{BTreeMap, BTreeSet};
@@ -231,13 +232,7 @@ impl State {
     }
 
     fn pack_of<'a>(db: &'a IndexDatabase, data: &'a Data, files: &'a [SourceFile]) -> Pack<'a> {
-        Pack {
-            db,
-            inputs: &data.inputs,
-            settings: &data.settings,
-            roots: &data.roots,
-            files,
-        }
+        Pack::new(db, &data.inputs, &data.settings, &data.roots, files)
     }
 
     pub fn roots(&self) -> &PackRoots {
@@ -245,15 +240,17 @@ impl State {
     }
 
     pub fn inputs(&self) -> &IndexWorkspaceInputs {
+        note(Effect::Settings.bit());
         &self.data.inputs
     }
 
     pub fn files(&self) -> &[SourceFile] {
+        note(Effect::Files.bit());
         &self.files
     }
 
     pub fn file(&self, db: &IndexDatabase, path: &str) -> Option<SourceFile> {
-        Some(self.files[position(db, &self.files, path)?])
+        Some(self.files[position(db, self.files(), path)?])
     }
 
     fn is_member(&self, file: SourceFile) -> bool {
@@ -418,11 +415,17 @@ impl State {
     pub fn index(&self, db: &IndexDatabase) -> &Arc<BedrockProjectIndex> {
         let outputs = &self.facts.derived.outputs;
         self.facts.index(&self.pack(db), &self.data.keep, || {
-            outputs.get_or_init(|| Arc::new(self.read_outputs(db)))
+            outputs.get_or_init(|| {
+                // An edit of an output counts as one of the settings.
+                let all = Effect::Rows.bit() | TEXTS;
+                let read = || Arc::new(self.read_outputs(db));
+                narrowed(all, Effect::Settings.bit(), read)
+            })
         })
     }
 
     pub fn keep(&self) -> &salp_project_config::keep::KeepList {
+        note(Effect::Settings.bit());
         &self.data.keep
     }
 

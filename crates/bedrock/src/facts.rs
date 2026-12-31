@@ -26,6 +26,7 @@ use crate::project_index::{
     ends_with_ignore_ascii_case, file_contribution, BedrockLanguageInputs,
     BedrockProjectIndexParts, ProjectTranslations,
 };
+use crate::reads::{narrowed, note, Table, TEXTS};
 use crate::translation_uses::{
     names_translations, AuthoredKey, ContentIdentifiers, ContentKind, KeyUses,
 };
@@ -45,11 +46,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 #[derive(Clone, Copy)]
 pub(crate) struct Pack<'a> {
     pub db: &'a IndexDatabase,
-    pub inputs: &'a IndexWorkspaceInputs,
-    pub settings: &'a BedrockProjectSettings,
+    inputs: &'a IndexWorkspaceInputs,
+    settings: &'a BedrockProjectSettings,
+    /// Facts never see others: those make a new state.
     pub roots: &'a PackRoots,
-    /// Unique files in path order.
-    pub files: &'a [SourceFile],
+    files: &'a [SourceFile],
 }
 
 /// Where `path` is in `files`, which are in path order.
@@ -60,8 +61,41 @@ pub(crate) fn position(db: &IndexDatabase, files: &[SourceFile], path: &str) -> 
 }
 
 impl<'a> Pack<'a> {
+    /// `files` are unique and in path order.
+    pub fn new(
+        db: &'a IndexDatabase,
+        inputs: &'a IndexWorkspaceInputs,
+        settings: &'a BedrockProjectSettings,
+        roots: &'a PackRoots,
+        files: &'a [SourceFile],
+    ) -> Self {
+        Self {
+            db,
+            inputs,
+            settings,
+            roots,
+            files,
+        }
+    }
+
+    pub fn inputs(&self) -> &'a IndexWorkspaceInputs {
+        note(Effect::Settings.bit());
+        self.inputs
+    }
+
+    pub fn settings(&self) -> &'a BedrockProjectSettings {
+        note(Effect::Settings.bit());
+        self.settings
+    }
+
+    /// In path order.
+    pub fn files(&self) -> &'a [SourceFile] {
+        note(Effect::Files.bit());
+        self.files
+    }
+
     pub fn file(&self, path: &str) -> Option<SourceFile> {
-        Some(self.files[position(self.db, self.files, path)?])
+        Some(self.files[position(self.db, self.files(), path)?])
     }
 }
 
@@ -124,7 +158,7 @@ impl Words {
             counts: WordCounts::new(named),
             texts: Paged::default(),
         };
-        for &file in pack.files {
+        for &file in pack.files() {
             if words.reads(pack, file.path(pack.db)) {
                 words.replace(None, pack.db, Some(file));
             }
@@ -172,7 +206,8 @@ impl Words {
         next: Option<SourceFile>,
     ) -> bool {
         let next = next.map(|file| {
-            let text = file_facts::text(db, file);
+            // The owner of these words stands for the texts.
+            let text = narrowed(TEXTS, 0, || file_facts::text(db, file));
             *self.texts.row_mut(file.index()) = Some(text.clone());
             text
         });
@@ -182,19 +217,19 @@ impl Words {
 
 #[derive(Default, Clone)]
 pub(crate) struct Facts {
-    pub paths: Arc<BTreeSet<String>>,
-    pub store: Arc<LightningStore>,
+    pub paths: Table<Arc<BTreeSet<String>>, { Effect::Files.bit() }>,
+    pub store: Table<Arc<LightningStore>, { Effect::Rows.bit() }>,
     /// The file edited last and the document its rows in `store` are of.
     edited: Option<(String, Arc<JsonDocument>)>,
     catalogs: Arc<TextureCatalogs>,
-    languages: Arc<BedrockLanguageInputs>,
-    pub translations: Arc<ProjectTranslations>,
-    scripts: usize,
+    languages: Table<Arc<BedrockLanguageInputs>, { Effect::Languages.bit() }>,
+    pub translations: Table<Arc<ProjectTranslations>, { Effect::Languages.bit() }>,
+    scripts: Table<usize, { Effect::Files.bit() }>,
     // Only projects with authored translation keys need this relationship.
-    pub words: OnceLock<Words>,
+    pub words: Table<OnceLock<Words>, { Effect::Words.bit() }>,
     /// Made when someone asks for unused files.
-    mentions: OnceLock<Words>,
-    components: Arc<BTreeMap<String, BTreeSet<String>>>,
+    mentions: Table<OnceLock<Words>, { Effect::Mentions.bit() }>,
+    components: Table<Arc<BTreeMap<String, BTreeSet<String>>>, { Effect::Rows.bit() }>,
     /// What is made of the tables above, with the rules for when it is stale.
     pub derived: Derived,
 }
@@ -277,14 +312,12 @@ impl Facts {
         paths: Arc<BTreeSet<String>>,
         extract: impl Fn(usize) -> Option<SharedLightningEntry>,
     ) -> Self {
-        let mut facts = Self {
-            paths,
-            ..Default::default()
-        };
+        let mut facts = Self::default();
+        *facts.paths = paths;
         let mut store = LightningStore::default();
-        for (at, &file) in pack.files.iter().enumerate() {
+        for (at, &file) in pack.files().iter().enumerate() {
             let path = file.path(pack.db);
-            facts.scripts += usize::from(runtime_script(path, pack.roots));
+            *facts.scripts += usize::from(runtime_script(path, pack.roots));
             facts.set_language(pack.db, path, Some(file));
             if let Some(entry) = extract(at) {
                 store.set(path, Some(entry));
@@ -294,8 +327,8 @@ impl Facts {
         let catalogs = store.texture_catalogs();
         store.refresh_textures(&catalogs, pack.roots, &facts.paths);
         facts.catalogs = Arc::new(catalogs);
-        facts.components = Arc::new(custom_components(&store));
-        facts.store = Arc::new(store);
+        *facts.components = Arc::new(custom_components(&store));
+        *facts.store = Arc::new(store);
         facts
     }
 
@@ -334,7 +367,7 @@ impl Facts {
     }
 
     fn collect_translations(&mut self) {
-        self.translations = Arc::new(ProjectTranslations::new(
+        *self.translations = Arc::new(ProjectTranslations::new(
             self.languages
                 .documents
                 .iter()
@@ -360,10 +393,10 @@ impl Facts {
                 let script = usize::from(runtime_script(path, roots));
                 if change.before.is_some() {
                     paths.remove(path);
-                    self.scripts -= script;
+                    *self.scripts -= script;
                 } else {
                     paths.insert(path.to_owned());
-                    self.scripts += script;
+                    *self.scripts += script;
                 }
             }
         }
@@ -378,7 +411,7 @@ impl Facts {
         }
         if lang {
             self.collect_translations();
-            let namespace = pack.settings.namespace.as_deref();
+            let namespace = pack.settings().namespace.as_deref();
             if self.authored_keys(namespace).next().is_none() {
                 self.words.take();
             }
@@ -503,39 +536,38 @@ impl Facts {
         }
         if scripts {
             let components = custom_components(&self.store);
-            if *self.components != components {
-                self.components = Arc::new(components);
+            if **self.components != components {
+                *self.components = Arc::new(components);
             }
         }
         if names || catalog {
-            if let Some(last) = self.derived.schema_contexts.take() {
-                let store = self.store.clone();
-                let next = last
-                    .project
-                    .context
-                    .with_references(Some(store), self.components.clone());
-                self.derived.schema_contexts = OnceLock::from(SchemaContexts::new(next));
-            }
+            let store = Arc::clone(&self.store);
+            let components = Arc::clone(&self.components);
+            self.derived.schema_contexts.update(|last| {
+                let last = &last.project.context;
+                SchemaContexts::new(last.with_references(Some(store), components))
+            });
         }
     }
 
     pub fn schema_contexts(&self, pack: &Pack<'_>) -> &SchemaContexts {
         self.derived.schema_contexts.get_or_init(|| {
+            let store = Arc::clone(&self.store);
             let context = BedrockSchemaContext::new(
-                pack.settings.clone(),
-                self.paths.clone(),
+                pack.settings().clone(),
+                Arc::clone(&self.paths),
                 pack.roots.clone(),
-                Some(self.store.clone()),
-                self.components.clone(),
+                Some(store),
+                Arc::clone(&self.components),
             );
             let context = context
-                .with_build(match pack.inputs.built {
+                .with_build(match pack.inputs().built {
                     None => BuildState::Unknown,
                     Some(false) => BuildState::Failed,
                     Some(true) => BuildState::Complete,
                 })
-                .with_custom_sources(pack.inputs.custom_sources);
-            SchemaContexts::new(if pack.inputs.config_only {
+                .with_custom_sources(pack.inputs().custom_sources);
+            SchemaContexts::new(if pack.inputs().config_only {
                 context.without_index()
             } else {
                 context
@@ -551,7 +583,7 @@ impl Facts {
     pub fn unbuilt(&self, pack: &Pack<'_>) -> crate::unbuilt::UnbuiltFiles {
         // Stale output content can classify differently from the authored
         // file currently in the index. Only the indexed entry contributes a kind.
-        let changed = pack.inputs.built_outputs.iter().map(|output| {
+        let changed = pack.inputs().built_outputs.iter().map(|output| {
             let path = output.path(pack.db).as_str();
             let kind = self.store.get(path).map(|entry| &*entry.file_type);
             (path, kind)
@@ -580,13 +612,13 @@ impl Facts {
                 }
             }
             let index = BedrockProjectIndex::from_parts(BedrockProjectIndexParts {
-                settings: pack.settings.clone(),
+                settings: pack.settings().clone(),
                 pack_roots: pack.roots.clone(),
-                known_files: self.paths.clone(),
-                custom_components: self.components.clone(),
-                translations: self.translations.clone(),
-                languages: self.languages.clone(),
-                lightning: self.store.clone(),
+                known_files: Arc::clone(&self.paths),
+                custom_components: Arc::clone(&self.components),
+                translations: Arc::clone(&self.translations),
+                languages: Arc::clone(&self.languages),
+                lightning: Arc::clone(&self.store),
                 context: Arc::clone(self.context(pack)),
                 keep: keep.clone(),
                 entity_event_uses: self.store.names_in_all(EVENT_USES),
@@ -601,21 +633,22 @@ impl Facts {
     }
 
     pub fn has_scripts(&self) -> bool {
-        self.scripts != 0
+        *self.scripts != 0
     }
 
     pub fn layer(&self, pack: &Pack<'_>) -> &crate::PackLayer {
         self.derived.layer.get_or_init(|| {
             let mut sources = WorldBlockSources::default();
-            for &file in pack.files {
+            for &file in pack.files() {
                 let kind = file_definition(pack.db, file, pack.roots);
                 sources.push(kind, file.path(pack.db), || {
-                    file_facts::json(pack.db, file).clone()
+                    let read = || file_facts::json(pack.db, file).clone();
+                    narrowed(TEXTS, Effect::Blocks.bit(), read)
                 });
             }
             Arc::new(crate::PackLayer::new(
-                self.store.clone(),
-                self.paths.clone(),
+                Arc::clone(&self.store),
+                Arc::clone(&self.paths),
                 pack.roots.clone(),
                 Arc::new(crate::AtlasIndex::build(&self.store)),
                 Arc::new(sources),
@@ -673,14 +706,16 @@ impl Facts {
     /// [`crate::translation_uses`]. File texts are read only when there are
     /// such keys.
     fn unused(&self, pack: &Pack<'_>, outputs: &Outputs) -> &Arc<SortedNames> {
-        self.derived
-            .unused_keys
-            .get_or_init(|| Arc::new(self.unused_keys(pack, outputs)))
+        self.derived.unused_keys.get_or_init(|| {
+            // Of all rows, only identifiers and what a build may change.
+            let (all, part) = (Effect::Rows.bit(), Effect::Content.bit());
+            narrowed(all, part, || Arc::new(self.unused_keys(pack, outputs)))
+        })
     }
 
     fn unused_keys(&self, pack: &Pack<'_>, outputs: &Outputs) -> SortedNames {
         let mut keys = self
-            .authored_keys(pack.settings.namespace.as_deref())
+            .authored_keys(pack.settings().namespace.as_deref())
             .peekable();
         // Until the files are read, and while a build may add uses, any key
         // may be used.
@@ -689,7 +724,7 @@ impl Facts {
         }
         let context = self.context(pack);
         let read_by_build = |path: &str| {
-            pack.inputs.built == Some(true)
+            pack.inputs().built == Some(true)
                 && (!(path.ends_with(".json") || path.ends_with(".jsonc"))
                     || pack
                         .inputs

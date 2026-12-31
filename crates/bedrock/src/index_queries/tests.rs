@@ -1,4 +1,5 @@
 use super::*;
+use crate::derived::ForEachFact;
 use crate::pack_spider::LightningStore;
 use std::collections::BTreeSet;
 
@@ -104,14 +105,92 @@ fn copy(db: &IndexDatabase, workspace: IndexWorkspace) -> (IndexDatabase, IndexW
     (fresh, workspace)
 }
 
-/// Compare everything derived, also what equality of an index leaves out.
-fn assert_matches_fresh(db: &IndexDatabase, workspace: IndexWorkspace) {
-    let (fresh, copied) = copy(db, workspace);
-    let (index, expected) = (
-        index_snapshot(db, workspace),
-        index_snapshot(&fresh, copied),
-    );
-    assert_eq!(rows(db, workspace), rows(&fresh, copied));
+type Project<'a> = (&'a IndexDatabase, IndexWorkspace);
+type Compare = fn(Project<'_>, Project<'_>);
+
+/// How to compare each fact with one that a fresh database made.
+const COMPARISONS: ForEachFact<Compare> = ForEachFact {
+    outputs: |(db, workspace), (fresh, copied)| {
+        // The index makes them, if at all.
+        let outputs = |db, workspace: IndexWorkspace| {
+            index_snapshot(db, workspace);
+            let outputs = workspace.state(db).facts.derived.outputs.get();
+            outputs.map(|outputs| (outputs.properties.clone(), outputs.words.len()))
+        };
+        assert_eq!(outputs(db, workspace), outputs(fresh, copied));
+    },
+    others: |(db, workspace), (fresh, copied)| {
+        let outputs = workspace.built_outputs(db).iter();
+        for (&output, &other) in outputs.zip(copied.built_outputs(fresh)) {
+            assert_eq!(
+                workspace.state(db).rows(db, output).as_deref(),
+                copied.state(fresh).rows(fresh, other).as_deref(),
+                "{}",
+                output.path(db)
+            );
+        }
+    },
+    schema_contexts: |(db, workspace), (fresh, copied)| {
+        let kinds = kinds(db, workspace);
+        let context = &schema_context(db, workspace).context;
+        let expected = &schema_context(fresh, copied).context;
+        assert_eq!(
+            facts_of(context, &kinds, db, workspace),
+            facts_of(expected, &kinds, db, workspace)
+        );
+    },
+    unused_keys: |project, fresh| {
+        let unused = |(db, workspace)| {
+            index_snapshot(db, workspace)
+                .unreferenced_translations()
+                .clone()
+        };
+        assert_eq!(unused(project), unused(fresh));
+    },
+    index: same_index,
+    // Only the index reads it.
+    reworded_index: same_index,
+    layer: |(db, workspace), (fresh, copied)| {
+        assert_eq!(pack_layer(db, workspace), pack_layer(fresh, copied));
+    },
+    graph: |(db, workspace), (fresh, copied)| {
+        let graph = |db, workspace: IndexWorkspace| pack_spider_graph(workspace.state(db)).clone();
+        assert_eq!(graph(db, workspace), graph(fresh, copied));
+    },
+    references: |(db, workspace), (fresh, copied)| {
+        let references = pack_reference_graph(db, workspace);
+        assert_eq!(references, pack_reference_graph(fresh, copied));
+    },
+    feature_groups: |(db, workspace), (fresh, copied)| {
+        let groups = pack_feature_groups(db, workspace);
+        assert_eq!(groups, pack_feature_groups(fresh, copied));
+    },
+    jigsaw: |project, fresh| {
+        let jigsaw = |(db, workspace): Project<'_>| match &jigsaw_pack(db, workspace).pack {
+            Ok(pack) => {
+                let views = pack
+                    .structure_files()
+                    .map(|path| {
+                        let file = workspace.state(db).file(db, path);
+                        file.map(|file| jigsaw_template(db, file).template.clone())
+                    })
+                    .collect::<Vec<_>>();
+                Ok((format!("{pack:?}"), views))
+            }
+            Err(error) => Err(error.clone()),
+        };
+        assert_eq!(jigsaw(project), jigsaw(fresh));
+    },
+    unused_files: |(db, workspace), (fresh, copied)| {
+        let unused = pack_unused_files(db, workspace);
+        assert_eq!(unused, pack_unused_files(fresh, copied));
+    },
+};
+
+/// Also what equality of an index leaves out.
+fn same_index((db, workspace): Project<'_>, (fresh, copied): Project<'_>) {
+    let index = index_snapshot(db, workspace);
+    let expected = index_snapshot(fresh, copied);
     assert_eq!(index, expected);
     assert_eq!(
         index.declarations_fingerprint(),
@@ -128,33 +207,22 @@ fn assert_matches_fresh(db: &IndexDatabase, workspace: IndexWorkspace) {
         index.transformation_adds_group("demo:cow", "g1"),
         expected.transformation_adds_group("demo:cow", "g1")
     );
-    assert_eq!(pack_layer(db, workspace), pack_layer(&fresh, copied));
-    assert_eq!(
-        pack_feature_groups(db, workspace),
-        pack_feature_groups(&fresh, copied)
-    );
-    assert_eq!(
-        pack_reference_graph(db, workspace),
-        pack_reference_graph(&fresh, copied)
-    );
-    assert_eq!(
-        pack_unused_files(db, workspace),
-        pack_unused_files(&fresh, copied)
-    );
-    let jigsaw = |db: &IndexDatabase, workspace| match &jigsaw_pack(db, workspace).pack {
-        Ok(pack) => {
-            let views = pack
-                .structure_files()
-                .map(|path| {
-                    let file = workspace.state(db).file(db, path);
-                    file.map(|file| jigsaw_template(db, file).template.clone())
-                })
-                .collect::<Vec<_>>();
-            Ok((format!("{pack:?}"), views))
-        }
-        Err(error) => Err(error.clone()),
-    };
-    assert_eq!(jigsaw(db, workspace), jigsaw(&fresh, copied));
+}
+
+fn kinds(db: &IndexDatabase, workspace: IndexWorkspace) -> Vec<String> {
+    let store = &workspace.state(db).facts.store;
+    store.kinds().map(str::to_owned).collect()
+}
+
+/// Compare every fact of the table and all that is answered from them, and
+/// check that the facts read nothing their entries do not list.
+fn assert_matches_fresh(db: &IndexDatabase, workspace: IndexWorkspace) {
+    let (fresh, copied) = copy(db, workspace);
+    assert_eq!(rows(db, workspace), rows(&fresh, copied));
+    for (_, compare) in COMPARISONS.named() {
+        compare((db, workspace), (&fresh, copied));
+    }
+    assert_eq!(workspace.state(db).facts.derived.undeclared(), [""; 0]);
     assert_eq!(
         project_has_scripts(db, workspace),
         project_has_scripts(&fresh, copied)
@@ -163,13 +231,7 @@ fn assert_matches_fresh(db: &IndexDatabase, workspace: IndexWorkspace) {
         project_declarations(db, workspace).digest(),
         project_declarations(&fresh, copied).digest()
     );
-    let kinds: Vec<String> = workspace
-        .state(db)
-        .facts
-        .store
-        .kinds()
-        .map(str::to_owned)
-        .collect();
+    let kinds = kinds(db, workspace);
     for kind in &kinds {
         assert_eq!(
             pack_feature_catalog(db, workspace, kind),
@@ -178,21 +240,6 @@ fn assert_matches_fresh(db: &IndexDatabase, workspace: IndexWorkspace) {
         assert_eq!(
             cache_data(db, workspace, kind, None, None),
             cache_data(&fresh, copied, kind, None, None)
-        );
-    }
-    let context = &schema_context(db, workspace).context;
-    let expected = &schema_context(&fresh, copied).context;
-    assert_eq!(
-        facts_of(context, &kinds, db, workspace),
-        facts_of(expected, &kinds, db, workspace)
-    );
-    let outputs = workspace.built_outputs(db).iter();
-    for (&output, &other) in outputs.zip(copied.built_outputs(&fresh)) {
-        assert_eq!(
-            workspace.state(db).rows(db, output).as_deref(),
-            copied.state(&fresh).rows(&fresh, other).as_deref(),
-            "{}",
-            output.path(db)
         );
     }
     for (&file, &other) in workspace.files(db).iter().zip(copied.files(&fresh)) {
@@ -1862,7 +1909,7 @@ fn file_set_and_root_changes_match_a_fresh_build() {
     );
     workspace.set_files(db.write(), vec![one, catalog, png, sidecar]);
     assert_matches_fresh(&db, workspace);
-    assert_ne!(*before, *workspace.state(&db).facts.store);
+    assert_ne!(before, *workspace.state(&db).facts.store);
 
     // Adding a dependent file resolves it against the retained catalogs.
     let two = SourceFile::new(
@@ -2640,6 +2687,38 @@ fn words_follow_the_pack_a_file_is_in() {
 fn random_edits_on_branches_match_fresh_databases() {
     for seed in crate::project_index_session::tests::seeds(6) {
         edit_branches(seed);
+    }
+}
+
+/// The jigsaw view reads texts and the file list, no rows and no settings.
+#[test]
+fn reads_that_no_listed_effect_stands_for_are_noticed() {
+    use crate::reads::{narrowed, Fact, TEXTS};
+    let mut db = IndexDatabase::default();
+    let file = SourceFile::new(db.write(), "BP/a.txt".into(), "a".into(), false);
+    let workspace = workspace(db.write(), vec![file]);
+    let state = workspace.state(&db);
+    assert_eq!(state.facts.derived.undeclared(), [""; 0]);
+    let made = JigsawPackView {
+        pack: Err(crate::JigsawPackIndexError::MissingBehaviorPack),
+    };
+    state.facts.derived.jigsaw.get_or_init(|| {
+        // Through another fact, too.
+        Fact::default().get_or_init(|| Arc::new(state.facts.store.kinds().count()));
+        narrowed(TEXTS, crate::derived::Effect::Jigsaw.bit(), || {
+            crate::file_facts::text(&db, file)
+        });
+        state.inputs();
+        crate::file_facts::text(&db, file);
+        Arc::new(made)
+    });
+    let found = state.facts.derived.undeclared();
+    assert_eq!(found.len(), 3, "{found:#?}");
+    for (found, what) in found.iter().zip(["Rows", "Settings", "narrowed"]) {
+        assert!(
+            found.starts_with("`jigsaw` reads") && found.contains(what),
+            "{found}"
+        );
     }
 }
 

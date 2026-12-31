@@ -11,6 +11,7 @@ use crate::index_queries::{
 };
 use crate::pack_spider::SharedLightningEntry;
 use crate::project_index::{edited_lightning_entry, lightning_entry_for_file};
+use crate::reads::{note, TEXTS};
 use crate::PackRoots;
 use salp_json::JsonDocument;
 use salp_revision::Revision;
@@ -21,11 +22,13 @@ use std::sync::Arc;
 /// The text names are read from: the last valid version of a file that typing
 /// broke, else what the file holds.
 pub(crate) fn text(db: &IndexDatabase, file: SourceFile) -> &Revision {
+    note(TEXTS);
     last_valid_json(db, file).map_or(file.revision(db), |valid| valid.revision())
 }
 
 /// The document of [`text`].
 pub(crate) fn json(db: &IndexDatabase, file: SourceFile) -> &Arc<JsonDocument> {
+    note(TEXTS);
     last_valid_json(db, file).unwrap_or_else(|| json_parse(db, file).document())
 }
 

@@ -9,11 +9,13 @@ mod cell;
 mod files;
 mod workspace;
 
+use crate::derived::Effect;
 use crate::file_facts;
 use crate::index_facts::indexing_catalog;
 use crate::jigsaw_assembly::JigsawTemplate;
 use crate::name_words::NameWords;
 use crate::pack_spider::SharedLightningEntry;
+use crate::reads::{narrowed, TEXTS};
 use crate::{BedrockProjectIndex, PackRoots};
 use files::{FileTable, Node};
 use salp_bedrock_catalog::FileClassification;
@@ -441,7 +443,7 @@ pub fn pack_feature_group(
     FeatureGroups {
         groups: vec![
             crate::pack_spider::feature_group_for_path_with_classification(
-                &*state.facts.store,
+                &**state.facts.store,
                 path,
                 &|path| member_kind(db, state, path),
             ),
@@ -476,7 +478,8 @@ pub fn jigsaw_pack(db: &IndexDatabase, workspace: IndexWorkspace) -> &JigsawPack
         let behavior_pack = roots.behavior_pack.as_deref().unwrap_or_default();
         let pack = crate::JigsawPackIndex::from_typed_files(roots, behavior_pack, typed, |path| {
             let file = state.file(db, path).ok_or_else(String::new)?;
-            let document = file_facts::json(db, file);
+            let read = || file_facts::json(db, file);
+            let document = narrowed(TEXTS, Effect::Jigsaw.bit(), read);
             // Like `JsonDocument::parse_tolerant`, so a broken source is
             // reported instead of indexed from its recovered parts.
             if !document.is_tolerant() {
@@ -772,7 +775,9 @@ pub fn file_definition(
     file: SourceFile,
     roots: &PackRoots,
 ) -> Option<&'static str> {
-    file_facts::kind_with(file.path(db), roots, || file_facts::json(db, file))
+    // A file that becomes another kind counts as changed for every fact.
+    let json = || narrowed(TEXTS, 0, || file_facts::json(db, file));
+    file_facts::kind_with(file.path(db), roots, json)
 }
 
 /// A schema context, compared by identity. An edit that changes none of what

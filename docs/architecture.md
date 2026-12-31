@@ -41,7 +41,7 @@ One thread owns the analysis of a project. It applies edits and hands out work. 
 - **`write()` is the only way to change anything** (`LiveDatabase` in `salp_analysis`, `IndexDatabase` in `salp_bedrock`). It tells outdated jobs to stop and returns the files and settings to change. As long as you hold them, nothing can be derived, so no answer is ever made from half a change.
 - Deriving something must not read files or have other side effects. Load the content first and pass it in as an input.
 - Only the host publishes changes. Changes to texts and changes to the list of files are separate.
-- Nothing records who reads what. **Whoever derives something new from several files also has to say what makes it stale.** Add one entry to the table in `derived.rs` of `salp_bedrock`, which explains how. It does not compile without its rule. Then add the result to `assert_matches_fresh` in the index tests, so random edits compare it with a new index.
+- Nothing records who reads what. **Whoever derives something new from several files also has to say what makes it stale.** Add one entry to the table in `derived.rs` of `salp_bedrock`, which explains how. It does not compile without its rule. The index tests do not compile either until `COMPARISONS` says how to compare the result with a new one. Random edits then do that, and they also fail when it reads something its entry does not list.
 - There is one index, and code reads a file's names only through `file_facts.rs`. `ProjectIndexSession`, for callers that only have files and questions, is a small database of its own.
 - A plugin runs outside of all this, even if it replaces a builtin loader, because it can do anything.
 

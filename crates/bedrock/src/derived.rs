@@ -12,15 +12,23 @@
 //! when it causes one of the listed effects, and the next reader makes it
 //! again. List every effect that can change the result.
 //!
-//! The index tests check both directions. Compare your result in
-//! `assert_matches_fresh`, and random edits find an effect that is missing.
-//! `every_rule_is_needed` finds one that is listed for nothing.
+//! When `Facts::apply` carries the result over an effect instead, list that
+//! under `updated_after: [..]`.
+//!
+//! The index tests check both directions. They do not compile until you say
+//! in `COMPARISONS` how to compare your result with a fresh one. Then random
+//! edits find an effect that is missing, and so does a read of a table that no
+//! listed effect stands for (see `reads`). `every_rule_is_needed` finds an
+//! effect that is listed for nothing.
 
 use crate::facts::{Memo, Outputs, SchemaContexts};
 use crate::index_queries::{FeatureGroups, JigsawPackView, ReadRows, SourceFile, UnusedFilesView};
+use crate::reads::Fact;
+#[cfg(test)]
+use crate::reads::{Effects, TEXTS};
 use crate::{BedrockProjectIndex, PackLayer, PackSpiderGraph, ReferenceGraph, SortedNames};
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// What an edit can change for others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +55,37 @@ pub(crate) enum Effect {
     Settings = 1 << 8,
 }
 
-/// Made by the first who asks. A copy of its owner shares it.
-pub(crate) type Fact<T> = OnceLock<Arc<T>>;
+#[cfg(test)]
+impl Effect {
+    const ALL: [Self; 9] = [
+        Self::Files,
+        Self::Mentions,
+        Self::Rows,
+        Self::Content,
+        Self::Languages,
+        Self::Words,
+        Self::Jigsaw,
+        Self::Blocks,
+        Self::Settings,
+    ];
+
+    /// What of `reads` no effect in `declared` stands for.
+    fn missing(reads: Effects, declared: Effects) -> impl Iterator<Item = String> {
+        // Content is some of the rows.
+        let content = Self::Rows.bit() & declared != 0;
+        let declared = declared | if content { Self::Content.bit() } else { 0 };
+        let missing = reads & !declared;
+        let effects = Self::ALL.into_iter();
+        effects
+            .filter(move |effect| missing & effect.bit() != 0)
+            .map(|effect| {
+                format!("what `{effect:?}` changes, which its entry in `derived.rs` does not list")
+            })
+            .chain((missing & TEXTS != 0).then(|| {
+                "texts of files; say with `reads::narrowed` which effect covers them".to_owned()
+            }))
+    }
+}
 
 /// Something the table can hold.
 pub(crate) trait Forget {
@@ -59,6 +96,11 @@ pub(crate) trait Forget {
     fn place(&self) -> Option<usize> {
         None
     }
+    /// What was read to make it.
+    #[cfg(test)]
+    fn reads(&self) -> Effects {
+        0
+    }
 }
 
 impl<T> Forget for Fact<T> {
@@ -68,6 +110,10 @@ impl<T> Forget for Fact<T> {
     #[cfg(test)]
     fn place(&self) -> Option<usize> {
         self.get().map(|fact| Arc::as_ptr(fact) as usize)
+    }
+    #[cfg(test)]
+    fn reads(&self) -> Effects {
+        Fact::reads(self)
     }
 }
 
@@ -84,7 +130,8 @@ impl<K, V> Forget for Memo<HashMap<K, V>> {
 }
 
 macro_rules! derived {
-    ($($(#[$doc:meta])* pub $name:ident: $type:ty, stale_after: [$($effect:ident),+ $(,)?];)*) => {
+    ($($(#[$doc:meta])* pub $name:ident: $type:ty, stale_after: [$($effect:ident),+ $(,)?]
+        $(, updated_after: [$($updated:ident),+ $(,)?])?;)*) => {
         #[derive(Clone, Default)]
         pub(crate) struct Derived {
             $($(#[$doc])* pub $name: $type,)*
@@ -107,6 +154,31 @@ macro_rules! derived {
             pub fn places(&self) -> Vec<(&'static str, Option<usize>)> {
                 vec![$((stringify!($name), self.$name.place())),*]
             }
+
+            /// Facts that read what no effect in their entry stands for.
+            #[cfg(test)]
+            pub fn undeclared(&self) -> Vec<String> {
+                let mut found = Vec::new();
+                $(
+                    let declared = 0 $(| Effect::$effect.bit())+ $($(| Effect::$updated.bit())+)?;
+                    let missing = Effect::missing(self.$name.reads(), declared);
+                    found.extend(missing.map(|what| format!("`{}` reads {what}", stringify!($name))));
+                )*
+                found
+            }
+        }
+
+        /// Something for every fact, so that a new one cannot be forgotten.
+        #[cfg(test)]
+        pub(crate) struct ForEachFact<T> {
+            $(pub $name: T,)*
+        }
+
+        #[cfg(test)]
+        impl<T: Copy> ForEachFact<T> {
+            pub fn named(&self) -> impl Iterator<Item = (&'static str, T)> {
+                [$((stringify!($name), self.$name)),*].into_iter()
+            }
         }
 
         /// The table, for tests.
@@ -114,7 +186,7 @@ macro_rules! derived {
         pub(crate) const RULES: &[(&str, &[Effect])] =
             &[$((stringify!($name), &[$(Effect::$effect),+])),*];
     };
-    ($($(#[$doc:meta])* pub $name:ident: $type:ty $(, stale_after: [$($effect:ident),* $(,)?])?;)*) => {
+    ($($(#[$doc:meta])* pub $name:ident: $type:ty $(, $list:ident: [$($effect:ident),* $(,)?])*;)*) => {
         compile_error!(
             "every entry says which edits make it stale: `pub name: Type, stale_after: [Files, Rows];`"
         );
@@ -132,14 +204,16 @@ derived! {
 
     /// What schemas read. When rows name something else, `Facts::apply` makes
     /// the next one from the last, whose answers mostly still hold.
-    pub schema_contexts: Fact<SchemaContexts>, stale_after: [Files, Settings];
+    pub schema_contexts: Fact<SchemaContexts>,
+        stale_after: [Files, Settings], updated_after: [Rows];
 
     /// Translation keys that nothing uses.
     pub unused_keys: Fact<SortedNames>,
         stale_after: [Files, Content, Languages, Words, Settings];
 
     /// When words change, `Facts::apply` moves it to `reworded_index`.
-    pub index: Fact<BedrockProjectIndex>, stale_after: [Files, Rows, Languages, Settings];
+    pub index: Fact<BedrockProjectIndex>,
+        stale_after: [Files, Rows, Languages, Settings], updated_after: [Words];
 
     /// The index before edits that only changed words. It is still right
     /// unless a key gained its first use or lost its last.

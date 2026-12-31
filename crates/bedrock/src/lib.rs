@@ -25,6 +25,7 @@ mod model_assets;
 mod name_words;
 mod pack_spider;
 mod paged;
+mod reads;
 mod reference_graph;
 mod sorted_names;
 pub use sorted_names::SortedNames;

@@ -244,7 +244,7 @@ impl VanillaLayer {
             prefix: vanilla_prefix(&version),
             version,
             pack: session.pack_layer(),
-            translations: session.facts().translations.clone(),
+            translations: Arc::clone(&session.facts().translations),
             blocks: OnceLock::new(),
             sources: Arc::new(
                 session
