@@ -31,7 +31,7 @@ use super::types::{BuildError, BuildOptions, BuildPipeline, BuildStats};
 use crate::cache::{BuildCache, CachedOutput};
 
 // Older stamps may certify stale outputs from an unrelated module graph.
-pub(crate) const STAMP_VERSION: u8 = 6;
+pub(crate) const STAMP_VERSION: u8 = 7;
 /// How much older than the read an input's modification time must be to trust it.
 /// Covers coarse filesystem timestamps (FAT keeps two seconds).
 #[cfg(not(target_arch = "wasm32"))]

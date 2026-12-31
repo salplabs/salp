@@ -229,8 +229,8 @@ impl SourceCapture {
 
     /// The modules `entry` bundled last, with every path their imports led to.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn script_graph(&self, entry: &PathKey) -> Option<&EntryGraph> {
-        self.scripts.graphs.get(entry).map(Arc::as_ref)
+    pub(crate) fn script_graph(&self, entry: &Utf8Path) -> Option<&EntryGraph> {
+        self.scripts.graphs.get_path(entry).map(Arc::as_ref)
     }
 
     /// Whether `changed` affects any script entry (O(log M) via inverted index).

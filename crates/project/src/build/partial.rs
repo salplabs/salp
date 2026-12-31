@@ -69,6 +69,9 @@ mod native {
         /// show or hide again: only a full build gets those right.
         #[serde(default)]
         omits: bool,
+        /// Pack files that are part of its bundle instead of outputs of their
+        /// own. Losing or gaining one takes a full build as well.
+        bundles: Vec<String>,
     }
 
     #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -100,6 +103,19 @@ mod native {
                 .is_none_or(|finalizers| finalizers.is_empty())
     }
 
+    /// The pack files in the bundle of `entry`, other than scripts: those are
+    /// never outputs unless they are entries themselves.
+    fn bundled<'a>(host: &'a BuildHost, entry: &Utf8Path) -> impl Iterator<Item = &'a str> {
+        let graph = host.capture.script_graph(entry);
+        let sources = graph.into_iter().flat_map(|graph| graph.bundled_sources());
+        sources
+            .filter(move |path| {
+                let node = host.graph.get(path);
+                outside::in_packs(host, path) && node.is_none_or(|node| node.loader != "script")
+            })
+            .map(|path| path.as_str())
+    }
+
     /// The modules of `host`'s graph as recorded for the next process.
     fn graph_of(host: &BuildHost) -> GraphRecord {
         let mut modules = BTreeMap::<String, RecordedModule>::new();
@@ -120,6 +136,9 @@ mod native {
             let owner = node.generated_by.as_ref().unwrap_or(&node.source_path);
             let module = modules.entry(owner.to_string()).or_default();
             module.omits |= !node.omitted_dependencies.is_empty();
+            module
+                .bundles
+                .extend(bundled(host, &node.source_path).map(str::to_owned));
             module.imports.extend(node.imports.iter().map(|path| {
                 owners
                     .get(path.as_str())
@@ -354,6 +373,16 @@ mod native {
                 .file_id(path.as_path())
                 .and_then(|id| host.graph.node_at(id))
                 .is_some_and(|node| !node.omitted_dependencies.is_empty())
+        })
+    }
+
+    /// Whether a script the partial build bundled again now holds other pack
+    /// files: those it dropped need outputs of their own, and those it took in
+    /// lose theirs.
+    pub(crate) fn rebundles(host: &BuildHost, plan: &PartialPlan) -> bool {
+        plan.scope.emit.iter().any(|path| {
+            let recorded = plan.graph.modules.get(path.as_str());
+            recorded.is_some_and(|module| !bundled(host, path).eq(module.bundles.iter()))
         })
     }
 

@@ -912,6 +912,7 @@ impl ProjectBuildHost {
         if crate::build::partial::collides(&self.inner, &plan)
             || crate::build::partial::reaches_unloaded(&self.inner, &plan)
             || crate::build::partial::omits(&self.inner, &plan)
+            || crate::build::partial::rebundles(&self.inner, &plan)
             || crate::build::partial::outdated(&self.inner, &plan)
         {
             self.inner.discard_pending_output();

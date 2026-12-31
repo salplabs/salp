@@ -344,6 +344,31 @@ async fn a_change_inside_the_packs_builds_only_what_depends_on_it() {
 }
 
 #[tokio::test]
+async fn a_pack_file_is_an_output_exactly_while_no_bundle_holds_it() {
+    let with = "import data from \"../entities/e3.json\";\nconsole.warn(data.id);\n";
+    let without = "console.warn(\"alone\");\n";
+    let edited = "import data from \"../entities/e3.json\";\nconsole.warn(\"again\", data.id);\n";
+    for (change, before, after) in [
+        ("a removed import", with, without),
+        ("a new import", without, with),
+        ("an edit that keeps the import", with, edited),
+    ] {
+        let dir = project();
+        let root = dir.path();
+        write(root, "BP/scripts/main.ts", before);
+        build(root).await;
+        write(root, "BP/scripts/main.ts", after);
+        let reads = build_like_fresh(root, change).await;
+        let bundled = after != without;
+        let output = outputs(root).contains_key("BP/entities/e3.json");
+        assert_ne!(output, bundled, "{change}");
+        // Only a script that bundles the same files as before builds alone.
+        let all = reads.contains(&"BP/entities/e0.json".to_owned());
+        assert_eq!(all, after != edited, "{change}: {reads:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_one_shot_build_never_takes_a_script_build_for_its_own() {
     let dir = project();
     let root = dir.path();
