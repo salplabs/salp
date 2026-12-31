@@ -1,9 +1,10 @@
 import type { Changes, EditorDocument } from '@salpland/pegea/document'
-import { OBJECT, SharedTape, TapeEditor } from '@salpland/json-source/tape'
+import { OBJECT, SharedTape } from '@salpland/json-source/tape'
 import {
   JIGSAW_FORMAT_VERSION,
   poolPathFor,
-  setTapePath,
+  editJigsawDocument,
+  setField,
   SET_ROOT,
   STRUCTURE_ROOT
 } from './jigsawEdits'
@@ -225,9 +226,7 @@ function defineChanges(
   fields: Record<string, unknown>
 ): Changes {
   const { text } = document
-  const shared = SharedTape.of(document)
-  shared.catchUp()
-  const { tape } = shared
+  const tape = SharedTape.tapeOf(document)
   const isBlank =
     !text.length ||
     (!tape.count && !text.toString().trim()) ||
@@ -236,10 +235,10 @@ function defineChanges(
     const content = `${JSON.stringify({ format_version: JIGSAW_FORMAT_VERSION, [root]: fields }, null, 2)}\n`
     return [{ from: 0, to: text.length, insert: text.create(content) }]
   }
-  const editor = new TapeEditor(tape)
-  setTapePath(editor, ['format_version'], JIGSAW_FORMAT_VERSION)
-  for (const [key, value] of Object.entries(fields)) setTapePath(editor, [root, key], value)
-  return editor.finish()
+  return editJigsawDocument(document, draft => {
+    draft.format_version = JIGSAW_FORMAT_VERSION
+    for (const [key, value] of Object.entries(fields)) setField(draft, [root, key], value)
+  })
 }
 
 export function defineStructureChanges(

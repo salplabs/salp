@@ -698,15 +698,13 @@ export function acquireTextureSetResource(
         sameTextureSetValue(currentLayer.value, normalizedValue)
       )
         return true
-      const committed = await sourceHandle.resource.edit(doc => {
-        const shared = SharedTape.of(doc)
-        shared.catchUp()
-        return changesFor(shared.tape, {
+      const committed = await sourceHandle.resource.edit(doc =>
+        changesFor(SharedTape.tapeOf(doc), {
           kind: 'set',
           pointer: '/minecraft:texture_set/' + escapePointerSegment(name),
           value: normalizedValue
         })
-      })
+      )
       if (committed) await refreshDocument()
       return committed
     }

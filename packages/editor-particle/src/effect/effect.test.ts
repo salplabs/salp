@@ -236,6 +236,45 @@ describe('applyParticleEffectEdit', () => {
     expect(sectionOf(next, 'shape').summary).toBe('Disc, radius 0.5, outwards')
   })
 
+  it('writes a new value whole, in its own order, and leaves the rest as it is written', () => {
+    const source = `{
+  "particle_effect": {
+    "curves": {
+      "variable.a": { "input": "v.x", "nodes": { "0.0": 1, "1.0": 2.50 } } // The curve.
+    }
+  }
+}`
+    const nodes = '/particle_effect/curves/variable.a/nodes'
+    const next = apply(source, {
+      kind: 'batch',
+      edits: [
+        { kind: 'set', pointer: nodes, value: { '0.0': 1, '0.5': 3, '1.0': 2.5 } },
+        { kind: 'set', pointer: `${nodes}/0.5`, value: 4 }
+      ]
+    })
+    expect(Object.entries(jsoncNodeValue(next, nodes) as object)).toEqual([
+      ['0.0', 1],
+      ['0.5', 4],
+      ['1.0', 2.5]
+    ])
+    expect(next).toContain('// The curve.')
+    const one = apply(source, { kind: 'set', pointer: `${nodes}/0.0`, value: 7 })
+    expect(one).toBe(source.replace('"0.0": 1', '"0.0": 7'))
+  })
+
+  it('lets the edits of a batch build on each other without changing their values', () => {
+    const value = { type: 'linear', nodes: [1, 2] }
+    const next = apply('{ "particle_effect": {} }', {
+      kind: 'batch',
+      edits: [
+        { kind: 'set', pointer: '/particle_effect/curves/variable.a', value },
+        { kind: 'set', pointer: '/particle_effect/curves/variable.a/nodes/1', value: 5 }
+      ]
+    })
+    expect(jsoncNodeValue(next, '/particle_effect/curves/variable.a/nodes')).toEqual([1, 5])
+    expect(value.nodes).toEqual([1, 2])
+  })
+
   it('applies batches atomically', () => {
     expect(
       applyParticleEffectEdit(SOURCE, {

@@ -45,6 +45,13 @@ export class SharedTape {
     return (document.structure ??= new SharedTape(document)) as SharedTape
   }
 
+  /** The structure of a document as it is now, for somebody who wants to edit it. */
+  static tapeOf(document: Owner): Tape {
+    const shared = SharedTape.of(document)
+    shared.catchUp()
+    return shared.tape
+  }
+
   /** Whether edits of the document arrive here as they happen. */
   get isLive(): boolean {
     return !!this.stop

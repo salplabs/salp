@@ -1,5 +1,4 @@
 import { EditorDocument } from '@salpland/pegea/document'
-import type { TapeEditor } from '@salpland/json-source/tape'
 import {
   flushResourceWork,
   hasPendingResourceWork
@@ -42,27 +41,27 @@ import {
   rayBoxDistance
 } from './jigsawScene'
 
-function applyJigsawEdit(source: string, write: (editor: TapeEditor) => void): string {
+function applyJigsawEdit(source: string, write: (draft: jigsawEdits.JigsawDraft) => void): string {
   const document = new EditorDocument(source)
   document.apply(jigsawEdits.editJigsawDocument(document, write))
   return document.text.toString()
 }
 const addPoolElement = (source: string, element: Record<string, unknown>) =>
-  applyJigsawEdit(source, editor => jigsawEdits.addPoolElement(editor, element))
+  applyJigsawEdit(source, draft => jigsawEdits.addPoolElement(draft, element))
 const removePoolElement = (source: string, index: number) =>
-  applyJigsawEdit(source, editor => jigsawEdits.removePoolElement(editor, index))
+  applyJigsawEdit(source, draft => jigsawEdits.removePoolElement(draft, index))
 const removeSetStructure = (source: string, index: number) =>
-  applyJigsawEdit(source, editor => jigsawEdits.removeSetStructure(editor, index))
+  applyJigsawEdit(source, draft => jigsawEdits.removeSetStructure(draft, index))
 const setElementField = (source: string, index: number, field: readonly string[], value: unknown) =>
-  applyJigsawEdit(source, editor => jigsawEdits.setElementField(editor, index, field, value))
+  applyJigsawEdit(source, draft => jigsawEdits.setElementField(draft, index, field, value))
 const setJsoncPath = (source: string, segments: readonly (string | number)[], value: unknown) =>
-  applyJigsawEdit(source, editor => jigsawEdits.setTapePath(editor, segments, value))
+  applyJigsawEdit(source, draft => jigsawEdits.setField(draft, segments, value))
 const setPoolFallback = (source: string, fallback: string | null) =>
-  applyJigsawEdit(source, editor => jigsawEdits.setPoolFallback(editor, fallback))
+  applyJigsawEdit(source, draft => jigsawEdits.setPoolFallback(draft, fallback))
 const setSetField = (source: string, field: readonly (string | number)[], value: unknown) =>
-  applyJigsawEdit(source, editor => jigsawEdits.setSetField(editor, field, value))
+  applyJigsawEdit(source, draft => jigsawEdits.setSetField(draft, field, value))
 const setStructureField = (source: string, field: readonly (string | number)[], value: unknown) =>
-  applyJigsawEdit(source, editor => jigsawEdits.setStructureField(editor, field, value))
+  applyJigsawEdit(source, draft => jigsawEdits.setStructureField(draft, field, value))
 
 function connector(
   name: string,

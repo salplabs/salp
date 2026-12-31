@@ -1,19 +1,10 @@
-import type { Jsonc } from '@salpland/json-source'
+import { isJsonObject, type Jsonc } from '@salpland/json-source'
+import type { Edits, Lines } from '@salpland/json-source/tape'
+import { EffectDraft } from './effectDraft'
 import {
-  ARRAY,
-  Edits,
-  NONE,
-  OBJECT,
-  STRING,
-  TapeEditor,
-  type Lines,
-  type Tape
-} from '@salpland/json-source/tape'
-import { setMolangPath } from './jsonc'
-import {
-  collectParticleSprite,
-  collectParticleTemplate,
-  collectParticleUvMode,
+  applyParticleTemplate,
+  setParticleSprite,
+  setParticleUvMode,
   type ParticleSpriteLayout,
   type ParticleTemplateRecipe,
   type ParticleUvMode
@@ -57,194 +48,129 @@ export type ParticleEffectEdit =
     }
   | { kind: 'batch'; edits: readonly ParticleEffectEdit[] }
 
-const COMPONENTS = '/particle_effect/components'
 const EVENTS = '/particle_effect/events'
 
-/** Collects a particle edit directly onto `edits` against `tape`. Returns false if it does not fit. */
+/** Adds the changes for a particle edit to `edits`. Returns false if it does not fit the file. */
 export function collectParticleEffectEdits<T extends Lines>(
-  tape: Tape<T>,
   edits: Edits<T>,
   edit: ParticleEffectEdit
 ): boolean {
+  const { tape } = edits
   if (tape.isBroken || !tape.count) return false
-  const editor = new TapeEditor(tape, edits)
-  if (!applyToEditor(editor, edit)) return false
-  editor.flush()
+  const draft = new EffectDraft(tape)
+  if (!change(draft, edit)) return false
+  edits.writeDifference(0, draft.before, draft.after)
   return true
 }
 
 /** Applies a particle edit to a closed `Jsonc` file. */
 export function applyParticleEffectEdit(source: Jsonc, edit: ParticleEffectEdit): Jsonc | null {
-  return source.change((tape, edits) => collectParticleEffectEdits(tape, edits, edit))
+  return source.change((_, edits) => collectParticleEffectEdits(edits, edit))
 }
 
-function applyToEditor<T extends Lines>(editor: TapeEditor<T>, edit: ParticleEffectEdit): boolean {
-  const { tape } = editor
+function change(draft: EffectDraft, edit: ParticleEffectEdit): boolean {
   switch (edit.kind) {
     case 'set':
-      return setMolangPath(editor, edit.pointer, edit.value)
-    case 'unset': {
-      const entry = tape.find(edit.pointer)
-      return entry === NONE ? true : editor.remove(entry)
-    }
+      return draft.set(edit.pointer, edit.value)
+    case 'unset':
+      return draft.unset(edit.pointer)
     case 'value':
-      return setMolangPath(editor, edit.pointer, writeParticleValue(edit.value))
+      return draft.set(edit.pointer, writeParticleValue(edit.value))
     case 'choice':
-      return switchChoice(editor, edit.choice, edit.option)
+      return switchChoice(draft, edit.choice, edit.option)
     case 'addSetting':
-      return addSetting(editor, edit.setting)
+      return addSetting(draft, edit.setting)
     case 'removeSetting':
-      return removeSetting(editor, edit.setting)
-    case 'removeComponent': {
-      const entry = tape.find(particleComponentPointer(edit.component))
-      return entry === NONE ? true : editor.remove(entry)
-    }
+      return removeSetting(draft, edit.setting)
+    case 'removeComponent':
+      return draft.unset(particleComponentPointer(edit.component))
     case 'renameEvent':
-      return renameEvent(editor, edit.from, edit.to)
+      return renameEvent(draft, edit.from, edit.to)
     case 'uvMode':
-      return collectParticleUvMode(editor, edit.mode)
+      return setParticleUvMode(draft, edit.mode)
     case 'sprite':
-      return collectParticleSprite(editor, edit.texture, edit.mode, edit.layout)
+      return setParticleSprite(draft, edit.texture, edit.mode, edit.layout)
     case 'template':
-      return collectParticleTemplate(editor, edit.template, edit.texture, edit.mode, edit.layout)
+      return applyParticleTemplate(draft, edit.template, edit.texture, edit.mode, edit.layout)
     case 'batch':
-      return edit.edits.every(entry => applyToEditor(editor, entry))
+      return edit.edits.every(entry => change(draft, entry))
   }
 }
 
-function addSetting<T extends Lines>(editor: TapeEditor<T>, id: string): boolean {
+function addSetting(draft: EffectDraft, id: string): boolean {
   const setting = particleSetting(id)
   if (!setting) return false
-  const { tape } = editor
+  const needed = setting.needs && particleComponentPointer(setting.needs)
+  if (needed && !draft.has(needed) && !draft.set(needed, {})) return false
   const pointer = particleSettingPointer(setting)
-  if (setting.needs && tape.find(particleComponentPointer(setting.needs)) === NONE) {
-    if (!setMolangPath(editor, particleComponentPointer(setting.needs), {})) return false
-  }
-  if (tape.find(pointer) !== NONE) return true
-  return setMolangPath(editor, pointer, structuredClone(setting.seed))
+  return draft.has(pointer) || draft.set(pointer, setting.seed)
 }
 
-function removeSetting<T extends Lines>(editor: TapeEditor<T>, id: string): boolean {
+function removeSetting(draft: EffectDraft, id: string): boolean {
   const setting = particleSetting(id)
   if (!setting) return false
-  const { tape } = editor
   const pointer = particleSettingPointer(setting)
-  const entry = tape.find(pointer)
-  if (entry === NONE) return true
-  if (setting.key && setting.component !== 'particle_motion_dynamic') {
-    const component = tape.find(particleComponentPointer(setting.component))
-    if (component !== NONE && tape.kind(component) === OBJECT) {
-      let remaining = 0
-      for (let at = component + 1; at < tape.after(component); at = tape.after(at)) {
-        if (at !== entry) remaining++
-      }
-      if (remaining === 0) return editor.remove(component)
-    }
-  }
-  return editor.remove(entry)
+  if (!draft.has(pointer)) return true
+  // A component goes with its last setting, except for the one that start speed needs.
+  const component = particleComponentPointer(setting.component)
+  const settings = draft.read(component)
+  const isLast = isJsonObject(settings) && Object.keys(settings).length === 1
+  return draft.unset(
+    isLast && setting.component !== 'particle_motion_dynamic' ? component : pointer
+  )
 }
 
-function switchChoice<T extends Lines>(
-  editor: TapeEditor<T>,
-  id: ParticleChoiceId,
-  option: string
-): boolean {
-  const { tape } = editor
+function switchChoice(draft: EffectDraft, id: ParticleChoiceId, option: string): boolean {
   const options = PARTICLE_CHOICES[id]
   const target = options.find(entry => entry.id === option)
   if (!target) return false
-  const authored = options
-    .map(entry => ({ entry, at: tape.find(particleComponentPointer(entry.component)) }))
-    .filter(({ at }) => at !== NONE)
-  if (authored.length === 1 && authored[0]!.entry === target) return true
-  // Keep the first authored option's position and comments by renaming it.
-  const [current, ...stale] = authored.filter(({ entry }) => entry !== target)
-  for (const { at } of stale) if (!editor.remove(at)) return false
   const pointer = particleComponentPointer(target.component)
-  if (authored.some(({ entry }) => entry === target)) {
-    return current ? editor.remove(current.at) : true
-  }
-  if (!current) return setMolangPath(editor, pointer, structuredClone(target.seed))
-  editor.rename(current.at, `minecraft:${target.component}`)
-  if (tape.kind(current.at) !== OBJECT) {
-    editor.replace(current.at, structuredClone(target.seed))
-    return true
-  }
-  const kept = new Set<string>()
-  for (let at = current.at + 1; at < tape.after(current.at); at = tape.after(at)) {
-    const key = tape.keyText(at)
-    // Neither has a center to face, so the direction is always a vector.
-    const facesCenter =
-      (target.id === 'point' || target.id === 'custom') &&
-      key === 'direction' &&
-      tape.kind(at) === STRING
-    if (target.keys.includes(key) && !facesCenter) {
-      kept.add(key)
-      continue
+  const isAuthored = draft.has(pointer)
+  const others = options
+    .filter(entry => entry !== target)
+    .map(entry => particleComponentPointer(entry.component))
+    .filter(other => draft.has(other))
+  const previous = others.length ? draft.read(others[0]!) : undefined
+  for (const other of others) draft.unset(other)
+  if (isAuthored) return true
+  const next: Record<string, unknown> = { ...target.seed }
+  if (isJsonObject(previous))
+    for (const key of target.keys) {
+      if (!Object.hasOwn(previous, key)) continue
+      // Neither has a center to face, so the direction is always a vector.
+      const facesCenter =
+        (target.id === 'point' || target.id === 'custom') &&
+        key === 'direction' &&
+        typeof previous[key] === 'string'
+      if (!facesCenter) next[key] = previous[key]
     }
-    editor.remove(at)
-  }
-  for (const [key, value] of Object.entries(target.seed)) {
-    if (kept.has(key)) continue
-    editor.append(current.at, key, structuredClone(value))
-  }
-  return true
+  return draft.set(pointer, next)
 }
 
-function renameEvent<T extends Lines>(editor: TapeEditor<T>, from: string, to: string): boolean {
-  const { tape } = editor
+function renameEvent(draft: EffectDraft, from: string, to: string): boolean {
   const name = to.trim()
   if (!name || name === from) return true
-  const eventsEntry = tape.find(EVENTS)
-  if (eventsEntry !== NONE && tape.kind(eventsEntry) === OBJECT) {
-    const existing = tape.named(eventsEntry, from)
-    if (existing !== NONE) {
-      if (tape.named(eventsEntry, name) !== NONE) return false
-      editor.rename(existing, name)
-    }
+  const events = draft.read(EVENTS)
+  if (isJsonObject(events) && Object.hasOwn(events, from)) {
+    if (Object.hasOwn(events, name)) return false
+    events[name] = events[from]
+    Reflect.deleteProperty(events, from)
   }
-  const rewriteEntry = (entry: number) => {
-    if (entry === NONE) return
-    const kind = tape.kind(entry)
-    if (kind === STRING) {
-      if (tape.string(entry) === from) editor.replace(entry, name)
-    } else if (kind === ARRAY) {
-      for (let at = entry + 1; at < tape.after(entry); at = tape.after(at)) {
-        if (tape.kind(at) === STRING && tape.string(at) === from) editor.replace(at, name)
-      }
-    }
+  const renamed = (value: unknown) => (value === from ? name : value)
+  const rename = (owner: unknown, key: string) => {
+    if (!isJsonObject(owner) || !Object.hasOwn(owner, key)) return
+    const value = owner[key]
+    owner[key] = Array.isArray(value) ? value.map(renamed) : renamed(value)
   }
-  const components = tape.find(COMPONENTS)
-  if (components === NONE || tape.kind(components) !== OBJECT) return true
-  for (const owner of ['emitter', 'particle']) {
-    const lifetime = tape.named(components, `minecraft:${owner}_lifetime_events`)
-    if (lifetime === NONE || tape.kind(lifetime) !== OBJECT) continue
-    rewriteEntry(tape.named(lifetime, 'creation_event'))
-    rewriteEntry(tape.named(lifetime, 'expiration_event'))
-    for (const mapName of ['timeline', 'travel_distance_events']) {
-      const map = tape.named(lifetime, mapName)
-      if (map === NONE || tape.kind(map) !== OBJECT) continue
-      for (let at = map + 1; at < tape.after(map); at = tape.after(at)) rewriteEntry(at)
-    }
-    const looping = tape.named(lifetime, 'looping_travel_distance_events')
-    if (looping !== NONE && tape.kind(looping) === ARRAY) {
-      for (let at = looping + 1; at < tape.after(looping); at = tape.after(at)) {
-        if (tape.kind(at) === OBJECT) rewriteEntry(tape.named(at, 'effects'))
-      }
-    }
+  for (const component of ['emitter_lifetime_events', 'particle_lifetime_events']) {
+    const read = (key?: string) => draft.read(particleComponentPointer(component, key))
+    rename(read(), 'creation_event')
+    rename(read(), 'expiration_event')
+    for (const map of [read('timeline'), read('travel_distance_events')])
+      if (isJsonObject(map)) for (const key of Object.keys(map)) rename(map, key)
+    for (const entry of [read('looping_travel_distance_events')].flat()) rename(entry, 'effects')
   }
-  const collision = tape.named(components, 'minecraft:particle_motion_collision')
-  if (collision !== NONE && tape.kind(collision) === OBJECT) {
-    const events = tape.named(collision, 'events')
-    if (events !== NONE) {
-      if (tape.kind(events) === ARRAY) {
-        for (let at = events + 1; at < tape.after(events); at = tape.after(at)) {
-          if (tape.kind(at) === OBJECT) rewriteEntry(tape.named(at, 'event'))
-        }
-      } else if (tape.kind(events) === OBJECT) {
-        rewriteEntry(tape.named(events, 'event'))
-      }
-    }
-  }
+  const collisions = draft.read(particleComponentPointer('particle_motion_collision', 'events'))
+  for (const entry of [collisions].flat()) rename(entry, 'event')
   return true
 }

@@ -3,7 +3,7 @@ import { Strings } from '@salpland/columns'
 import { EditorDocument } from '@salpland/pegea/document'
 import { Snapshot } from './snapshot'
 import { SharedTape } from './sharedTape'
-import { TapeEditor } from './jsonEdit'
+import { Edits } from './edits'
 import { Tape } from './tape'
 
 // Keep string construction out of both measurements. Changing one offset
@@ -47,22 +47,18 @@ test('2,000 bones, update Tape and publish a snapshot', async ({ bench }) => {
     result = snapshot.read()
   }).run(options)
 })
-test('2,000 bones, TapeEditor distant two-field edit on SharedTape', async ({ bench }) => {
+test('2,000 bones, change two distant fields of a SharedTape', async ({ bench }) => {
   const doc = new EditorDocument(source)
   const shared = SharedTape.of(doc)
+  const originX = (bone: number) =>
+    shared.tape.find(`/minecraft:geometry/0/bones/${bone}/cubes/0/origin/0`)
   let toggle = false
-  await bench('TapeEditor 2-field edit', () => {
+  await bench('Edits.replace, twice', () => {
     toggle = !toggle
-    const editor = new TapeEditor(shared.tape)
-    editor.setPath(
-      ['minecraft:geometry', 0, 'bones', 10, 'cubes', 0, 'origin', 0],
-      toggle ? 99 : 10
-    )
-    editor.setPath(
-      ['minecraft:geometry', 0, 'bones', 1990, 'cubes', 0, 'origin', 0],
-      toggle ? 99 : 1990
-    )
-    const changes = editor.finish()
+    const edits = new Edits(shared.tape)
+    edits.replace(originX(10), toggle ? 99 : 10)
+    edits.replace(originX(1990), toggle ? 99 : 1990)
+    const changes = edits.finish()
     doc.apply(changes)
     shared.catchUpChanges(doc, changes)
     result = changes

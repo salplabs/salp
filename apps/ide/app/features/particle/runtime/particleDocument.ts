@@ -104,10 +104,8 @@ export function createParticleDocument(options: Options) {
       doc => {
         // A drag queues many writes; only the newest one needs to land.
         if (token && write !== token.latest) return null
-        const shared = SharedTape.of(doc)
-        shared.catchUp()
-        const edits = new Edits(shared.tape)
-        if (!collectParticleEffectEdits(shared.tape, edits, change)) {
+        const edits = new Edits(SharedTape.tapeOf(doc))
+        if (!collectParticleEffectEdits(edits, change)) {
           failed = true
           return null
         }

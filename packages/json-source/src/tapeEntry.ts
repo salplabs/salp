@@ -14,4 +14,4 @@ export {
 export { SharedTape, TapeReader, type TextEdit } from './sharedTape'
 export { Snapshot, valueOf } from './snapshot'
 export { commaAfter, Copy, Edits, type Lines } from './edits'
-export { changesFor, TapeEditor, type JsonEdit } from './jsonEdit'
+export { changesFor, type JsonEdit } from './jsonEdit'

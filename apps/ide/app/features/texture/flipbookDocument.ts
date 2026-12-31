@@ -1,5 +1,5 @@
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
-import { ARRAY, NONE, OBJECT, SharedTape, TapeEditor } from '@salpland/json-source/tape'
+import { isJsonObject } from '@salpland/json-source'
+import { ARRAY, Edits, NONE, SharedTape } from '@salpland/json-source/tape'
 import type { Changes, EditorDocument } from '@salpland/pegea/document'
 import { serializeFlipbookFile, type FlipbookEntry } from '@salpland/editor-texture/flipbook-file'
 
@@ -23,9 +23,7 @@ export function updateFlipbookEntryChanges(
   entryIndex: number,
   nextEntry: FlipbookEntry
 ): Changes {
-  const shared = SharedTape.of(document)
-  shared.catchUp()
-  const { tape } = shared
+  const tape = SharedTape.tapeOf(document)
   if (tape.isBroken || !tape.count || tape.kind(0) !== ARRAY)
     throw new Error('flipbook_textures.json must be a JSON array.')
   let target = NONE
@@ -37,23 +35,12 @@ export function updateFlipbookEntryChanges(
     }
   }
   if (target === NONE) throw new Error('Flipbook entry index is out of range.')
-  const editor = new TapeEditor(tape)
-  if (tape.kind(target) !== OBJECT) {
-    editor.replace(target, nextEntry)
-    return editor.finish()
-  }
-  for (const key of FLIPBOOK_FIELDS) {
-    const value = nextEntry[key]
-    const child = tape.named(target, key)
-    if (value === undefined) {
-      if (child !== NONE) editor.remove(child)
-    } else if (child !== NONE) {
-      if (!jsonEquals(tape.value(child), value)) editor.replace(child, value)
-    } else {
-      editor.append(target, key, value)
-    }
-  }
-  return editor.finish()
+  const before = tape.value(target)
+  const after: Record<string, unknown> = { ...(isJsonObject(before) ? before : {}) }
+  for (const key of FLIPBOOK_FIELDS) after[key] = nextEntry[key]
+  const edits = new Edits(tape)
+  edits.writeDifference(target, before, after)
+  return edits.finish()
 }
 
 /**
@@ -71,13 +58,11 @@ export function appendFlipbookEntryChanges(
       entryIndex: 0
     }
   }
-  const shared = SharedTape.of(document)
-  shared.catchUp()
-  const { tape } = shared
+  const tape = SharedTape.tapeOf(document)
   if (tape.isBroken || !tape.count || tape.kind(0) !== ARRAY)
     throw new Error('flipbook_textures.json must be a JSON array.')
   const entryIndex = tape.childCount(0)
-  const editor = new TapeEditor(tape)
-  editor.append(0, null, entry)
-  return { changes: editor.finish(), entryIndex }
+  const edits = new Edits(tape)
+  edits.append(0, null, entry)
+  return { changes: edits.finish(), entryIndex }
 }

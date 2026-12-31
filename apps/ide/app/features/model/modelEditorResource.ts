@@ -1,9 +1,9 @@
 import type { DraftSource } from '@salpland/ide-runtime/protocol'
 import { cloneJson } from '@salpland/json-source'
-import { TapeReader, valueOf } from '@salpland/json-source/tape'
+import { SharedTape, TapeReader, valueOf } from '@salpland/json-source/tape'
 import type { Changes } from '@salpland/pegea/document'
 import { replay, type FieldChange } from './runtime/geometryDraft'
-import { geometryEdits, animationEdits, curveEdits, sharedModelTape } from './modelSourceEdits'
+import { geometryEdits, animationEdits, curveEdits } from './modelSourceEdits'
 import {
   getOwner,
   createMemo,
@@ -509,7 +509,7 @@ export function acquireModelResource(
           if (fields.length && geometry && before.geometry && state.geometry)
             stage(
               geometry,
-              geometryEdits(sharedModelTape(geometry.document), before.geometry, state.geometry)
+              geometryEdits(SharedTape.tapeOf(geometry.document), before.geometry, state.geometry)
             )
           if (
             animation &&
@@ -519,7 +519,11 @@ export function acquireModelResource(
           )
             stage(
               animation,
-              animationEdits(sharedModelTape(animation.document), before.animation, state.animation)
+              animationEdits(
+                SharedTape.tapeOf(animation.document),
+                before.animation,
+                state.animation
+              )
             )
         } else {
           // Explicit source imports can also replace opaque files with no editable projection.
@@ -542,7 +546,7 @@ export function acquireModelResource(
         )
           stage(
             curves,
-            curveEdits(sharedModelTape(curves.document), before.animation, state.animation)
+            curveEdits(SharedTape.tapeOf(curves.document), before.animation, state.animation)
           )
         if (!changes.length) {
           update(state)
@@ -681,7 +685,7 @@ export function acquireModelResource(
           return Promise.resolve()
         let preview = state.geometrySourceSnapshot
         if (geometry && child && state.geometry) {
-          const tape = sharedModelTape(child.document)
+          const tape = SharedTape.tapeOf(child.document)
           const changes = geometryEdits(tape, state.geometry, geometry)
           preview = tape.text.edit(changes).toString()
           if (state.geometrySourceSnapshot?.includes('\r\n'))

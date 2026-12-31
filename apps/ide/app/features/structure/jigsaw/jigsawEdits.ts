@@ -1,6 +1,6 @@
 import { isNamespacedIdentifier as isIdentifier } from '@salpland/ide-runtime/browser/shell'
-import { pathPointer as pointer } from '@salpland/json-source'
-import { ARRAY, NONE, OBJECT, SharedTape, TapeEditor, type Lines } from '@salpland/json-source/tape'
+import { isJsonObject, pathPointer, setAtPointer, valueAtPointer } from '@salpland/json-source'
+import { Edits, SharedTape } from '@salpland/json-source/tape'
 import type { Changes, EditorDocument } from '@salpland/pegea/document'
 
 /** Format version written into files the jigsaw editor creates. */
@@ -10,98 +10,72 @@ export const STRUCTURE_ROOT = 'minecraft:jigsaw'
 const POOL_ROOT = 'minecraft:template_pool'
 export const SET_ROOT = 'minecraft:structure_set'
 
-/** Collects Jigsaw edits directly against an open document's shared tape. */
+/** What a worldgen file says, to be changed in place. */
+export type JigsawDraft = Record<string, unknown>
+type Path = readonly (string | number)[]
+
+/** The changes to an open document that turn what it says into what `write` makes of it. */
 export function editJigsawDocument(
   document: EditorDocument,
-  write: (editor: TapeEditor) => void
+  write: (draft: JigsawDraft) => void
 ): Changes {
-  const shared = SharedTape.of(document)
-  shared.catchUp()
-  const editor = new TapeEditor(shared.tape)
-  write(editor)
-  return editor.finish()
+  const tape = SharedTape.tapeOf(document)
+  const draft = tape.isBroken || !tape.count ? null : tape.value(0)
+  if (!isJsonObject(draft)) throw new Error('This file is not a JSON object.')
+  write(draft)
+  const edits = new Edits(tape)
+  edits.writeDifference(0, tape.value(0), draft)
+  return edits.finish()
 }
 
-export function setTapePath<T extends Lines>(
-  editor: TapeEditor<T>,
-  segments: readonly (string | number)[],
-  value: unknown
-): void {
-  if (!editor.setPath(segments, value)) throw new Error(`Could not write ${pointer(segments)}.`)
+/** Sets a value with everything on the way there, or removes it with `undefined`. */
+export function setField(draft: JigsawDraft, path: Path, value: unknown): void {
+  const pointer = pathPointer(path)
+  if (!setAtPointer(draft, pointer, value)) throw new Error(`Could not write ${pointer}.`)
 }
 
-function appendTapePath<T extends Lines>(
-  editor: TapeEditor<T>,
-  segments: readonly (string | number)[],
-  item: unknown
-): void {
-  if (!editor.appendAtPath(segments, item))
-    throw new Error(`Could not add to ${pointer(segments)}.`)
+/** The list at a path, which is empty if there is none. */
+function listAt(draft: JigsawDraft, path: Path): unknown[] {
+  const pointer = pathPointer(path)
+  if (valueAtPointer(draft, pointer) === undefined) setField(draft, path, [])
+  const list = valueAtPointer(draft, pointer)
+  if (!Array.isArray(list)) throw new Error(`${pointer} is not a list.`)
+  return list
 }
 
-function removeTapePath<T extends Lines>(
-  editor: TapeEditor<T>,
-  segments: readonly (string | number)[]
-): void {
-  const entry = editor.findPath(segments)
-  if (entry === NONE || !editor.remove(entry))
-    throw new Error(`Could not remove ${pointer(segments)}.`)
-}
-
-export function setStructureField<T extends Lines>(
-  editor: TapeEditor<T>,
-  field: readonly (string | number)[],
-  value: unknown
-): void {
-  setTapePath(editor, [STRUCTURE_ROOT, ...field], value)
+export function setStructureField(draft: JigsawDraft, field: Path, value: unknown): void {
+  setField(draft, [STRUCTURE_ROOT, ...field], value)
 }
 
 /** Where the graph's entry is in the file: the graph leaves out entries that name no structure. */
-function setStructureIndex<T extends Lines>(editor: TapeEditor<T>, index: number): number {
-  const { tape } = editor
-  const list = editor.findPath([SET_ROOT, 'structures'])
-  if (list !== NONE && tape.kind(list) === ARRAY) {
-    let at = 0
-    let named = 0
-    for (let entry = list + 1; entry < tape.after(list); entry = tape.after(entry), at++) {
-      if (
-        tape.kind(entry) === OBJECT &&
-        tape.named(entry, 'structure') !== NONE &&
-        named++ === index
-      )
-        return at
-    }
-  }
-  throw new Error('This structure is no longer in the set.')
+function setStructureIndex(draft: JigsawDraft, index: number): number {
+  const named = [...listAt(draft, [SET_ROOT, 'structures']).entries()].filter(
+    ([, entry]) => isJsonObject(entry) && 'structure' in entry
+  )
+  if (!named[index]) throw new Error('This structure is no longer in the set.')
+  return named[index][0]
 }
 
-export function setSetField<T extends Lines>(
-  editor: TapeEditor<T>,
-  field: readonly (string | number)[],
-  value: unknown
-): void {
+export function setSetField(draft: JigsawDraft, field: Path, value: unknown): void {
   const [name, index, ...rest] = field
   const path =
     name === 'structures' && typeof index === 'number'
-      ? [name, setStructureIndex(editor, index), ...rest]
+      ? [name, setStructureIndex(draft, index), ...rest]
       : field
-  setTapePath(editor, [SET_ROOT, ...path], value)
+  setField(draft, [SET_ROOT, ...path], value)
 }
 
-export function setElementField<T extends Lines>(
-  editor: TapeEditor<T>,
+export function setElementField(
+  draft: JigsawDraft,
   index: number,
   field: readonly string[],
   value: unknown
 ): void {
-  setTapePath(editor, [POOL_ROOT, 'elements', index, ...field], value)
+  setField(draft, [POOL_ROOT, 'elements', index, ...field], value)
 }
 
-export function setPoolFallback<T extends Lines>(
-  editor: TapeEditor<T>,
-  fallback: string | null
-): void {
-  setTapePath(editor, [POOL_ROOT, 'fallback'], fallback || undefined)
+export function setPoolFallback(draft: JigsawDraft, fallback: string | null): void {
+  setField(draft, [POOL_ROOT, 'fallback'], fallback || undefined)
 }
 
 export function poolElement(
@@ -125,27 +99,20 @@ export function emptyPoolElement(weight = 1): Record<string, unknown> {
   return { element: { element_type: 'minecraft:empty_pool_element' }, weight }
 }
 
-export function addPoolElement<T extends Lines>(
-  editor: TapeEditor<T>,
-  element: Record<string, unknown>
-): void {
-  appendTapePath(editor, [POOL_ROOT, 'elements'], element)
+export function addPoolElement(draft: JigsawDraft, element: Record<string, unknown>): void {
+  listAt(draft, [POOL_ROOT, 'elements']).push(element)
 }
 
-export function removePoolElement<T extends Lines>(editor: TapeEditor<T>, index: number): void {
-  removeTapePath(editor, [POOL_ROOT, 'elements', index])
+export function removePoolElement(draft: JigsawDraft, index: number): void {
+  listAt(draft, [POOL_ROOT, 'elements']).splice(index, 1)
 }
 
-export function addSetStructure<T extends Lines>(
-  editor: TapeEditor<T>,
-  identifier: string,
-  weight = 1
-): void {
-  appendTapePath(editor, [SET_ROOT, 'structures'], { structure: identifier, weight })
+export function addSetStructure(draft: JigsawDraft, identifier: string, weight = 1): void {
+  listAt(draft, [SET_ROOT, 'structures']).push({ structure: identifier, weight })
 }
 
-export function removeSetStructure<T extends Lines>(editor: TapeEditor<T>, index: number): void {
-  removeTapePath(editor, [SET_ROOT, 'structures', setStructureIndex(editor, index)])
+export function removeSetStructure(draft: JigsawDraft, index: number): void {
+  listAt(draft, [SET_ROOT, 'structures']).splice(setStructureIndex(draft, index), 1)
 }
 
 export function newPoolSource(
