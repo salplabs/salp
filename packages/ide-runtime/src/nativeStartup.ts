@@ -18,8 +18,9 @@ let catalog: Promise<Catalog | null> | undefined
 let journal: Promise<StartupSnapshot['selected']> | undefined
 
 /** Start IPC at entry. Catalog and recovery have independent one-shot owners.
- * Never keep the binary frame alive through the catalog after consumption. */
-export function prebootNativeWorkspace(savedId: string | null) {
+ * Never keep the binary frame alive through the catalog after consumption.
+ * Resolves once the answer is there, or failed. */
+export function prebootNativeWorkspace(savedId: string | null): Promise<void> {
   const snapshot = invoke<ArrayBuffer>('take_startup_snapshot', { savedId })
     .then(bytes => decodeFrame<StartupSnapshot | null>(new Uint8Array(bytes)))
     .catch(() => null)
@@ -32,6 +33,7 @@ export function prebootNativeWorkspace(savedId: string | null) {
     }
   })
   journal = snapshot.then(value => value?.selected ?? null)
+  return snapshot.then(() => {})
 }
 
 export function takeStartupCatalog() {

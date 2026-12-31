@@ -557,6 +557,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
     try {
       if (commandState.runtimeKind === 'tauri') {
         const desktop = await loadDesktopRuntime()
+        markStartup(STARTUP_MARKS.desktopRuntimeLoaded)
         // Consume the launch copy even if a foreground action superseded the
         // initial scan before this adapter loaded. Later scans need fresh data.
         const launch = desktop.takeStartupCatalog()

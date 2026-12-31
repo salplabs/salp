@@ -13,6 +13,11 @@ export const STARTUP_MARKS = {
   entryEvaluated: 'salp-startup:entry-evaluated',
   contributionsInstalled: 'salp-startup:contributions-installed',
   workbenchMounted: 'salp-startup:workbench-mounted',
+  /** Desktop, only while the probe is on: a frame with the workbench has been drawn. */
+  firstFrame: 'salp-startup:first-frame',
+  /** Desktop, only while the probe is on: the page has the catalog and the saved project. */
+  snapshotReceived: 'salp-startup:snapshot-received',
+  desktopRuntimeLoaded: 'salp-startup:desktop-runtime-loaded',
   catalogReady: 'salp-startup:catalog-ready',
   projectActivated: 'salp-startup:project-activated',
   /** The workbench is on screen; restore continues inside it. */

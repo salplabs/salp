@@ -21,6 +21,7 @@ use tokio::sync::{oneshot, watch};
 
 use crate::desktop_host::DesktopService;
 use crate::error::AppError;
+use crate::startup_timing::log_probe_milestone;
 
 const UNCLAIMED_PREWARM_TTL: Duration = Duration::from_secs(30);
 const IN_FLIGHT_CLAIM_WAIT: Duration = Duration::from_secs(5);
@@ -525,7 +526,9 @@ pub async fn take_startup_snapshot(
     saved_id: Option<String>,
     bootstrap: State<'_, BootstrapState>,
 ) -> Result<tauri::ipc::Response, AppError> {
+    log_probe_milestone("startup_snapshot_asked", None);
     let snapshot = bootstrap.snapshot(saved_id.as_deref()).await;
+    log_probe_milestone("startup_snapshot_answered", None);
     let frame = salp_protocol::frame::encode(&snapshot).map_err(AppError::from_display)?;
     Ok(tauri::ipc::Response::new(frame))
 }
