@@ -6,7 +6,7 @@ import { OverlayMountContext } from '../overlay-mount'
 import { overlayStyles as o } from '../overlays.styles'
 import { Icon } from '../primitives'
 import { Divider } from '../layout'
-import { firstTabStop, keepTabInside } from './focus'
+import { firstTabStop, trackSurface } from './focus'
 import { classes } from '../classes'
 
 export type DialogProps = {
@@ -101,12 +101,12 @@ function DialogLayer(own: { dialog: DialogProps; open: () => boolean }) {
     if (!layer.matches(':popover-open')) layer.showPopover()
     // Not earlier: until the element is on the page, it belongs to the document of its template.
     const release = bindLayer(element, { modal, onDismiss: dismiss })
-    const releaseTab = modal ? keepTabInside(element) : undefined
+    const untrackSurface = trackSurface(element, modal)
     if (!element.contains(document.activeElement))
       (props.initialFocus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
     return () => {
       release()
-      releaseTab?.()
+      untrackSurface()
       returnFocus(element)
     }
   })

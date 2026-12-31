@@ -29,37 +29,45 @@ export function onTabOut(event: KeyboardEvent & { currentTarget: HTMLElement }, 
   if (!hasNextStop(event, tabStops(event.currentTarget))) leave()
 }
 
-/** The open modal surfaces, the topmost last. */
-const modals: HTMLElement[] = []
+/** The open dialogs and popovers, the topmost last. */
+const surfaces: { element: HTMLElement; modal: boolean }[] = []
 
-/** Keeps Tab inside a modal surface while it is the topmost one. Returns what ends that. */
-export function keepTabInside(surface: HTMLElement) {
+/** Keeps Tab in the topmost modal surface and what is above it. Returns what ends that. */
+export function trackSurface(element: HTMLElement, modal: boolean) {
   // The page gets the key, not the surface, when what had the focus was disabled or removed.
-  if (!modals.length) window.addEventListener('keydown', keepInTopModal)
-  modals.push(surface)
+  if (!surfaces.length) window.addEventListener('keydown', keepInTopModal)
+  const surface = { element, modal }
+  surfaces.push(surface)
   return () => {
-    modals.splice(modals.indexOf(surface), 1)
-    if (!modals.length) window.removeEventListener('keydown', keepInTopModal)
+    surfaces.splice(surfaces.indexOf(surface), 1)
+    if (!surfaces.length) window.removeEventListener('keydown', keepInTopModal)
   }
 }
 
 function keepInTopModal(event: KeyboardEvent) {
   if (event.key !== 'Tab' || event.defaultPrevented) return
-  const surface = modals.at(-1)!
-  const isInside = () => surface.contains(document.activeElement)
-  // Something above the surface, like a toast, can have the focus too.
-  const isBeneath = () => !isInside() && !document.activeElement?.closest('[popover]')
-  const enter = () => {
-    const stops = tabStops(surface)
-    ;((event.shiftKey ? stops.at(-1) : stops[0]) ?? surface).focus()
+  const index = surfaces.map(surface => surface.modal).lastIndexOf(true)
+  if (index < 0) return
+  const modal = surfaces[index]!
+  const isBeneath = () => {
+    const active = document.activeElement
+    // Toasts are above everything.
+    if (active?.closest('[data-slot="toast"]')) return false
+    return !surfaces.slice(index).some(({ element }) => element.contains(active))
   }
-  if (isBeneath() || (isInside() && !hasNextStop(event, tabStops(surface)))) {
+  const isAtEnd = () =>
+    modal.element.contains(document.activeElement) && !hasNextStop(event, tabStops(modal.element))
+  const enter = () => {
+    const stops = tabStops(modal.element)
+    ;((event.shiftKey ? stops.at(-1) : stops[0]) ?? modal.element).focus()
+  }
+  if (isBeneath() || isAtEnd()) {
     event.preventDefault()
     enter()
   }
   // Safari's Tab skips buttons, so it can leave although there are more stops.
   else
     setTimeout(() => {
-      if (modals.at(-1) === surface && isBeneath()) enter()
+      if (surfaces[index] === modal && isBeneath()) enter()
     })
 }

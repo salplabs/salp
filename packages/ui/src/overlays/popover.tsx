@@ -14,7 +14,7 @@ import { OverlayMountContext } from '../overlay-mount'
 import { overlayStyles as o } from '../overlays.styles'
 import { Button, type Size } from '../primitives'
 import { classes } from '../classes'
-import { firstTabStop, keepTabInside, onTabOut } from './focus'
+import { firstTabStop, onTabOut, trackSurface } from './focus'
 import { openPopup, type PopupAnchor } from './place-popup'
 import { placementSide, usePopupContainer } from './placement'
 import type { OverlayPlacement, OverlayTrigger } from './types'
@@ -148,7 +148,7 @@ function PopoverLayer(own: {
       () => untrack(() => ({ ...placementSide(props.placement ?? 'bottom-start'), offset: 6 }))
     )
     const modal = untrack(() => !!props.modal)
-    const releaseTab = modal ? keepTabInside(element) : undefined
+    const untrackSurface = trackSurface(element, modal)
     const release = bindLayer(element, {
       modal,
       contains: target => !!trigger()?.contains(target),
@@ -165,7 +165,7 @@ function PopoverLayer(own: {
     return () => {
       document.removeEventListener('focusin', closeOnFocus)
       release()
-      releaseTab?.()
+      untrackSurface()
       close()
       returnFocus()
     }

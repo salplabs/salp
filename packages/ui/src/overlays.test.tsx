@@ -1138,3 +1138,45 @@ it('closes a popover that never had the focus when the focus moves', async () =>
   expect(open()).toBe(false)
   view.unmount()
 })
+
+it('lets Tab leave a modal dialog only for what is above it', async () => {
+  const [open, setOpen] = createSignal(false)
+  const view = render(() => (
+    <>
+      <Dialog open onOpenChange={() => {}} title="Settings">
+        <input aria-label="Below" />
+      </Dialog>
+      <Dialog open modal={false} onOpenChange={() => {}} title="Brightness">
+        <input aria-label="Beside" />
+      </Dialog>
+      <Dialog open={open()} onOpenChange={setOpen} title="Rename">
+        <input aria-label="Name" />
+      </Dialog>
+      <Popover
+        open={open()}
+        onOpenChange={() => {}}
+        ariaLabel="Tour"
+        anchor={{ x: 10, y: 10 }}
+        initialFocus="none"
+        preventOutsideClose
+      >
+        <input aria-label="Above" />
+      </Popover>
+    </>
+  ))
+  await settled()
+  setOpen(true)
+  await settled()
+  const close = screen.getByRole('dialog', { name: 'Rename' }).querySelector<HTMLElement>('button')!
+  const tabTo = async (name: string) => {
+    close.focus()
+    fireEvent.keyDown(close, { key: 'Tab' })
+    screen.getByRole('textbox', { name }).focus()
+    await new Promise(done => setTimeout(done))
+    return document.activeElement
+  }
+  expect(await tabTo('Below')).toBe(close)
+  expect(await tabTo('Beside')).toBe(close)
+  expect(await tabTo('Above')).toBe(screen.getByRole('textbox', { name: 'Above' }))
+  view.unmount()
+})
