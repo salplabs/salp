@@ -51,6 +51,8 @@ The installed `solid-js` package explains Solid itself: `CHEATSHEET.md` lists ev
 
 ## Styling
 
+- In parts that a page has many of, mark a class that never changes: `class={/*@static*/ styles.row}`. Anything but a literal gets an effect otherwise.
+- Don't write a condition into the property of a component there. `state={props.flat ? 'hidden' : props.state}` makes a new memo each time the component reads `state`. Call a function instead: `state={state()}`.
 - Join class names with `classes(...)` from `@salpland/ui`, not with a list or object in `class`. Solid splits those again each time it applies the attributes (`salp/no-class-list`).
 - Use Tailwind classes and the `--salp-*` colors. `packages/ui/src/styles.css` holds only theme values and animations. Don't import `@ui-sdk/core/web.css`.
 - Use the text sizes and corner radii listed in the [UI README](../packages/ui/README.md#sizes), not pixel values.

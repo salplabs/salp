@@ -127,6 +127,8 @@ One change in `packages/ui` for the explorer, search, source control, problems, 
 - One pass works out which row is selected, focused, expanded or the tab stop, packs that into one number per element and tells only the rows whose number changed.
 - The hierarchy that screen readers get is four typed arrays instead of a tree of objects. Agents still get that tree when they ask for it.
 - `TreeRow` is one flat template. Colors come from the row through CSS, so its parts don't have to know its state.
+- A row that shows another file runs about 20 memos and effects. A tab whose file is in view only reaches the row it leaves and the row it enters.
+- The icon registry loads the icons that it misses. Icons have no effect for that, and an icon that arrives reaches only those that miss one.
 - Explorer rows stay the same objects until something about them changes, and opening a folder only makes rows for its files. An icon is resolved by the row that shows it, instead of being published in a list.
 
 ### 3. Buttons, tooltips and menus — done
