@@ -9,6 +9,7 @@ import { build, preview } from 'vite-plus'
 import { median, openBrowser, pause } from '../../../packages/pegea/bench/chromium.mjs'
 import { openWebKit } from '../../../packages/pegea/bench/webkit.mjs'
 import { countCalls, measureAllocations, measureHeap, traceFrames, traceWork } from './frames.mjs'
+import { round, report } from './report.mjs'
 import { createProject } from './project.mjs'
 import { studioEditors, studioFiles } from './studioFiles.mjs'
 import { measureStudios, STUDIO_ACTIONS } from './studios.mjs'
@@ -39,6 +40,7 @@ import { webWasmPreview } from '../build/webWasm.ts'
  * `--quick` repeats less, leaves the other cores alone, skips the numbers for the whole app and
  * checks no limits. It adds `calls`, the number of function calls, which is nearly the same in every run and
  * on every computer. `--against` measures a second build at the same time, so both meet the same load.
+ * It checks no limits.
  *
  * `--browser=webkit` measures in the engine of the Mac app, with a WebKit that Playwright installed
  * (`WEBKIT_PATH` names another). It reports only times and checks no limits. `--real` reports the
@@ -437,13 +439,14 @@ const UNITS = {
   kept: 'KiB',
   calls: ''
 }
-const round = value => value.toFixed(value < 100 ? 1 : 0)
 const names = Object.keys(measured[0][0].results)
 const middle = (runs, read) => median(runs.map(read))
 
 /** Two builds side by side, "before → after". */
 function compare() {
-  console.log(`${fileCount} files, median of ${rounds} browsers, "before → after"`)
+  console.log(
+    `${fileCount} files, median of ${rounds} browsers, "before → after", both builds at once, no limits checked`
+  )
   const cell = (label, read, unit) => {
     const [before, after] = measured.map(runs => middle(runs, read))
     if (before === undefined || after === undefined) return ''
@@ -466,15 +469,8 @@ async function checkLimits() {
       ? JSON.parse(await readFile(limitsPath, 'utf8'))
       : {}
   const [runs] = measured
-  const report = (label, value, limit, unit) => {
-    if (value === undefined) return ''
-    if (value > limit) process.exitCode = 1
-    return (
-      `${label.padEnd(9)}${round(value).padStart(6)}` +
-      `${limit === undefined ? '' : ` of ${limit}`} ${unit}${value > limit ? ' TOO MUCH' : ''}`
-    )
-  }
-  console.log(`${fileCount} files, median of ${rounds} browsers, "measured of limit"`)
+  const mode = quick || isWebKit ? 'no limits checked' : '"measured of limit"'
+  console.log(`${fileCount} files, median of ${rounds} browsers, ${mode}`)
   for (const name of names) {
     const cells = Object.entries(UNITS).map(([kind, unit]) =>
       report(

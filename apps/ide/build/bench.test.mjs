@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'vite-plus/test'
+import { report } from '../bench/report.mjs'
 import { measureStudios } from '../bench/studios.mjs'
 
 test('studio setup discards editor changes before the first measured action', async () => {
@@ -37,4 +38,10 @@ test('studio setup discards editor changes before the first measured action', as
   })
   assert.equal(dirty, false)
   assert.ok(actions.includes('open a texture studio'))
+})
+
+test('benchmark output distinguishes missing limits from measurements within budget', () => {
+  assert.match(report('work', 8, undefined, 'ms'), /8.0 ms.*no limit/)
+  assert.match(report('work', 8, 9, 'ms'), /8.0 of 9 ms$/)
+  assert.equal(report('first', undefined, undefined, 'ms'), '')
 })

@@ -27,7 +27,7 @@ The brief for Pegea, applied to Solid:
 
 ## Measure
 
-`pnpm -C apps/ide bench:ui` opens a made-up project with 2,000 files in a real browser. It reports four numbers for each action and fails if one is above `apps/ide/bench/limits.json`:
+`pnpm -C apps/ide bench:ui` opens a made-up project with 2,000 files in a real browser. The default run reports these numbers and fails when a measurement exceeds its limit in `apps/ide/bench/limits.json`. The output marks measurements without a limit. These include suggestions in the editor and all studio actions.
 
 | Number     | What it is                                                                | Goal              |
 | ---------- | ------------------------------------------------------------------------- | ----------------- |
@@ -38,7 +38,7 @@ The brief for Pegea, applied to Solid:
 
 It also limits what the app downloads to start, what it keeps in memory with a project open, and the main-thread time per second while nobody uses it.
 
-- **While you work**, compare two builds with `--quick --only="switch tab" --against=/tmp/before --dist=/tmp/after`. The top of `apps/ide/bench/ui.mjs` explains all options.
+- **While you work**, compare two builds with `--quick --only="switch tab" --against=/tmp/before --dist=/tmp/after`. `--against` runs both builds at the same time and checks no limits. A single build with `--quick` or `--browser=webkit` also skips the limits. The top of `apps/ide/bench/ui.mjs` explains all options.
 - **Give numbers from before and after** with each change, taken in alternating runs. A computer whose clock has slowed down between actions takes about twice as long.
 - **Count tests** next to the components check how many rows an action creates. They are exact and don't depend on how busy the computer is. `session/state.test.ts` checks that moving the caret updates only its position, and a build tick only the elapsed time.
 
