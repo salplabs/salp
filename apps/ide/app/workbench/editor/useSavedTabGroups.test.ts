@@ -1318,6 +1318,27 @@ async function pendingFileLookup() {
   return { test, record, source, finish, pending }
 }
 describe('saved group file-open routing', () => {
+  it('answers without a read for a file that is in no saved group', async () => {
+    const test = setup()
+    await saveFixture(test)
+    const { promise: reading } = Promise.withResolvers<string>()
+    test.readText.mockImplementation(() => reading)
+    expect(await test.provider.openForFile('unmatched.ts')).toBeNull()
+  })
+
+  it('notices a group that something else has saved, with the next file', async () => {
+    const original = setup()
+    await saveFixture(original)
+    const test = setup(
+      new Map([...original.disk].filter(([path]) => path !== SAVED_TAB_GROUPS_FILE))
+    )
+    await test.provider.reload()
+    test.disk.set(SAVED_TAB_GROUPS_FILE, original.disk.get(SAVED_TAB_GROUPS_FILE)!)
+    expect(await test.provider.openForFile('unmatched.ts')).toBeNull()
+    await vi.waitFor(() => expect(test.provider.list[0]()).toHaveLength(1))
+    expect(await test.provider.openForFile('b.ts')).toBeTruthy()
+  })
+
   it('selects the clicked member in a collapsed bookmark and retains matching standalone views and dirty history', async () => {
     const test = setup()
     const { a, b, record } = await saveFixture(test)
