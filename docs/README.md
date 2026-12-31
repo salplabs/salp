@@ -13,7 +13,7 @@ For people who work on Salp itself. If you make add-ons, read <https://salp.app/
 | --- | --- |
 | [App development](ide.md) | Add commands, panels, settings and studios |
 | [Solid rules](solid-frontend.md) | State, components and styling |
-| [UI performance plan](ui-performance.md) | Speed targets for the interface, and the steps to get there |
+| [UI performance](ui-performance.md) | Speed goals for the interface, rules, how to measure and what is open |
 | [Language server](lsp.md) | Editor features, completion and speed |
 | [CLI and IDE backend performance](backend-performance.md) | Goals, what stays in memory, how to measure speed and size |
 | [Salp Agent](agent.md) | Drafts, tools and testing |
