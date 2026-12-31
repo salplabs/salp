@@ -215,6 +215,21 @@ describe('the editor workspace', () => {
     ).toEqual(['two.txt.selected', 'three.txt.selected'])
     expect(await changed(() => documents.unpinTab(third.id))).toEqual(['three.txt.preview'])
   })
+  it('looks up as many paths for a new file with 20 open files as with two', async () => {
+    const { documents } = await setup()
+    const lookups = vi.spyOn(documents.tabHost.resources, 'forPath')
+    const open = async (path: string) => {
+      lookups.mockClear()
+      documents.open({ path, content: '1', preview: false })
+      await whenSettled()
+      expect(documents.dirtyCount()).toBe(0)
+      return lookups.mock.calls.length
+    }
+    const few = await open('few.txt')
+    for (let index = 0; index < 20; index++) await open(`more/${index}.txt`)
+    expect(await open('many.txt')).toBe(few)
+  })
+
   it('reaches only the unsaved mark of a tab that someone types in, once', async () => {
     const { documents, revision, first, workspace, group } = await setup()
     const [tab, other] = group()

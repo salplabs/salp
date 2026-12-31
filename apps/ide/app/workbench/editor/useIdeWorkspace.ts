@@ -702,16 +702,8 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       .some(resource => hasTrackedResourceWork(resource) || hasUnsavedResourceChanges(resource))
   }
   const dirtyCountRead = createMemo(() => {
-    const inventory = resources.read()
-    // Resources can be acquired by visual editors after this computed has
-    // already been evaluated. Depend on the store inventory as well as on
-    // each resource's own dirty ref.
     const dirtyPaths = new Set<string>()
-    for (const file of files()) {
-      if (resources.forPath(file.path).some(resource => resource.dirty.value))
-        dirtyPaths.add(normalizeDocumentPath(file.path))
-    }
-    for (const resource of inventory) {
+    for (const resource of resources.read()) {
       if (!resource.dirty.value) continue
       for (const path of resource.sourcePaths ?? []) dirtyPaths.add(normalizeDocumentPath(path))
     }
