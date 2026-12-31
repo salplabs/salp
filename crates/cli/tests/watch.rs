@@ -550,6 +550,32 @@ fn export_watch_does_not_reserve_another_version_for_its_own_history() {
     project.wait(|_| fs::read(&state).is_ok_and(|next| next != first));
 }
 
+/// The system can report files that nobody changed: ones written right before
+/// the watcher started, or all of them once it lost track.
+#[test]
+fn export_watch_keeps_the_version_when_no_content_changed() {
+    let mut project = export_project();
+    project.start_with(&[
+        "export",
+        "--watch",
+        "--json",
+        "--no-cache",
+        "--channel",
+        "test",
+        "--state",
+        "history.json",
+    ]);
+    let state = project.root().join("history.json");
+    let first = fs::read(&state).unwrap();
+    let export = r#""command":"export""#;
+    let exports = project.log().matches(export).count();
+    project.write("BP/a.json", r#"{"value":1}"#);
+    project.wait_log(export, exports + 1);
+    assert!(fs::read(&state).unwrap() == first, "{}", project.log());
+    project.write("BP/a.json", r#"{"value":2}"#);
+    project.wait(|_| fs::read(&state).is_ok_and(|next| next != first));
+}
+
 #[test]
 fn export_watch_rewrites_the_archive_after_each_change_and_recovers_from_errors() {
     let mut project = export_project();
