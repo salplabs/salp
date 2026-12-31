@@ -628,7 +628,7 @@ export function useIdeIndexPage() {
   function openGitDiff(diff: GitDiff, originalPath?: string | null) {
     if (!diff.path) return
     panels.showPanel('editor')
-    documents.openDiff({
+    fileOpeners.openDiff({
       path: diff.path,
       originalPath: diff.originalPath ?? originalPath,
       patch: diff.patch,

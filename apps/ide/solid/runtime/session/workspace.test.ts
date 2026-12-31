@@ -188,6 +188,22 @@ describe('the editor workspace', () => {
     expect(toolbars).toEqual([1])
   })
 
+  it('goes to a diff without a loading state in between', async () => {
+    const { documents, group } = await setup()
+    await bindStrip(group(), [])
+    const panes: (string | undefined)[] = []
+    const watching = createLifetime()
+    cleanups.push(() => watching.dispose())
+    watching.run(() => createEffect(group().pane, pane => void panes.push(pane?.type)))
+    await flushPromises()
+    panes.length = 0
+    openersFor(documents).openDiff({ path: 'one.txt', patch: '@@ -1 +1 @@\n-1\n+2', staged: false })
+    await flushPromises()
+    expect(documents.groupStore.getActiveTab()?.kind).toBe('diff')
+    expect(panes).not.toContain('loading')
+    expect(panes.length).toBeGreaterThan(0)
+  })
+
   it('updates only the two tabs that a selection changes', async () => {
     const { documents, first, second, group } = await setup()
     const third = documents.open({ path: 'three.txt', content: '3', preview: false }).tab

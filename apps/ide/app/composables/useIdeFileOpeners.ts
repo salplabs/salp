@@ -895,6 +895,9 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
             : {})
         })),
     openWith,
+    /** A diff brings its content along, so it opens like a file that has been read. */
+    openDiff: (input: Parameters<typeof documents.openDiff>[0]) =>
+      admitRequestedEditor({}, () => documents.openDiff(input)),
     openExplorerFile,
     openExplorerFileInGroup: (
       path: string,
