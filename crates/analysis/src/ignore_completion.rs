@@ -7,7 +7,7 @@ use lsp_types::{
     Command, CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind,
     Position, TextEdit,
 };
-use salp_syntax::{mentions_ignore, IgnoreSlot, IGNORE_KEYWORDS};
+use salp_syntax::{mentions_ignore, IgnoreSlot, Ignores, IGNORE_KEYWORDS};
 
 use crate::analysis::Analysis;
 use crate::completion::TRIGGER_SUGGEST;
@@ -18,7 +18,8 @@ use crate::rules::ignorable_rules;
 enum Slot<'a> {
     /// The start of a comment, up to where a keyword can be typed.
     Keyword(Range<usize>),
-    Rule(IgnoreSlot<'a>),
+    /// A place for a rule, and the ignores of the file.
+    Rule(IgnoreSlot<'a>, Ignores<'a>),
 }
 
 fn slot_at(document: &Document, position: Position) -> Option<Slot<'_>> {
@@ -30,9 +31,9 @@ fn slot_at(document: &Document, position: Position) -> Option<Slot<'_>> {
     if mentions_ignore(&source[line_start_offset(source, offset)..offset]) {
         let trivia = snapshot.trivia(document.language, source);
         let slot = salp_language_analysis::ignores(&document.uri, source, trivia)
-            .and_then(|ignores| ignores.slot_at(source, offset));
-        if let Some(slot) = slot {
-            return Some(Slot::Rule(slot));
+            .and_then(|ignores| Some((ignores.slot_at(source, offset)?, ignores)));
+        if let Some((slot, ignores)) = slot {
+            return Some(Slot::Rule(slot, ignores));
         }
     }
     salp_language_analysis::ignore_keyword_at(&document.uri, source, offset).map(Slot::Keyword)
@@ -54,7 +55,8 @@ pub(crate) fn ignore_completion(
     match slot_at(document, position)? {
         Slot::Keyword(range) => {
             let line_end = line_end_offset(source, range.end);
-            let has_rules = !source[range.end..line_end].trim().is_empty();
+            let rest = source[range.end..line_end].trim_start();
+            let has_rules = !rest.is_empty() && !rest.starts_with("*/");
             let range = byte_range_with_index(source, range, lines);
             let effects = [
                 "Hides problems on the next line that the rules named here report.",
@@ -75,8 +77,10 @@ pub(crate) fn ignore_completion(
             });
             Some(items.collect())
         }
-        Slot::Rule(slot) => {
-            let reported = reported_rules(analysis, document, slot.line.as_ref());
+        Slot::Rule(slot, mut ignores) => {
+            // The rule that is replaced must not hide what it ignores.
+            ignores.remove(&slot.range);
+            let reported = reported_rules(analysis, document, slot.line.as_ref(), ignores);
             let range = byte_range_with_index(source, slot.range, lines);
             let languages = &analysis.languages;
             let own = languages.rules().iter().map(|(id, _)| id.as_str());
@@ -107,22 +111,26 @@ pub(crate) fn ignore_completion(
     }
 }
 
-/// The rules that report something on `line`, or anywhere without one.
+/// The rules that report something on `line`, or anywhere without one, that
+/// `ignores` don't silence.
 fn reported_rules(
     analysis: &Analysis,
     document: &Document,
     line: Option<&Range<usize>>,
+    mut ignores: Ignores<'_>,
 ) -> Vec<String> {
-    // Checking a script can take long, and one rule reports what that finds.
-    if document.language == Language::Script {
-        return vec!["std/typescript/check".into()];
-    }
-    let findings = analysis.text_findings(document, Some(Vec::new()));
+    let findings = analysis.findings_of(document, Some(Vec::new()), true);
     let covered = findings.into_iter().filter(|finding| {
         let start = finding.range.start;
         line.is_none_or(|line| line.start <= start && start <= line.end)
+            && !ignores.silence(&finding.rule, Some(start))
     });
-    covered.map(|finding| finding.rule).collect()
+    let mut rules: Vec<_> = covered.map(|finding| finding.rule).collect();
+    // Checking a script can take long, and one rule reports what that finds.
+    if document.language == Language::Script {
+        rules.push("std/typescript/check".into());
+    }
+    rules
 }
 
 fn item(
@@ -233,6 +241,34 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_rule_does_not_hide_what_it_ignores() {
+        for (comment, first) in [
+            ("# salp-ignore |std/mcfunction/command", true),
+            ("# salp-ignore |std/*", true),
+            ("# salp-ignore-file |std/mcfunction/command", true),
+            ("# salp-ignore std/mcfunction/*, |", false),
+        ] {
+            let source = format!("{comment}\nnotacommand");
+            let items = complete("BP/functions/a.mcfunction", "mcfunction", &source);
+            assert_eq!(items[0].0 == "std/mcfunction/command", first, "{comment}");
+        }
+    }
+
+    #[test]
+    fn rules_of_commands_in_scripts_come_first() {
+        let source = "// salp-ignore |\nworld.getDimension('overworld').runCommand('notacommand');";
+        let items = complete("BP/scripts/a.ts", "typescript", source);
+        assert!(items[0].0.starts_with("std/mcfunction/"), "{:?}", items[0]);
+        assert_eq!(items[1].0, "std/typescript/check");
+    }
+
+    #[test]
+    fn a_keyword_in_a_block_comment_leaves_room_for_rules() {
+        let items = complete("a.json", "jsonc", "/* sa| */ {}");
+        assert_eq!(items[0].1, "/* salp-ignore  */ {}");
+    }
+
+    #[test]
     fn only_rules_the_comment_can_ignore_are_suggested() {
         let labels = |keyword: &str| {
             let items = complete("a.json", "jsonc", &format!("// {keyword} |\n{{}}"));
@@ -266,6 +302,10 @@ mod tests {
         for rule in ["todo/no-todo", "todo/*"] {
             assert!(items.iter().any(|(label, _)| label == rule), "{items:?}");
         }
+        // The comment's own problems are no reason to ignore them.
+        let source = "// salp-ignore-file missing/rule, |\n{}";
+        let items = complete_in(&mut analysis, "b.json", "jsonc", source);
+        assert_eq!(items[0].0, "std/asset/unreferenced");
         let description = analysis.languages.rule_description("todo/no-todo");
         assert_eq!(description.as_deref(), Some("No TODO."));
     }

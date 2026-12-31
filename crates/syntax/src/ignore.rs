@@ -390,6 +390,12 @@ impl<'a> Ignores<'a> {
         })
     }
 
+    /// Forgets the rule written at `range`, as if the comment didn't name it.
+    pub fn remove(&mut self, range: &Range<usize>) {
+        self.file.retain(|ignore| ignore.range != *range);
+        self.lines.retain(|(_, ignore)| ignore.range != *range);
+    }
+
     /// Whether a comment silences a finding of `rule` starting at `start`.
     /// Only a `salp-ignore-file` silences a finding without a position.
     pub fn silence(&mut self, rule: &str, start: Option<usize>) -> bool {

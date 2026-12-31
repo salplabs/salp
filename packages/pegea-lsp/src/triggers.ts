@@ -1,4 +1,5 @@
 import type { Text } from '@salpland/pegea/document'
+import { matchScore } from './matching'
 
 /** Members, and the paths of imports. */
 const SCRIPT_TRIGGERS = '."\'`/@#'
@@ -54,8 +55,9 @@ export function continuesList(
 ): boolean {
   if (!isJson(languageId)) {
     if (!/[^\p{L}\p{N}_$]/u.test(typed)) return true
+    if (/\s/.test(typed)) return false
     const lower = typed.toLowerCase()
-    return names.some(name => name.toLowerCase().includes(lower))
+    return names.some(name => matchScore(name, name.toLowerCase(), typed, lower) >= 0)
   }
   if (isInString) return !/["\r\n]/.test(typed)
   return !NO_WORD.test(typed)

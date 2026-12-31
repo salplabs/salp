@@ -254,6 +254,14 @@ it('goes on through names with more than a word, and closes behind them', async 
   expect(model.text.toString()).toBe('# salp-ignore std/molang/unknown-q because')
 })
 
+it('keeps a list for a part of the words of a name', async () => {
+  const { type, answer, shown } = await open('# salp-ignore ', { languageId: 'yaml' })
+  type('s')
+  await answer([{ label: 'std/molang/unknown-query' }, { label: 'std/lang/bom' }])
+  type('td/unk')
+  expect(shown()).toEqual(['std/molang/unknown-query'])
+})
+
 it('closes the menu when the caret goes elsewhere, and at Escape', async () => {
   const { type, answer, shown, press, model, requests } = await open('{ "" }', { caret: 3 })
   type('a')
