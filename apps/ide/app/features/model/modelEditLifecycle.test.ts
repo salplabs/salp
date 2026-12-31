@@ -859,6 +859,43 @@ it('retires a gesture when the code editor changes the file', async () => {
   expect(h.resource.history.undoSize).toBe(1)
 })
 
+it.each(['{"minecraft:geometry":[]}', '{ /* gone */ }', '', '{"minecraft:geometry":'])(
+  'does not write a model back that its file no longer has: %s',
+  async source => {
+    const h = await setup()
+    const geometry = h.resource.sourceDocument(geometryPath)!
+    await geometry.commitSource(source)
+    await h.resource.flush()
+    h.setSize(5)
+    await h.session.flush()
+    expect(geometry.snapshot().source).toBe(source)
+    expect(h.size()).toBe(1)
+    expect(h.emitError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no model'))
+    await geometry.undo()
+    await h.resource.flush()
+    h.setSize(6)
+    await h.session.flush()
+    expect(geometry.snapshot().source).toBe(authored.replace(/("size": \[\s*)1/, '$16'))
+  }
+)
+
+it('still has no model in its file after an animation was connected', async () => {
+  const h = await setup()
+  const geometry = h.resource.sourceDocument(geometryPath)!
+  await geometry.commitSource('{}')
+  await h.resource.flush()
+  const animation = await parseAnimationDocument(animationSource)
+  await h.session.bindAnimationSource(animation, 'RP/animations/b.json', animationSource)
+  h.setSize(5)
+  await h.session.flush()
+  expect(geometry.snapshot().source).toBe('{}')
+  expect(h.emitError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no model'))
+  h.resource.remapPath(geometryPath, 'RP/models/moved.geo.json')
+  h.setSize(6)
+  await h.session.flush()
+  expect(geometry.snapshot().source).toBe('{}')
+})
+
 it('recovers the canonical projection after admission was refused', async () => {
   let locked = true
   const h = await setup({ readonly: () => locked })

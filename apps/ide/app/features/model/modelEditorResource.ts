@@ -143,6 +143,8 @@ export type ModelResource = ReturnType<typeof createResourceCollection<ModelReso
   acceptsLaunch(seedPath: string, animationPath: string | null): boolean
   bindSources(next: ModelSourceBinding): void
   snapshotSources(): ModelMembers
+  /** The text of the file holds no model right now, so the one on screen is an older one. */
+  isGeometryMissing(): boolean
   readonly sourceDocuments: ReadonlyPort<ModelMembers>
   sourceDocument(path: string | null | undefined): DocumentResource<unknown> | null
   load(state: ModelResourceState, options?: { publish?: boolean }): Promise<boolean>
@@ -269,13 +271,16 @@ export function acquireModelResource(
     })
     // A projection acknowledges exactly the revisions it was built from.
     const versions = new WeakMap<DocumentResource<unknown>, number>()
+    let isGeometryMissing = false
     const changed = (doc: DocumentResource<unknown> | null) =>
       !!doc && versions.get(doc) !== doc.snapshot().revision
     /** `changes` come separately: a copy of `state` would read its files, which can be large. */
     const update = (state: ModelResourceState, changes: Partial<ModelProjection> = {}) => {
       if (!modelApplyAcceptsWork(apply)) return
       const { geometry, animation } = memberDraft
-      for (const doc of members()) versions.set(doc, doc.snapshot().revision)
+      // Text without a model is not in this state, whatever else changes.
+      for (const doc of members())
+        if (doc !== geometry || !isGeometryMissing) versions.set(doc, doc.snapshot().revision)
       const geo = geometry?.snapshot(),
         anim = animation?.snapshot()
       const next: ModelProjection = {
@@ -347,6 +352,8 @@ export function acquireModelResource(
         members().some((doc, i) => doc.snapshot().revision !== revisions[i])
       )
         return
+      // Without a model in the text, the old one stays on screen. An edit of it would write it back.
+      if (isGeometryNew) isGeometryMissing = !!geometry && !nextGeometry
       update(current, {
         geometry: nextGeometry ?? current.geometry,
         animation: nextAnimation ?? current.animation,
@@ -583,6 +590,7 @@ export function acquireModelResource(
       ...collection,
       sourceDocuments,
       snapshotSources: () => ({ ...memberDraft }),
+      isGeometryMissing: () => isGeometryMissing,
       bindSources,
       commit,
       flush,
@@ -662,6 +670,7 @@ export function acquireModelResource(
             await document.load(source, true)
           if (!modelApplyAcceptsWork(apply)) return false
         }
+        isGeometryMissing = false
         update(state)
         return true
       },
