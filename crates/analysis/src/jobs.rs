@@ -594,6 +594,12 @@ pub struct IndexJob {
     stop: JobStop,
 }
 
+impl IndexJob {
+    pub fn stop(&self) -> &JobStop {
+        &self.stop
+    }
+}
+
 pub struct IndexResult {
     /// Project revision the index was built for.
     pub revision: u64,
