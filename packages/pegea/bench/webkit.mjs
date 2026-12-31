@@ -1,13 +1,16 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readdir } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { pause } from './chromium.mjs'
 
 /** Where Playwright keeps the browsers that it installed. */
 const CACHE = join(homedir(), 'Library/Caches/ms-playwright')
 const PROGRAM = 'Playwright.app/Contents/MacOS/Playwright'
+/** Runs the browser and removes all that it leaves, even when the bench crashes. */
+const RUN = fileURLToPath(new URL('webkit.sh', import.meta.url))
 const LONGEST_ANSWER_MS = 20_000
 /** What the bits of `modifiers` and `buttons` mean here. */
 const MODIFIERS = { shift: 1, ctrl: 2, alt: 4, meta: 8 }
@@ -45,16 +48,12 @@ async function findWebKit() {
 export async function openWebKit({ size = '1400,1000', scale = 2 } = {}) {
   const [width, height] = size.split(',').map(Number)
   const folder = await findWebKit()
-  const profile = await mkdtemp(join(tmpdir(), 'salp-bench-'))
-  const child = spawn(
-    join(folder, PROGRAM),
-    ['--inspector-pipe', '--headless', `--user-data-dir=${profile}`],
-    {
-      stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
-      env: { ...process.env, DYLD_FRAMEWORK_PATH: folder, DYLD_LIBRARY_PATH: folder }
-    }
-  )
+  const profile = await mkdtemp(join(tmpdir(), 'salp-bench-webkit-'))
+  const child = spawn('/bin/sh', [RUN, folder, profile], {
+    stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe']
+  })
   const [, , , toBrowser, fromBrowser] = child.stdio
+  const ended = new Promise(resolve => child.once('exit', resolve))
   const page = { onevent: undefined }
   const waiting = new Map()
   let lastId = 0
@@ -253,9 +252,9 @@ export async function openWebKit({ size = '1400,1000', scale = 2 } = {}) {
   }
   const close = async () => {
     await Promise.race([sendBrowser('Playwright.close').catch(() => {}), pause(2000)])
-    child.kill()
-    await pause(300)
-    await rm(profile, { recursive: true, force: true })
+    // The browser ends with its pipe, and then what it left is removed.
+    toBrowser.end()
+    await Promise.race([ended, pause(10_000)])
   }
 
   await sendBrowser('Playwright.enable')
@@ -288,7 +287,6 @@ export async function openWebKit({ size = '1400,1000', scale = 2 } = {}) {
     press,
     insertText,
     trace,
-    close,
-    processId: child.pid
+    close
   })
 }
