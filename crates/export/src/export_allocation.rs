@@ -3,7 +3,6 @@
 //! channel, never a reset counter under the previous channel's UUIDs.
 use miette::{miette, IntoDiagnostic, Result};
 use salp_protocol::{ExportAllocation, ExportIdentity};
-use salp_syntax::CollectSorted as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,6 +40,8 @@ struct Record {
 /// The channels `ledger` has allocated versions on.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn channels(ledger: &str) -> Option<Vec<String>> {
+    use salp_syntax::CollectSorted as _;
+
     let ledger: Ledger = serde_json::from_str(ledger).ok()?;
     let labels: BTreeSet<_> = ledger
         .records
