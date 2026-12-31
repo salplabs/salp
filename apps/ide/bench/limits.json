@@ -91,9 +91,9 @@
   },
   "split the editor": {
     "response": 11.5,
-    "frame": 17,
-    "work": 35,
-    "memory": 1500
+    "frame": 9,
+    "work": 30,
+    "memory": 1150
   },
   "scroll the explorer": {
     "response": 2.5,
