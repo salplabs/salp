@@ -15,6 +15,9 @@ const BROWSERS = [
 ]
 
 const LONGEST_ANSWER_MS = 60_000
+const MODIFIERS = { alt: 1, ctrl: 2, meta: 4, shift: 8 }
+const MOUSE = { move: 'mouseMoved', down: 'mousePressed', up: 'mouseReleased' }
+const CATEGORIES = 'devtools.timeline,disabled-by-default-devtools.timeline,toplevel'
 
 export const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
 export const median = values => values.toSorted((a, b) => a - b)[values.length >> 1]
@@ -107,13 +110,72 @@ export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
     const { metrics } = await send('Performance.getMetrics')
     return metrics.find(metric => metric.name === name).value
   }
+  /** The `type` is `move`, `down` or `up`. */
+  const mouse = (type, [x, y], rest = {}) =>
+    send('Input.dispatchMouseEvent', { type: MOUSE[type], x, y, ...rest })
+  const wheel = ([x, y], deltaY) =>
+    send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY })
+  const press = async ({ key, code, keyCode, text, modifiers = [] }) => {
+    const event = {
+      key,
+      code,
+      windowsVirtualKeyCode: keyCode,
+      modifiers: modifiers.reduce((sum, name) => sum | MODIFIERS[name], 0)
+    }
+    await send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', text, ...event })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+  }
+  const insertText = text => send('Input.insertText', { text })
+  /**
+   * Records what the main thread does during `step`, in milliseconds: its tasks, the events that
+   * the page got and when each frame was handed over.
+   */
+  const trace = async step => {
+    const recorded = []
+    const complete = new Promise(resolve => {
+      page.onevent = ({ method, params }) => {
+        if (method === 'Tracing.dataCollected') recorded.push(...params.value)
+        else if (method === 'Tracing.tracingComplete') resolve()
+      }
+    })
+    await send('Tracing.start', { transferMode: 'ReportEvents', categories: CATEGORIES })
+    await step()
+    await send('Tracing.end')
+    await complete
+    page.onevent = undefined
+    const main = recorded.find(
+      event => event.name === 'thread_name' && event.args.name === 'CrRendererMain'
+    )
+    const tasks = []
+    const events = []
+    const frames = []
+    for (const { ph, pid, tid, name, ts, dur = 0, args } of recorded) {
+      if (ph !== 'X' || pid !== main.pid || tid !== main.tid) continue
+      const [start, end] = [ts / 1000, (ts + dur) / 1000]
+      if (dur) tasks.push({ start, end, name })
+      if (name === 'EventDispatch') events.push({ type: args.data.type, start })
+      if (name === 'Commit') frames.push(end)
+    }
+    return { tasks, events, frames }
+  }
   const close = async () => {
     await send('Browser.close').catch(() => {})
     child.kill()
     await pause(300)
     await rm(profile, { recursive: true, force: true })
   }
-  return Object.assign(page, { send, evaluate, load, metric, close })
+  return Object.assign(page, {
+    send,
+    evaluate,
+    load,
+    metric,
+    mouse,
+    wheel,
+    press,
+    insertText,
+    trace,
+    close
+  })
 }
 
 /** Builds a page, and serves it while `use` runs. */

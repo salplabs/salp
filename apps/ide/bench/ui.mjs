@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { build, preview } from 'vite-plus'
 import { median, openBrowser, pause } from '../../../packages/pegea/bench/chromium.mjs'
-import { countCalls, measureAllocations, measureHeap, traceFrames } from './frames.mjs'
+import { openWebKit } from '../../../packages/pegea/bench/webkit.mjs'
+import { countCalls, measureAllocations, measureHeap, traceFrames, traceWork } from './frames.mjs'
 import { createProject } from './project.mjs'
 import { webWasmPreview } from '../build/webWasm.ts'
 
@@ -34,6 +35,10 @@ import { webWasmPreview } from '../build/webWasm.ts'
  * checks no limits. It adds `calls`, the number of function calls, which is nearly the same in every run and
  * on every computer. `--against` measures a second build at the same time, so both meet the same load.
  *
+ * `--browser=webkit` measures in the engine of the Mac app, with a WebKit that Playwright installed
+ * (`WEBKIT_PATH` names another). It reports only times and checks no limits. `--real` reports the
+ * milliseconds of this computer, as WebKit always does, instead of those of the one for the limits.
+ *
  * `CHROME_PATH` picks a browser based on Chromium. The other cores stay busy meanwhile, as they are
  * while Minecraft runs, and because a processor that waits for clicks runs at half its speed.
  */
@@ -41,6 +46,9 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const option = name =>
   process.argv.find(argument => argument.startsWith(`--${name}=`))?.slice(name.length + 3)
 const quick = process.argv.includes('--quick')
+const isWebKit = option('browser') === 'webkit'
+/** WebKit rounds the clock of a page, so the fixed work can't be timed there. */
+const isReal = isWebKit || process.argv.includes('--real')
 const rounds = Number(option('rounds') ?? (quick ? 1 : 3))
 const only = option('only')
   ?.split(',')
@@ -63,7 +71,7 @@ async function startupSize(folder) {
 }
 
 async function measure(browser, url) {
-  const { send, evaluate, load, metric } = browser
+  const { evaluate, load, mouse } = browser
   await load(`${url}manifest.webmanifest`, 'document.readyState === "complete"')
   await evaluate(`(${createProject})('Bench', ${fileCount})`)
   await load(url, 'document.body.innerText.includes("Bench")')
@@ -82,49 +90,46 @@ async function measure(browser, url) {
   const centers = (selector, text) =>
     `${visible(selector, text)}.map(element => { const box = element.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2] })`
   const centerOf = (selector, text) => wait(`${centers(selector, text)}[0]`, text ?? selector)
-  const mouse = (type, [x, y], rest = {}) =>
-    send('Input.dispatchMouseEvent', { type, x, y, ...rest })
   const click = async (point, count = 1, button = 'left') => {
-    await mouse('mouseMoved', point)
+    await mouse('move', point)
     for (let clickCount = 1; clickCount <= count; clickCount++)
-      for (const type of ['mousePressed', 'mouseReleased'])
-        await mouse(type, point, { button, clickCount })
+      for (const type of ['down', 'up']) await mouse(type, point, { button, clickCount })
   }
-  const press = async (key, code, text) => {
-    const event = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key }
-    const windowsVirtualKeyCode = code
-    await send('Input.dispatchKeyEvent', {
-      type: text ? 'keyDown' : 'rawKeyDown',
-      text,
-      ...event,
-      windowsVirtualKeyCode
+  const press = (key, keyCode, text) =>
+    browser.press({
+      key,
+      code: key.length === 1 ? `Key${key.toUpperCase()}` : key,
+      keyCode,
+      text
     })
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event, windowsVirtualKeyCode })
-  }
   const arrow = step => (step % 2 ? press('ArrowUp', 38) : press('ArrowDown', 40))
   const isMac = await evaluate('navigator.platform.startsWith("Mac")')
-  const shortcut = async (key, code, windowsVirtualKeyCode, alt = false) => {
-    const modifiers = (isMac ? 4 : 2) + (alt ? 1 : 0)
-    const event = { key, code, windowsVirtualKeyCode, modifiers }
-    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event })
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
-  }
+  const shortcut = (key, code, keyCode, alt = false) =>
+    browser.press({
+      key,
+      code,
+      keyCode,
+      modifiers: [isMac ? 'meta' : 'ctrl', ...(alt ? ['alt'] : [])]
+    })
   const escape = () => press('Escape', 27)
   const togglePalette = open => (open ? shortcut('p', 'KeyP', 80) : escape())
 
   await click(await centerOf('button', 'Continue'))
   await wait(`${visible('[role=treeitem]')}.length > 1`, 'the explorer')
-  const secondOfWork = async () => {
-    const before = await metric('TaskDuration')
-    await pause(1000)
-    return ((await metric('TaskDuration')) - before) * 1000
+  /** Main thread milliseconds of `step`. Chromium counts them without a trace, which costs some. */
+  const workOf = async step => {
+    if (isWebKit) return traceWork(browser, step)
+    const before = await browser.metric('TaskDuration')
+    await step()
+    return ((await browser.metric('TaskDuration')) - before) * 1000
   }
+  const secondOfWork = () => workOf(() => pause(1000))
   // The language server reads the project first, which would count for whatever is measured.
   let heap, idle
   if (quick) for (let second = 0; second < 12 && (await secondOfWork()) > 5; second++);
   else {
     await pause(12_000)
-    heap = await measureHeap(browser)
+    if (!isWebKit) heap = await measureHeap(browser)
     // The browser cleans up once on its own, some seconds later. What the app repeats is in most seconds.
     const seconds = []
     for (let second = 0; second < 15; second++) seconds.push(await secondOfWork())
@@ -137,7 +142,7 @@ async function measure(browser, url) {
     const before = await tabCount()
     await togglePalette(true)
     await pause(500)
-    await send('Input.insertText', { text: name })
+    await browser.insertText(name)
     await wait(`${visible('[role=option]', name)}.length === 1`, name)
     await press('Enter', 13)
     await wait(`${visible('[data-tab-id]')}.length > ${before}`, `the tab of ${name}`)
@@ -165,15 +170,19 @@ async function measure(browser, url) {
         for (let index = 0; index < 4096; index++) values[index] += Math.sqrt(index + values[index])
       return performance.now() - start
     })()`)
-  for (let warmUp = 0; warmUp < 20; warmUp++) await fixedWork()
-  const work = []
-  for (let sample = 0; sample < 20; sample++) work.push(await fixedWork())
-  const slowdown = median(work) / FIXED_WORK_MS
+  const measureSlowdown = async () => {
+    for (let warmUp = 0; warmUp < 20; warmUp++) await fixedWork()
+    const times = []
+    for (let sample = 0; sample < 20; sample++) times.push(await fixedWork())
+    return median(times) / FIXED_WORK_MS
+  }
+  const slowdown = isReal ? 1 : await measureSlowdown()
 
   const results = {}
+  const isWanted = name => !only || only.includes(name)
   /** `reset` undoes the step beforehand, unmeasured. */
   const run = async (name, count, gap, step, reset) => {
-    if (only && !only.includes(name)) return
+    if (!isWanted(name)) return
     const repeat = async (times, measured, wait = gap) => {
       const values = []
       for (let index = 0; index < times; index++) {
@@ -192,24 +201,27 @@ async function measure(browser, url) {
     }
     await repeat(4, take => take())
     await pause(1000)
-    const work = await repeat(quick ? Math.min(count, 10) : count, async take => {
-      const before = await metric('TaskDuration')
-      await take()
-      return (await metric('TaskDuration')) - before
-    })
     const few = Math.min(count, quick ? 5 : 10)
+    const work = isWebKit ? undefined : await repeat(quick ? Math.min(count, 10) : count, workOf)
     // The trace has to last until the frame shows.
     const frames = (
-      await repeat(few, take => traceFrames(browser, take), Math.max(gap, 60))
+      await repeat(
+        isWebKit ? Math.min(count, 10) : few,
+        take => traceFrames(browser, take),
+        Math.max(gap, 60)
+      )
     ).filter(Boolean)
-    const memory = await repeat(few, take => measureAllocations(browser, take))
     results[name] = {
       response: median(frames.map(frame => frame.first)) / slowdown,
       frame: median(frames.map(frame => frame.slowest)) / slowdown,
-      work: (mean(work) * 1000) / slowdown,
-      memory: mean(memory),
-      calls: quick ? median(await repeat(3, take => countCalls(browser, take))) : undefined
+      work: mean(work ?? frames.map(frame => frame.work)) / slowdown
     }
+    if (isWebKit) {
+      results[name].wait = median(frames.map(frame => frame.wait))
+      return
+    }
+    results[name].memory = mean(await repeat(few, take => measureAllocations(browser, take)))
+    if (quick) results[name].calls = median(await repeat(3, take => countCalls(browser, take)))
   }
   await run('switch tab', 20, 350, index => click(tabs[index % 2]))
   await run('switch tab in one folder', 20, 350, index => click(tabs[2 + (index % 2)]))
@@ -269,21 +281,23 @@ async function measure(browser, url) {
   await click(tabs.at(-1))
   await pause(500)
   await run('split the editor', 4, 700, () => click(split), join)
-  await join()
-  await run('scroll the explorer', 90, 16, index =>
-    mouse('mouseWheel', row, { deltaX: 0, deltaY: index % 60 < 30 ? 90 : -90 })
-  )
+  if (isWanted('split the editor')) await join()
+  await run('scroll the explorer', 90, 16, index => browser.wheel(row, index % 60 < 30 ? 90 : -90))
   await run('point at an explorer row', 40, 60, index =>
-    mouse('mouseMoved', rows[2 + (index % (rows.length - 6))])
+    mouse('move', rows[2 + (index % (rows.length - 6))])
   )
-  await click(row)
-  await wait('document.activeElement?.role === "treeitem"', 'the focused row')
-  await pause(800)
-  await run('arrow key in the explorer', 20, 150, arrow)
-  await mouse('mouseWheel', row, { deltaX: 0, deltaY: -100_000 })
-  await pause(500)
-  const folder = await centerOf('[role=treeitem][aria-level="2"][aria-expanded=true]')
-  await run('open or close a folder', 12, 400, () => click(folder))
+  if (isWanted('arrow key in the explorer')) {
+    await click(row)
+    await wait('document.activeElement?.role === "treeitem"', 'the focused row')
+    await pause(800)
+    await run('arrow key in the explorer', 20, 150, arrow)
+  }
+  if (isWanted('open or close a folder')) {
+    await browser.wheel(row, -100_000)
+    await pause(500)
+    const folder = await centerOf('[role=treeitem][aria-level="2"][aria-expanded=true]')
+    await run('open or close a folder', 12, 400, () => click(folder))
+  }
   return { heap, idle, results }
 }
 
@@ -309,7 +323,8 @@ const serve = outDir =>
   })
 
 async function measureOnce(server) {
-  const browser = await openBrowser({ size: '1440,900', scale: 1 })
+  const open = isWebKit ? openWebKit : openBrowser
+  const browser = await open({ size: '1440,900', scale: 1 })
   try {
     return await measure(browser, server.resolvedUrls.local[0])
   } finally {
@@ -340,7 +355,7 @@ try {
   if (!given) await rm(outDir, { recursive: true, force: true })
 }
 
-const UNITS = { response: 'ms', frame: 'ms', work: 'ms', memory: 'KiB', calls: '' }
+const UNITS = { response: 'ms', frame: 'ms', work: 'ms', wait: 'ms', memory: 'KiB', calls: '' }
 const round = value => value.toFixed(value < 100 ? 1 : 0)
 const names = Object.keys(measured[0][0].results)
 const middle = (runs, read) => median(runs.map(read))
@@ -366,7 +381,9 @@ function compare() {
 async function checkLimits() {
   const limitsPath = new URL('limits.json', import.meta.url)
   const limits =
-    !quick && existsSync(limitsPath) ? JSON.parse(await readFile(limitsPath, 'utf8')) : {}
+    !quick && !isWebKit && existsSync(limitsPath)
+      ? JSON.parse(await readFile(limitsPath, 'utf8'))
+      : {}
   const [runs] = measured
   const report = (label, value, limit, unit) => {
     if (value === undefined) return ''

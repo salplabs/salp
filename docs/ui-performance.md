@@ -60,7 +60,7 @@ On a computer whose clock has slowed down between actions, everything takes abou
 
 Read the numbers with care:
 
-- WebKit, the desktop app and a computer with a busy graphics card are **not measured yet**.
+- The desktop app and a computer with a busy graphics card are **not measured yet**. For WebKit see step 0.
 - With the caret in the editor, the app used about 20 ms per second before we typed anything. That is subtracted from the typing row. Today it is about 4 ms, for a caret that blinks twice per second and for the garbage collector.
 
 ## Why it is slow
@@ -96,11 +96,17 @@ These move to [Solid rules](solid-frontend.md) as the work lands.
 
 Each step is its own pull request with numbers from before and after, taken in alternating runs.
 
-### 0. Measure and lock in — done, except for WebKit
+### 0. Measure and lock in — done, except for the desktop app
 
 `pnpm -C apps/ide bench:ui` opens a made-up project with 2,000 files in a real browser and fails if an action got slower than `apps/ide/bench/limits.json` allows. Count tests next to the components check how many rows an action creates. They are exact and don't depend on how busy the computer is.
 
-Still open: the same measurements in WebKit and in the desktop app, with the graphics card under load.
+`--browser=webkit` runs the same actions in a WebKit that Playwright installed, without a window. Its numbers are not those of the Mac app:
+
+- It is newer than the WebKit of macOS, draws at 1x and 60 Hz, and has the language server in a worker instead of the native host.
+- Times come from WebKit's own timeline, whose clock is not rounded. A slowdown of 5 ms shows as 5.0 to 5.2. But the timeline leaves out some of the browser's work: 15 to 40 % of what the main thread needs for an action, by the clock of macOS. So read them as at least.
+- WebKit records what to draw, and another process draws it. The main thread is free meanwhile, but the user waits for both. `wait` is that second part for the first frame.
+
+Still open: the same measurements in the desktop app, with the graphics card under load.
 
 ### 1. Command palette — done
 
