@@ -56,6 +56,8 @@ const only = option('only')
 const fileCount = Number(option('files') ?? 2000)
 /** How long the fixed work takes on the computer that the limits are for. */
 const FIXED_WORK_MS = 4
+/** Where `project.mjs` has the components of an entity, counted from 1. */
+const COMPONENTS_LINE = 9
 
 const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length
 
@@ -230,6 +232,34 @@ async function measure(browser, url) {
   await click(code)
   await run('type in the editor', 30, 110, () => press('x', 88, 'x'))
   await run('move the caret', 30, 110, arrow)
+  if (!only || only.includes('suggest in the editor')) {
+    // Into the components of an entity, where the language server has a few hundred suggestions.
+    await click(tabs[1])
+    await pause(800)
+    await click(code)
+    await shortcut(isMac ? 'ArrowUp' : 'Home', isMac ? 'ArrowUp' : 'Home', isMac ? 38 : 36)
+    for (let line = 1; line < COMPONENTS_LINE; line++) await press('ArrowDown', 40)
+    await press('End', 35)
+    await press('Enter', 13, '\r')
+    await run(
+      'suggest in the editor',
+      10,
+      300,
+      async () => {
+        await press('"', 222, '"')
+        await wait(`${visible('.salp-completion')}.length`, 'the suggestions')
+      },
+      async () => {
+        await escape()
+        await press('Backspace', 8)
+      }
+    )
+    await escape()
+    await shortcut('z', 'KeyZ', 90)
+    await click(tabs[0])
+    await pause(800)
+    await click(code)
+  }
   await run(
     'open the palette',
     10,
