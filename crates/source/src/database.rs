@@ -329,6 +329,13 @@ impl SourceFile {
 
     /// Set a path that differs from the current one.
     pub(crate) fn replace_path(self, db: &mut Database, path: SourcePath) {
+        // A host closes a document and opens it at the new path. Else the new
+        // file would show the names of the old one's last valid version.
+        debug_assert!(
+            self.parse_base(db).is_none(),
+            "{} is moved while an editor has it open",
+            self.path(db)
+        );
         Arc::make_mut(&mut db.change(self).paths)[self.index() % PAGE] = path;
         let state = Arc::get_mut(&mut db.state).expect("change detached the writer");
         state.path_generation = state.generation;
@@ -390,6 +397,16 @@ impl SourceFile {
 /// text: it starts no generation, and broken text keeps the names of the last
 /// valid version before it ([`crate::last_valid_json`]).
 pub fn set_parse_base(db: &mut Database, file: SourceFile, base: Option<ParseBase>) {
+    // These endings decide the language, whatever an editor calls it. As JSON,
+    // functions are always broken, so their names would never change.
+    debug_assert!(
+        !(base.as_ref().is_some_and(ParseBase::is_json)
+            && [".mcfunction", ".lang"]
+                .iter()
+                .any(|end| file.path(db).ends_with(end))),
+        "{} was parsed as JSON",
+        file.path(db)
+    );
     if file.parse_base(db).is_some() || base.is_some() {
         Arc::make_mut(&mut db.state).parse_bases.set(file, base);
     }

@@ -75,6 +75,10 @@ impl ParseBase {
         }))
     }
 
+    pub(crate) fn is_json(&self) -> bool {
+        (*self.0.document).is::<JsonDocument>()
+    }
+
     /// The base parse as `T`, if it is one.
     pub fn downcast<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
         Arc::clone(&self.0.document).downcast::<T>().ok()
