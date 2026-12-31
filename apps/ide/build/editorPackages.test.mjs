@@ -47,8 +47,8 @@ function editorPackageViolations(manifests) {
       visited.add(current)
       const manifest = manifests.get(current)
       if (
-        current === '@salpland/ide-runtime' ||
-        current === '@salpland/ide-core' ||
+        current === '@salplabs/ide-runtime' ||
+        current === '@salplabs/ide-core' ||
         manifest?.folder === 'apps'
       ) {
         violations.push(`editor model dependency reaches the IDE host: ${chain.join(' -> ')}`)
@@ -69,27 +69,27 @@ test('editor packages never depend on the IDE runtime, host registration or appl
 
 test('editor package graph follows workspace aliases and local links transitively', () => {
   const manifests = new Map([
-    manifest('packages', 'ide-core', { name: '@salpland/ide-core' }),
-    manifest('packages', 'protocol', { name: '@salpland/protocol' }),
+    manifest('packages', 'ide-core', { name: '@salplabs/ide-core' }),
+    manifest('packages', 'protocol', { name: '@salplabs/protocol' }),
     manifest('packages', 'helper', {
-      name: '@salpland/helper',
-      dependencies: { registration: 'workspace:@salpland/ide-core@*' }
+      name: '@salplabs/helper',
+      dependencies: { registration: 'workspace:@salplabs/ide-core@*' }
     }),
     manifest('packages', 'editor-alias', {
-      name: '@salpland/editor-alias',
-      dependencies: { '@salpland/helper': 'workspace:*' }
+      name: '@salplabs/editor-alias',
+      dependencies: { '@salplabs/helper': 'workspace:*' }
     }),
     manifest('packages', 'editor-link', {
-      name: '@salpland/editor-link',
+      name: '@salplabs/editor-link',
       devDependencies: { registration: 'link:../ide-core' }
     }),
     manifest('packages', 'editor-clean', {
-      name: '@salpland/editor-clean',
-      dependencies: { '@salpland/protocol': 'workspace:*', 'solid-js': '2.0.0' }
+      name: '@salplabs/editor-clean',
+      dependencies: { '@salplabs/protocol': 'workspace:*', 'solid-js': '2.0.0' }
     })
   ])
   assert.deepEqual(editorPackageViolations(manifests), [
-    'editor model dependency reaches the IDE host: @salpland/editor-alias -> @salpland/helper -> @salpland/ide-core',
-    'editor model dependency reaches the IDE host: @salpland/editor-link -> @salpland/ide-core'
+    'editor model dependency reaches the IDE host: @salplabs/editor-alias -> @salplabs/helper -> @salplabs/ide-core',
+    'editor model dependency reaches the IDE host: @salplabs/editor-link -> @salplabs/ide-core'
   ])
 })

@@ -1,8 +1,8 @@
-import type { AnimationDocument } from '@salpland/editor-model'
+import type { AnimationDocument } from '@salplabs/editor-model'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { resolvePreviewTextureSource } from '~/shared/preview/assetStore'
-import { ParticleRuntime } from '@salpland/particle-renderer'
-import type { ParticleDocument } from '@salpland/particle-renderer/core'
+import { ParticleRuntime } from '@salplabs/particle-renderer'
+import type { ParticleDocument } from '@salplabs/particle-renderer/core'
 import { resolveParticleDocument } from '../shared/particleDocuments'
 
 /** Collect unique particle effect short names referenced by clip particle_effects stamps. */

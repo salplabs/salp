@@ -4,7 +4,7 @@
  * material instances), resolved by Voxel Studio's block model rules so both
  * studios draw a block the same way.
  */
-import type { AttachablePreviewContext } from '@salpland/editor-model'
+import type { AttachablePreviewContext } from '@salplabs/editor-model'
 import { builtInVanillaBiomeTints } from '~/features/biome/model/vanillaBiomePalette'
 import { tintMethodCategory } from '~/features/biome/model/biomeTintResolver'
 import type { BiomeTintMethod } from '~/features/biome/model/biomeTintResolver'

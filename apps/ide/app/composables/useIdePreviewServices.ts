@@ -19,8 +19,8 @@ import { subscribeAssetBytes } from '~/workbench/resources/assetByteSubscription
 import { layeredFiles, releaseFor } from '~/shared/preview/layeredFiles'
 import { previewReleaseRevision } from '~/shared/preview/previewReleaseRevision'
 
-import { AssetChangeBus, type AssetContent, type AssetKind } from '@salpland/asset-source'
-import type { AuthoredPlanWrite, WorkspaceSources } from '@salpland/ide-core/workspace'
+import { AssetChangeBus, type AssetContent, type AssetKind } from '@salplabs/asset-source'
+import type { AuthoredPlanWrite, WorkspaceSources } from '@salplabs/ide-core/workspace'
 import {
   discoverProjectFiles,
   requestFeatureCatalog,
@@ -46,9 +46,9 @@ import {
   vanillaQueries,
   type BlockTextureBatch,
   type OpenedProject
-} from '@salpland/ide-runtime/browser'
-import { valueOf } from '@salpland/json-source/tape'
-import { IMAGE_EXTENSIONS } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/browser'
+import { valueOf } from '@salplabs/json-source/tape'
+import { IMAGE_EXTENSIONS } from '@salplabs/ide-runtime/protocol'
 
 import {
   type ModelPreviewContext,
@@ -66,7 +66,7 @@ import { createAssetKindResolver } from '~/shared/preview/assetKinds'
 import {
   parseVanillaResourcePath,
   vanillaResourcePath
-} from '@salpland/ide-runtime/vanilla-resource'
+} from '@salplabs/ide-runtime/vanilla-resource'
 import {
   writeProjectAssetBytes,
   writeProjectAssetText,
@@ -815,7 +815,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     }
   }
 
-  const extensionFeatureGroups: import('@salpland/ide-extension-api').FeatureGroupHost = {
+  const extensionFeatureGroups: import('@salplabs/ide-extension-api').FeatureGroupHost = {
     async get(path, signal) {
       assertProjectPath(path)
       const operation = captureProjectOperation(
@@ -839,7 +839,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   }
 
   /** Who uses a project file and what it uses, from the language session's index. */
-  const extensionReferences: import('@salpland/ide-extension-api').FileReferenceHost = {
+  const extensionReferences: import('@salplabs/ide-extension-api').FileReferenceHost = {
     async get(path, signal) {
       // The language service takes no `:` in a reference path, as for
       // symbol references; feature groups take any project file name.

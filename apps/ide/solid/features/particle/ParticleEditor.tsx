@@ -9,7 +9,7 @@ import {
   playbackState,
   TransportControls,
   ToolbarToggleButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { Errored, Loading, createMemo, Match, onSettled, Show, Switch, untrack } from 'solid-js'
 import {
   createParticlePreviewPanel,

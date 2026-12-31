@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { Button, ChoiceCards, Popover } from '@salpland/ui'
+import { Button, ChoiceCards, Popover } from '@salplabs/ui'
 import type { AgentThreadMode } from '../../app/workbench/agent/threads'
 import { useAgent } from './AgentContext'
 

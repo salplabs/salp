@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { Badge, Button, Card, Collapsible, CollapsibleCard, Input, Switch } from '@salpland/ui'
+import { Badge, Button, Card, Collapsible, CollapsibleCard, Input, Switch } from '@salplabs/ui'
 
 export function CollapsibleExample() {
   const [enabled, setEnabled] = createSignal(true)

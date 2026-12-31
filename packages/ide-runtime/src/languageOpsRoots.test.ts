@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import { encodeFrame } from '@salpland/protocol'
+import { encodeFrame } from '@salplabs/protocol'
 import { frameCall } from './test/serviceFixtures'
 
 afterEach(() => {

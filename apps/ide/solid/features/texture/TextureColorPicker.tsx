@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal } from 'solid-js'
-import { ColorPlane, Input, OpacitySlider } from '@salpland/ui'
-import { alphaPercentageToHex, parseHexColorInput } from '@salpland/editor-texture'
+import { ColorPlane, Input, OpacitySlider } from '@salplabs/ui'
+import { alphaPercentageToHex, parseHexColorInput } from '@salplabs/editor-texture'
 
 export function TextureColorPicker(props: {
   color: string

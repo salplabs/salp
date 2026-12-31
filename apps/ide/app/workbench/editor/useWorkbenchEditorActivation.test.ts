@@ -1,6 +1,6 @@
 import { createLifetime } from '~/runtime/owner'
 import { expect, it, vi } from 'vitest'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { useWorkbenchEditorActivation } from './useWorkbenchEditorActivation'

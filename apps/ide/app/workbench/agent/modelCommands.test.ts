@@ -5,12 +5,12 @@ import {
   MODEL_COMMAND_SCHEMA,
   PARTICLE_COMMAND_SCHEMA,
   validateVisualCommands
-} from '@salpland/agent-host/modelCommands'
-import { IDE_TOOLS } from '@salpland/agent-host/tools'
+} from '@salplabs/agent-host/modelCommands'
+import { IDE_TOOLS } from '@salplabs/agent-host/tools'
 import { editVisualSource } from './modelCommands'
 import { scopeAgentWorkspace, type AgentWorkspace } from './tools'
-vi.mock('@salpland/agent-host/tools', async importOriginal => {
-  const actual = await importOriginal<typeof import('@salpland/agent-host/tools')>()
+vi.mock('@salplabs/agent-host/tools', async importOriginal => {
+  const actual = await importOriginal<typeof import('@salplabs/agent-host/tools')>()
   return {
     ...actual,
     IDE_TOOLS: actual.IDE_TOOLS.some(tool => tool.name === 'ApplyEdits')

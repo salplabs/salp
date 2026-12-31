@@ -1,13 +1,13 @@
 /* First, so ui-sdk's runtime CSS ranks below ours. */
 @layer ui-sdk;
 @import 'tailwindcss' source(none) theme(static);
-@import '@salpland/ui/tailwind.css';
+@import '@salplabs/ui/tailwind.css';
 @source "../..";
 @source "../../../solid";
 @source "../../../sidecar";
 @source not "../../../sidecar/**/*.{test,spec}.{ts,tsx}";
 @source "../../../../../packages/*/src/**/*.{ts,tsx}";
-@source "../../../node_modules/@salpland/extension-*/*.{ts,tsx}";
+@source "../../../node_modules/@salplabs/extension-*/*.{ts,tsx}";
 @source not "../../**/*.{test,spec}.{ts,tsx}";
 @source not "../../../solid/**/*.{test,spec}.{ts,tsx}";
 @source not "../../../../../packages/**/*.{test,spec}.{ts,tsx}";

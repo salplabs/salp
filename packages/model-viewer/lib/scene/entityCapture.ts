@@ -1,5 +1,5 @@
-import { openEntity } from '@salpland/pyrosome/entity'
-import type { Camera, Object3D } from '@salpland/scene'
+import { openEntity } from '@salplabs/pyrosome/entity'
+import type { Camera, Object3D } from '@salplabs/scene'
 import { EntityDrawList } from './entityDrawList'
 
 /** One offscreen target per capture sequence. Copy before returning control

@@ -9,9 +9,9 @@ import {
   type ParticleReadValue,
   type ParticleValue,
   type ParticleValueKind
-} from '@salpland/editor-particle'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
-import { Button, NumberScrubField, PropertyRow, ValueKindField } from '@salpland/ui'
+} from '@salplabs/editor-particle'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
+import { Button, NumberScrubField, PropertyRow, ValueKindField } from '@salplabs/ui'
 import type { JSX } from '@solidjs/web'
 import { createMemo, createSignal, For, Match, Show, Switch as Branch } from 'solid-js'
 import { plotParticleExpression } from '../../../app/features/particle/runtime/particleValuePlot'

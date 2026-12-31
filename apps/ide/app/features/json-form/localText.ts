@@ -1,5 +1,5 @@
-import type { FormDocument } from '@salpland/editor-json-form'
-import { changesTo, EditorDocument } from '@salpland/pegea/document'
+import type { FormDocument } from '@salplabs/editor-json-form'
+import { changesTo, EditorDocument } from '@salplabs/pegea/document'
 
 /** The text of a form for something that is no file of its own, such as a part of a particle. */
 export class LocalText {

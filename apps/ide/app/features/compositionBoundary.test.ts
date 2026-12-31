@@ -7,12 +7,12 @@ import ts from 'typescript'
 const appRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ideRoot = join(appRoot, '..')
 const compositionRoot = relative(appRoot, join(appRoot, 'features/composeIdeContributions.ts'))
-const EDITOR_PACKAGE = /@salpland\/editor-[a-z0-9-]+/
+const EDITOR_PACKAGE = /@salplabs\/editor-[a-z0-9-]+/
 const FEATURES_IMPORT = /(?:from|import)\s*(?:\(\s*)?['"]~\/features\//
 
 /** Shell may only reach the composition factory; never concrete feature modules. */
 const COMPOSITION_ENTRY_IMPORT = /['"]~\/features\/composeIdeContributions['"]/
-/** Texture creation owns `@salpland/editor-texture`; the index page is the sole shell admission. */
+/** Texture creation owns `@salplabs/editor-texture`; the index page is the sole shell admission. */
 const TEXTURE_CREATION_HOST_IMPORT = /['"]~\/features\/texture\/useIdeTextureCreation['"]/
 /** Create Feature's planner, tab and Explorer Duplicate; shell code uses `~/shared/featurePlanning`. */
 const FEATURE_STUDIO_HOST_IMPORT = /['"]~\/features\/featureStudio\/featureStudioWiring['"]/
@@ -42,7 +42,7 @@ function isUnderFeatures(relFromApp: string): boolean {
 }
 
 describe('IDE composition boundary', () => {
-  it('imports @salpland/editor-* only from the composition root or feature packages', () => {
+  it('imports @salplabs/editor-* only from the composition root or feature packages', () => {
     const offenders: string[] = []
     for (const file of walk(appRoot)) {
       const rel = relative(appRoot, file)

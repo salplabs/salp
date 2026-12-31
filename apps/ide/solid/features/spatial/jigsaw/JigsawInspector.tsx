@@ -1,5 +1,5 @@
 import { createStore, Errored, Loading, onSettled, Show, untrack } from 'solid-js'
-import { Alert, Empty, LoadingState } from '@salpland/ui'
+import { Alert, Empty, LoadingState } from '@salplabs/ui'
 import {
   selectionExists,
   type InspectorProps,

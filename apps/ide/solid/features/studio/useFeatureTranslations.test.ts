@@ -1,12 +1,12 @@
 import {
   requestTranslationLookup,
   type LanguageServerConnection
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import { createRoot, createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useFeatureTranslations } from './useFeatureTranslations'
 
-vi.mock('@salpland/ide-runtime/browser', () => ({ requestTranslationLookup: vi.fn() }))
+vi.mock('@salplabs/ide-runtime/browser', () => ({ requestTranslationLookup: vi.fn() }))
 const lookup = vi.mocked(requestTranslationLookup)
 let dispose: (() => void) | undefined
 afterEach(() => {

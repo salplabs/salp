@@ -8,7 +8,7 @@ import {
   keyframeTimesFromClip,
   parseAnimationDocument,
   serializeAnimationDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 /** Representative Bedrock-first fixtures. Keep these close to the schema so a
  * parser change cannot silently narrow the editor's supported input matrix. */

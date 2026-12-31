@@ -1,5 +1,5 @@
 import { createSignal, For } from 'solid-js'
-import { Button, Card, LogViewport, ToggleButton } from '@salpland/ui'
+import { Button, Card, LogViewport, ToggleButton } from '@salplabs/ui'
 /** This example has no IDE/session owner; extensions can compose the same public viewport. */
 export function LogExample() {
   const [lines, setLines] = createSignal(['Build ready.', 'Waiting for source changes…'])

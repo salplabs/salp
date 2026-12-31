@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
-import { sanitizeToolResult } from '@salpland/agent-host/toolBroker'
+import { sanitizeToolResult } from '@salplabs/agent-host/toolBroker'
 import { applyAgentEvent } from './transcript'
 import { imageViewSize, viewImage, type AgentImageHost } from './imageTools'
 import { executeIdeTool, type AgentWorkspace } from './tools'

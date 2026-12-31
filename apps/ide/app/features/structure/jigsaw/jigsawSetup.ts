@@ -1,4 +1,4 @@
-import { Jsonc } from '@salpland/json-source'
+import { Jsonc } from '@salplabs/json-source'
 import {
   JIGSAW_FORMAT_VERSION,
   poolPathFor,

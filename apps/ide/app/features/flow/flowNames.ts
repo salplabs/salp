@@ -1,5 +1,5 @@
-import { humanizeKey } from '@salpland/editor-json-form'
-import type { FlowNames } from '@salpland/editor-flow'
+import { humanizeKey } from '@salplabs/editor-json-form'
+import type { FlowNames } from '@salplabs/editor-flow'
 import type { ComponentEntry } from './flowCatalogs'
 
 export interface ComponentNames extends FlowNames {

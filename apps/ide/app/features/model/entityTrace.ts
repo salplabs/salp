@@ -3,7 +3,7 @@
  * animation controller (its states as segments) and one per numeric variable
  * that changed (a line), over the recorded window.
  */
-import type { TraceFrame } from '@salpland/model-viewer/core'
+import type { TraceFrame } from '@salplabs/model-viewer/core'
 
 type StateSegment = { state: string; start: number; end: number }
 type ControllerLane = { id: string; segments: StateSegment[] }

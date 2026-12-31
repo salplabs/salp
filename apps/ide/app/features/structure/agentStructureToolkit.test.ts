@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { openMcstructureSession } from '@salpland/ide-runtime/browser'
+import { openMcstructureSession } from '@salplabs/ide-runtime/browser'
 import type { WorldBlocks } from '~/features/shared/worldBlocks'
 import { structureAgentToolkit as kit } from './agentStructureToolkit'
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   openMcstructureSession: vi.fn(),
   createMcstructure: vi.fn(),
   applyMcstructureEdits: vi.fn()

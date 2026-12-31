@@ -1,4 +1,4 @@
-import { OutlineNav } from '@salpland/ui'
+import { OutlineNav } from '@salplabs/ui'
 import { featureKindPlural } from '~/shared/featurePlanning'
 import type { FeatureStudio } from './createFeatureStudio'
 

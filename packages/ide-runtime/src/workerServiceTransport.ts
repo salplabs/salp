@@ -1,4 +1,4 @@
-import type { Request } from '@salpland/protocol'
+import type { Request } from '@salplabs/protocol'
 import { createServiceClient } from './serviceClient'
 import {
   browserRootPath,

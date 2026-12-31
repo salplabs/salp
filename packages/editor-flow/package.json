@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/editor-flow",
+  "name": "@salplabs/editor-flow",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -11,12 +11,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/catena": "workspace:*",
-    "@salpland/columns": "workspace:*",
-    "@salpland/editor-json-form": "workspace:*",
-    "@salpland/json-source": "workspace:*",
-    "@salpland/pegea": "workspace:*",
-    "@salpland/protocol": "workspace:*"
+    "@salplabs/catena": "workspace:*",
+    "@salplabs/columns": "workspace:*",
+    "@salplabs/editor-json-form": "workspace:*",
+    "@salplabs/json-source": "workspace:*",
+    "@salplabs/pegea": "workspace:*",
+    "@salplabs/protocol": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

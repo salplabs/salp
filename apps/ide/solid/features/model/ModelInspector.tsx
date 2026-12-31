@@ -11,7 +11,7 @@ import {
   Switch,
   TooltipArea,
   VectorField
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { cubeCenter } from '../../../app/features/model/runtime/useModelElementCommands'
 import type { ModelController } from './useModelRuntime'
 

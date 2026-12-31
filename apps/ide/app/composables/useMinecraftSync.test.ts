@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { createSignal } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BuildStats, MachineSettings, MinecraftInstall } from '@salpland/protocol'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
-import { HostFailure } from '@salpland/ide-runtime/protocol'
+import type { BuildStats, MachineSettings, MinecraftInstall } from '@salplabs/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
+import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import { createLifetime } from '~/runtime/owner'
 import { settle } from '../../test/settle'
 import { minecraftSyncTarget, replaceDescription, useMinecraftSync } from './useMinecraftSync'
@@ -14,7 +14,7 @@ const native = vi.hoisted(() => ({
   writeMachineSettings: vi.fn(),
   pickNativeMinecraftDirectory: vi.fn()
 }))
-vi.mock('@salpland/ide-runtime/desktop', () => native)
+vi.mock('@salplabs/ide-runtime/desktop', () => native)
 
 const release: MinecraftInstall = {
   edition: 'stable',

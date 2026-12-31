@@ -1,4 +1,4 @@
-import { loadXterm } from '@salpland/ui'
+import { loadXterm } from '@salplabs/ui'
 import { render } from '@solidjs/testing-library'
 import { createStore, flush, reconcile } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
@@ -8,8 +8,8 @@ import { TerminalOutput } from './TerminalOutput'
 let terminal: InstanceType<Awaited<ReturnType<typeof loadXterm>>['Terminal']> | undefined
 const writes: string[] = []
 let type: (data: string) => void = () => undefined
-vi.mock('@salpland/ui', async original => ({
-  ...(await original<typeof import('@salpland/ui')>()),
+vi.mock('@salplabs/ui', async original => ({
+  ...(await original<typeof import('@salplabs/ui')>()),
   Terminal: (props: {
     onReady?: (controller: unknown) => void
     onData?: (data: string) => void

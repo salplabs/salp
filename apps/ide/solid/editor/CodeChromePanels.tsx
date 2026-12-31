@@ -1,5 +1,5 @@
 import { createEffect, createMemo, For, Show, untrack } from 'solid-js'
-import { Alert, Surface } from '@salpland/ui'
+import { Alert, Surface } from '@salplabs/ui'
 import type { EditorCode } from '../runtime/editor/group'
 import { CodeSearch } from './CodeSearch'
 import { CodeDialogs } from './CodeDialogs'

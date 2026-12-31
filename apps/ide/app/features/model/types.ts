@@ -6,4 +6,4 @@ export type {
   AnimationOwner,
   ResolvedAnimationAssets,
   ResolvedGroupedPreviewAssets
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'

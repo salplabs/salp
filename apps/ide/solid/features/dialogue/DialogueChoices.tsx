@@ -9,7 +9,7 @@ import {
   StringListEditor,
   ToolbarButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import type { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
 import { mergeCommandDraft } from '../../../app/features/dialogue/runtime/dialogueRows'

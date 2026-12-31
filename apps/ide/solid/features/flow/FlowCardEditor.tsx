@@ -1,6 +1,6 @@
 import { createEffect, onCleanup, onSettled, untrack } from 'solid-js'
-import { NONE } from '@salpland/json-source/tape'
-import { ToolbarButton } from '@salpland/ui'
+import { NONE } from '@salplabs/json-source/tape'
+import { ToolbarButton } from '@salplabs/ui'
 import { Cell } from '../../../app/utils/cell'
 import { JsonForm } from '../../../app/features/json-form/jsonForm'
 import type { FlowOverlay as Overlay, FlowPane } from '../../../app/features/flow/flowPane'

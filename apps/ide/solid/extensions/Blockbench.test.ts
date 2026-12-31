@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { createUiExtensionHost, type ProjectFileHost } from '@salpland/ide-extension-api'
+import { createUiExtensionHost, type ProjectFileHost } from '@salplabs/ide-extension-api'
 import { bundledUiExtensions } from '../../app/extensions/bundledUi'
 import COW from '../../../../crates/std/tests/build_import/fixtures/cow.bbmodel?raw'
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { sanitizeToolResult } from '@salpland/agent-host/toolBroker'
-import { handleMcpRpc } from '@salpland/agent-host/mcp'
+import { sanitizeToolResult } from '@salplabs/agent-host/toolBroker'
+import { handleMcpRpc } from '@salplabs/agent-host/mcp'
 import {
   applyExactEdit,
   executeIdeTool,

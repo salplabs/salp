@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { createProjectDocumentResource, createProjectBinaryResource } from './editorResources'
-import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 
 const version = { edition: 'stable' as const, version: '1.26.60.5', revision: 'a'.repeat(40) }
 

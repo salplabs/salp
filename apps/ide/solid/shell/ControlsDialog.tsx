@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import { CHORD_SEPARATOR, Dialog, Icon, Kbd } from '@salpland/ui'
+import { CHORD_SEPARATOR, Dialog, Icon, Kbd } from '@salplabs/ui'
 import type { WorkbenchState } from '../runtime/host'
 import { groupHints } from './statusFormat'
 

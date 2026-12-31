@@ -1,7 +1,7 @@
-import { type Jsonc } from '@salpland/json-source'
+import { type Jsonc } from '@salplabs/json-source'
 import { createEffect, createMemo, createSignal } from 'solid-js'
-import { MediaThumb } from '@salpland/ui'
-import type { RenderControllerEdits, RenderControllerModel } from '@salpland/editor-model'
+import { MediaThumb } from '@salplabs/ui'
+import type { RenderControllerEdits, RenderControllerModel } from '@salplabs/editor-model'
 import { shallowEqual } from '../../../app/utils/shallowEqual'
 import type { ModelPreviewController } from './useModelRuntime'
 

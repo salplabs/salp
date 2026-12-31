@@ -1,7 +1,7 @@
 import { onCleanup, onSettled } from '@solidjs/signals'
 
-import { classifyBedrockFile } from '@salpland/ide-runtime/browser'
-import { fileImportDirectory } from '@salpland/ide-runtime/browser/shell'
+import { classifyBedrockFile } from '@salplabs/ide-runtime/browser'
+import { fileImportDirectory } from '@salplabs/ide-runtime/browser/shell'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import { ensureProjectParentDirectories } from '~/utils/projectAssetWriter'
 import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'

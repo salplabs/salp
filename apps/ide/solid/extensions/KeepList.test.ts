@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { keepPattern, withKept } from '@salpland/extension-feature-dependencies/keep-list'
+import { keepPattern, withKept } from '@salplabs/extension-feature-dependencies/keep-list'
 // The cases `salp_project_config::keep` tests `KeepList::path_pattern` with.
 import shared from '../../../../crates/project_config/src/keep_patterns.json'
 

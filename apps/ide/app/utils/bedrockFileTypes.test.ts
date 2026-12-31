@@ -11,7 +11,7 @@ const { classifyBedrockFile } = vi.hoisted(() => ({
   classifyBedrockFile: vi.fn<(...args: [string, string?]) => Promise<string | null>>()
 }))
 
-vi.mock('@salpland/ide-runtime/browser', () => ({ classifyBedrockFile }))
+vi.mock('@salplabs/ide-runtime/browser', () => ({ classifyBedrockFile }))
 
 describe('bedrock file type cache', () => {
   beforeEach(() => {

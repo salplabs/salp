@@ -2,7 +2,7 @@
 /// <reference types="astro/client" />
 
 declare module 'virtual:site-icons' {
-  import type { IconCollection } from '@salpland/ui'
+  import type { IconCollection } from '@salplabs/ui'
   const collections: IconCollection[]
   export default collections
 }

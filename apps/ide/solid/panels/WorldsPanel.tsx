@@ -12,7 +12,7 @@ import {
   SidebarView,
   useSidebarSections,
   type SidebarAction
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { WorldAction, WorldRow, Worlds } from '../runtime/panels/worlds'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
 import { PanelLoading } from './PanelLoading'

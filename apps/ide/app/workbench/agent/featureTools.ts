@@ -4,7 +4,7 @@ import type { FeatureInspection, FeatureIssue, FeaturePlan } from '~/shared/feat
 import {
   parseVanillaResourcePath,
   vanillaResourcePath
-} from '@salpland/ide-runtime/vanilla-resource'
+} from '@salplabs/ide-runtime/vanilla-resource'
 import { classifyPath, conceptLabel } from './concepts'
 
 export type { AgentFeatureHost } from './featureAgentHost'

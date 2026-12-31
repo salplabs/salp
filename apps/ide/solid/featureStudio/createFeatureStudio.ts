@@ -29,7 +29,7 @@ import {
   type FeatureSettingValue
 } from '~/shared/featurePlanning'
 import { PIN_LIMIT } from '../../app/features/featureStudio/featurePins'
-import type { CardGridScroll } from '@salpland/ui'
+import type { CardGridScroll } from '@salplabs/ui'
 import {
   createBaseCatalog,
   listedBases,

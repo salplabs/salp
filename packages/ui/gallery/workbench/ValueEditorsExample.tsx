@@ -7,7 +7,7 @@ import {
   StringListEditor,
   TextField,
   type GradientStop
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 const AXES = [
   ['X', '#e5484d'],

@@ -9,18 +9,18 @@ import {
 } from '@solidjs/signals'
 
 import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol'
-import type { PeekLease } from '@salpland/pegea/extensions/peek'
-import type { EditorDocument } from '@salpland/pegea/document'
+import type { PeekLease } from '@salplabs/pegea/extensions/peek'
+import type { EditorDocument } from '@salplabs/pegea/document'
 import type { IdeLanguageClient, LspWorkDoneProgress } from '~/workbench/lsp/ideLanguageClient'
 import {
   openLanguageServer,
   type LanguageServerConnection,
   type OpenedProject
-} from '@salpland/ide-runtime/browser'
-import { assertPhase, createGenerationGate, phaseAllows } from '@salpland/task-queue'
+} from '@salplabs/ide-runtime/browser'
+import { assertPhase, createGenerationGate, phaseAllows } from '@salplabs/task-queue'
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
-import { isProjectTypesPath } from '@salpland/ide-runtime/protocol'
-import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { isProjectTypesPath } from '@salplabs/ide-runtime/protocol'
+import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { readVanillaFile } from '~/shared/vanillaSource'
 import { releaseFor } from '~/shared/preview/layeredFiles'
 

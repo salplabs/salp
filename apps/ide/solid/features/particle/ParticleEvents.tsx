@@ -1,10 +1,10 @@
-import { childPointer, uniqueKey } from '@salpland/json-source'
+import { childPointer, uniqueKey } from '@salplabs/json-source'
 import {
   particleComponentPointer,
   type ParticleEventState,
   type ParticleEventTrigger
-} from '@salpland/editor-particle'
-import { Button, Icon, IconButton, Input, TagsInput } from '@salpland/ui'
+} from '@salplabs/editor-particle'
+import { Button, Icon, IconButton, Input, TagsInput } from '@salplabs/ui'
 import { createSignal, For, Show } from 'solid-js'
 import { useParticle } from './ParticleContext'
 import { ParticleEventCollections } from './ParticleEventCollections'

@@ -12,7 +12,7 @@ import {
   TreeIndent,
   TreeRow,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { createEditorPanelLayout } from '../../app/workbench/panels/createEditorPanelLayout'
 import type { EditorPanelDescriptor } from '../../app/workbench/panels/editorPanels'
 import { TextDiff } from '../features/diff/TextDiff'

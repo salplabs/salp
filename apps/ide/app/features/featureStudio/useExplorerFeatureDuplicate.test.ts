@@ -1,6 +1,6 @@
 import { createSignal, flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { useExplorerFeatureDuplicate } from './useExplorerFeatureDuplicate'
 
 function fixture(duplicate = vi.fn(async () => true)) {

@@ -1,4 +1,4 @@
-import type { AssetKind } from '@salpland/asset-source'
+import type { AssetKind } from '@salplabs/asset-source'
 
 /** Classifies files for the shared preview invalidation bus. */
 export function createAssetKindResolver() {

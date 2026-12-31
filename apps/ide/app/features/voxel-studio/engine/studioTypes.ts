@@ -1,4 +1,4 @@
-import type { McStructureBlock, VoxelCellData } from '@salpland/ide-runtime/protocol'
+import type { McStructureBlock, VoxelCellData } from '@salplabs/ide-runtime/protocol'
 
 /** One integer block position. */
 export type Cell = { x: number; y: number; z: number }

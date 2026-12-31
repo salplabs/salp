@@ -13,7 +13,7 @@ What they mean is up to the app around it, like Salp.
 [How fast](#fast-however-large-it-gets) ·
 [How it works](docs/how-it-works.md) ·
 [Pegea](../pegea/README.md) ·
-[Salp](https://github.com/salpland/salp)
+[Salp](https://github.com/salplabs/salp)
 
 > [!NOTE]
 > Catena draws the graphs inside Salp and isn't on npm. Its name is Latin for _chain_, and chains are how salps swim.
@@ -77,7 +77,7 @@ It also prints all the numbers, and fails if one is over its limit in [`bench/li
 A few lines put a graph on a page of your own in this repository:
 
 ```ts
-import { Graph, GraphView, heightOf, leftPin, rightPin, rowBits } from '@salpland/catena'
+import { Graph, GraphView, heightOf, leftPin, rightPin, rowBits } from '@salplabs/catena'
 
 const graph = new Graph()
 const names: string[] = []

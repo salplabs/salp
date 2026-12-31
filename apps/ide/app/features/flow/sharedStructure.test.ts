@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { FlowDocument } from '@salpland/editor-flow'
-import { COMMENT, FormDocument } from '@salpland/editor-json-form'
-import { Tape, valueOf } from '@salpland/json-source/tape'
-import { EditorDocument, singleSelection, Text } from '@salpland/pegea/document'
+import { FlowDocument } from '@salplabs/editor-flow'
+import { COMMENT, FormDocument } from '@salplabs/editor-json-form'
+import { Tape, valueOf } from '@salplabs/json-source/tape'
+import { EditorDocument, singleSelection, Text } from '@salplabs/pegea/document'
 
 const updates = vi.spyOn(Tape.prototype, 'update')
 const wholeReads = vi.spyOn(Tape.prototype as never as { readAll(): boolean }, 'readAll')

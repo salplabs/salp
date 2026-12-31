@@ -17,10 +17,10 @@ import {
   SlotSet,
   type Texts,
   WARNING
-} from '@salpland/catena/graph'
+} from '@salplabs/catena/graph'
 import type { EventSlot } from './actions'
-import type { EditorDocument } from '@salpland/pegea/document'
-import { readableName } from '@salpland/json-source'
+import type { EditorDocument } from '@salplabs/pegea/document'
+import { readableName } from '@salplabs/json-source'
 import {
   ADD_LINK,
   ADDS,
@@ -53,7 +53,7 @@ import {
   TapeReader,
   type Tags,
   type Tape
-} from '@salpland/json-source/tape'
+} from '@salplabs/json-source/tape'
 import { Room } from './room'
 
 export const CARD_WIDTH = 260

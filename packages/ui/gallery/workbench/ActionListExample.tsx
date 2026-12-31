@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { ActionList, Card, Surface } from '@salpland/ui'
+import { ActionList, Card, Surface } from '@salplabs/ui'
 
 export function ActionListExample() {
   const [status, setStatus] = createSignal('Choose an action or use the arrow keys.')

@@ -4,7 +4,7 @@ import {
   SpriteDocument,
   SpriteRenderer,
   spriteStripRegions
-} from '@salpland/editor-texture/sprite'
+} from '@salplabs/editor-texture/sprite'
 import { createPixelPatchHistory } from '../../app/features/texture/pixelHistory'
 import { StudioDelta } from '../../app/features/texture/model/texturePixels'
 import { encodeTextureFile } from '../../app/features/texture/textureEncode'

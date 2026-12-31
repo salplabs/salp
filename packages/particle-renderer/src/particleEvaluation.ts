@@ -1,4 +1,4 @@
-import { Molang, type MolangProgram, type MolangValue } from '@salpland/molang'
+import { Molang, type MolangProgram, type MolangValue } from '@salplabs/molang'
 
 export const SLOT_PARTICLE_AGE = 0
 export const SLOT_PARTICLE_LIFETIME = 1

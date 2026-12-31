@@ -15,13 +15,13 @@
  * - Any project file: memory only, valid for one index revision and dropped
  *   when a file it read changes, also while it is still drawing.
  */
-import type { FeatureVisual, ModelAssetOwner, VanillaVersion } from '@salpland/ide-runtime/protocol'
+import type { FeatureVisual, ModelAssetOwner, VanillaVersion } from '@salplabs/ide-runtime/protocol'
 import type {
   BlockTextureBatch,
   BlockTextureTiles,
   WorldBlocks
-} from '@salpland/ide-runtime/browser'
-import { isVanillaResourcePath, vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+} from '@salplabs/ide-runtime/browser'
+import { isVanillaResourcePath, vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { createSlots } from '~/utils/concurrencySlots'
 
 /** Bump when any drawer changes its output, so stored images are drawn again. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { Quaternion, Vector3 } from '@salpland/pyrosome/spatial'
+import { Quaternion, Vector3 } from '@salplabs/pyrosome/spatial'
 import { ParticleArena } from './arena'
 
 describe('ParticleArena', () => {

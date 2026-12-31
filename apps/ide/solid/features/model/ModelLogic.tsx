@@ -1,4 +1,4 @@
-import { Jsonc } from '@salpland/json-source'
+import { Jsonc } from '@salplabs/json-source'
 import {
   createEffect,
   createMemo,
@@ -20,9 +20,9 @@ import {
   Select,
   Textarea,
   ToolbarButton
-} from '@salpland/ui'
-import { controllerEdits, type ControllerState } from '@salpland/editor-model'
-import type { TransitionInspection } from '@salpland/model-viewer/core'
+} from '@salplabs/ui'
+import { controllerEdits, type ControllerState } from '@salplabs/editor-model'
+import type { TransitionInspection } from '@salplabs/model-viewer/core'
 import { ControllerCanvas, type Positions } from '../../../app/features/model/controllerCanvas'
 import { createControllerInspection } from './controllerInspection'
 import type { ModelPreviewController } from './useModelRuntime'

@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { AgentRequestCard, Button, ChoiceCards, Icon, Input } from '@salpland/ui'
+import { AgentRequestCard, Button, ChoiceCards, Icon, Input } from '@salplabs/ui'
 import { isCommandTool, toolBaseName } from '../../app/workbench/agent/outcomes'
 import { useAgent } from './AgentContext'
 

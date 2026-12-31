@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { Badge, Icon, Select, ValueGroup, ValueRow } from '@salpland/ui'
+import { Badge, Icon, Select, ValueGroup, ValueRow } from '@salplabs/ui'
 import type { FeatureInspection, FeatureSettingValue } from '~/shared/featurePlanning'
 import type { FeatureStudio } from './createFeatureStudio'
 import {

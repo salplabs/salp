@@ -6,7 +6,7 @@ import {
   onCleanup,
   untrack
 } from '@solidjs/signals'
-import type { MenuItem } from '@salpland/ui'
+import type { MenuItem } from '@salplabs/ui'
 import { inNextFrame } from '~/runtime/nextFrame'
 import { whenSettled } from '~/runtime/settled'
 import type { SidebarHost, SidebarOpenEditor, SidebarProjectOperation } from '~/shared/sidebarHost'

@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use super::ui;
 use crate::cli::UpgradeChannel;
 
-const RELEASES: &str = "https://github.com/salpland/salp/releases";
+const RELEASES: &str = "https://github.com/salplabs/salp/releases";
 /// Installer-managed installations remember the last explicitly chosen channel.
 const CHANNEL_FILE: &str = "CHANNEL";
 

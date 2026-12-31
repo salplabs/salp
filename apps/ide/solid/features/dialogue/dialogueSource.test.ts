@@ -4,7 +4,7 @@ import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonic
 import { useCanonicalFeature } from '../studio/useCanonicalFeature'
 import { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
 import { parseDialogueModel, type DialogueScene } from '../../../app/features/dialogue/model'
-import { blankJsoncComments } from '@salpland/json-source'
+import { blankJsoncComments } from '@salplabs/json-source'
 
 async function open(source: string) {
   const f = await canonicalFeatureFixture(

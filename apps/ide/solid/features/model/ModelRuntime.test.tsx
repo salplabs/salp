@@ -10,7 +10,7 @@ import {
   animationEvents,
   parseAnimationDocument,
   parseGeometryDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { acquireLinkedFiles } from '../../../app/workbench/editor/linkedFiles'
 import { EditorResourceRegistry } from '../../../app/workbench/resources/editorResourceStore'
 import {

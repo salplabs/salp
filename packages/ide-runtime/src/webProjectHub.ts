@@ -1,4 +1,4 @@
-import { uniqueKey } from '@salpland/json-source'
+import { uniqueKey } from '@salplabs/json-source'
 import { portableFolderName } from './paths'
 import {
   ensureHandlePermission,

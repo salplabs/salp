@@ -4,11 +4,11 @@ import {
   type FormIssueSeverity,
   type FormOptions,
   type FormSchema
-} from '@salpland/editor-json-form'
-import { FormView, menuOf, type FormCommand, type FormHost } from '@salpland/editor-json-form/view'
-import { NONE } from '@salpland/json-source/tape'
-import type { EditorDocument } from '@salpland/pegea/document'
-import { writeClipboardText, type MenuItem } from '@salpland/ui'
+} from '@salplabs/editor-json-form'
+import { FormView, menuOf, type FormCommand, type FormHost } from '@salplabs/editor-json-form/view'
+import { NONE } from '@salplabs/json-source/tape'
+import type { EditorDocument } from '@salplabs/pegea/document'
+import { writeClipboardText, type MenuItem } from '@salplabs/ui'
 import { displayKeybindParts, resolveKeybind } from '~/utils/actions'
 import { Cell } from '~/utils/cell'
 import type { CodeEditorInput } from '~/workbench/codeEditor/types'

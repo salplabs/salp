@@ -1,6 +1,6 @@
-import type { AssetKind } from '@salpland/asset-source'
-import type { ProjectFileSystem, ProjectSession } from '@salpland/ide-runtime/protocol'
-import type { WorkspaceSources } from '@salpland/ide-core/workspace'
+import type { AssetKind } from '@salplabs/asset-source'
+import type { ProjectFileSystem, ProjectSession } from '@salplabs/ide-runtime/protocol'
+import type { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import {
   configuredWorldFilter,
   isBinaryProjectAsset,

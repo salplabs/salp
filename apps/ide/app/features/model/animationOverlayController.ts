@@ -3,7 +3,7 @@ import {
   keyframeTimesFromClip,
   neighboringKeyframeTimes,
   type AnimationDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { ModelAnimationPreviewViewer, OnionMode } from './modelAnimationBindingTypes'
 
 type OverlayState = {

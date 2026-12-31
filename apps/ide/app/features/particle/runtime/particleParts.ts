@@ -4,12 +4,12 @@ import {
   inferParticleDuration,
   readParticleEffect,
   type ParticlePreviewSettings
-} from '@salpland/editor-particle'
+} from '@salplabs/editor-particle'
 import {
   BEDROCK_MODEL_UNITS_PER_BLOCK as BLOCK,
   parseParticleDocument
-} from '@salpland/particle-renderer/core'
-import type { ParticleBounds, ParticleEffectTrace } from '@salpland/particle-renderer'
+} from '@salplabs/particle-renderer/core'
+import type { ParticleBounds, ParticleEffectTrace } from '@salplabs/particle-renderer'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import { assetPathsMatch } from '~/shared/preview/assetStore'
 import { resolveParticleDocument } from '../../shared/particleDocuments'
@@ -156,7 +156,7 @@ export function createParticleParts(options: {
   ) {
     const [{ Group }, { traceParticleEffect }] = await Promise.all([
       import('~/shared/preview/scenePrimitives'),
-      import('@salpland/particle-renderer')
+      import('@salplabs/particle-renderer')
     ])
     const settings = untrack(() => copyParticlePreviewSettings(options.settings))
     const locator = options.locator()

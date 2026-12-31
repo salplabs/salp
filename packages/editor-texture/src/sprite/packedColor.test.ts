@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 import { paintPixel } from '../texturePaint'
 import {
   blendPixel,

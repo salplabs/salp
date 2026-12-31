@@ -1,5 +1,5 @@
 import { merge, Show, untrack } from 'solid-js'
-import { createDockPopover, DockPopover } from '@salpland/ui'
+import { createDockPopover, DockPopover } from '@salplabs/ui'
 import {
   useAnimationTimeline,
   type AnimationTimelineInput

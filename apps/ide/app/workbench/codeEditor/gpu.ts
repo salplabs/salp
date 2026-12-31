@@ -1,6 +1,6 @@
-import type { EditorView } from '@salpland/pegea'
+import type { EditorView } from '@salplabs/pegea'
 import './editorTheme.css'
-import { connectGpu, drawWithGpu } from '@salpland/pegea/gpu'
+import { connectGpu, drawWithGpu } from '@salplabs/pegea/gpu'
 import { useEditorGpu, watchGpuPreference } from '~/utils/idePreferences'
 
 /** Starts the GPU before the first file is there, so that its editor does not wait. */

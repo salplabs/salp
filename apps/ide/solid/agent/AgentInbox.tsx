@@ -1,5 +1,5 @@
 import { createMemo, createSignal, Show } from 'solid-js'
-import { Button, ToolbarButton } from '@salpland/ui'
+import { Button, ToolbarButton } from '@salplabs/ui'
 import { useAgent } from './AgentContext'
 import { AgentRequests } from './AgentRequests'
 

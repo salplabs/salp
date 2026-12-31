@@ -1,10 +1,10 @@
-import { WORLD_CHUNK_AXIS } from '@salpland/protocol'
-import { mapConcurrent } from '@salpland/task-queue'
+import { WORLD_CHUNK_AXIS } from '@salplabs/protocol'
+import { mapConcurrent } from '@salplabs/task-queue'
 import type {
   WorldBlockEditInput,
   WorldDimension,
   WorldPreviewSession
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 
 export type WorldDraftCell = {
   dimension: WorldDimension

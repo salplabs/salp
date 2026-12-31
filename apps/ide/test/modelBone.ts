@@ -1,4 +1,4 @@
-import type { EditableBone } from '@salpland/editor-model'
+import type { EditableBone } from '@salplabs/editor-model'
 
 export function makeBone(name: string, overrides: Partial<EditableBone> = {}): EditableBone {
   return {

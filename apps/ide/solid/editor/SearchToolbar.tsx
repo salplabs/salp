@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Input, Textarea, ToolbarButton } from '@salpland/ui'
+import { Input, Textarea, ToolbarButton } from '@salplabs/ui'
 
 interface SearchToolbarProps {
   text: string

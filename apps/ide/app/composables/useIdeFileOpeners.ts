@@ -2,7 +2,7 @@ import { createLocationHistory, type DocumentLocation } from '~/utils/locationHi
 import { useToast } from '~/composables/useToast'
 import type { Accessor } from '@solidjs/signals'
 import { whenSettled } from '~/runtime/settled'
-import type { SalpDiagnostic } from '@salpland/ide-runtime/browser/shell'
+import type { SalpDiagnostic } from '@salplabs/ide-runtime/browser/shell'
 import { mediaKindForPath, mimeForPath } from '~/workbench/editor/mediaKinds'
 import { ideContributions } from '~/workbench/editor/ideComposition'
 import {
@@ -22,9 +22,9 @@ import type { useProjectWorkspace } from './useProjectWorkspace'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { FeatureTabEditorChoice } from '~/workbench/editor/featureTabMenuTypes'
 import type { OpenedFileStore } from '~/utils/openedFiles'
-import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { vanillaPackFor } from '~/shared/vanillaPackPaths'
-import { requestInstalledVanillaCatalog } from '@salpland/ide-runtime/browser'
+import { requestInstalledVanillaCatalog } from '@salplabs/ide-runtime/browser'
 
 type EditorFocusHandle = {
   focusEditor?: () => void

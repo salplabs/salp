@@ -93,7 +93,7 @@ describe('install', () => {
     const first = await install(options)
     expect(first).toMatchObject({ version: '0.15.0', cached: false })
     expect(requests).toContain(
-      'https://github.com/salpland/salp/releases/download/v0.15.0/salp-linux-x86_64.tar.gz'
+      'https://github.com/salplabs/salp/releases/download/v0.15.0/salp-linux-x86_64.tar.gz'
     )
     expect(calls.at(-1)[1]).toEqual(['check-data'])
     expect(existsSync(join(first.directory, '.complete'))).toBe(true)

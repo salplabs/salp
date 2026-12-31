@@ -11,7 +11,7 @@ import {
   Skeleton,
   Tabs,
   type PanelTabActiveSurface
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { useWorkbenchModel } from './model'
 import { EditorChromeExample } from './EditorChromeExample'
 

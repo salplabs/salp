@@ -1,4 +1,4 @@
-import { ARRAY, NONE, OBJECT } from '@salpland/json-source/tape'
+import { ARRAY, NONE, OBJECT } from '@salplabs/json-source/tape'
 import { TOGGLE } from '../control'
 import type { Candidate, FormDocument } from '../formDocument'
 import type { FormOption, FormSchema } from '../formSchema'

@@ -12,7 +12,7 @@ import {
   childPointer,
   jsoncNodeValue,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 import {
   appendDescriptionItem,
   descriptionValue,

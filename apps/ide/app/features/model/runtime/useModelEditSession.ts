@@ -8,8 +8,8 @@ import {
   parseGeometryDocument,
   type AnimationDocument,
   type GeometryDocument
-} from '@salpland/editor-model'
-import type { GeometryChange } from '@salpland/model-viewer/editor'
+} from '@salplabs/editor-model'
+import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -26,7 +26,7 @@ import { resolveGroupedPreviewAssets, resolvePreviewAssetsFromCache } from '../p
 import type { AttachablePreviewContext, GroupedGeometryEntry } from '../types'
 import { useModelResourceCapture } from './useModelResourceCapture'
 import type { ModelSidePanel } from './useModelSelectionState'
-import { assertPhase } from '@salpland/task-queue'
+import { assertPhase } from '@salplabs/task-queue'
 
 type ModelEditSessionPhase = 'active' | 'closing' | 'disposed'
 

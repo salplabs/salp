@@ -7,7 +7,7 @@ import {
   Tooltip,
   type ButtonProps,
   mergeOverlayTriggerProps
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   actionIsAvailable,
   actionMenuEntries,

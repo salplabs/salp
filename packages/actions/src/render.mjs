@@ -5,7 +5,7 @@ import { phoneLink } from './phone-link.mjs'
 
 /** First line of the comment, by which later runs find it. */
 export const MARKER = '<!-- salp-ci-previews -->'
-const ASSETS = 'https://raw.githubusercontent.com/salpland/actions/main/assets'
+const ASSETS = 'https://raw.githubusercontent.com/salplabs/actions/main/assets'
 const GUIDE = 'https://salp.app/docs/cli/ci'
 /** Four fit beside each other on GitHub's page, and two on phones. */
 const CARD_WIDTH = 156

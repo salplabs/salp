@@ -11,8 +11,8 @@ import type {
   GitPublishPlan,
   GitStatus,
   ProjectFileSystem
-} from '@salpland/ide-runtime/protocol'
-import { captureOwnedOperation } from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-runtime/protocol'
+import { captureOwnedOperation } from '@salplabs/ide-core/workspace'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
 import type { AgentController } from '~/workbench/agent/useAgentSidebar'
 import { createSearch } from './search'
@@ -22,7 +22,7 @@ import { createAgentThreads } from './agentThreads'
 import { bundledExtensions } from '../../../app/extensions/bundled'
 import { createExtensions } from './extensions'
 import { createWorlds } from './worlds'
-import { createUiExtensionHost } from '@salpland/ide-extension-api'
+import { createUiExtensionHost } from '@salplabs/ide-extension-api'
 
 it('lists built-in UI extensions in Extensions and controls their existing lifetime', async () => {
   const test = fixture()
@@ -68,11 +68,11 @@ const runtime = vi.hoisted(() => ({
     deleteWorld: vi.fn(async () => ({ worlds: [], sources: [] }))
   }
 }))
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   listConfiguredWorlds: runtime.list,
   openMinecraftWorld: runtime.launch
 }))
-vi.mock('@salpland/ide-runtime/desktop', () => ({
+vi.mock('@salplabs/ide-runtime/desktop', () => ({
   listNativeWorlds: runtime.listNative,
   planNativeWorldSync: runtime.plan,
   executeNativeWorldSync: runtime.execute,

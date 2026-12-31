@@ -1,6 +1,6 @@
 import { untrack, createUniqueId, Match, Show, Switch as Branch } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Input, NumberField, SegmentedControl, Select, SettingRow, Switch } from '@salpland/ui'
+import { Input, NumberField, SegmentedControl, Select, SettingRow, Switch } from '@salplabs/ui'
 import type { SettingsField } from './contracts'
 import { isModified } from './settingsIndex'
 

@@ -14,8 +14,8 @@ import {
   Vector2,
   Vector3,
   type Ray
-} from '@salpland/scene'
-import type { Intersection } from '@salpland/scene'
+} from '@salplabs/scene'
+import type { Intersection } from '@salplabs/scene'
 import { compileBedrockGeometry, compileLocators, patchCubeUvs } from '../core/geometryCompiler'
 import { compileCubePatches } from '../core/compileCubePatches'
 import { ElementBoundsIndex } from './ElementBoundsIndex'

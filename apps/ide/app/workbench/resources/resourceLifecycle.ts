@@ -1,4 +1,4 @@
-import { assertPhase, SerialQueue } from '@salpland/task-queue'
+import { assertPhase, SerialQueue } from '@salplabs/task-queue'
 import { flushResourceWork, hasPendingResourceWork, trackResourceWork } from './resourcePendingWork'
 
 /** Lifetime phase; reservation stays a flag because it can overlap closing. */

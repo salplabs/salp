@@ -1,6 +1,6 @@
-import { COLLAPSED, FRAME, isRight, kindOf, NONE } from '@salpland/catena/graph'
-import { ADDS, COMPONENT, DEFAULTS, EVENT, GROUP, REMOVES, STEPS } from '@salpland/editor-flow'
-import type { MenuItem } from '@salpland/ui'
+import { COLLAPSED, FRAME, isRight, kindOf, NONE } from '@salplabs/catena/graph'
+import { ADDS, COMPONENT, DEFAULTS, EVENT, GROUP, REMOVES, STEPS } from '@salplabs/editor-flow'
+import type { MenuItem } from '@salplabs/ui'
 import type { FlowPane } from './flowPane'
 
 export type FlowMenuItem = MenuItem

@@ -1,5 +1,5 @@
 import { render } from '@solidjs/web'
-import { IconProvider, type IconRegistry } from '@salpland/ui'
+import { IconProvider, type IconRegistry } from '@salplabs/ui'
 import type { WorkbenchHost, WorkbenchOutlets } from '../runtime/host'
 import { SolidShell } from './ShellLayout'
 import { shellStyles as s } from './shell.styles'

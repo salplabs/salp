@@ -1,4 +1,4 @@
-import { mapConcurrent } from '@salpland/task-queue'
+import { mapConcurrent } from '@salplabs/task-queue'
 import { ResourceTransactions, type TransactionResource } from './resourceTransactions'
 /** Structural resource contract: concrete values and reactive primitives stay in adapters. */
 export type WorkspaceResource = {

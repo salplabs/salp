@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
-import { OrthographicCamera, PerspectiveCamera } from '@salpland/scene'
+import { OrthographicCamera, PerspectiveCamera } from '@salplabs/scene'
 import { ViewportOrbit } from './viewportOrbit'
 
 function setup(

@@ -1,6 +1,6 @@
 import { flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
-import type { NativeUpdate } from '@salpland/protocol'
+import type { NativeUpdate } from '@salplabs/protocol'
 import { createTaskProgress } from '~/shared/taskProgress'
 import { createNativeUpdater, type NativeUpdaterOptions } from './useNativeUpdate'
 import { createToastQueue } from './useToast'

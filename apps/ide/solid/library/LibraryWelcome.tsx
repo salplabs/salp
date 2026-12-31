@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js'
-import { ActionCard, Button, Icon } from '@salpland/ui'
-import type { ProjectHubCapabilities } from '@salpland/ide-runtime/protocol'
+import { ActionCard, Button, Icon } from '@salplabs/ui'
+import type { ProjectHubCapabilities } from '@salplabs/ide-runtime/protocol'
 
 const features: { icon: string; title: string; text: string; nativeText?: string }[] = [
   {

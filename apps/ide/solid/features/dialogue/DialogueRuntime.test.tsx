@@ -1,4 +1,4 @@
-import { blankJsoncComments } from '@salpland/json-source'
+import { blankJsoncComments } from '@salplabs/json-source'
 import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { OBSERVE, flush } from 'solid-js'

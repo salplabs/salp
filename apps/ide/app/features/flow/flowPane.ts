@@ -8,9 +8,9 @@ import {
   FRAME,
   COLLAPSED,
   SELECTED
-} from '@salpland/catena/graph'
-import { GraphView, Minimap, neighbour, nodeAt, type Host } from '@salpland/catena'
-import { FONT_SIZE, MOST_DETAIL, TEXT_INSET } from '@salpland/catena/scene'
+} from '@salplabs/catena/graph'
+import { GraphView, Minimap, neighbour, nodeAt, type Host } from '@salplabs/catena'
+import { FONT_SIZE, MOST_DETAIL, TEXT_INSET } from '@salplabs/catena/scene'
 import {
   align,
   COMPONENT,
@@ -33,11 +33,11 @@ import {
   type Point,
   type Question,
   type RowValue
-} from '@salpland/editor-flow'
-import { OBJECT } from '@salpland/json-source/tape'
-import { EditorDocument, type Changes } from '@salpland/pegea/document'
-import type { ResourceTransaction } from '@salpland/ide-core/workspace'
-import { writeClipboardText } from '@salpland/ui'
+} from '@salplabs/editor-flow'
+import { OBJECT } from '@salplabs/json-source/tape'
+import { EditorDocument, type Changes } from '@salplabs/pegea/document'
+import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
+import { writeClipboardText } from '@salplabs/ui'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
@@ -57,7 +57,7 @@ import {
   questionPalette
 } from './flowPalettes'
 import { flowTheme } from './flowTheme'
-import { watchGraphTheme } from '@salpland/ui/graph-theme'
+import { watchGraphTheme } from '@salplabs/ui/graph-theme'
 
 export interface FlowPaneOptions {
   readonly filePath: string

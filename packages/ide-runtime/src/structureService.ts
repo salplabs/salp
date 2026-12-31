@@ -1,5 +1,5 @@
 import type { CompactStructurePreview } from './contracts'
-import type { BlockDefinition, StructurePreviewWire, WorldRequest } from '@salpland/protocol'
+import type { BlockDefinition, StructurePreviewWire, WorldRequest } from '@salplabs/protocol'
 import type { McStructureSession } from './mcstructure'
 import { createProgressiveStructureSession } from './progressiveStructureSession'
 import { decodeStructureScenePatch, decodeStructureSceneSnapshot } from './structureSceneBinary'

@@ -2,7 +2,7 @@ import type { WorkerMessage, WorkerRequest } from './buildWorkerProtocol'
 import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { BEDROCK_DATA_MESSAGE } from './bedrockDataShare'
-import { decodeFrame, encodeFrame, PROTOCOL_VERSION } from '@salpland/protocol'
+import { decodeFrame, encodeFrame, PROTOCOL_VERSION } from '@salplabs/protocol'
 
 async function setup() {
   vi.resetModules()

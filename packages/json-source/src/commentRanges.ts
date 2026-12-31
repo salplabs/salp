@@ -1,4 +1,4 @@
-import { grown } from '@salpland/columns'
+import { grown } from '@salplabs/columns'
 
 // Tags live in the length column so moving a suffix only touches starts.
 export const TRAILING = 1 << 31

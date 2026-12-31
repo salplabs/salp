@@ -1,6 +1,6 @@
 import { createRoot, createSignal, flush } from '@solidjs/signals'
 import { describe, expect, it } from 'vitest'
-import { packRgba, type PackedColor } from '@salpland/editor-texture/sprite'
+import { packRgba, type PackedColor } from '@salplabs/editor-texture/sprite'
 import { createTexturePaletteStore } from '~/shared/assets/texturePalettes'
 import { createStudioPalettes, movedIndex } from './studioPalettes'
 

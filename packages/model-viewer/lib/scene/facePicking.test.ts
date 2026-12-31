@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { MeshBasicMaterial, Ray, Vector2, Vector3 } from '@salpland/scene'
+import { MeshBasicMaterial, Ray, Vector2, Vector3 } from '@salplabs/scene'
 import { BedrockModelInstance } from './BedrockModelInstance'
 describe('faceRayDistance', () => {
   it('places a picked face along the ray in the current pose', () => {

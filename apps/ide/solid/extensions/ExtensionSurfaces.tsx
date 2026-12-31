@@ -1,9 +1,9 @@
 import { createEffect, createSignal, Errored, For, Show, untrack } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
-import { Button, ConfirmationDialog, Empty, Window } from '@salpland/ui'
+import { Button, ConfirmationDialog, Empty, Window } from '@salplabs/ui'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
 import { SidebarPane } from '../sidebar/SidebarPane'
-import type { UiExtensionHost } from '@salpland/ide-extension-api'
+import type { UiExtensionHost } from '@salplabs/ide-extension-api'
 
 /** Every contributed view is owned by its registration, while docking moves its portal. */
 export function ExtensionSurfaces(props: {

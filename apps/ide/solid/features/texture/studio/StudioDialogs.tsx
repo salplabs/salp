@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, untrack } from 'solid-js'
-import { Button, Dialog, NumberField, Slider, classes } from '@salpland/ui'
-import type { TextureAdjustmentKind } from '@salpland/editor-texture'
+import { Button, Dialog, NumberField, Slider, classes } from '@salplabs/ui'
+import type { TextureAdjustmentKind } from '@salplabs/editor-texture'
 import type { TextureStudio } from '../../../../app/features/texture/studio/createTextureStudio'
 import {
   NO_ADJUSTMENTS,

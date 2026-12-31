@@ -2,7 +2,7 @@ import {
   captureOwnedOperation,
   isOperationRetired,
   type CapturedOperation
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import {
   createEffect,
   createMemo,
@@ -18,7 +18,7 @@ import {
   parseAnimationDocument,
   toViewerAnimationClips,
   type AnimationDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { readAnimationEditorData } from '../animationEditorData'

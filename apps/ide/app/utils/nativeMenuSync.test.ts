@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { NativeMenuGroup } from '@salpland/ide-runtime/protocol'
+import type { NativeMenuGroup } from '@salplabs/ide-runtime/protocol'
 import { createNativeMenuSync } from './nativeMenuSync'
 
 function menu(title = 'Open'): NativeMenuGroup[] {

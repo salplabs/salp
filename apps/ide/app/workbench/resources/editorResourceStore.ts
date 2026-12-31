@@ -3,7 +3,7 @@ import { createLifetime, type Lifetime } from '~/runtime/owner'
 import {
   WorkspaceResourceRegistry,
   type EditorResourceHandle as ResourceHandle
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import type { AnyEditorResource, DocumentResource } from './editorResources'
 import { normalizeDocumentPath } from '../editor/documentIdentity'
 

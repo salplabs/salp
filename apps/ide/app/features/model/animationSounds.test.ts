@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { makeFsb } from '~/workbench/audio/fsbTestFixtures'
 import { describe, expect, it, vi } from 'vitest'
-import type { AnimationDocument } from '@salpland/editor-model'
+import type { AnimationDocument } from '@salplabs/editor-model'
 import {
   collectSoundEffectNames,
   createAnimationSoundPlayer,

@@ -8,7 +8,7 @@ import {
   ToolbarButton,
   TreeActionButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { DEBUG_STEPS } from '../../app/workbench/debugger/debuggerActions'
 import { baseName } from '../../app/workbench/debugger/debuggerView'
 import { useOutput } from './OutputContext'

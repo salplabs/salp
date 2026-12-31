@@ -9,7 +9,7 @@ import {
   WAVE,
   type EditorView,
   type Text
-} from '@salpland/pegea'
+} from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspDocuments, OpenDocument } from './documents'
 import { offsetOf, rangeOf } from './positions'

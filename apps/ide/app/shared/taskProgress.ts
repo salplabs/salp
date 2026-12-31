@@ -1,4 +1,4 @@
-import type { WorkspacePlanProgress } from '@salpland/ide-core/workspace'
+import type { WorkspacePlanProgress } from '@salplabs/ide-core/workspace'
 import { createSignal } from '@solidjs/signals'
 
 export type TaskProgress = {

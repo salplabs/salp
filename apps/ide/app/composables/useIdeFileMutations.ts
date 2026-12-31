@@ -1,4 +1,4 @@
-import { mapConcurrent } from '@salpland/task-queue'
+import { mapConcurrent } from '@salplabs/task-queue'
 import {
   captureProjectOperation,
   type CaptureFileChangeNotifications,
@@ -6,8 +6,8 @@ import {
   type ProjectOperation
 } from '~/utils/projectOperation'
 import type { Accessor } from '@solidjs/signals'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
-import { trashProjectPath } from '@salpland/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
+import { trashProjectPath } from '@salplabs/ide-runtime/browser/shell'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import {
   dispatchWorkspaceMutations,

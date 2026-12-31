@@ -1,4 +1,4 @@
-import type { ServerMessage } from '@salpland/pegea-lsp'
+import type { ServerMessage } from '@salplabs/pegea-lsp'
 import type { LspRequestConnection } from './lspRequests'
 
 type Request = { method: string; params: any }

@@ -1,5 +1,5 @@
 /** PNG and TGA files to and from RGBA. Transparent pixels keep their color. */
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 import { codecModule } from './codecModule'
 
 export type ImageFormat = 'png' | 'tga'

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { describeFeatureBases } from './featureTools'
 
 const version = { edition: 'stable' as const, version: '1.26.60.5', revision: 'a'.repeat(40) }

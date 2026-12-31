@@ -5,7 +5,7 @@ import type {
   ExportReport,
   ExportResult,
   ExportedArchive
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { HostFailure } from './protocol'
 import { detectRuntimeKind } from './runtimeKind'
 import type { ProjectSession } from './contracts'

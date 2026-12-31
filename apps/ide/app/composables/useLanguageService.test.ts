@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => ({
   nextInitialization: null as Promise<null> | null
 }))
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   openLanguageServer: vi.fn(async (options: { onConnectionError?: (error: Error) => void }) => {
     const gate = mocks.nextOpenGate
     mocks.nextOpenGate = null

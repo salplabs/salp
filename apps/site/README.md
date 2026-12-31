@@ -3,9 +3,9 @@
 This Astro application prerenders the landing page at `/` and documentation at
 `/docs`, guides at `/guides` and the blog at `/blog`. The landing page lives in `src/landing`: `page.ts`
 places its mobs as the page scrolls, and `src/scenes/modelStage.ts` draws them with
-`@salpland/model-viewer`.
+`@salplabs/model-viewer`.
 Without WebGL or with reduced motion it reads as plain sections with stills.
-The docs search is a SolidJS v2 island built from `@salpland/ui`; its icons are
+The docs search is a SolidJS v2 island built from `@salplabs/ui`; its icons are
 subset at build time (`solid-astro/siteIcons.mjs`). Link previews are drawn at build
 time from each page's title (`src/lib/ogCard.ts`, served from `/og`). The heroes
 and diagrams of the root README and `packages/actions` come from

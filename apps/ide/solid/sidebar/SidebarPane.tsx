@@ -1,6 +1,6 @@
 import { createMemo } from 'solid-js'
 import { Portal, type JSX } from '@solidjs/web'
-import { ViewShown } from '@salpland/ui'
+import { ViewShown } from '@salplabs/ui'
 
 /**
  * A sidebar view in the outlet that shows it, or parked in a hidden one. A portal takes its content

@@ -1,5 +1,5 @@
 import { createSignal, onSettled } from 'solid-js'
-import { Icon, classes, whileShown } from '@salpland/ui'
+import { Icon, classes, whileShown } from '@salplabs/ui'
 import { activityLine, formatElapsed } from '../../app/workbench/agent/outcomes'
 import type { AgentThreadView } from '../runtime/agent/agentView'
 

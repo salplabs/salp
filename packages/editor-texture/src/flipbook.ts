@@ -1,5 +1,5 @@
 import { extractRegion } from './pixelRegion'
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 import type { PixelRect } from './pixelRegion'
 import type { FlipbookEntry } from './flipbookFile'
 

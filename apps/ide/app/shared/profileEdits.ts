@@ -4,8 +4,8 @@ import type {
   ExportFormat,
   ProfileExportSummary,
   ProfileSummary
-} from '@salpland/protocol'
-import { Jsonc, isJsonObject, setJsoncPath } from '@salpland/json-source'
+} from '@salplabs/protocol'
+import { Jsonc, isJsonObject, setJsoncPath } from '@salplabs/json-source'
 import { BUILT_IN_PROFILES, LABEL, PER_PACK_TARGETS } from './buildProfiles'
 
 const NAMED_TARGETS = ['minecraft', 'minecraftPreview', 'server', 'device'] as const

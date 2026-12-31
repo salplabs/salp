@@ -1,4 +1,4 @@
-import { Jsonc, hasJsoncValue, replaceJsoncValue, uniqueKey } from '@salpland/json-source'
+import { Jsonc, hasJsoncValue, replaceJsoncValue, uniqueKey } from '@salplabs/json-source'
 
 const IDENTIFIER = '/particle_effect/description/identifier'
 

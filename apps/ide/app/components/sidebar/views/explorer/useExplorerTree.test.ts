@@ -1,6 +1,6 @@
 import { createRoot, createSignal, flush } from '@solidjs/signals'
 import { expect, it } from 'vite-plus/test'
-import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { useExplorerTree } from './useExplorerTree'
 
 type Listing = Array<{ name: string; path: string; kind: 'file' | 'directory' | 'Directory' }>

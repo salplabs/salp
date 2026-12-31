@@ -32,7 +32,7 @@ export function mimeForImagePath(path: string): string {
 }
 
 /** Loaded with the first image that needs it. */
-const codec = () => import('@salpland/image-codec')
+const codec = () => import('@salplabs/image-codec')
 
 async function decodeBrowserImage(bytes: Uint8Array, mime: string): Promise<ImageData> {
   const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime })

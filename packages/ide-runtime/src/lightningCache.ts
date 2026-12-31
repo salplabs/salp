@@ -7,7 +7,7 @@ import type {
   TranslationEntry,
   TranslationFile,
   VanillaVersion
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { runLanguageQuery, type LanguageQueryConnection } from './languageQueries'
 import { worldBlocksFromWire, type WorldBlocks } from './worldBlockLibraryColumns'
 

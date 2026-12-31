@@ -1,5 +1,5 @@
 import type { BuildChange } from './contracts'
-import type { SessionChange } from '@salpland/protocol'
+import type { SessionChange } from '@salplabs/protocol'
 
 /** Capture visible binary views once as the shared JSON-safe request data. */
 export function captureSessionChanges(changes: BuildChange[]): SessionChange[] {

@@ -9,12 +9,12 @@ import {
   Menu,
   Textarea,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type {
   JsonTransformers as TransformerState,
   TransformerDescriptor
-} from '@salpland/ide-runtime/protocol'
-import type { FormIssue, TransformerEdit } from '@salpland/editor-json-form'
+} from '@salplabs/ide-runtime/protocol'
+import type { FormIssue, TransformerEdit } from '@salplabs/editor-json-form'
 import { TransformerStatement } from './TransformerStatement'
 import { useObservedValue as useFormValue } from '../../utils/useObservedValue'
 

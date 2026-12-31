@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import type { JsonEditorModel } from '@salpland/protocol'
+import type { JsonEditorModel } from '@salplabs/protocol'
 import { property } from '../test/property'
 import { flowEventResponseCatalog } from './flowEventResponseCatalog'
 

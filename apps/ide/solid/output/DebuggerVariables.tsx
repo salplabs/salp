@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
-import { TreeActionButton, TreeRow, TooltipArea, classes } from '@salpland/ui'
+import { TreeActionButton, TreeRow, TooltipArea, classes } from '@salplabs/ui'
 import { valueTone } from '../../app/workbench/debugger/debuggerView'
 import { useOutput } from './OutputContext'
 import { OutputTree } from './OutputTree'

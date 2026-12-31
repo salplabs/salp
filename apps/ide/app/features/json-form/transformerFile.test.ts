@@ -1,11 +1,11 @@
-import { FormDocument } from '@salpland/editor-json-form'
-import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
-import { EditorDocument, Text } from '@salpland/pegea/document'
+import { FormDocument } from '@salplabs/editor-json-form'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
+import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TransformerFile } from './transformerFile'
 
 const request = vi.hoisted(() => vi.fn())
-vi.mock('@salpland/ide-runtime/browser', async load => ({
+vi.mock('@salplabs/ide-runtime/browser', async load => ({
   ...(await load<object>()),
   requestJsonTransformers: request
 }))

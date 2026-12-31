@@ -1,4 +1,4 @@
-import { ARRAY, Copy, Edits, NONE, OBJECT } from '@salpland/json-source/tape'
+import { ARRAY, Copy, Edits, NONE, OBJECT } from '@salplabs/json-source/tape'
 import {
   buttonRows,
   commandRows,

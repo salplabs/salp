@@ -1,4 +1,4 @@
-import { normalizeProjectPath, validateMcstructurePath } from '@salpland/ide-runtime/browser'
+import { normalizeProjectPath, validateMcstructurePath } from '@salplabs/ide-runtime/browser'
 import type {
   FileOpenerDefinition,
   FileOpenerHost,

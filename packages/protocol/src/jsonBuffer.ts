@@ -96,7 +96,7 @@ const STATE = Symbol('salp.jsonView')
 
 /**
  * Views answer this registered symbol with their clone function, so packages
- * that do not depend on this reader (`@salpland/json-source`'s `cloneJson`)
+ * that do not depend on this reader (`@salplabs/json-source`'s `cloneJson`)
  * still clone views without decoding them.
  */
 export const CLONE_JSON = Symbol.for('salp.cloneJson')

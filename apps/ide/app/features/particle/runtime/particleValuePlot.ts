@@ -1,6 +1,6 @@
-import { particleCurveName } from '@salpland/editor-particle'
-import { Molang } from '@salpland/molang'
-import { readParticleCurveShape, sampleParticleCurve } from '@salpland/particle-renderer/core'
+import { particleCurveName } from '@salplabs/editor-particle'
+import { Molang } from '@salplabs/molang'
+import { readParticleCurveShape, sampleParticleCurve } from '@salplabs/particle-renderer/core'
 
 type Json = Record<string, unknown>
 const object = (value: unknown): Json =>

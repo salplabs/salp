@@ -1,4 +1,4 @@
-import { NumberScrubHandle } from '@salpland/ui'
+import { NumberScrubHandle } from '@salplabs/ui'
 import { Show } from 'solid-js'
 import { studioLiteralNumber } from '../../../app/utils/studioInteractions'
 import { EmbeddedCodeField } from '../../editor/EmbeddedCodeField'

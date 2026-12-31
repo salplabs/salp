@@ -4,7 +4,7 @@ import {
   hasJsoncValue,
   jsoncNodeValue,
   removeJsoncNode
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 import { particleComponentPointer } from './recipe'
 import { setJsoncPath } from './jsonc'
 

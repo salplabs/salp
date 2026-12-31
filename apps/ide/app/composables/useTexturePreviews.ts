@@ -8,8 +8,8 @@ import {
 } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import { packFolder } from '~/shared/vanillaPackPaths'
-import { IMAGE_EXTENSIONS } from '@salpland/ide-runtime/protocol'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import { IMAGE_EXTENSIONS } from '@salplabs/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
 import type { TexturePreviewResolver } from '~/workbench/codeEditor/texturePreviewKey'
 const MAX_CACHED_PREVIEWS = 64

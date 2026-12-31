@@ -1,5 +1,5 @@
 import { action, createEffect, createOptimistic, createSignal, For, Show, untrack } from 'solid-js'
-import { Alert, Button, InspectorSection, VectorField } from '@salpland/ui'
+import { Alert, Button, InspectorSection, VectorField } from '@salplabs/ui'
 import type { StructureResource } from '../../../app/features/structure/structureResource'
 import type { WorldPreviewResource } from '../../../app/features/world/worldResource'
 import type { SpatialRuntime } from './useSpatialRuntime'

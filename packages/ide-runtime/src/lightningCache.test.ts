@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
-import type { LanguageQuery, LanguageQueryResult } from '@salpland/protocol'
+import type { LanguageQuery, LanguageQueryResult } from '@salplabs/protocol'
 import {
   requestBiomeTints,
   requestLightningCacheData,
@@ -12,7 +12,7 @@ import {
   requestWorldBlocks
 } from './lightningCache'
 import { worldBlockLibraryColumnsFromLibrary } from './worldBlockLibraryColumns.fixture'
-import type { ServerMessage } from '@salpland/pegea-lsp'
+import type { ServerMessage } from '@salplabs/pegea-lsp'
 import { oneShotRequest } from './lspRequests'
 
 function mockConnection(respond: (query: LanguageQuery) => LanguageQueryResult) {

@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/pegea",
+  "name": "@salplabs/pegea",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -32,7 +32,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/gpu": "workspace:*"
+    "@salplabs/gpu": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

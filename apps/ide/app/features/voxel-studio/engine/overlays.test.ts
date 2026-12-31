@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import * as three from '@salpland/scene'
+import * as three from '@salplabs/scene'
 import { createOverlays, type StudioAnnotation } from './overlays'
 import type { VoxelRenderer } from './voxelRenderer'
 

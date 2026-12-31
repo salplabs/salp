@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { layoutUvTemplate, paintUvTemplate, type UvPixels } from '@salpland/editor-model'
-import { fileTypeIcon } from '@salpland/ide-runtime/browser/shell'
+import { layoutUvTemplate, paintUvTemplate, type UvPixels } from '@salplabs/editor-model'
+import { fileTypeIcon } from '@salplabs/ide-runtime/browser/shell'
 import {
   Alert,
   Button,
@@ -14,7 +14,7 @@ import {
   Switch,
   ToolbarButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   attachableIdentifierIssue,
   entityIdentifierIssue,

@@ -1,7 +1,7 @@
-import { Box3, Vector3 } from '@salpland/scene'
-import { openEntity, type EntityPass } from '@salpland/pyrosome/entity'
-import { Quaternion } from '@salpland/pyrosome/spatial'
-import { frameLoop, orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
+import { Box3, Vector3 } from '@salplabs/scene'
+import { openEntity, type EntityPass } from '@salplabs/pyrosome/entity'
+import { Quaternion } from '@salplabs/pyrosome/spatial'
+import { frameLoop, orbit, OrbitCamera } from '@salplabs/pyrosome/orbit'
 import type { ModelViewerCameraState, ModelViewerCameraView, ModelViewerProjection } from '../main'
 import type { Model } from '../Model'
 import { CAMERA_VIEW_DIRECTIONS } from './directions'
@@ -21,10 +21,10 @@ export class ModelSurface {
   private readonly listeners = new Set<(state: ModelViewerCameraState) => void>()
   private readonly bounds = new Box3()
   private readonly root
-  private readonly measure = (obj: import('@salpland/scene').Object3D) => {
+  private readonly measure = (obj: import('@salplabs/scene').Object3D) => {
     if (obj instanceof RigidMesh) obj.expandByVisible(this.bounds)
   }
-  private readonly pose = (obj: import('@salpland/scene').Object3D) => {
+  private readonly pose = (obj: import('@salplabs/scene').Object3D) => {
     if (obj instanceof RigidMesh) obj.updatePose()
   }
   private pass?: EntityPass

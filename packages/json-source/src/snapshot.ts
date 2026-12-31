@@ -1,5 +1,5 @@
-import { Strings } from '@salpland/columns'
-import type { EditorDocument } from '@salpland/pegea/document'
+import { Strings } from '@salplabs/columns'
+import type { EditorDocument } from '@salplabs/pegea/document'
 import { SharedTape, type TextEdit } from './sharedTape'
 import { NONE, Tape, type Source } from './tape'
 

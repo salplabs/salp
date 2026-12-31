@@ -1,6 +1,6 @@
 import type { Accessor, Signal } from '@solidjs/signals'
 import { createMemo as computed } from '@solidjs/signals'
-import { type AnimationDocument, type GeometryDocument } from '@salpland/editor-model'
+import { type AnimationDocument, type GeometryDocument } from '@salplabs/editor-model'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import {
   geometrySourceSnapshotForCapture,

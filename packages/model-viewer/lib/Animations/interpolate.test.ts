@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { Molang } from '@salpland/molang'
+import { Molang } from '@salplabs/molang'
 import type { TBoneModifier } from '../Schema/Animation'
 import { compileBoneModifier, evaluateVec3, sampleCompiledChannel } from './interpolate'
 

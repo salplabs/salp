@@ -4,7 +4,7 @@ import {
   createGenerationGate,
   phaseAllows,
   type GenerationGate
-} from '@salpland/task-queue'
+} from '@salplabs/task-queue'
 
 import type { OpenedFileStore } from '~/utils/openedFiles'
 import type {

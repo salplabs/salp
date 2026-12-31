@@ -1,5 +1,5 @@
 import { testFeatureHost } from '../../../test/featureHost'
-import type { FeatureGroup, ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import type { FeatureGroup, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import type { FeatureGenerator } from '~/shared/featurePlanning'
 import { boxTemplate } from '../../../test/featureFixtures'
 import { describe, expect, it } from 'vite-plus/test'
@@ -91,7 +91,7 @@ describe('outcome view', () => {
     name: string,
     text: string,
     status: 'running' | 'done' | 'error' = 'done',
-    data?: import('@salpland/agent-host/toolResults').ToolResultData
+    data?: import('@salplabs/agent-host/toolResults').ToolResultData
   ): AgentUiPart => ({ type: 'tool', name, text, status, ...(data ? { data } : {}) })
 
   it('folds reads, hides bookkeeping and keeps one row per edited file', () => {
@@ -558,7 +558,7 @@ describe('feature tools', () => {
 describe('knowledge tools', () => {
   const property = (
     name: string,
-    extra: Partial<import('@salpland/ide-runtime/protocol').JsonEditorProperty> = {}
+    extra: Partial<import('@salplabs/ide-runtime/protocol').JsonEditorProperty> = {}
   ) =>
     ({
       name,
@@ -580,7 +580,7 @@ describe('knowledge tools', () => {
       dynamic: null,
       embedded_languages: [],
       ...extra
-    }) as unknown as import('@salpland/ide-runtime/protocol').JsonEditorProperty
+    }) as unknown as import('@salplabs/ide-runtime/protocol').JsonEditorProperty
   const model = (pointer: string, properties: ReturnType<typeof property>[]) =>
     ({
       fileType: 'entity',
@@ -590,7 +590,7 @@ describe('knowledge tools', () => {
       dynamicProperties: null,
       valid: true,
       diagnostics: []
-    }) as unknown as import('@salpland/ide-runtime/protocol').JsonEditorModel
+    }) as unknown as import('@salplabs/ide-runtime/protocol').JsonEditorModel
 
   it('builds the smallest document that reaches a pointer', async () => {
     const { schemaSkeleton } = await import('./knowledgeTools')

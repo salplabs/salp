@@ -1,11 +1,11 @@
-import { IDE_TOOLS } from '@salpland/agent-host/tools'
+import { IDE_TOOLS } from '@salplabs/agent-host/tools'
 import {
   MAX_VISUAL_SOURCE_BYTES,
   validateVisualCommands,
   type AnimationKeyCommand,
   type ModelVectorCommand,
   type ParticleCommand
-} from '@salpland/agent-host/modelCommands'
+} from '@salplabs/agent-host/modelCommands'
 import type { AgentWorkspace, ToolOutput } from './tools'
 import { projectPath } from './projectPaths'
 import { captureTextRevision, resolveTextRevision } from './toolSnapshots'

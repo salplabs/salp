@@ -5,7 +5,7 @@ import { checkImports, checkTooltips } from './check-architecture.mjs'
 test('generic UI rejects IDE/Vue dependencies in imports, exports and lazy loads', () => {
   assert.equal(
     checkImports(
-      "import { x } from '@salpland/ide-core'; export * from '~/features'; import('vue')",
+      "import { x } from '@salplabs/ide-core'; export * from '~/features'; import('vue')",
       { generic: true }
     ).length,
     3
@@ -29,7 +29,7 @@ test('native Solid views consume public UI rather than Vue or vendor internals',
   )
   assert.deepEqual(
     checkImports(
-      "import { Tree } from '@salpland/ui'; import type { LegacyHost } from '../legacy/host'"
+      "import { Tree } from '@salplabs/ui'; import type { LegacyHost } from '../legacy/host'"
     ),
     []
   )
@@ -64,7 +64,7 @@ test('editor panel model and retained Vue action helpers execute without a DOM o
     'utf8'
   )
   const host = await import(
-    asModule(hostSource.replaceAll('@salpland/ui/editor-panel-model', modelUrl))
+    asModule(hostSource.replaceAll('@salplabs/ui/editor-panel-model', modelUrl))
   )
   assert.equal(
     host.createEditorPanelActionGroup([descriptor], state, { namespace: 'test' }).actions[0].id,
@@ -73,7 +73,7 @@ test('editor panel model and retained Vue action helpers execute without a DOM o
 })
 
 test('native title hints must use UI tooltips, including aliased controls and DOM mutation', () => {
-  const source = `import { IconButton as Action } from '@salpland/ui'
+  const source = `import { IconButton as Action } from '@salplabs/ui'
     const a = <div title="Full name" />
     const b = <Action title="Close" icon="x" label="Close" />
     button.setAttribute('title', 'Save')`

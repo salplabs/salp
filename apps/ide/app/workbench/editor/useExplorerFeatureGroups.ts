@@ -1,5 +1,5 @@
 import { createSignal, onCleanup } from '@solidjs/signals'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { SidebarFeatureGroups } from '~/shared/sidebarHost'
 import type { FeatureGroupView } from '~/shared/featureGroups'

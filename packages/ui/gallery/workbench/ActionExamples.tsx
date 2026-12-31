@@ -16,7 +16,7 @@ import {
   Tooltip,
   IconButton,
   IconToggleButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { useWorkbenchModel } from './model'
 
 export function ActionExamples() {

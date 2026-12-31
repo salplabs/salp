@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vite-plus/test'
-import { ParticleRuntime } from '@salpland/particle-renderer'
+import { ParticleRuntime } from '@salplabs/particle-renderer'
 import { previewAgentParticle } from './agentParticlePreview'
 import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
 

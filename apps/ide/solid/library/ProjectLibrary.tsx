@@ -23,8 +23,8 @@ import {
   Menu,
   PageSection,
   ToolbarButton
-} from '@salpland/ui'
-import type { ProjectCatalogEntry } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ui'
+import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
 import {
   canRemoveFromCatalog,
   displayProjectLocation,

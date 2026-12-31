@@ -4,7 +4,7 @@ import { createProjectDocumentResource } from '~/workbench/resources/editorResou
 import { acquireFlowResource, type FlowResource } from './flowEditorResource'
 import { createFlowSession } from './flowEditorDefinition'
 import { createFlowTab } from './flowContracts'
-import { FLOW_LAYOUT_FILE } from '@salpland/editor-flow'
+import { FLOW_LAYOUT_FILE } from '@salplabs/editor-flow'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 
 describe('flowEditorResource', () => {

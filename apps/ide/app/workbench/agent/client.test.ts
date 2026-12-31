@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { fetchAgentStatus, streamAgentTurn, steerAgentTurn } from './client'
-import type { AgentTurnRequest } from '@salpland/agent-host/protocol'
+import type { AgentTurnRequest } from '@salplabs/agent-host/protocol'
 
 const request: AgentTurnRequest = {
   provider: 'codex',

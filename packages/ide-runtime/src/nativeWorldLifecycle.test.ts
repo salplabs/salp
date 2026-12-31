@@ -7,9 +7,9 @@ vi.mock('@tauri-apps/api/core', async () => ({
 }))
 vi.mock('./runtimeKind', () => ({ detectRuntimeKind: () => 'tauri' }))
 vi.mock('./nativeProtocol', () => ({ ensureNativeProtocol: ports.ensure }))
-import { MAX_WORLD_EDITS_PER_REQUEST } from '@salpland/protocol'
+import { MAX_WORLD_EDITS_PER_REQUEST } from '@salplabs/protocol'
 import { openWorldSession } from './worldPreview'
-import { MAX_WORLD_CHUNKS_PER_REQUEST } from '@salpland/protocol'
+import { MAX_WORLD_CHUNKS_PER_REQUEST } from '@salplabs/protocol'
 
 afterEach(() => vi.resetAllMocks())
 

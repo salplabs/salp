@@ -4,7 +4,7 @@ import type {
   LanguageQueryResult,
   LanguageServerConnection,
   SemanticEditPlan
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { ProjectOperation } from '~/utils/projectOperation'
 import { createAgentSemanticHost } from './ideAgentSemantics'
 import { scopeAgentWorkspace, type AgentWorkspace } from './tools'

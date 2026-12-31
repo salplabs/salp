@@ -5,7 +5,7 @@ import {
   parseAnimationEventValue,
   type AnimationEventTrackName,
   type AnimationEventValue
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 type Context = {
   animationEdits: AnimationEditingSession

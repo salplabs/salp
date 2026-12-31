@@ -1,4 +1,4 @@
-import { assertPhase } from '@salpland/task-queue'
+import { assertPhase } from '@salplabs/task-queue'
 
 /**
  * Engine lifecycle for disposed + busy. Pointer dragging stays orthogonal

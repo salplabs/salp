@@ -1,4 +1,4 @@
-import { isProjectTypesPath } from '@salpland/ide-runtime/protocol'
+import { isProjectTypesPath } from '@salplabs/ide-runtime/protocol'
 import { languageFromPath } from '~/workbench/codeEditor/editorLanguage'
 import type { EditorActionAdapter } from '~/workbench/editor/editorDefinitions'
 import {

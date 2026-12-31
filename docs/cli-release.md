@@ -45,7 +45,7 @@ After a stable tag such as `v0.2.0`, [`release.yml`](../.github/workflows/releas
 1. **GitHub release:** the CLI, the desktop app and a VS Code package for each platform.
 2. **Extension stores:** the VS Code packages go to the Visual Studio Marketplace and Open VSX as pre-releases.
 3. **Web:** the site, the browser IDE and the phone page, as in [Web deployment](web-deployment.md).
-4. **GitHub Actions:** [`salpland/actions`](https://github.com/salpland/actions) becomes a copy of `packages/actions` and gets the same tag. Never edit it there, because the next release removes such changes. A rerun never moves a tag. Betas and release candidates only add their tag, and nightlies nothing.
+4. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) becomes a copy of `packages/actions` and gets the same tag. Never edit it there, because the next release removes such changes. A rerun never moves a tag. Betas and release candidates only add their tag, and nightlies nothing.
 
 A patch for an older version, such as `v0.14.3` after `v0.15.0`, gets its GitHub release, packages and tags, but doesn't become the latest release, deploy the web apps or move `main` of the actions.
 
@@ -57,20 +57,20 @@ The actions download the archives by name. If you rename one, change the action 
 
 ### Set up once
 
-Everything after the first step only runs in `salpland/salp`, and every job only while that repository is public. Create these environments under **Settings → Environments** and allow only `v*` tags in them:
+Everything after the first step only runs in `salplabs/salp`, and every job only while that repository is public. Create these environments under **Settings → Environments** and allow only `v*` tags in them:
 
 | Environment | Holds |
 | --- | --- |
 | `Deploy Web` | The variable `CLOUDFLARE_ACCOUNT_ID`, and the secret `CLOUDFLARE_API_TOKEN` that can edit the three Workers |
-| `Publish Actions` | The secret `ACTIONS_DEPLOY_KEY`: the private half of a deploy key of `salpland/actions` with write access |
+| `Publish Actions` | The secret `ACTIONS_DEPLOY_KEY`: the private half of a deploy key of `salplabs/actions` with write access |
 
 Deploy each Worker once by hand first.
 
 The stores need no secrets. They trust `release.yml` in the environment `Publish VS Code`, which holds nothing:
 
-- **Visual Studio Marketplace:** create the publisher `salpland` at [marketplace.visualstudio.com/manage](https://marketplace.visualstudio.com/manage), then a policy under **Trusted Publishing**.
-- **Open VSX:** sign the publisher agreement at [open-vsx.org](https://open-vsx.org), create the namespace `salpland` and [claim it](https://github.com/EclipseFdn/open-vsx.org/issues). Only then can you add the workflow under **Settings → Trusted Publishers**.
+- **Visual Studio Marketplace:** create the publisher `salplabs` at [marketplace.visualstudio.com/manage](https://marketplace.visualstudio.com/manage), then a policy under **Trusted Publishing**.
+- **Open VSX:** sign the publisher agreement at [open-vsx.org](https://open-vsx.org), create the namespace `salplabs` and [claim it](https://github.com/EclipseFdn/open-vsx.org/issues). Only then can you add the workflow under **Settings → Trusted Publishers**.
 
 Open VSX only accepts a trusted publisher once the extension exists. Its job in the first release therefore fails: publish those packages by hand with an access token, register the workflow, and rerun the job. `pnpm -C apps/vscode verify:release` checks the packages in `apps/vscode/release` and prints the command.
 
-`salpland/actions` must be public, because workflows and the images in comments load from it.
+`salplabs/actions` must be public, because workflows and the images in comments load from it.

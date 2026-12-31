@@ -1,4 +1,4 @@
-import { isVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { isVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { openerSupports } from '~/shared/fileOpeners'
 import { isOpenedFilePath } from '~/utils/openedFiles'
 import { listIdeFileOpeners } from './ideCompositionStore'

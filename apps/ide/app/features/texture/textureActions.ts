@@ -6,7 +6,7 @@ import {
   type EditorPanelActionState
 } from '~/workbench/panels/editorPanels'
 import { studioPanelDescriptors } from './studio/studioPanels'
-import type { TgaViewMode } from '@salpland/editor-texture'
+import type { TgaViewMode } from '@salplabs/editor-texture'
 
 export type TextureActionState = {
   /** The studio's active tool (`pencil`, `marquee`, …). */

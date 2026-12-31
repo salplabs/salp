@@ -1,5 +1,5 @@
 import { createMemo, createEffect, createSignal, Show } from 'solid-js'
-import { Empty, SidebarNotice, ToolbarButton } from '@salpland/ui'
+import { Empty, SidebarNotice, ToolbarButton } from '@salplabs/ui'
 import { useOutput } from './OutputContext'
 import { outputColumn } from './OutputParts'
 import { DebuggerSetup } from './DebuggerSetup'

@@ -1,5 +1,5 @@
 import { createMemo, For } from 'solid-js'
-import { ChoiceCards, Icon, Select, SettingRow } from '@salpland/ui'
+import { ChoiceCards, Icon, Select, SettingRow } from '@salplabs/ui'
 import {
   EDITOR_FILE_CATEGORIES,
   EDITOR_WORKFLOWS,

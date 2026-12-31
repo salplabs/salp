@@ -21,7 +21,7 @@ it('downloads little', async () => {
         formats: ['es'],
         fileName: 'index'
       },
-      rollupOptions: { external: /^@salpland\/pegea/ },
+      rollupOptions: { external: /^@salplabs\/pegea/ },
       minify: true
     }
   })

@@ -10,7 +10,7 @@ import {
   ToolbarButton,
   ToolbarToggleButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { FeatureBase, FeatureInspection } from '~/shared/featurePlanning'
 import type { FeatureStudio } from './createFeatureStudio'
 import { variantLabel } from './featureCatalog'

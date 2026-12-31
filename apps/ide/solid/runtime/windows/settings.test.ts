@@ -5,8 +5,8 @@ import { resetPreference, updatePreference, usePreferenceValues } from '~/utils/
 import type { SettingsDependencies } from '../serviceContracts'
 import { createSettings } from './settings'
 
-import type { MachineSettings, MinecraftInstall } from '@salpland/protocol'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { MachineSettings, MinecraftInstall } from '@salplabs/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { useMinecraftSync } from '~/composables/useMinecraftSync'
 
 const native = vi.hoisted(() => ({
@@ -15,7 +15,7 @@ const native = vi.hoisted(() => ({
   writeMachineSettings: vi.fn(),
   pickNativeMinecraftDirectory: vi.fn(async () => '/later')
 }))
-vi.mock('@salpland/ide-runtime/desktop', () => native)
+vi.mock('@salplabs/ide-runtime/desktop', () => native)
 
 function fixture() {
   const scope = createLifetime()

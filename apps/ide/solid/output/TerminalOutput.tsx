@@ -12,7 +12,7 @@ import {
   Terminal,
   type SidebarAction,
   type TerminalController
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { TerminalSessionTab } from '~/composables/useTerminalSessions'
 import { createTerminalLine } from './terminalLine'
 import { useOutput } from './OutputContext'

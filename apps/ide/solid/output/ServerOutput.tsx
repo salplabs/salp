@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js'
-import type { BdsServerState } from '@salpland/ide-runtime/protocol'
+import type { BdsServerState } from '@salplabs/ide-runtime/protocol'
 import {
   Button,
   createInputHistory,
@@ -15,7 +15,7 @@ import {
   TooltipArea,
   classes,
   type SidebarAction
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { useOutput } from './OutputContext'
 import { OutputToolbar } from './OutputToolbar'
 import { OutputSubbar, outputColumn } from './OutputParts'

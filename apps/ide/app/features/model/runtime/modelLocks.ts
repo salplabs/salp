@@ -1,5 +1,5 @@
 import type { Accessor, Signal } from '@solidjs/signals'
-import { type EditableBone, hasLockedAncestor, toggleLockState } from '@salpland/editor-model'
+import { type EditableBone, hasLockedAncestor, toggleLockState } from '@salplabs/editor-model'
 
 type Context = {
   bones: Accessor<EditableBone[]>

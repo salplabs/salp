@@ -1,4 +1,4 @@
-import { isCancellation, isHostError } from '@salpland/ide-runtime/protocol'
+import { isCancellation, isHostError } from '@salplabs/ide-runtime/protocol'
 
 /** Recognize explicit picker cancellation without matching error messages. */
 export function isFolderSelectionCancelled(error: unknown): boolean {

@@ -1,12 +1,12 @@
 import { createEffect, createMemo, createSignal, Errored, Loading, untrack } from 'solid-js'
-import { Alert, LoadingState } from '@salpland/ui'
-import type { DiffView } from '@salpland/pegea/extensions/diff'
+import { Alert, LoadingState } from '@salplabs/ui'
+import type { DiffView } from '@salplabs/pegea/extensions/diff'
 
 export interface TextDiffProps {
   readonly path: string
   readonly original: string
   readonly modified: string
-  readonly document?: import('@salpland/pegea').EditorDocument
+  readonly document?: import('@salplabs/pegea').EditorDocument
   readonly split?: boolean
   /** Lets the user comment on lines of the modified text. Lines count from 1. */
   onComment?(line: number, text: string): void

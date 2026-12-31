@@ -1,6 +1,6 @@
 /**
  * An independent copy of a JSON value, for code that mutates a parsed
- * document. Lazy document views from `@salpland/protocol`'s `openJsonBuffer`
+ * document. Lazy document views from `@salplabs/protocol`'s `openJsonBuffer`
  * clone themselves without decoding (they answer `CLONE_JSON`); other values
  * are copied deeply. Prefer this to `structuredClone`, which rejects views.
  */

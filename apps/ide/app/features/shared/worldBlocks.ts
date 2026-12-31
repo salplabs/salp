@@ -3,13 +3,13 @@ import type {
   WorldBlockDefinition,
   WorldBlockLibrary,
   VanillaVersion
-} from '@salpland/ide-runtime/protocol'
-import { requestWorldBlocks, vanillaQueries, type WorldBlocks } from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/protocol'
+import { requestWorldBlocks, vanillaQueries, type WorldBlocks } from '@salplabs/ide-runtime/browser'
 import { previewRelease } from '~/shared/preview/layeredFiles'
-import { textureFrame } from '@salpland/pyrosome/blockUv'
+import { textureFrame } from '@salplabs/pyrosome/blockUv'
 
 export { DEFAULT_BLOCK_VERSION } from '~/utils/blockVersion'
-export type { WorldBlocks } from '@salpland/ide-runtime/browser'
+export type { WorldBlocks } from '@salplabs/ide-runtime/browser'
 
 /** Where structure and world voxel previews get their block library. */
 type WorldBlockContext = {

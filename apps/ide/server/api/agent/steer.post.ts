@@ -1,7 +1,7 @@
 import { defineHandler, readBody, HTTPError } from 'h3'
 import { requireAgentAccess } from '../../utils/agentAccess'
 import { steerAgentTurn } from '../../utils/agentHost'
-import { parseSteerRequest } from '@salpland/agent-host/protocol'
+import { parseSteerRequest } from '@salplabs/agent-host/protocol'
 
 export default defineHandler(async event => {
   requireAgentAccess(event)

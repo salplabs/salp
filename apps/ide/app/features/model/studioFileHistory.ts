@@ -11,8 +11,8 @@ import type {
   HistoryDirection,
   ResourceTransaction,
   TransactionResource
-} from '@salpland/ide-core/workspace'
-import { cloneImageData } from '@salpland/asset-source/imageData'
+} from '@salplabs/ide-core/workspace'
+import { cloneImageData } from '@salplabs/asset-source/imageData'
 import { acquireTextureResource } from '~/features/texture/textureEditorResource'
 import type {
   CreatedContent,

@@ -19,7 +19,7 @@ import {
   SortableItem,
   SortableList,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   BLEND_MODES,
   compositeFrame,
@@ -28,7 +28,7 @@ import {
   packHex,
   type BlendMode,
   type Layer
-} from '@salpland/editor-texture/sprite'
+} from '@salplabs/editor-texture/sprite'
 import type { TextureStudio } from '../../../../app/features/texture/studio/createTextureStudio'
 import { movedIndex } from '../../../../app/features/texture/studio/studioPalettes'
 import { TextureColorPicker } from '../TextureColorPicker'

@@ -1,7 +1,7 @@
 import { Accessor, createEffect, createSignal, untrack } from '@solidjs/signals'
 import { whenSettled } from '~/runtime/settled'
 
-import type { ShellRegionId } from '@salpland/ide-core/layout'
+import type { ShellRegionId } from '@salplabs/ide-core/layout'
 import { readStored, writeStored, type PersistentStorage } from '../utils/persistentStorage'
 import type { SidebarPaneId as IdeSidebarPaneId } from '../utils/sidebarPanes'
 

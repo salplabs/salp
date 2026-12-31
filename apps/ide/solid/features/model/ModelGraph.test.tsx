@@ -1,5 +1,5 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { defaultBezierHandles } from '@salpland/editor-model'
+import { defaultBezierHandles } from '@salplabs/editor-model'
 import { createSignal, flush, OBSERVE } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ModelAnimationGraph } from '../../../app/features/model/runtime/useModelEditPanel'

@@ -6,7 +6,7 @@ import {
   createProjectDocumentResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
-import { HostFailure } from '@salpland/ide-runtime/protocol'
+import { HostFailure } from '@salplabs/ide-runtime/protocol'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {

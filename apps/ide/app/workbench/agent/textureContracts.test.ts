@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vite-plus/test'
 import {
   TEXTURE_INPUT_SCHEMAS,
   validateTextureToolInput
-} from '@salpland/agent-host/textureContracts'
+} from '@salplabs/agent-host/textureContracts'
 import { executeIdeTool, type AgentWorkspace } from './tools'
 
 it('rejects the full malformed batch before loading a studio, reading sources or admitting writes', async () => {

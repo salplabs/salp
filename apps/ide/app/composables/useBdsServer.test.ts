@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { createSignal } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
-import type { BdsSettings, BdsStatus, BdsVersions } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
+import type { BdsSettings, BdsStatus, BdsVersions } from '@salplabs/ide-runtime/protocol'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { useBdsServer } from './useBdsServer'
@@ -15,7 +15,7 @@ const server = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   start: vi.fn()
 }))
-vi.mock('@salpland/ide-runtime/desktop', () => ({ nativeBdsServer: server }))
+vi.mock('@salplabs/ide-runtime/desktop', () => ({ nativeBdsServer: server }))
 
 const owners: ReturnType<typeof createLifetime>[] = []
 const saved = { edition: 'stable', port: 19132 } as BdsSettings

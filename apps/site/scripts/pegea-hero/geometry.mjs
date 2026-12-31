@@ -1,4 +1,4 @@
-import { Vector3 } from '@salpland/scene'
+import { Vector3 } from '@salplabs/scene'
 
 // Centripetal Catmull–Rom, with reflected endpoints. The control points in
 // this illustration are distinct, so all three knot intervals are positive.

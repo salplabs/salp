@@ -1,6 +1,6 @@
 /** @internal Particle spawn batching and shape sampling. */
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '../units'
-import type { MolangValue } from '@salpland/molang'
+import type { MolangValue } from '@salplabs/molang'
 import { cloneVariables } from '../particleEvaluation'
 import { identityMatrix, type ParticleState } from '../arena'
 import type { SeededRandom } from '../prng'

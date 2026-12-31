@@ -1,11 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import {
   compileBedrockGeometry,
   compiledFaces,
   type BedrockGeometry
-} from '@salpland/model-viewer/core'
-import { transformPoint } from '@salpland/model-viewer/core'
+} from '@salplabs/model-viewer/core'
+import { transformPoint } from '@salplabs/model-viewer/core'
 import { loadVanillaModelFixture } from '~/features/shared/vanillaModelFixture'
 import {
   blockConditionHolds,

@@ -1,4 +1,4 @@
-import { Bone, Group, Matrix4, Quaternion, Vector3, type Object3D } from '@salpland/scene'
+import { Bone, Group, Matrix4, Quaternion, Vector3, type Object3D } from '@salplabs/scene'
 
 // Two queues: writes to local transforms, then actual world updates (including
 // descendants). Multiple edits and repeated CPU queries coalesce before draw.

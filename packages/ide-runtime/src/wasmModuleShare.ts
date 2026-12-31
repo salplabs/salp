@@ -34,7 +34,7 @@ let deferred: Promise<WebAssembly.Module | null> | undefined
 let pagePort: MessagePort | undefined
 
 async function compileWorkspaceModule(): Promise<WebAssembly.Module> {
-  const { workspaceWasmUrl } = await import('@salpland/salp-wasm/wasm-urls')
+  const { workspaceWasmUrl } = await import('@salplabs/salp-wasm/wasm-urls')
   return compileAsset(workspaceWasmUrl, 'workspace')
 }
 
@@ -82,7 +82,7 @@ export function loadDeferredModule(): Promise<WebAssembly.Module | null> {
 }
 
 async function compileDeferredModule(): Promise<WebAssembly.Module | null> {
-  const { deferredWasmUrl: url } = await import('@salpland/salp-wasm/wasm-urls')
+  const { deferredWasmUrl: url } = await import('@salplabs/salp-wasm/wasm-urls')
   if (!url) return null
   for (const delay of DEFERRED_RETRIES_MS) {
     try {

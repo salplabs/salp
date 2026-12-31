@@ -1,4 +1,4 @@
-import type { AssetChangeListener } from '@salpland/asset-source'
+import type { AssetChangeListener } from '@salplabs/asset-source'
 import { sameDocumentPath } from '../editor/documentIdentity'
 
 type AssetByteContext = {

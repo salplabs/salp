@@ -1,4 +1,4 @@
-import type { FlowAlignment } from '@salpland/editor-flow'
+import type { FlowAlignment } from '@salplabs/editor-flow'
 import type { FlowEditorCapabilities } from './flowContracts'
 import type { EditorActionGroup } from '~/workbench/editor/editorActions'
 import { FLOW_KEYBINDS } from './flowCommandCatalog'

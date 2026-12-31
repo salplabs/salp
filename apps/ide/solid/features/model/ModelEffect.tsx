@@ -7,7 +7,7 @@ import {
   InspectorSection,
   PropertyRow,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { EffectKind } from '../../../app/features/model/shortNameRename'
 import { setDescriptionValue } from '../../../app/features/model/entityDescriptionEdits'
 import { EFFECT_TRACKS, playSound, type EffectItem, type PartsSelection } from './ModelParts'

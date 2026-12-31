@@ -1,4 +1,4 @@
-import type { MenuItem } from '@salpland/ui'
+import type { MenuItem } from '@salplabs/ui'
 import { problemDetails, type ProblemItem, type ProblemRow } from '~/utils/problems'
 import type { Output } from '../runtime/output'
 

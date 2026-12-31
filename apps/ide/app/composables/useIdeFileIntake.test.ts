@@ -5,7 +5,7 @@ import { flushPromises, mountOwner } from '../../test/owner'
 
 import { flush } from 'solid-js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { classifyBedrockFile } from '@salpland/ide-runtime/browser'
+import { classifyBedrockFile } from '@salplabs/ide-runtime/browser'
 import { createOpenedFileStore, type OpenedFile } from '~/utils/openedFiles'
 import { filesFromDrop } from '~/utils/browserOpenedFiles'
 import { listenFileLaunch, pickOpenedFiles } from '~/utils/fileLaunch'
@@ -14,8 +14,8 @@ import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import { workbenchEditorDefinitions } from '~/workbench/editor/builtinEditorDefinitions'
 import { useIdeFileIntake } from './useIdeFileIntake'
 
-vi.mock('@salpland/ide-runtime/browser', async original => ({
-  ...(await original<typeof import('@salpland/ide-runtime/browser')>()),
+vi.mock('@salplabs/ide-runtime/browser', async original => ({
+  ...(await original<typeof import('@salplabs/ide-runtime/browser')>()),
   classifyBedrockFile: vi.fn()
 }))
 vi.mock('~/utils/fileLaunch', () => ({

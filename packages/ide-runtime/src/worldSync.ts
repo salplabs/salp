@@ -1,6 +1,6 @@
 import type { ResponseFor } from './serviceClient'
 import { servicePayload } from './serviceClient'
-import type { MachineSettings, MinecraftInstall, WorldRequest } from '@salpland/protocol'
+import type { MachineSettings, MinecraftInstall, WorldRequest } from '@salplabs/protocol'
 import type {
   ProjectFileSystem,
   WorldEntry,

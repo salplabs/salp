@@ -19,7 +19,7 @@ import {
   geometryFormatVersion,
   locatorOnlyWarning,
   type GeometryEntry
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type {
   GeometryChange,
   ModelMaterialContext,
@@ -32,7 +32,7 @@ import type {
   ModelViewerSelection,
   ModelViewerTransformSpace,
   ModelViewerViewport
-} from '@salpland/model-viewer/editor'
+} from '@salplabs/model-viewer/editor'
 import {
   assetPathsMatch,
   assetPathCandidates,
@@ -46,7 +46,7 @@ import {
   EntityRuntime,
   MaterialCatalog,
   type MaterialTraits
-} from '@salpland/model-viewer/core'
+} from '@salplabs/model-viewer/core'
 import {
   cullBlockGeometry,
   cullingRules,
@@ -65,15 +65,15 @@ import {
   type BlockPermutationMatch
 } from '~/features/voxel-studio/engine/blockModels'
 import { loadWorldBlockLibrary } from '~/features/shared/worldBlocks'
-import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import {
   editJsonc,
   Jsonc,
   childPointer,
   jsoncNodeLocation,
   jsoncNodeValue
-} from '@salpland/json-source'
-import { cloneImageData } from '@salpland/asset-source/imageData'
+} from '@salplabs/json-source'
+import { cloneImageData } from '@salplabs/asset-source/imageData'
 import { sameImageDataContent } from '~/features/texture/textureResourceValues'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
@@ -104,7 +104,7 @@ import {
   type BlockStateDefinition,
   type BlockStateValue
 } from '../blockPreview'
-import type { EntityPassRequest } from '@salpland/model-viewer'
+import type { EntityPassRequest } from '@salplabs/model-viewer'
 import type {
   ClipScenario,
   EntityScenario,
@@ -112,8 +112,8 @@ import type {
   RenderFrame,
   TraceFrame,
   TransitionInspection
-} from '@salpland/model-viewer/core'
-import type { ParticleDocument } from '@salpland/particle-renderer/core'
+} from '@salplabs/model-viewer/core'
+import type { ParticleDocument } from '@salplabs/particle-renderer/core'
 import { createSetupCommands } from './setupCommands'
 import { createSoundPreview } from './soundPreview'
 import {

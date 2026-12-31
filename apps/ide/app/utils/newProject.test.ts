@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ScaffoldCatalog } from '@salpland/ide-runtime/protocol'
+import type { ScaffoldCatalog } from '@salplabs/ide-runtime/protocol'
 import { testScaffoldCatalog } from '../../test/scaffoldCatalog'
 import {
   availableStarterFiles,

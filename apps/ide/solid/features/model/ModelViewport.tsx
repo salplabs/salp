@@ -9,7 +9,7 @@ import {
   ViewportStatus,
   ViewportToolbar,
   ViewportToolRail
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   MODEL_ROTATION_SNAP_STEPS,
   MODEL_SNAP_STEPS

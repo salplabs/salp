@@ -1,4 +1,4 @@
-import { boxUvSpan } from '@salpland/model-viewer/core'
+import { boxUvSpan } from '@salplabs/model-viewer/core'
 import type { GeometryEntry } from './parseGeometry'
 import { transformOldModels } from './parseGeometry'
 

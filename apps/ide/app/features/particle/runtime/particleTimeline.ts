@@ -1,5 +1,5 @@
 import { createMemo, createSignal } from '@solidjs/signals'
-import { childPointer } from '@salpland/json-source'
+import { childPointer } from '@salplabs/json-source'
 import {
   gradientKey,
   gradientStopsToObject,
@@ -9,9 +9,9 @@ import {
   type ParticleEffectEdit,
   type ParticleGradientStop,
   type ParticleSectionId
-} from '@salpland/editor-particle'
-import type { ParticlePathPoint } from '@salpland/particle-renderer'
-import { adjacentTimelineTime } from '@salpland/ui'
+} from '@salplabs/editor-particle'
+import type { ParticlePathPoint } from '@salplabs/particle-renderer'
+import { adjacentTimelineTime } from '@salplabs/ui'
 import type { TimelineSurfaceTrack } from '~/features/timeline/timelineContracts'
 import type { ParticleDocument } from './particleDocument'
 import type { ParticleTraces } from './particleTraces'

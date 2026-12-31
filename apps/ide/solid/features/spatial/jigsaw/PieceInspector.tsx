@@ -1,5 +1,5 @@
 import { For, Show, untrack } from 'solid-js'
-import { Button, classes, Icon } from '@salpland/ui'
+import { Button, classes, Icon } from '@salplabs/ui'
 import {
   shortIdentifier,
   structureLocation

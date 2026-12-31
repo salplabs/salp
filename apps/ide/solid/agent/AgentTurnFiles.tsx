@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
-import { Button, classes } from '@salpland/ui'
+import { Button, classes } from '@salplabs/ui'
 import type { AgentFileSummary } from '../../app/workbench/agent/threads'
 import { useAgent } from './AgentContext'
 import { AgentFileIcon } from './AgentFileIcon'

@@ -17,7 +17,7 @@ import {
   type AnimationKeyframeValue,
   type AnimationSimpleValue,
   type AnimationTransformChannel
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type {
   ModelAnimationPreviewViewer,
   PendingKeyframeFormatConversion

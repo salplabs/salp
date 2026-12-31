@@ -1,4 +1,4 @@
-import type { MinecraftEdition, WorldEntry } from '@salpland/protocol'
+import type { MinecraftEdition, WorldEntry } from '@salplabs/protocol'
 
 /**
  * The installed worlds of `editions` by the names players see. What else tells

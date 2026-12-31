@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Model } from '@salpland/model-viewer/scene'
+import { Model } from '@salplabs/model-viewer/scene'
 import { createAnimationPoseCommands } from './runtime/animationPoseCommands'
 
 class TestModel extends Model {

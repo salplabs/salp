@@ -17,8 +17,8 @@ import {
   ToggleButton,
   ToolbarButton,
   TooltipArea
-} from '@salpland/ui'
-import type { GitConflictResolution, GitDiff, GitTextureDiff } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ui'
+import type { GitConflictResolution, GitDiff, GitTextureDiff } from '@salplabs/ide-runtime/protocol'
 import {
   selectablePatchHunks,
   type GitEditorContext
@@ -294,7 +294,7 @@ function DiffContent(props: { model: CanonicalFeatureModel<DiffProps> }) {
 function DiffComparison(props: {
   value: DiffProps
   split: boolean
-  document?: import('@salpland/pegea').EditorDocument
+  document?: import('@salplabs/pegea').EditorDocument
 }) {
   return (
     <Show

@@ -2,13 +2,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
-import { EditorDocument } from '@salpland/pegea'
+import { EditorDocument } from '@salplabs/pegea'
 import { retainReadonlyResourcePath } from '../resources/resourceAccess'
 import { fileParts } from './fileRow'
 
 const speak = vi.hoisted(() => vi.fn())
-vi.mock('@salpland/ui', async original => ({
-  ...(await original<typeof import('@salpland/ui')>()),
+vi.mock('@salplabs/ui', async original => ({
+  ...(await original<typeof import('@salplabs/ui')>()),
   announce: speak
 }))
 afterEach(closeEditors)

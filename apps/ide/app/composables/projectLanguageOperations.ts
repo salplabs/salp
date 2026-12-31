@@ -1,6 +1,6 @@
 import type { Accessor } from '@solidjs/signals'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import {
   captureProjectOperation,
   type CaptureFileChangeNotifications

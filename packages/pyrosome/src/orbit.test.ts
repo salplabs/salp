@@ -32,7 +32,7 @@ it('draws once per request, however often it is asked, and rests', () => {
 })
 it('draws the last frame into all buffers of WebKit, after a view transition if there is one', async () => {
   vi.resetModules()
-  vi.doMock('@salpland/gpu', () => ({ BUFFERS: 3 }))
+  vi.doMock('@salplabs/gpu', () => ({ BUFFERS: 3 }))
   const { frameLoop } = await import('./orbit')
   const page = { activeViewTransition: {} as object | null }
   vi.stubGlobal('document', page)
@@ -50,7 +50,7 @@ it('draws the last frame into all buffers of WebKit, after a view transition if 
   loop.now()
   loop.rest()
   expect(pending.size).toBe(0)
-  vi.doUnmock('@salpland/gpu')
+  vi.doUnmock('@salplabs/gpu')
 })
 it('goes on while something moves and does not count a rest as time', () => {
   const moving = [true, true, false, false]

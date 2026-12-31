@@ -1,4 +1,4 @@
-import type { LanguageServerConnection, SemanticEditPlan } from '@salpland/ide-runtime/protocol'
+import type { LanguageServerConnection, SemanticEditPlan } from '@salplabs/ide-runtime/protocol'
 import type { ProjectOperation } from '~/utils/projectOperation'
 import type { AgentSemanticHost, AgentSemanticPlan, SemanticTextEdit } from './semanticTools'
 import { projectPath } from './projectPaths'

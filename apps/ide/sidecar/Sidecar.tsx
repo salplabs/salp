@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
-import { Badge, Button, classes, Icon, Spinner } from '@salpland/ui'
-import type { DeviceExport } from '@salpland/protocol'
+import { Badge, Button, classes, Icon, Spinner } from '@salplabs/ui'
+import type { DeviceExport } from '@salplabs/protocol'
 import { fileHref, sidecarStatus, type SidecarConnection, type SidecarStatus } from './connection'
 
 /** `ms` ago in a few words: `just now`, `12s ago`, `4 min ago`. */

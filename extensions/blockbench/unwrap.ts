@@ -1,4 +1,4 @@
-import type { useDialogs, useFiles } from '@salpland/ide-extension-api'
+import type { useDialogs, useFiles } from '@salplabs/ide-extension-api'
 import { unwrapBBModel, unwrapTargets } from './bbmodel'
 
 export async function unwrapProject(

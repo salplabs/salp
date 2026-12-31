@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import type { DebuggerRequest } from '@salpland/ide-runtime/protocol'
+import type { DebuggerRequest } from '@salplabs/ide-runtime/protocol'
 import { createScriptDebugger, type SetupContext } from './scriptDebugger'
 
 const MODULES = [

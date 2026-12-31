@@ -1,4 +1,4 @@
-import { createUiExtensionHost } from '@salpland/ide-extension-api'
+import { createUiExtensionHost } from '@salplabs/ide-extension-api'
 import { browserStorage } from '../../app/utils/persistentStorage'
 import { registerSidebarPane, type SidebarPaneId } from '../../app/utils/sidebarPanes'
 import { bundledUiExtensions } from '../../app/extensions/bundledUi'

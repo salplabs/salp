@@ -4,8 +4,8 @@ import type {
   DebuggerResponse,
   MinecraftLinkState,
   MinecraftSetup
-} from '@salpland/ide-runtime/protocol'
-import { writeClipboardText } from '@salpland/ui'
+} from '@salplabs/ide-runtime/protocol'
+import { writeClipboardText } from '@salplabs/ui'
 
 import type { PanelHost } from '../../../app/components/panel/panelHost'
 import { trackKeybinds } from '../../../app/utils/actions'
@@ -31,7 +31,7 @@ export type MinecraftLink = {
 async function performance(
   request: Extract<DebuggerRequest, { type: 'diagnostics' }>
 ): Promise<Extract<DebuggerResponse, { type: 'diagnostics' }>> {
-  const { tauriServiceRequest } = await import('@salpland/ide-runtime/desktop')
+  const { tauriServiceRequest } = await import('@salplabs/ide-runtime/desktop')
   const result = await tauriServiceRequest({ domain: 'debugger', request })
   if (result.type === 'diagnostics') return result
   throw new Error('Unexpected diagnostics response')

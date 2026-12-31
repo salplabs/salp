@@ -1,4 +1,4 @@
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 
 /** Pure helpers for build-session state transitions (unit-tested without a renderer). */
 

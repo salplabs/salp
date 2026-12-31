@@ -1,4 +1,4 @@
-import { mapConcurrent } from '@salpland/task-queue'
+import { mapConcurrent } from '@salplabs/task-queue'
 import type { FsEntry, ProjectFileSystem } from './contracts'
 import { joinProjectPath, normalizeProjectPath, splitProjectPath } from './paths'
 import { PROJECT_IGNORE_CONTENTS, PROJECT_IGNORE_FILE, PROJECT_INTERNAL_DIR } from './projectLayout'

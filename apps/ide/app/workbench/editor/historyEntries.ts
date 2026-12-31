@@ -1,4 +1,4 @@
-import type { ResourceTransaction } from '@salpland/ide-core/workspace'
+import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
 
 /** Cursor and save checkpoint for a bounded list of reversible edits. */
 export abstract class HistoryEntries<Entry extends { transaction?: ResourceTransaction }> {

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
-import { packedToHex, packHex, type PackedColor } from '@salpland/editor-texture/sprite'
+import { packedToHex, packHex, type PackedColor } from '@salplabs/editor-texture/sprite'
 import type { TexturePalette, TexturePaletteStore } from '~/shared/assets/texturePalettes'
 
 type Draft = { readonly id: string; index: number; readonly color: PackedColor }

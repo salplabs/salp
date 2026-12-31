@@ -14,7 +14,7 @@ import {
   Textarea,
   ToolbarButton,
   useMorphSurface
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 function PickerHeader(props: { loading: boolean }) {
   const surface = useMorphSurface()

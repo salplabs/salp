@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import { Badge, Icon, ListGroup, ListItem } from '@salpland/ui'
+import { Badge, Icon, ListGroup, ListItem } from '@salplabs/ui'
 import type { FeaturePlan } from '~/shared/featurePlanning'
 
 /** The files a create writes, from its plan; files it would replace stand out. */

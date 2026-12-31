@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
-import { IconButton, Spinner, classes } from '@salpland/ui'
+import { IconButton, Spinner, classes } from '@salplabs/ui'
 import type {
   CodeEditorHost,
   CodeEditorInput,

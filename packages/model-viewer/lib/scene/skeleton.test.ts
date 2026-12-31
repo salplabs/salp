@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
-import { Group, Matrix4 } from '@salpland/scene'
+import { Group, Matrix4 } from '@salplabs/scene'
 import { BedrockModelInstance } from './BedrockModelInstance'
 
 it('visits only changed branches and uploads only the affected skin rows', () => {

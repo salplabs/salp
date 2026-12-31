@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show, untrack, type ComponentProps } from 'solid-js'
-import { Alert, Button, Empty, InspectorSection, NumberField, Select, Slider } from '@salpland/ui'
+import { Alert, Button, Empty, InspectorSection, NumberField, Select, Slider } from '@salplabs/ui'
 import type { TextureSetResource } from '../../../../app/features/texture/textureEditorResource'
 import type { TextureStudio } from '../../../../app/features/texture/studio/createTextureStudio'
 import type { TextureMaterialSnapshot } from '../contracts'

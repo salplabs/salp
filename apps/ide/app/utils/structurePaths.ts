@@ -1,4 +1,4 @@
-import { isProjectPathEqualOrUnder, normalizeProjectPath } from '@salpland/ide-runtime/browser'
+import { isProjectPathEqualOrUnder, normalizeProjectPath } from '@salplabs/ide-runtime/browser'
 
 /** Whether a project-relative path belongs to the configured behavior pack. */
 export function isConfiguredBehaviorPackPath(path: string, behaviorPackRoot = 'BP'): boolean {

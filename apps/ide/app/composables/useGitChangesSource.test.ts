@@ -1,4 +1,4 @@
-import type { GitFileStatus, GitStatus } from '@salpland/ide-runtime/protocol'
+import type { GitFileStatus, GitStatus } from '@salplabs/ide-runtime/protocol'
 import { gitFileStatus } from '../../test/gitFileStatus'
 import { describe, expect, it } from 'vitest'
 import { gitFileState } from './useGitChangesSource'

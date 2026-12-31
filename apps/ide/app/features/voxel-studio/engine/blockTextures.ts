@@ -1,4 +1,4 @@
-import type { VanillaVersion, WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+import type { VanillaVersion, WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import {
   MISSING_BLOCK_TEXTURE,
   UNDECODED_BLOCK_TEXTURE,
@@ -7,7 +7,7 @@ import {
   type BlockTextureBatch,
   type BlockTextureTiles,
   type RequestBlockTextures
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import { faceTextureFor, texturePathFor, type TextureTurn } from '~/features/shared/worldBlocks'
 import type { Face, StudioBlock } from './studioTypes'
 import { resolveBlockModel } from './blockModels'

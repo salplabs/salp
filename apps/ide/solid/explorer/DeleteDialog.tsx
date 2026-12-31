@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
-import { Button, Checkbox, Collapsible, Dialog, Icon, Input, TreeIcon } from '@salpland/ui'
+import { Button, Checkbox, Collapsible, Dialog, Icon, Input, TreeIcon } from '@salplabs/ui'
 import type { FileTreeEntry } from '../../app/utils/fileTree'
 import { shallowEqual } from '../../app/utils/shallowEqual'
 import type { Explorer } from '../runtime/explorer'

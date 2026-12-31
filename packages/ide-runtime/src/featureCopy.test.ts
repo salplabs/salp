@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
-import type { FeatureDuplicateRule, FeatureGroup, FeatureGroupMember } from '@salpland/protocol'
+import type { FeatureDuplicateRule, FeatureGroup, FeatureGroupMember } from '@salplabs/protocol'
 import {
   classifyFeatureMembers,
   copyFeature,

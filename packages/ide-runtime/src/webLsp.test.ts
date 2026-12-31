@@ -7,7 +7,7 @@ import {
   PROTOCOL_VERSION,
   STORAGE_AREAS,
   type Request
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { runLanguageQuery } from './languageQueries'
 import {
   removeStorage,
