@@ -101,18 +101,19 @@ fn malformed_frames_fail_or_match_the_reference() {
     let mut random = Random(42);
     let text = include_bytes!("../src/lib.rs");
     let mut accepted = 0;
-    for level in [1, 19] {
-        let frame = compress(text, level, b"", &[]);
+    let half = &text[..text.len() / 2];
+    for (level, prefix) in [(1, &b""[..]), (19, b""), (1, half), (19, half)] {
+        let frame = compress(text, level, prefix, &[]);
         for length in 0..frame.len() {
             assert!(
-                decode(&frame[..length], text.len(), b"").is_err(),
+                decode(&frame[..length], text.len(), prefix).is_err(),
                 "{length}"
             );
         }
-        assert!(decode(&[&frame[..], b"!"].concat(), text.len(), b"").is_err());
-        assert!(decode(&frame, text.len() + 1, b"").is_err());
-        assert!(decode(&frame, text.len() - 1, b"").is_err());
-        for _ in 0..60_000 {
+        assert!(decode(&[&frame[..], b"!"].concat(), text.len(), prefix).is_err());
+        assert!(decode(&frame, text.len() + 1, prefix).is_err());
+        assert!(decode(&frame, text.len() - 1, prefix).is_err());
+        for _ in 0..30_000 {
             let mut broken = frame.clone();
             for _ in 0..=random.below(3) {
                 // Most of what can go wrong is at the front of a block.
@@ -123,9 +124,11 @@ fn malformed_frames_fail_or_match_the_reference() {
                 };
                 broken[random.below(limit)] = random.below(256) as u8;
             }
-            if let Ok(decoded) = decode(&broken, text.len(), b"") {
+            if let Ok(decoded) = decode(&broken, text.len(), prefix) {
                 accepted += 1;
-                let reference = zstd::bulk::decompress(&broken, text.len()).unwrap();
+                let reference = zstd::bulk::Decompressor::with_dictionary(prefix)
+                    .and_then(|mut reference| reference.decompress(&broken, text.len()))
+                    .unwrap();
                 assert!(decoded == reference);
             }
         }
