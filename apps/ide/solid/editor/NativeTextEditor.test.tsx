@@ -135,6 +135,30 @@ describe('Solid text editor lifetime', () => {
       view.unmount()
     }
   })
+  it('leaves its place visible for a studio, also when that one has to load first', async () => {
+    const bridge = channel()
+    const target = document.createElement('div')
+    const view = render(() => (
+      <NativeTextEditor pane={bridge.pane()} target={target} load={async () => module} />
+    ))
+    const connect = vi.fn(() => () => {})
+    const text = { type: 'text' as const, key: 'file', connect, options: { input: () => ({}) } }
+    const studio = { type: 'feature', connectionId: Symbol() } as unknown as NativePane
+    const loading = { type: 'loading' } as unknown as NativePane
+    try {
+      for (const next of [[studio], [loading, studio]]) {
+        connect.mockClear()
+        bridge.publish({ ...text, connectionId: Symbol() })
+        await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+        next.forEach(bridge.publish)
+        expect(target.querySelector('.salp-code')).toBeNull()
+        expect(target.style.visibility).toBe('')
+      }
+    } finally {
+      view.unmount()
+    }
+  })
+
   it('rebinds the view when its outlet changes and clears a retired file failure', async () => {
     const bridge = channel()
     const first = document.createElement('div'),

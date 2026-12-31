@@ -663,6 +663,8 @@ class EditorHost implements CodeEditorHost {
     this.overview = undefined
     this.view?.dispose()
     this.view = undefined
+    // The next editor in this element may be a studio, which would stay hidden.
+    if (this.element) this.element.style.visibility = ''
   }
 
   private open(): void {
@@ -688,7 +690,6 @@ class EditorHost implements CodeEditorHost {
       console.error(reason)
       this.disposeView()
       element!.replaceChildren()
-      element!.style.visibility = ''
       error = reason instanceof Error ? reason.message : String(reason)
     }
     if (error !== this.snapshot.error) this.publish({ panels: null, error })
