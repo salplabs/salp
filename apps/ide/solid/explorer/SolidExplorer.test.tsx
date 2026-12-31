@@ -295,9 +295,9 @@ describe('native Solid Explorer', () => {
             pending: actions.pending[0](),
             deletion: { dialog: actions.deleteDialog() },
             trash: {
-              open: actions.trashOpen[0](),
-              entries: actions.trashEntries[0](),
-              error: actions.trashError[0](),
+              open: actions.trashOpen(),
+              entries: actions.trashEntries(),
+              error: actions.trashError(),
               retentionDays: 0
             }
           }),
