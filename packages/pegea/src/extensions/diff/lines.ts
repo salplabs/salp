@@ -80,17 +80,19 @@ export function changeOf(text: Text, next: Text, data: Int32Array, at: number): 
   const to = data[at + 1]!
   const nextFrom = data[at + 2]!
   const nextTo = data[at + 3]!
-  if (to < text.lines && nextTo < next.lines)
+  // The break in front of the lines belongs to them, so a caret at the start of the next line stays.
+  if (from && nextFrom)
     return {
-      from: text.lineStart(from),
-      to: text.lineStart(to),
-      insert: next.cut(next.lineStart(nextFrom), next.lineStart(nextTo))
+      from: endOf(text, from),
+      to: endOf(text, to),
+      insert: next.cut(endOf(next, nextFrom), endOf(next, nextTo))
     }
-  // At the end, the break in front of the lines belongs to them.
+  // The first line has none, but the one behind them, unless they are the whole text.
+  const isWhole = to === text.lines || nextTo === next.lines
   return {
-    from: from ? text.lineEnd(from - 1) : 0,
-    to: text.length,
-    insert: next.cut(nextFrom ? next.lineEnd(nextFrom - 1) : 0, next.length)
+    from: 0,
+    to: isWhole ? text.length : text.lineStart(to),
+    insert: next.cut(0, isWhole ? next.length : next.lineStart(nextTo))
   }
 }
 

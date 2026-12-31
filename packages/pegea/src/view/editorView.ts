@@ -926,17 +926,10 @@ export class EditorView {
   readonly #updated = (update: Update): void => {
     const { before, after, changes } = update
     if (changes.length) {
-      const [first] = changes
-      const isAbove = before.lineAt(first!.from) < this.#anchorLine
       this.input.follow(changes)
-      this.layout.apply(update)
-      this.rows.apply(update)
       // Edits above the screen, for example from another editor, must not move what is on it.
-      if (isAbove)
-        this.#anchorLine = Math.max(
-          0,
-          Math.min(this.#anchorLine + after.lines - before.lines, after.lines - 1)
-        )
+      this.#anchorLine = this.layout.apply(update, this.#anchorLine)
+      this.rows.apply(update)
     } else if (before !== after) this.rows.isOutdated = true
     if (before !== after) {
       this.#textChanged = true

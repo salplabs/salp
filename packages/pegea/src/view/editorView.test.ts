@@ -593,6 +593,27 @@ it('adds rows in batches while it scrolls, and always has those on the screen', 
   view.dispose()
 })
 
+it('keeps the lines on the screen when others change above and below them', () => {
+  const { view, model } = create(
+    Array.from({ length: 200 }, (_, line) => `line ${line}`).join('\n')
+  )
+  view.dom.scrollTop = 1000
+  view.dom.dispatchEvent(new Event('scroll'))
+  view.flush()
+  expect(rowOf(view, 50)).toBe('line 50')
+  const added = (line: number, insert: string) => {
+    const at = model.text.lineStart(line)
+    return { from: at, to: at, insert: model.text.create(insert) }
+  }
+  const start = model.text.lineStart(20)
+  const removed = { from: start, to: model.text.lineStart(21), insert: model.text.create('') }
+  model.edit({ changes: [added(10, 'a\nb\nc\n'), removed, added(150, 'd\ne\nf\ng\n')] })
+  view.flush()
+  expect(view.scrollTop).toBe(1040)
+  expect(rowOf(view, 52)).toBe('line 50')
+  view.dispose()
+})
+
 it('reports explicit fold operations without announcing restoration or typing', () => {
   const onFold = vi.fn()
   const { view, model } = create('{\n  1\n}', { onFold })

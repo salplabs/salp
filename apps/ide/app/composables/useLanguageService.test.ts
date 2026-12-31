@@ -2,11 +2,13 @@ import { problemsOf } from '~/utils/problemTable'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { trackLifetimes } from '../../test/lifetimes'
-import { createSignal } from '@solidjs/signals'
+import { createSignal, flush } from '@solidjs/signals'
+import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS,
+  type UseLanguageServiceOptions,
   useLanguageService as createService
 } from './useLanguageService'
 import {
@@ -24,6 +26,7 @@ type ConnectionEvents = {
   signal?: AbortSignal
   onConnectionError?: (error: Error) => void
   onBusy?: (isBusy: boolean) => void
+  onOutsideChanges?: (changes: OutsideChanges) => void
 }
 
 const mocks = vi.hoisted(() => ({
@@ -64,7 +67,8 @@ vi.mock('@salplabs/ide-runtime/browser', () => ({
       applyWorkspaceFileChange: vi.fn(async () => undefined),
       dispose: vi.fn(),
       onConnectionError: options.onConnectionError,
-      onBusy: options.onBusy
+      onBusy: options.onBusy,
+      onOutsideChanges: options.onOutsideChanges
     }
     mocks.nextSeed = null
     mocks.connections.push(connection)
@@ -102,13 +106,14 @@ afterEach(() => {
   mocks.nextSeed = null
 })
 
-function nativeService(id: string) {
+function nativeService(id: string, options: Partial<UseLanguageServiceOptions> = {}) {
   return useLanguageService({
     project: createSignal({ id, origin: 'native', locationKey: `/tmp/${id}` })[0] as never,
     loadFile: vi.fn(async () => null),
     documentOf: () => undefined,
     openDocument: vi.fn(async () => null),
-    openLocation: vi.fn()
+    openLocation: vi.fn(),
+    ...options
   })
 }
 describe('useLanguageService connection phase', () => {
@@ -582,6 +587,26 @@ describe('useLanguageService recovery budget and diagnostics', () => {
     await whenSettled()
     expect(lsp.log[0]()).toEqual([])
     await lsp.disconnect()
+  })
+})
+
+describe('files other programs change', () => {
+  it('raises the index revision once per update and passes the paths on', async () => {
+    const onOutsideChanges = vi.fn()
+    const lsp = nativeService('outside', { onOutsideChanges })
+    await vi.waitFor(() => expect(lsp.indexReady[0]()).toBe(true))
+    const before = lsp.indexRevision[0]()
+    const changes = { paths: ['BP/a.json', 'RP/b.png'], everything: false }
+    const connection = mocks.connections.at(-1)!
+    connection.onOutsideChanges!(changes)
+    flush()
+    expect(lsp.indexRevision[0]()).toBe(before + 1)
+    expect(onOutsideChanges).toHaveBeenCalledExactlyOnceWith(changes)
+
+    // A connection that was given up has nothing to say about this project.
+    await lsp.disconnect()
+    connection.onOutsideChanges!(changes)
+    expect(onOutsideChanges).toHaveBeenCalledOnce()
   })
 })
 

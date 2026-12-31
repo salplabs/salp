@@ -70,6 +70,7 @@ import { previewRelease } from '~/shared/preview/layeredFiles'
 import { createProjectLanguageOperations } from '~/composables/projectLanguageOperations'
 import { useIdeFileMutations } from '~/composables/useIdeFileMutations'
 import { createNativeCloseHandler } from '~/utils/nativeClose'
+import { publishOutsideChanges } from '~/utils/outsideChanges'
 import { reportSave } from '~/utils/reportSave'
 import { createOpenedFileStore, isOpenedFilePath } from '~/utils/openedFiles'
 import { useOpenedFileServices } from '~/composables/useOpenedFileServices'
@@ -247,6 +248,26 @@ export function useIdeIndexPage() {
       openDocumentationLocation(path, position, inTab),
     currentProject: workspace.currentProject,
     subscribeProjectChange: workspace.subscribeProjectChange,
+    onOutsideChanges: changes => {
+      const operation = captureProjectOperation(workspace.currentProject, documents)
+      publishOutsideChanges(changes, {
+        sources: documents.controller.sources,
+        assets: previewServices.previewAssetStore(),
+        thumbnails: featureThumbnails,
+        openText: documents.getResource,
+        openTextPaths: () =>
+          documents.resources
+            .list()
+            .flatMap(resource => (resource.kind === 'document' && resource.sourcePaths) || [])
+            .filter(path => !isOpenedFilePath(path)),
+        readText: async path => {
+          if (!operation) throw new Error('Project operation is stale.')
+          return operation.fs.readText(path)
+        },
+        emitAssetChange,
+        markProjectIndexDirty
+      })
+    },
     ...createProjectLanguageOperations({
       project: workspace.project,
       documents,
@@ -2107,8 +2128,16 @@ export function useIdeIndexPage() {
     encodePng: imageDataToPngBytes,
     store: appThumbnailStore() ?? undefined
   })
+  // A checkout changes thousands of files at once. Shown thumbnails ask again once.
+  let changedAssets: string[] = []
   onCleanup(
-    previewServices.assetChanges.subscribe(change => featureThumbnails.invalidate([change.path]))
+    previewServices.assetChanges.subscribe(change => {
+      if (changedAssets.push(change.path) > 1) return
+      queueMicrotask(() => {
+        featureThumbnails.invalidate(changedAssets)
+        changedAssets = []
+      })
+    })
   )
   const featureStudio = useFeatureStudioWiring({
     workspace,

@@ -129,6 +129,7 @@ export type {
 
 export type {
   LanguageServerConnection,
+  OutsideChanges,
   OpenLanguageServerOptions,
   WorkspaceFileChange,
   WorkspaceSnapshot

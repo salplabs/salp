@@ -150,6 +150,46 @@ describe('desktop language session', () => {
     expect(calls(invoke, 'disposeSession')).toHaveLength(1)
   })
 
+  it('follows files once the project is indexed, until the session closes', async () => {
+    const waiting: ((response: unknown) => void)[] = []
+    const invoke = service({
+      nextOutsideChanges: () => new Promise(resolve => waiting.push(resolve))
+    })
+    const onOutsideChanges = vi.fn()
+    const connection = await openTauriLanguageServer(
+      { projectPath: '/workspace', onOutsideChanges },
+      client(invoke)
+    )
+    const received: unknown[] = []
+    connection.subscribe(message => received.push(message))
+    await vi.waitFor(() => expect(waiting).toHaveLength(1))
+    const messages = [new TextEncoder().encode('{"method":"news"}')]
+    waiting[0]!({
+      domain: 'language',
+      response: {
+        type: 'outsideChanges',
+        batch: { messages, pending: false },
+        paths: ['BP/a.json'],
+        everything: false
+      }
+    })
+    // It waits for the next change right away, and only once.
+    await vi.waitFor(() => expect(waiting).toHaveLength(2))
+    expect(onOutsideChanges).toHaveBeenCalledExactlyOnceWith({
+      paths: ['BP/a.json'],
+      everything: false
+    })
+    expect(received).toHaveLength(1)
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await connection.dispose()
+    waiting[1]!(Promise.reject(new Error('LSP session not found')))
+    await new Promise(resolve => setTimeout(resolve, 5))
+    expect(warn).not.toHaveBeenCalled()
+    expect(waiting).toHaveLength(2)
+    warn.mockRestore()
+  })
+
   it('answers queries only after edits the editor already sent', async () => {
     let releaseEdit!: () => void
     const editDelivered = new Promise<void>(resolve => {

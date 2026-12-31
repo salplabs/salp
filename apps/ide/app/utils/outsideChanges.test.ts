@@ -1,0 +1,130 @@
+import { describe, expect, it, vi } from 'vite-plus/test'
+import { createDocumentResource } from '~/workbench/resources/editorResources'
+import { publishOutsideChanges } from './outsideChanges'
+
+function readers() {
+  return {
+    sources: { invalidate: vi.fn() },
+    assets: { invalidateAsset: vi.fn() },
+    thumbnails: { invalidate: vi.fn() },
+    openText: vi.fn((_path: string): ReturnType<typeof createDocumentResource> | undefined => {
+      return undefined
+    }),
+    openTextPaths: () => ['BP/a.json'],
+    readText: vi.fn(async (_path: string) => 'new'),
+    emitAssetChange: vi.fn(),
+    markProjectIndexDirty: vi.fn()
+  }
+}
+
+/** Readers with one file open in an editor. */
+async function openFile(source: string) {
+  const text = createDocumentResource<unknown>({ identity: 'BP/a.json', parse: async text => text })
+  await text.load(source, true)
+  const all = readers()
+  all.openText.mockImplementation(path => (path === 'BP/a.json' ? text : undefined))
+  const change = () => publishOutsideChanges({ paths: ['BP/a.json'], everything: false }, all)
+  return { all, text, change }
+}
+
+describe('changes of other programs', () => {
+  it('reads the changed files again, after all of their old bytes are gone', () => {
+    const all = readers()
+    const paths = ['RP/textures/a.png', 'BP/items/b.json']
+    publishOutsideChanges({ paths, everything: false }, all)
+    expect(all.sources.invalidate.mock.calls).toEqual(paths.map(path => [path]))
+    expect(all.emitAssetChange.mock.calls).toEqual([
+      [{ path: 'RP/textures/a.png', kind: 'texture' }],
+      [{ path: 'BP/items/b.json', kind: 'unknown' }]
+    ])
+    expect(all.sources.invalidate.mock.invocationCallOrder[1]).toBeLessThan(
+      all.emitAssetChange.mock.invocationCallOrder[0]!
+    )
+    expect(all.markProjectIndexDirty).toHaveBeenCalledOnce()
+    expect(all.assets.invalidateAsset).not.toHaveBeenCalled()
+  })
+
+  it('reads everything again when it is unknown what changed', () => {
+    const all = readers()
+    publishOutsideChanges({ paths: [], everything: true }, all)
+    expect(all.sources.invalidate).toHaveBeenCalledExactlyOnceWith('')
+    expect(all.assets.invalidateAsset).toHaveBeenCalledExactlyOnceWith()
+    expect(all.thumbnails.invalidate).toHaveBeenCalledExactlyOnceWith()
+    expect(all.markProjectIndexDirty).toHaveBeenCalledOnce()
+    expect(all.emitAssetChange).not.toHaveBeenCalled()
+  })
+
+  it('shows the new text of an open file, and only then what is drawn from it', async () => {
+    const { all, text, change } = await openFile('old')
+    all.emitAssetChange.mockImplementation(() => expect(text.snapshot().source).toBe('new'))
+    change()
+    await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledOnce())
+    expect(text.snapshot()).toMatchObject({ source: 'new', dirty: false, sourceConflict: false })
+    expect(text.observedDisk()).toBe('new')
+
+    all.readText.mockResolvedValue('newer')
+    all.emitAssetChange.mockReset()
+    publishOutsideChanges({ paths: [], everything: true }, all)
+    await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledOnce())
+    expect(text.snapshot().source).toBe('newer')
+    text.dispose()
+  })
+
+  it('leaves unsaved edits alone, even those made during the read', async () => {
+    const { all, text, change } = await openFile('old')
+    await text.commitSource('mine')
+    change()
+    await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledOnce())
+    expect(all.readText).not.toHaveBeenCalled()
+
+    await text.undo()
+    all.readText.mockImplementation(async () => {
+      await text.commitSource('mine again')
+      return 'new'
+    })
+    change()
+    await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledTimes(2))
+    expect(text.snapshot()).toMatchObject({ source: 'mine again', sourceConflict: false })
+    text.dispose()
+  })
+
+  it('shows the last of many changes, whichever read ends first', async () => {
+    const { all, text, change } = await openFile('old')
+    const reads: ((source: string) => void)[] = []
+    all.readText.mockImplementation(() => new Promise(resolve => reads.push(resolve)))
+    const shown = vi.fn()
+    text.document.subscribe(shown)
+    change()
+    change()
+    reads[1]!('second')
+    await vi.waitFor(() => expect(text.snapshot().source).toBe('second'))
+    reads[0]!('first')
+    await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledTimes(2))
+    expect(text.snapshot().source).toBe('second')
+    expect(shown).toHaveBeenCalledOnce()
+    text.dispose()
+  })
+
+  it('takes a save of the editor for newer than a read that began before it', async () => {
+    const { all, text, change } = await openFile('old')
+    all.readText.mockImplementationOnce(async () => {
+      await text.commitSource('saved')
+      text.markClean()
+      return 'old text'
+    })
+    all.readText.mockResolvedValueOnce('saved')
+    change()
+    await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledOnce())
+    expect(text.snapshot()).toMatchObject({ source: 'saved', dirty: false })
+    text.dispose()
+  })
+
+  it('keeps the text of a file that is gone', async () => {
+    const { all, text, change } = await openFile('old')
+    all.readText.mockRejectedValue(new Error('not found'))
+    change()
+    await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledOnce())
+    expect(text.snapshot()).toMatchObject({ source: 'old', dirty: false })
+    text.dispose()
+  })
+})

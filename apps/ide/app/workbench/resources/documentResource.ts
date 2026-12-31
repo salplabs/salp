@@ -38,6 +38,13 @@ const TYPING_PAUSE_MS = 200
 /** Everything around the editor learns about its edits after the frame that shows them. */
 const PUBLISH_DELAY_MS = 16
 
+type ChangesOf = (text: EditorDocument['text'], next: string) => Changes
+
+async function loadLineChanges(): Promise<ChangesOf> {
+  const { changesBetween } = await import('@salplabs/pegea/extensions/diff/lines')
+  return (text, next) => changesBetween(text, text.create(next))
+}
+
 function orderedChanges(changes: Changes): Changes {
   for (let i = 1; i < changes.length; i++) {
     const prev = changes[i - 1]!
@@ -234,9 +241,13 @@ function createOwnedDocumentResource<T>(
     }
   }
   /** Replaces the text. Views keep their place, because only the difference changes. */
-  function writeString(source: string, record?: (changes: Changes) => void): void {
+  function writeString(
+    source: string,
+    record?: (changes: Changes) => void,
+    changesOf: ChangesOf = changesTo
+  ): void {
     const { normalized, ending } = readSource(source)
-    const changes = changesTo(document.text, normalized)
+    const changes = changesOf(document.text, normalized)
     if (changes.length || ending !== draft.source.ending) record?.(changes)
     write(ending, () => document.apply(changes), source)
   }
@@ -514,7 +525,8 @@ function createOwnedDocumentResource<T>(
   async function loadNow(
     sourceValue: string,
     resetHistory = false,
-    isCurrent: () => boolean = () => true
+    isCurrent: () => boolean = () => true,
+    changesOf?: ChangesOf
   ): Promise<boolean> {
     if (lifecycle.isDisposed()) return false
     // A previously accepted text debounce must not supersede this strict read
@@ -525,7 +537,7 @@ function createOwnedDocumentResource<T>(
     isParsedOutdated = !isParsedUsed
     if (options.readValue) {
       if (lifecycle.isDisposed() || !isCurrent() || draft.revision !== revision) return false
-      writeString(sourceValue, absorb)
+      writeString(sourceValue, absorb, changesOf)
       if (!isParsedUsed) {
         finishReplaceDraft(null, resetHistory ? sourceValue : undefined)
         return true
@@ -549,16 +561,21 @@ function createOwnedDocumentResource<T>(
       if (result.aborted) return false
       // An external file is still the disk baseline while its JSON is incomplete.
       if (resetHistory) observedDiskSource = sourceValue
-      writeString(sourceValue, absorb)
+      writeString(sourceValue, absorb, changesOf)
       draft.sourceError = result.error
       publish()
       return false
     }
 
-    replaceDraft(sourceValue, result.value, resetHistory ? sourceValue : undefined)
+    writeString(sourceValue, absorb, changesOf)
+    finishReplaceDraft(result.value, resetHistory ? sourceValue : undefined)
     return true
   }
 
+  /**
+   * Take in the parsed value of a source that replaced the draft. Passing `baseline` also resets
+   * history and records it as the observed disk text (`null` = never on disk).
+   */
   function finishReplaceDraft(parsed: T | null, baseline?: string | null): void {
     draft.parsed = parsed
     draft.sourceError = null
@@ -574,15 +591,6 @@ function createOwnedDocumentResource<T>(
       observedDiskSource = baseline
     }
     publish()
-  }
-
-  /**
-   * Replace the draft with a parsed source. Passing `baseline` also resets
-   * history and records it as the observed disk text (`null` = never on disk).
-   */
-  function replaceDraft(sourceValue: string, parsed: T | null, baseline?: string | null): void {
-    writeString(sourceValue, absorb)
-    finishReplaceDraft(parsed, baseline)
   }
 
   function observeWrite(source: string) {
@@ -603,6 +611,9 @@ function createOwnedDocumentResource<T>(
       observedDiskSource = sourceValue
       return 'ignored'
     }
+    // A program may change a file in several places. What is between them stays where it is.
+    const changesOf = document.text.length ? await loadLineChanges() : undefined
+    if (lifecycle.isDisposed()) return 'ignored'
     if (snapshot().dirty) {
       draft.sourceConflict = true
       draft.externalSourceText = sourceValue
@@ -610,7 +621,7 @@ function createOwnedDocumentResource<T>(
       return 'conflict'
     }
     const { revision } = draft
-    if (await loadNow(sourceValue, true)) return 'applied'
+    if (await loadNow(sourceValue, true, undefined, changesOf)) return 'applied'
     // Typing got in the way of the new version, so now the two are in conflict.
     if (!lifecycle.isDisposed() && draft.revision !== revision && snapshot().dirty)
       return applyExternalNow(sourceValue)
@@ -1030,7 +1041,8 @@ function createOwnedDocumentResource<T>(
    */
   async function clearAbsentDocument(isCurrent: () => boolean): Promise<boolean> {
     if (lifecycle.isDisposed() || !isCurrent()) return false
-    replaceDraft('', null, null)
+    writeString('', absorb)
+    finishReplaceDraft(null, null)
     await emitOverlay('', false)
     return true
   }

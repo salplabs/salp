@@ -19,6 +19,7 @@ import {
   LanguageServerReleaseError,
   openLanguageServer,
   type LanguageServerConnection,
+  type OutsideChanges,
   type OpenedProject
 } from '@salplabs/ide-runtime/browser'
 import { assertPhase, createGenerationGate, phaseAllows, untilAborted } from '@salplabs/task-queue'
@@ -117,6 +118,8 @@ export type UseLanguageServiceOptions = {
   subscribeProjectChange?: (
     listener: (previous: OpenedProject | null, next: OpenedProject | null) => void
   ) => () => void
+  /** Other programs changed files of the current project, and the index knows. */
+  onOutsideChanges?: (changes: OutsideChanges) => void
   loadFile: (
     path: string,
     owner: LanguageOperationOwner
@@ -455,6 +458,11 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
         directoryHandle: project.directoryHandle,
         signal,
         onConnectionError: cause => scheduleRecovery(project, generation, cause),
+        onOutsideChanges: changes => {
+          if (!connectGate.isCurrent(generation)) return
+          indexRevision[1](++indexVersion)
+          options.onOutsideChanges?.(changes)
+        },
         onBusy: isBusy => {
           if (connectGate.isCurrent(generation)) busy[1](isBusy)
         }
