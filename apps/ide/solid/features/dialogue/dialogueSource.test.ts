@@ -172,3 +172,23 @@ it('deletes adjacent lifecycle references together, keeping intervening scenes o
     dispose()
   }
 })
+
+it('says so when somebody typed before a waiting change had its turn', async () => {
+  const { api, resource, dispose } = await open(
+    '{"minecraft:npc_dialogue":{"scenes":[{"scene_tag":"a","text":"old"}]}}'
+  )
+  try {
+    const other = Promise.withResolvers<null>()
+    void resource.edit(() => other.promise)
+    const added = api.exposed.capabilities.dialogue.addScene()
+    const { document } = resource
+    document.edit({ changes: [{ from: 1, to: 1, insert: document.text.create(' ') }] })
+    other.resolve(null)
+    await added
+    flush()
+    expect(api.scenes()).toHaveLength(1)
+    expect(api.sourceError[0]()).toMatch(/changed/)
+  } finally {
+    dispose()
+  }
+})

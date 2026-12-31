@@ -313,6 +313,8 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
         })
         .then(
           () => {
+            // Somebody typed first, so the changes never had their turn.
+            if (queued) failed('The file changed during this edit; nothing was changed.')
             queued = undefined
           },
           error => {
