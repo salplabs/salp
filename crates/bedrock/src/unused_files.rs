@@ -19,7 +19,7 @@
 //!
 //! UI and GUI textures are never checked: JSON UI and the game load them.
 
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 use crate::pack_spider::LightningStore;
 use crate::{PackRoots, ReferenceGraph, SortedNames};
@@ -46,49 +46,34 @@ pub const CHECKED_KINDS: &[&str] = &[
     "tradeTable",
 ];
 
-/// Vanilla paths and identifiers: files that replace them are used. Each
-/// list is one packed sorted table, built once per process.
-struct Vanilla {
-    textures: SortedNames,
-    sounds: SortedNames,
-    loot_tables: SortedNames,
-    trade_tables: SortedNames,
-    identifiers: SortedNames,
+/// The names vanilla's schemas list at `references`. A list only loads for a
+/// file that could be in it.
+fn vanilla(references: &[&str]) -> SortedNames {
+    let catalog = salp_bedrock_catalog::BedrockCatalog::bundled().ok();
+    let values = |reference: &&str| {
+        let schema = catalog.as_ref()?.resolve_schema(reference, None).ok()?;
+        schema.string_values().ok()
+    };
+    let names: Vec<String> = references.iter().filter_map(values).flatten().collect();
+    SortedNames::new(names.iter().map(String::as_str))
 }
 
-fn vanilla() -> &'static Vanilla {
-    static VANILLA: OnceLock<Vanilla> = OnceLock::new();
-    VANILLA.get_or_init(|| {
-        let catalog = salp_bedrock_catalog::BedrockCatalog::bundled().ok();
-        let values = |reference: &str| {
-            catalog
-                .as_ref()
-                .and_then(|catalog| catalog.resolve_schema(reference, None).ok())
-                .and_then(|schema| schema.string_values().ok())
-                .unwrap_or_default()
-        };
-        let table = |reference: &str| {
-            let values = values(reference);
-            SortedNames::new(values.iter().map(String::as_str))
-        };
-        let identifiers: Vec<String> = [
-            "general/vanilla/geometry.json",
-            "general/vanilla/clientAnimation.json",
-            "general/vanilla/clientAnimationController.json",
-            "general/vanilla/renderController.json",
-        ]
-        .into_iter()
-        .flat_map(values)
-        .collect();
-        Vanilla {
-            textures: table("general/vanilla/paths.json#/definitions/texture_paths"),
-            sounds: table("general/vanilla/paths.json#/definitions/sound_paths"),
-            loot_tables: table("general/vanilla/paths.json#/definitions/loot_table_paths"),
-            trade_tables: table("general/vanilla/paths.json#/definitions/trade_table_paths"),
-            identifiers: SortedNames::new(identifiers.iter().map(String::as_str)),
-        }
-    })
-}
+static TEXTURES: LazyLock<SortedNames> =
+    LazyLock::new(|| vanilla(&["general/vanilla/paths.json#/definitions/texture_paths"]));
+static SOUNDS: LazyLock<SortedNames> =
+    LazyLock::new(|| vanilla(&["general/vanilla/paths.json#/definitions/sound_paths"]));
+static LOOT_TABLES: LazyLock<SortedNames> =
+    LazyLock::new(|| vanilla(&["general/vanilla/paths.json#/definitions/loot_table_paths"]));
+static TRADE_TABLES: LazyLock<SortedNames> =
+    LazyLock::new(|| vanilla(&["general/vanilla/paths.json#/definitions/trade_table_paths"]));
+static IDENTIFIERS: LazyLock<SortedNames> = LazyLock::new(|| {
+    vanilla(&[
+        "general/vanilla/geometry.json",
+        "general/vanilla/clientAnimation.json",
+        "general/vanilla/clientAnimationController.json",
+        "general/vanilla/renderController.json",
+    ])
+});
 
 /// Files of [`CHECKED_KINDS`] among `files` (path and file type) with no
 /// known use. Other kinds are skipped before anything else is read.
@@ -100,7 +85,6 @@ pub fn unused_files<'a>(
     mentions: &SortedNames,
     keep: &salp_project_config::keep::KeepList,
 ) -> Vec<UnusedFile> {
-    let vanilla = vanilla();
     let mut unused = Vec::new();
     for (path, kind) in files {
         if !CHECKED_KINDS.contains(&kind) {
@@ -131,12 +115,12 @@ pub fn unused_files<'a>(
                 {
                     continue;
                 }
-                vanilla.textures.contains(stem)
+                TEXTURES.contains(stem)
             }
-            "sound" => vanilla.sounds.contains(stem),
-            "lootTable" => vanilla.loot_tables.contains(relative),
-            "tradeTable" => vanilla.trade_tables.contains(relative),
-            _ => identifiers().any(|identifier| vanilla.identifiers.contains(identifier)),
+            "sound" => SOUNDS.contains(stem),
+            "lootTable" => LOOT_TABLES.contains(relative),
+            "tradeTable" => TRADE_TABLES.contains(relative),
+            _ => identifiers().any(|identifier| IDENTIFIERS.contains(identifier)),
         };
         if replaces_vanilla {
             continue;
