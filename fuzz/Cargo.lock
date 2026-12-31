@@ -853,7 +853,6 @@ dependencies = [
  "futures-util",
  "salp_protocol",
  "salp_revision",
- "salp_syntax",
  "serde",
  "thiserror",
 ]
@@ -918,7 +917,6 @@ dependencies = [
  "salp_fs",
  "salp_json",
  "salp_protocol",
- "salp_syntax",
  "serde",
  "serde_json",
  "thiserror",
