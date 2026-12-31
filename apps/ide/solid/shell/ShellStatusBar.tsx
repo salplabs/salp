@@ -120,15 +120,13 @@ export function ShellStatusBar(props: {
     !!snapshot().status.indexing ||
     languageStatus() === 'connecting' ||
     languageStatus() === 'recovering'
-  const languageText = () => {
-    const indexing = snapshot().status.indexing
-    if (indexing?.label) return 'Compiling…'
-    if (indexing)
-      return indexing.percentage == null ? 'Indexing…' : `Indexing ${indexing.percentage}%`
-    if (languageStatus() === 'error') return 'LSP offline'
-    if (languageStatus() === 'connecting' || languageStatus() === 'recovering')
-      return 'LSP starting…'
-    return 'LSP'
+  /** What stands in the place of "ready". */
+  const languageWord = () => {
+    const { indexing, languageBusy: isBusy } = snapshot().status
+    if (indexing?.percentage != null) return `${indexing.percentage}%`
+    if (languageBusy()) return '…'
+    if (languageStatus() === 'idle') return 'idle'
+    return isBusy ? 'busy' : undefined
   }
   return (
     <footer class={s.statusbar} aria-label="Workbench status">
@@ -373,44 +371,42 @@ export function ShellStatusBar(props: {
             )}
           />
         </div>
-        <div class={s.languageRoom}>
-          <Tooltip
-            content="Language server"
-            trigger={attributes => (
-              <Button
-                {...attributes}
-                variant="ghost"
-                size="2xs"
-                tone={languageButtonTone()}
-                class={s.languageStatus}
-                aria-label={snapshot().status.languageError ?? languageLabel(snapshot())}
-                disabled={!snapshot().hasProject}
-                onClick={commands.showLanguageLog}
-                leading={
+        <Tooltip
+          content={languageLabel(snapshot())}
+          trigger={attributes => (
+            <Button
+              {...attributes}
+              variant="ghost"
+              size="2xs"
+              tone={languageButtonTone()}
+              class={s.languageStatus}
+              aria-label={snapshot().status.languageError ?? languageLabel(snapshot())}
+              disabled={!snapshot().hasProject}
+              onClick={commands.showLanguageLog}
+              leading={
+                <span class={s.languageSign}>
                   <Show
                     when={languageBusy()}
                     fallback={<span class={s.statusDot} data-tone={languageTone()} />}
                   >
                     <Spinner size="xs" />
                   </Show>
-                }
-                children={
-                  <>
-                    {languageText()}
-                    <Show when={languageStatus() === 'ready' && !snapshot().status.indexing}>
-                      <span class={s.languageFull}>
-                        {' '}
-                        <span class={s.languageWord} data-busy={snapshot().status.languageBusy}>
-                          ready
-                        </span>
-                      </span>
-                    </Show>
-                  </>
-                }
-              />
-            )}
-          />
-        </div>
+                </span>
+              }
+              children={
+                <>
+                  LSP
+                  <span class={s.languageFull}>
+                    {' '}
+                    <span class={s.languageWord} data-word={languageWord()}>
+                      {languageStatus() === 'error' ? 'offline' : 'ready'}
+                    </span>
+                  </span>
+                </>
+              }
+            />
+          )}
+        />
       </div>
     </footer>
   )

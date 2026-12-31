@@ -105,15 +105,15 @@ export const shellStyles = {
     'salp-shell-status-divider h-3 w-px flex-none bg-(--salp-divider-color) max-md:hidden',
   statusMuted: 'text-(--salp-text-muted)',
   languageFull: 'max-xl:hidden',
-  // "busy" lies over "ready" and leaves the width alone, so nothing beside it moves.
+  // Other words lie over "ready" and leave the width alone, so nothing beside it moves.
   languageWord:
-    "relative data-busy:invisible data-busy:after:visible data-busy:after:absolute data-busy:after:left-0 data-busy:after:content-['busy']",
+    'relative data-word:invisible data-word:after:visible data-word:after:absolute data-word:after:left-0 data-word:after:content-[attr(data-word)]',
+  // As wide as the spinner, which takes the place of the dot.
+  languageSign: 'grid w-[1em] flex-none place-items-center',
   problems: 'salp-shell-problems tabular-nums',
   languageStatus: 'salp-shell-language-status tabular-nums',
-  // Room for what they say while a project loads, so that nothing beside them moves. It is
-  // around the buttons, whose own size is what lights up on hover.
-  problemsRoom: 'flex min-w-20 justify-end',
-  languageRoom: 'flex min-w-26 justify-end',
+  // Room for two digits each, so that the first counts of a project move nothing beside them.
+  problemsRoom: 'flex min-w-15 justify-end',
   statusDot:
     'salp-shell-status-dot inline-block size-1.5 flex-none rounded-full bg-(--salp-text-muted) data-[tone=success]:bg-(--salp-success) data-[tone=error]:bg-(--salp-danger) data-[tone=warning]:bg-(--salp-warning)',
   mobileNavigation:

@@ -48,33 +48,53 @@ describe('shell status bar', () => {
     }
   })
 
-  it('shows a busy language server in the place of a ready one', () => {
-    const [isBusy, setBusy] = createSignal(false)
-    const status = {
-      ...initialWorkbenchState().status,
-      languageStatus: 'ready' as const,
-      get languageBusy() {
-        return isBusy()
+  it('says what the language server does in the place of "ready"', () => {
+    const [now, setNow] = createSignal<Partial<WorkbenchState['status']>>({})
+    const view = mountStatusBar({
+      get status() {
+        return { ...initialWorkbenchState().status, languageStatus: 'ready', ...now() } as const
       }
-    }
-    const view = mountStatusBar({ status })
+    })
     try {
       const badge = view.root.querySelector<HTMLButtonElement>('.salp-shell-language-status')!
-      const look = () => [
-        badge.getAttribute('aria-label'),
-        badge.querySelector<HTMLElement>('.salp-shell-status-dot')?.dataset.tone,
-        badge.querySelector<HTMLElement>('[data-busy]')?.dataset.busy
-      ]
-      const width = badge.textContent
-      const ready = look()
-      setBusy(true)
-      flush()
-      expect(look()).toEqual(['Language server busy', 'warning', ''])
-      // The hidden word keeps the width.
-      expect(badge.textContent).toBe(width)
-      setBusy(false)
-      flush()
-      expect(look()).toEqual(ready)
+      const look = (status: Partial<WorkbenchState['status']>) => {
+        setNow(status)
+        flush()
+        return [
+          badge.getAttribute('aria-label'),
+          // The hidden word keeps the width.
+          badge.textContent,
+          badge.querySelector<HTMLElement>('.salp-shell-status-dot')?.dataset.tone,
+          badge.querySelector<HTMLElement>('[data-word]')?.dataset.word
+        ]
+      }
+      const ready = ['Language server ready', 'LSP ready', 'success', undefined]
+      expect(look({})).toEqual(ready)
+      expect(look({ languageBusy: true })).toEqual([
+        'Language server busy',
+        'LSP ready',
+        'warning',
+        'busy'
+      ])
+      expect(look({ indexing: { percentage: 42 } })).toEqual([
+        'Indexing 42%',
+        'LSP ready',
+        undefined,
+        '42%'
+      ])
+      expect(look({ languageStatus: 'connecting' })).toEqual([
+        'Language server connecting',
+        'LSP ready',
+        undefined,
+        '…'
+      ])
+      expect(look({ languageStatus: 'error' })).toEqual([
+        'Language server unavailable',
+        'LSP offline',
+        'error',
+        undefined
+      ])
+      expect(look({})).toEqual(ready)
     } finally {
       view.dispose()
     }
@@ -161,9 +181,8 @@ describe('shell status bar', () => {
     failed.dispose()
   })
 
-  it('shows the running server port and a failed LSP as offline', () => {
+  it('shows the port of a running server', () => {
     const view = mountStatusBar({
-      status: { ...initialWorkbenchState().status, languageStatus: 'error' },
       outputContent: {
         host: {
           server: { status: { state: 'running', addresses: ['192.168.1.5:19132'] } },
@@ -173,7 +192,6 @@ describe('shell status bar', () => {
     })
     try {
       expect(view.root.querySelector('.salp-shell-server-status')!.textContent).toBe('Server:19132')
-      expect(view.root.textContent).toContain('LSP offline')
     } finally {
       view.dispose()
     }
