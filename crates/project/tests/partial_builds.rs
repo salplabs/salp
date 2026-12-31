@@ -558,6 +558,23 @@ async fn a_partial_build_checks_the_ownership_it_reloads() {
 }
 
 #[tokio::test]
+async fn a_recorded_output_outside_of_the_target_is_never_removed() {
+    let dir = entities();
+    let root = dir.path();
+    build(root).await;
+    let graph = root.join("salp/.local/cache/build/production-graph.json");
+    let recorded = std::fs::read_to_string(&graph).unwrap();
+    let moved = recorded.replace("out/BP/entities/other-0.json", "BP/entities/other-1.json");
+    assert_ne!(moved, recorded);
+    std::fs::write(&graph, moved).unwrap();
+
+    write(root, "BP/entities/other-0.json", r#"{"id":"edited"}"#, 90);
+    let (_, reads) = build(root).await;
+    assert_eq!(reads, ["BP/entities/other-0.json", "BP/manifest.json"]);
+    assert!(root.join("BP/entities/other-1.json").is_file());
+}
+
+#[tokio::test]
 async fn a_source_saved_while_a_session_reads_it_keeps_its_earlier_time() {
     let dir = entities();
     let root = dir.path();
