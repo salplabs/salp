@@ -481,7 +481,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
       checked = project.entry
       if (project.handle) {
         restorable = project
-        verifiedFolders.set(checked.id, Date.now())
+        verifiedFolders.set(checked.id, project.checkedAt)
       }
     }
     if (!isCurrent()) return false

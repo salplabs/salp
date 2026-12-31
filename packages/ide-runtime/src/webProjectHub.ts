@@ -492,12 +492,21 @@ export type CheckedWebProject = {
   entry: ProjectCatalogEntry
   /** Null unless the project can be opened as it is. */
   handle: FileSystemDirectoryHandle | null
+  /** When the check began. */
+  checkedAt: number
 }
 
 /** Check one saved project without requesting a permission grant or scanning other folders. */
 export async function checkWebCatalogProject(
   project: ProjectCatalogEntry
 ): Promise<CheckedWebProject> {
+  const checkedAt = Date.now()
+  return { ...(await inspectProject(project)), checkedAt }
+}
+
+async function inspectProject(
+  project: ProjectCatalogEntry
+): Promise<Omit<CheckedWebProject, 'checkedAt'>> {
   try {
     const handle = await resolveWebProjectDirectoryHandle(project)
     if (!handle)
@@ -753,10 +762,25 @@ async function findMatchingCatalogId(
   return null
 }
 
+function requireGranted(permission: PermissionState): void {
+  if (permission !== 'granted') throw new Error('Permission to access this folder was not granted.')
+}
+
 async function requireHandlePermission(handle: FileSystemDirectoryHandle): Promise<void> {
-  if ((await ensureHandlePermission(handle)) !== 'granted') {
-    throw new Error('Permission to access this folder was not granted.')
-  }
+  requireGranted(await ensureHandlePermission(handle))
+}
+
+/** What another tab or the user can take back after the early check. Asks for nothing. */
+async function confirmPickedProject(
+  project: Pick<ProjectCatalogEntry, 'id' | 'origin' | 'locationKey'>,
+  handle: FileSystemDirectoryHandle
+): Promise<void> {
+  const [isListed, permission] = await Promise.all([
+    isCurrentProject(project),
+    queryHandlePermission(handle)
+  ])
+  if (!isListed) throw new Error('Project not found in catalog.')
+  requireGranted(permission)
 }
 
 async function openFromHandle(
@@ -776,7 +800,7 @@ async function openFromHandle(
    * `new` has no entry yet, `existing` reopens one. Otherwise it is matched by handle.
    */
   catalog?: 'new' | 'existing',
-  /** Permission and config were read just now. */
+  /** Permission and config were read at startup. */
   checked = false
 ): Promise<OpenedProject> {
   if (!checked) {
@@ -799,6 +823,10 @@ async function openFromHandle(
   const locationKey =
     matched?.locationKey ?? (meta.origin === 'fsa-direct' ? `fsa:${id}` : meta.locationKey)
 
+  // Beside the session, so the restore doesn't wait for it. Browser storage is confirmed below.
+  const confirmed =
+    checked && meta.origin !== 'opfs' ? confirmPickedProject(meta, handle) : undefined
+  void confirmed?.catch(() => undefined)
   const session = await openWebProjectSession(handle, { ...options, lazy: true })
   const entry: ProjectCatalogEntry = {
     id,
@@ -815,14 +843,16 @@ async function openFromHandle(
   if (catalog === 'existing') {
     // Config validation and lazy session startup can outlive a deletion
     // and recreation. Never hand a stale session to the editor.
-    if (entry.origin === 'opfs') {
-      try {
-        if (!(await withCatalogLock(PROJECTS_LOCK, () => isCurrentProject(entry), 'shared')))
-          throw new Error('Project not found in catalog.')
-      } catch (error) {
-        await session.dispose().catch(() => {})
-        throw error
-      }
+    try {
+      await confirmed
+      if (
+        entry.origin === 'opfs' &&
+        !(await withCatalogLock(PROJECTS_LOCK, () => isCurrentProject(entry), 'shared'))
+      )
+        throw new Error('Project not found in catalog.')
+    } catch (error) {
+      await session.dispose().catch(() => {})
+      throw error
     }
     // Reopening an existing catalog entry: handle & metadata already live in IDB,
     // so update `lastOpenedAt` in the background instead of stalling activation.
@@ -1101,7 +1131,7 @@ export async function createLibraryProject(
   )
 }
 
-/** `checked` is the project if it was read moments ago, for the restore at startup. */
+/** `checked` is the project if it was read at startup, for the restore. */
 export async function openCatalogProject(
   projectId: string,
   options?: BuildOptions,

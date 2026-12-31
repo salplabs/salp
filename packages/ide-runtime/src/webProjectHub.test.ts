@@ -1421,10 +1421,10 @@ it('awaits priority metadata work before discovery and cancels an abandoned star
 })
 
 it.each([
-  // Folders: catalog, handle, permission and config once each.
-  { origin: 'fsa-direct', catalog: 1, handle: 1 },
+  // Folders: handle and config once; the listing and permission again while the session opens.
+  { origin: 'fsa-direct', catalog: 2, handle: 1, permission: 2 },
   // Browser storage confirms the folder's identity, then once more after the session opened.
-  { origin: 'opfs', catalog: 3, handle: 1 }
+  { origin: 'opfs', catalog: 3, handle: 1, permission: 1 }
 ] as const)('reads the facts of a restored $origin project once', async expected => {
   const folder = fakeDirectory('existing', { 'config.json': fakeFile('config.json') })
   const config = vi.spyOn(folder, 'getFileHandle')
@@ -1450,9 +1450,35 @@ it.each([
 
   expect(load).toHaveBeenCalledTimes(expected.catalog)
   expect(getDirectoryHandle).toHaveBeenCalledTimes(expected.handle)
-  expect(queryHandlePermission).toHaveBeenCalledOnce()
+  expect(queryHandlePermission).toHaveBeenCalledTimes(expected.permission)
   expect(ensureHandlePermission).not.toHaveBeenCalled()
   expect(config).toHaveBeenCalledOnce()
   idle.resolve()
   await scan
+})
+
+it.each([
+  {
+    change: 'removed in another tab',
+    take: () => void (testState.metadata.projects = []),
+    error: 'Project not found in catalog.'
+  },
+  {
+    change: 'no longer allowed',
+    take: () => void vi.mocked(queryHandlePermission).mockResolvedValueOnce('prompt'),
+    error: 'Permission to access this folder was not granted.'
+  }
+])('does not open a picked folder that was $change after the early check', async test => {
+  const folder = fakeDirectory('existing', { 'config.json': fakeFile('config.json') })
+  testState.metadata.projects = [
+    catalogEntry({ origin: 'fsa-direct', locationKey: 'fsa:existing' })
+  ]
+  testState.handles.set('existing', folder)
+  beginWebStartup('existing')
+  const checked = (await takeWebStartup()!.project)!
+  test.take()
+  await expect(openCatalogProject('existing', undefined, checked)).rejects.toThrow(test.error)
+  const session = await vi.mocked(openWebProjectSession).mock.results.at(-1)!.value
+  expect(session.dispose).toHaveBeenCalledOnce()
+  expect(ensureHandlePermission).not.toHaveBeenCalled()
 })

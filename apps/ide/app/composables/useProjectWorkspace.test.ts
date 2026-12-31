@@ -92,7 +92,8 @@ const catalog: ScaffoldCatalog = {
 }
 const checked = (entry: ProjectCatalogEntry) => ({
   entry,
-  handle: entry.valid && entry.permission === 'granted' ? {} : null
+  handle: entry.valid && entry.permission === 'granted' ? {} : null,
+  checkedAt: Date.now()
 })
 const mounted: Array<ReturnType<typeof mountOwner>> = []
 beforeEach(() => {
@@ -1167,6 +1168,23 @@ it('restores a browser project from one check and leaves the running scan alone'
   await flushPromises()
   expect(ports.openCatalog).toHaveBeenLastCalledWith(saved.id, { mode: 'debug' })
   expect(ports.projects).toHaveBeenCalledTimes(2)
+})
+
+it('reads a browser project again if its check is from long before the restore', async () => {
+  const saved = entry('remembered')
+  ports.inspect.mockResolvedValue({
+    ...checked({ ...saved, valid: true }),
+    checkedAt: Date.now() - 6_000
+  })
+  ports.projects.mockImplementation(async ({ onMetadata }) => {
+    const metadata = { projects: [saved], libraries: [] }
+    await onMetadata(metadata)
+    return metadata
+  })
+  const workspace = setup({ initialProjectId: saved.id })
+  await workspace.initialProjectPlan
+  await workspace.openProject(saved.id)
+  expect(ports.openCatalog).toHaveBeenCalledExactlyOnceWith(saved.id, { mode: 'debug' })
 })
 
 it('does not restore a saved grant that now requires a user gesture', async () => {
