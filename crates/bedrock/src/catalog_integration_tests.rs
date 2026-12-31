@@ -1769,6 +1769,11 @@ fn the_config_schema_agrees_with_the_config_parser() {
             .unwrap();
         assert_eq!(issues.is_empty(), accepts, "{authors}: {issues:?}");
     }
+    // Salp reads nothing from `author`, so a name there is a mistake.
+    let misplaced = json!({"name": "demo", "packs": {}, "author": ["Ada"]});
+    let issues = schema.validate_value(&misplaced).unwrap();
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].code, "deprecated");
     // Other tools write `null` for fields of the shared standard they leave unset.
     let unset = r#"{"name":"demo","packs":{},"description":null,"type":null,"namespace":null,"targetVersion":null,
         "experimentalGameplay":null,"worlds":null,"compiler":null,"authors":[{"name":"A","logo":null}]}"#;
