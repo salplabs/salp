@@ -94,7 +94,9 @@ fn write(
         }
     }
     for file in ATTRIBUTION {
-        fs::copy(source.join(file), out_dir.join(format!("bedrock-{file}")))?;
+        // Not a copy, which would be read-only like the download it comes from.
+        let text = fs::read(source.join(file))?;
+        write_atomically(&out_dir.join(format!("bedrock-{file}")), &text)?;
     }
     if options.web {
         write_atomically(
