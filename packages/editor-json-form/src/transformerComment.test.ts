@@ -18,13 +18,13 @@ function applyTransformerEdit(
 function applyStructuredTransformerEdit(
   source: string,
   current: TransformerCommentSource | null,
-  edit: Exclude<TransformerEdit, { kind: 'comment' }>
+  edit: TransformerEdit
 ): { source: string; comment: TransformerCommentSource | null } | null {
   const change = planTransformerEdit(source, current, edit)
   return change
     ? {
         source: `${source.slice(0, change.from)}${change.insert}${source.slice(change.to)}`,
-        comment: change.comment ?? null
+        comment: change.comment
       }
     : null
 }
@@ -127,20 +127,20 @@ describe('transformer comment edits', () => {
       const edited = applyStructuredTransformerEdit(source, parsed, {
         kind: 'set',
         index: 0,
-        statement: { ...statement, options: { ...statement.options, mode: 'b' } }
+        statements: [{ ...statement, options: { ...statement.options, mode: 'b' } }]
       })!
       expect(edited.source).toBe(source.replace('mode=a', 'mode=b'))
       // Also in the next edit, before the server has parsed the first one.
       const again = applyStructuredTransformerEdit(edited.source, edited.comment, {
         kind: 'set',
         index: 0,
-        statement: { ...edited.comment!.statements[0]!, arguments: [value] }
+        statements: [{ ...edited.comment!.statements[0]!, arguments: [value] }]
       })!
       expect(again.source).toBe(`/* @demo<mode=b, value=${literal}>(${literal}) */\n{}`)
       const cleared = applyStructuredTransformerEdit(again.source, again.comment, {
         kind: 'set',
         index: 0,
-        statement: { name: 'demo', arguments: ['"'], options: {} }
+        statements: [{ name: 'demo', arguments: ['"'], options: {} }]
       })!
       expect(cleared.source).toBe('/* @demo("\\"") */\n{}')
     }
@@ -153,7 +153,7 @@ describe('transformer comment edits', () => {
       applyTransformerEdit(source, parsed, {
         kind: 'set',
         index: 0,
-        statement: { name: 'import', arguments: ['./a.json', './b.json'], options: {} }
+        statements: [{ name: 'import', arguments: ['./a.json', './b.json'], options: {} }]
       })
     ).toBe('/**\n * @import(./a.json, ./b.json)\n * @omit\n */\n{}')
     expect(applyTransformerEdit(source, parsed, { kind: 'remove', index: 1 })).toBe(
@@ -172,15 +172,7 @@ describe('transformer comment edits', () => {
     ).toBe('/**\n * Shared settings for this pack.\n */\n{}')
   })
 
-  it('edits prose and malformed directives without changing JSON or allowing comment terminators', () => {
-    const source = '/* @import( */\n{ "a": 1 }'
-    const parsed = { start: 0, end: source.indexOf('*/') + 2, statements: [] }
-    expect(applyTransformerEdit(source, parsed, { kind: 'comment', body: ' Notes. @omit ' })).toBe(
-      '/* Notes. @omit */\n{ "a": 1 }'
-    )
-    expect(
-      applyTransformerEdit(source, parsed, { kind: 'comment', body: '*/ injected' })
-    ).toBeNull()
+  it('refuses values that would end the comment', () => {
     expect(
       applyTransformerEdit('{}', null, {
         kind: 'add',
@@ -189,26 +181,53 @@ describe('transformer comment edits', () => {
     ).toBeNull()
   })
 
+  it.each([
+    ['/* @import(a, b) @omit */\n{}', '/* @import(a) @extend(b) @omit */\n{}'],
+    [
+      '/**\n * @import(a, b)\n * @omit\n */\n{}',
+      '/**\n * @import(a)\n * @extend(b)\n * @omit\n */\n{}'
+    ]
+  ])('splits a statement in the style of the comment', (source, expected) => {
+    const edited = applyStructuredTransformerEdit(source, comment(source, ['import', 'omit']), {
+      kind: 'set',
+      index: 0,
+      statements: [
+        { name: 'import', arguments: ['a'], options: {} },
+        { name: 'extend', arguments: ['b'], options: {} }
+      ]
+    })!
+    expect(edited.source).toBe(expected)
+    expect(
+      edited.comment!.statements.map(({ start, end }) => edited.source.slice(start, end))
+    ).toEqual(['@import(a)', '@extend(b)', '@omit'])
+  })
+
   it('advances ranges through consecutive edits without reparsing, including duplicate statements and Unicode', () => {
     let current: { source: string; comment: TransformerCommentSource | null } = {
       source: '{}',
       comment: null
     }
     const statement = { name: 'import', arguments: ['./über.json'], options: {} }
-    const edits: Array<Exclude<TransformerEdit, { kind: 'comment' }>> = [
+    const edits: Array<TransformerEdit> = [
       { kind: 'add' as const, statement },
       { kind: 'add' as const, statement },
       {
         kind: 'set' as const,
         index: 0,
-        statement: {
-          ...statement,
-          arguments: ['./longer name.json'],
-          options: { array: 'replace' }
-        }
+        statements: [
+          {
+            ...statement,
+            arguments: ['./longer name.json'],
+            options: { array: 'replace' }
+          }
+        ]
       },
       { kind: 'remove' as const, index: 0 },
-      { kind: 'set' as const, index: 0, statement: { name: 'omit', arguments: [], options: {} } },
+      {
+        kind: 'set' as const,
+        index: 0,
+        statements: [{ name: 'omit', arguments: [], options: {} }]
+      },
       { kind: 'remove' as const, index: 0 }
     ]
     for (const edit of edits) {

@@ -127,6 +127,11 @@ function PopoverLayer(own: {
   const title = children(() => props.title)
   const description = children(() => props.description)
   let element!: HTMLDivElement
+  /** Where it was opened from. A press on that decides itself whether it closes. */
+  const opener = () => {
+    const { anchor } = props
+    return trigger() ?? (anchor instanceof Element ? anchor : undefined)
+  }
   const returnFocus = () => {
     // Focus that moved on since then stays where it is.
     const active = document.activeElement
@@ -145,7 +150,7 @@ function PopoverLayer(own: {
   const closeOnFocus = (event: FocusEvent) => {
     const target = event.target as Node
     if (pressing || props.modal || props.preventOutsideClose) return
-    if (!element.contains(target) && !trigger()?.contains(target)) props.onOpenChange(false)
+    if (!element.contains(target) && !opener()?.contains(target)) props.onOpenChange(false)
   }
   // While it fades out it takes no keys or presses any more, and it can open again.
   createEffect(open, isOpen => {
@@ -159,7 +164,7 @@ function PopoverLayer(own: {
     const untrackSurface = trackSurface(element, modal)
     const release = bindLayer(element, {
       modal,
-      contains: target => !!trigger()?.contains(target),
+      contains: target => !!untrack(opener)?.contains(target),
       onDismiss: reason => {
         if (reason === 'outside-press' ? props.preventOutsideClose : props.preventEscapeClose)
           return
@@ -208,7 +213,7 @@ function PopoverLayer(own: {
           if (props.modal) return
           // Tab goes on from where the popover was opened.
           onTabOut(event, () => {
-            const from = trigger()
+            const from = props.returnFocus?.() ?? trigger()
             if (!from) return
             from.focus({ preventScroll: true })
             if (event.shiftKey) event.preventDefault()

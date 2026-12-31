@@ -15,7 +15,7 @@ import {
   type JsonFormViewState
 } from './jsonFormViewState'
 import { createJsonFormTab } from './jsonFormContracts'
-import { KeptPane } from './keptPane'
+import { KeptPane, type JsonFormSession } from './keptPane'
 import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
 
 function createJsonFormSession(context: EditorSessionFactoryContext): EditorSessionSetup {
@@ -26,7 +26,8 @@ function createJsonFormSession(context: EditorSessionFactoryContext): EditorSess
   onCleanup(() => kept.dispose())
   // The form reads the text itself.
   const source = sourceResource(context.tab.path, 'json', { readsTextOnly: true })
-  return { resources: [source], context: kept }
+  const { listFiles } = context.services
+  return { resources: [source], context: { kept, listFiles } satisfies JsonFormSession }
 }
 
 export const jsonFormActionAdapter: EditorActionAdapter<JsonFormViewState> = {
@@ -69,6 +70,7 @@ export const jsonFormEditorDefinition: EditorPaneDefinition = {
         ? (position?: SourcePosition) =>
             context.actions.emit({ type: 'open-source', path: tab.path, position })
         : undefined,
+      onOpenFile: (path: string) => context.actions.emit({ type: 'open-path', path }),
       onStateChange: (state: unknown) => context.actions.emit({ type: 'state-change', state })
     }
   }

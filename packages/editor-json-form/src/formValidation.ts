@@ -19,12 +19,25 @@ export type FormIssue = {
   fixes?: FormFix[]
 }
 
+/** A problem of the comment at the top of a file, which says what a build does with the file. */
+export type TransformerIssue = FormIssue & {
+  /** The name of the statement, unless the comment can't be read. */
+  transformer: string | null
+  /** The check that found it, such as `std/transformer/missing-file`. */
+  rule: string
+  /** The text that it is about: a statement, or one of its values. */
+  about: string
+}
+
+type FormLspPosition = { readonly line: number; readonly character: number }
+type FormLspRange = { readonly start: FormLspPosition; readonly end: FormLspPosition }
+
 /** The subset of an LSP diagnostic the form reads. */
 export type FormLspDiagnostic = {
   message: string | { value: string }
   severity?: number
   data?: unknown
-  range?: { readonly start: { readonly line: number; readonly character: number } }
+  range?: FormLspRange
 }
 
 function lspFixes(data: Record<string, unknown>): FormFix[] {
@@ -44,22 +57,25 @@ function lspFixes(data: Record<string, unknown>): FormFix[] {
   })
 }
 
+const TRANSFORMER_RULES = 'std/transformer/'
+
 /**
  * Group published LSP diagnostics by the JSON Pointer the server attached
  * (`data.pointer`). Diagnostics without one belong to the document (`''`);
- * transformer findings (`data.transformer`) are returned separately because
- * they describe the top-level comment, not a value. `placeOf` can find a better
- * pointer from where the problem is in the text.
+ * findings of transformers are returned separately because they describe the
+ * top-level comment, not a value. `placeOf` can find a better pointer from where
+ * the problem is in the text, and `textOf` reads that text.
  */
 export function formIssuesFromLsp(
   diagnostics: Iterable<FormLspDiagnostic>,
-  placeOf?: (pointer: string, line: number, character: number) => string
+  placeOf?: (pointer: string, line: number, character: number) => string,
+  textOf?: (range: FormLspRange) => string
 ): {
   issues: Map<string, FormIssue[]>
-  transformers: Array<FormIssue & { transformer: string }>
+  transformers: TransformerIssue[]
 } {
   const issues = new Map<string, FormIssue[]>()
-  const transformers: Array<FormIssue & { transformer: string }> = []
+  const transformers: TransformerIssue[] = []
   for (const diagnostic of diagnostics) {
     const data =
       diagnostic.data && typeof diagnostic.data === 'object'
@@ -78,12 +94,16 @@ export function formIssuesFromLsp(
       ...(typeof data.help === 'string' && data.help ? { help: data.help } : {}),
       fixes: lspFixes(data)
     }
-    if (typeof data.transformer === 'string') {
-      transformers.push({ ...issue, transformer: data.transformer })
+    const { range } = diagnostic
+    const rule = typeof data.rule === 'string' ? data.rule : ''
+    // A missing file or a comment that can't be read comes without the name of a transformer.
+    const transformer = typeof data.transformer === 'string' ? data.transformer : null
+    if (transformer !== null || rule.startsWith(TRANSFORMER_RULES)) {
+      const about = (range && textOf?.(range)) ?? ''
+      transformers.push({ ...issue, transformer, rule, about })
       continue
     }
     let pointer = typeof data.pointer === 'string' ? data.pointer : ''
-    const { range } = diagnostic
     if (placeOf && range) pointer = placeOf(pointer, range.start.line, range.start.character)
     const existing = issues.get(pointer)
     if (existing) existing.push(issue)

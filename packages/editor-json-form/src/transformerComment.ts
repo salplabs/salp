@@ -32,9 +32,9 @@ export type TransformerStatementDraft = {
 }
 
 export type TransformerEdit =
-  | { kind: 'comment'; body: string }
   | { kind: 'add'; statement: TransformerStatementDraft }
-  | { kind: 'set'; index: number; statement: TransformerStatementDraft }
+  /** One statement can become several, for example when only one of its files changes. */
+  | { kind: 'set'; index: number; statements: readonly TransformerStatementDraft[] }
   | { kind: 'remove'; index: number }
 
 /** Values with structure characters are quoted; the parser strips the quotes. */
@@ -92,12 +92,12 @@ export type TransformerSource = {
   slice(from: number, to?: number): string
 }
 
-/** One local replacement for a transformer comment edit, plus updated offsets when structured. */
+/** One local replacement for a transformer comment edit, and where everything is after it. */
 export type TransformerTextChange = {
   readonly from: number
   readonly to: number
   readonly insert: string
-  readonly comment?: TransformerCommentSource | null
+  readonly comment: TransformerCommentSource | null
 }
 
 /** Find the first non-whitespace position without slicing the whole document. */
@@ -153,6 +153,15 @@ function lineEndOf(source: TransformerSource, offset: number): number {
   return -1
 }
 
+/** What goes between two statements: a new line where they have lines of their own. */
+function statementSeparator(
+  source: TransformerSource,
+  { start }: TransformerStatementSource
+): string {
+  const prefix = source.slice(lineStartOf(source, start), start)
+  return /^\s*\*?\s*$/.test(prefix) ? `\n${prefix}` : ' '
+}
+
 /**
  * Plan a local replacement for a transformer edit without flattening the whole document.
  * Returns `null` when the offsets no longer match the source.
@@ -163,13 +172,6 @@ export function planTransformerEdit(
   edit: TransformerEdit
 ): TransformerTextChange | null {
   if (!transformerCommentMatches(source, comment)) return null
-
-  if (edit.kind === 'comment') {
-    if (edit.body.includes('*/')) return null
-    const text = edit.body.trim() ? `/*${edit.body}*/` : ''
-    if (!comment) return { from: 0, to: 0, insert: text ? `${text}\n` : '' }
-    return { from: comment.start, to: comment.end, insert: text }
-  }
 
   if (edit.kind === 'add') {
     const text = formatTransformerStatement(edit.statement)
@@ -226,21 +228,27 @@ export function planTransformerEdit(
   if (!statement) return null
 
   if (edit.kind === 'set') {
-    const text = formatTransformerStatement(edit.statement, statement)
-    if (text.includes('*/')) return null
-    const delta = text.length - (statement.end - statement.start)
-    const statements = comment.statements.map((entry, index) => ({
+    const separator = statementSeparator(source, statement)
+    let insert = ''
+    const written = edit.statements.map((draft, index) => {
+      if (index) insert += separator
+      const start = statement.start + insert.length
+      insert += formatTransformerStatement(draft, statement)
+      const end = statement.start + insert.length
+      return { ...draft, ...statementLiterals(draft, statement), start, end }
+    })
+    if (insert.includes('*/')) return null
+    const delta = insert.length - (statement.end - statement.start)
+    const moved = comment.statements.slice(edit.index + 1).map(entry => ({
       ...entry,
-      ...(index === edit.index
-        ? { ...edit.statement, ...statementLiterals(edit.statement, statement) }
-        : {}),
-      start: entry.start + (index > edit.index ? delta : 0),
-      end: entry.end + (index >= edit.index ? delta : 0)
+      start: entry.start + delta,
+      end: entry.end + delta
     }))
+    const statements = [...comment.statements.slice(0, edit.index), ...written, ...moved]
     return {
       from: statement.start,
       to: statement.end,
-      insert: text,
+      insert,
       comment: { start: comment.start, end: comment.end + delta, statements }
     }
   }

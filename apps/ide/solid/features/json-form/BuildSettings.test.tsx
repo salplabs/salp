@@ -1,0 +1,192 @@
+import { render } from '@solidjs/testing-library'
+import { fireEvent, screen, waitFor } from '@testing-library/dom'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
+import { flush } from 'solid-js'
+import { afterEach, expect, it, vi } from 'vitest'
+import { JsonPane } from '../../../app/features/json-form/jsonPane'
+import { createDocumentResource } from '../../../app/workbench/resources/editorResources'
+import { readComment } from '../../../test/transformerComment'
+import { BuildSettings } from './BuildSettings'
+
+const request = vi.hoisted(() => vi.fn())
+vi.mock('@salplabs/ide-runtime/browser', async load => ({
+  ...(await load<object>()),
+  requestJsonTransformers: request
+}))
+
+// Only the comment is asked for here, not what each setting means.
+const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
+const JSON_TEXT = '{"minecraft:entity":{"events":{"bee:sting":{},"bee:sleep":{}},"components":{}}}'
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+})
+
+async function open(comment: string, { error = '', catalog = [] as object[] } = {}) {
+  const source = createDocumentResource({
+    identity: 'bee',
+    initialSource: comment + JSON_TEXT,
+    parse: async text => JSON.parse(text.slice(text.indexOf('{"')))
+  })
+  request.mockImplementation(async () => {
+    const read = readComment(source.document.text.toString())
+    return { comment: read && { ...read, ...(error && { error }) }, catalog }
+  })
+  const openFile = vi.fn()
+  const openSource = vi.fn()
+  const listFiles = vi.fn(async () => ['BP/entities/bee.json', 'BP/entities/insect.json'])
+  const pane = new JsonPane({
+    identity: 'bee',
+    filePath: 'BP/entities/bee.json',
+    source,
+    openFile,
+    openSource,
+    listFiles
+  })
+  cleanups.push(() => {
+    pane.dispose()
+    source.dispose()
+  })
+  pane.connect({ connection, uri: 'file:///bee.json' } as never)
+  await waitFor(() => expect(pane.transformers.state.now).not.toBeNull())
+  const editor = document.body.appendChild(document.createElement('div'))
+  cleanups.push(() => editor.remove())
+  pane.isBuildOpen.set(true)
+  const view = render(() => <BuildSettings pane={pane} editor={editor} />)
+  cleanups.push(view.unmount)
+  flush()
+  const press = (role: string, name: string | RegExp) => {
+    fireEvent.click(screen.getByRole(role, { name }))
+    flush()
+  }
+  return {
+    pane,
+    source,
+    press,
+    openFile,
+    openSource,
+    listFiles,
+    text: () => source.document.text.toString().replace(JSON_TEXT, ''),
+    popover: () => screen.getByRole('dialog', { name: 'When this file is built' }),
+    async choose(row: string, option: string) {
+      fireEvent.click(screen.getByRole('button', { name: `Options for ${row}` }))
+      flush()
+      const item = await waitFor(() =>
+        [...document.querySelectorAll('[role^=menuitem]')]
+          .find(({ textContent }) => textContent === option)!
+          .closest<HTMLElement>('[role^=menuitem]')!
+      )
+      const before = source.document.version
+      fireEvent.click(item)
+      await waitFor(() => expect(source.document.version).not.toBe(before))
+      flush()
+    }
+  }
+}
+
+it('writes a comment for each switch, as one step to undo', async () => {
+  const { pane, press, text } = await open('')
+  press('switch', /Leave this file out/)
+  expect(text()).toBe('/* @omit */\n')
+  press('switch', /Show debug messages/)
+  expect(text()).toBe('/* @omit @debug */\n')
+  press('switch', /Leave this file out/)
+  expect(text()).toBe('/* @debug */\n')
+  pane.undo()
+  await waitFor(() => expect(text()).toBe('/* @omit @debug */\n'))
+})
+
+it('writes nothing until a file is chosen, and asks for the files only then', async () => {
+  const { press, text, listFiles } = await open('')
+  expect(listFiles).not.toHaveBeenCalled()
+  press('button', 'Add file…')
+  const option = await screen.findByRole('option', { name: /insect\.json/ })
+  expect(screen.queryByRole('option', { name: /bee\.json/ })).toBeNull()
+  expect(text()).toBe('')
+  fireEvent.click(option)
+  flush()
+  expect(text()).toBe('/* @extend(./insect.json) */\n')
+})
+
+it('takes a path that somebody types', async () => {
+  const { press, text } = await open('')
+  press('button', 'Add file…')
+  const input = await screen.findByRole('combobox', { name: 'Find a file or type its path' })
+  fireEvent.input(input, { target: { value: './later.json' } })
+  flush()
+  fireEvent.click(await screen.findByRole('option', { name: /Use “\.\/later\.json”/ }))
+  flush()
+  expect(text()).toBe('/* @extend(./later.json) */\n')
+})
+
+it('changes one of several files in a statement and leaves the others', async () => {
+  const { choose, text } = await open('/* note @import(./a.json, ./b.json) @mine:step(x) */\n')
+  await choose('b.json', 'Replace lists')
+  expect(text()).toBe(
+    '/* note @import(./a.json) @import<array=replace>(./b.json) @mine:step(x) */\n'
+  )
+  expect(screen.getByText('Replaces lists')).toBeTruthy()
+  await choose('a.json', 'Remove')
+  expect(text()).toBe('/* note @import<array=replace>(./b.json) @mine:step(x) */\n')
+})
+
+it('opens a combined file once the popover is gone', async () => {
+  const { press, openFile } = await open('/* @extend(./insect.json) */\n')
+  press('button', 'Open insect.json')
+  await waitFor(() => expect(openFile).toHaveBeenCalledWith('BP/entities/insect.json'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('offers the events of the file for debug messages', async () => {
+  const { press, text } = await open('/* @debug */\n')
+  press('button', 'Only some…')
+  fireEvent.click(await screen.findByRole('option', { name: 'bee:sting' }))
+  flush()
+  expect(text()).toBe('/* @debug(bee:sting) */\n')
+  press('button', 'Remove bee:sting')
+  expect(text()).toBe('/* @debug */\n')
+})
+
+it('keeps what no extension knows until somebody removes it', async () => {
+  const { press, text } = await open('/* @mine:step(x) */\n')
+  press('switch', /Leave this file out/)
+  expect(text()).toBe('/* @mine:step(x) @omit */\n')
+  press('button', 'Remove mine:step')
+  expect(text()).toBe('/* @omit */\n')
+})
+
+it('adds what an extension offers', async () => {
+  const { press, text } = await open('', {
+    catalog: [{ name: 'mine:step', detail: 'A step', argumentKind: 'none', options: [] }]
+  })
+  press('button', 'Add step…')
+  fireEvent.click(await screen.findByRole('menuitem', { name: /mine:step/ }))
+  await waitFor(() => expect(text()).toBe('/* @mine:step */\n'))
+})
+
+it('leads to the text when it cannot read the comment', async () => {
+  const { press, text, openSource } = await open('/* @import( */\n', { error: 'No end.' })
+  expect(screen.queryByRole('switch')).toBeNull()
+  press('button', 'Fix it as text')
+  await waitFor(() => expect(openSource).toHaveBeenCalled())
+  expect(text()).toBe('/* @import( */\n')
+})
+
+it('changes nothing in a file that is read-only', async () => {
+  const { pane, popover } = await open('/* @extend(./insect.json) @debug(a) */\n')
+  pane.setReadonly(true)
+  flush()
+  const enabled = [...popover().querySelectorAll<HTMLButtonElement>('button, input')]
+    .filter(element => !element.disabled && element.getAttribute('aria-disabled') !== 'true')
+    .map(element => element.getAttribute('aria-label') ?? element.textContent)
+  expect(enabled).toEqual(['Open insect.json', 'Edit as text'])
+})
+
+it('follows what somebody writes in the text', async () => {
+  const { source } = await open('')
+  await source.commitSource(`/* @omit */\n${JSON_TEXT}`)
+  const omit = screen.getByRole('switch', { name: /Leave this file out/ }) as HTMLInputElement
+  await waitFor(() =>
+    expect(omit.checked || omit.getAttribute('aria-checked') === 'true').toBe(true)
+  )
+})

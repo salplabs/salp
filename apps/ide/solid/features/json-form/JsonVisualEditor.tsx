@@ -1,22 +1,28 @@
-import { createSignal, lazy, Loading, Show, untrack } from 'solid-js'
+import { createMemo, lazy, Loading, Show, untrack } from 'solid-js'
 import { Button, classes, Empty, hintRef, IconButton } from '@salplabs/ui'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'
 import { JsonSearch } from './JsonSearch'
-import { JsonTransformers } from './JsonTransformers'
 
 // Few values have several definitions, so opening a form does not wait for the dialog.
 const DefinitionPicker = lazy(() =>
   import('./DefinitionPicker').then(m => ({ default: m.DefinitionPicker }))
 )
 
+const BuildSettings = lazy(() =>
+  import('./BuildSettings').then(m => ({ default: m.BuildSettings }))
+)
+
 /** The form draws itself. Solid only owns the bars around it, so scrolling and typing run none of it. */
 export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, unknown> }) {
   const pane = untrack(() => props.model.getSnapshot())
-  const [showsBuild, setShowsBuild] = createSignal(false)
+  let root!: HTMLDivElement
+  // It stays after the first time, so that it can fade out.
+  const hasBuildSettings = createMemo<boolean>(had => !!had || pane.isBuildOpen.value)
   return (
     <div
+      ref={root}
       class="flex h-full min-h-0 min-w-0 flex-col bg-[var(--salp-surface)] text-[var(--salp-text)]"
       data-json-visual-editor
     >
@@ -71,36 +77,14 @@ export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, un
         label="Settings"
         class={pane.isBroken.value ? 'hidden' : 'flex-1'}
       />
-      <Show when={showsBuild() && pane.transformers.state.value}>
-        {state => (
-          <div class="max-h-[50%] shrink-0 overflow-auto border-t border-[var(--salp-border)] p-2">
-            <JsonTransformers
-              value={state()}
-              comment={pane.transformers.comment}
-              issues={pane.transformerProblems()}
-              readOnly={pane.isReadonly.value}
-              defaultOpen
-              onEdit={edit => pane.transformers.edit(edit)}
-            />
-          </div>
-        )}
+      <Show when={hasBuildSettings()}>
+        <Loading>
+          <BuildSettings pane={pane} editor={root} />
+        </Loading>
       </Show>
       <Show when={!pane.isBroken.value}>
-        <Show
-          when={pane.isPhone.value}
-          fallback={
-            <Footer
-              pane={pane}
-              showsBuild={showsBuild()}
-              onToggleBuild={() => setShowsBuild(shows => !shows)}
-            />
-          }
-        >
-          <PhoneBar
-            pane={pane}
-            showsBuild={showsBuild()}
-            onToggleBuild={() => setShowsBuild(shows => !shows)}
-          />
+        <Show when={pane.isPhone.value} fallback={<Footer pane={pane} />}>
+          <PhoneBar pane={pane} />
         </Show>
       </Show>
     </div>
@@ -108,11 +92,10 @@ export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, un
 }
 
 /** What the active row means, so that nobody has to open anything to read it. */
-function Footer(props: { pane: JsonPane; showsBuild: boolean; onToggleBuild(): void }) {
+function Footer(props: { pane: JsonPane }) {
   const { pane } = props
   const about = () => pane.json.about.value
   const tone = () => about()?.tone
-  const count = () => pane.transformers.state.value?.comment?.statements.length ?? 0
   // The bar cuts long texts off.
   const fullText = hintRef({
     get content() {
@@ -121,7 +104,7 @@ function Footer(props: { pane: JsonPane; showsBuild: boolean; onToggleBuild(): v
     described: true
   })
   return (
-    <div class="flex h-7 shrink-0 items-center gap-2 border-t border-[var(--salp-border)] pr-1 pl-3 text-2xs text-[var(--salp-text-muted)]">
+    <div class="flex h-7 shrink-0 items-center gap-2 border-t border-[var(--salp-border)] px-3 text-2xs text-[var(--salp-text-muted)]">
       <Show when={about()?.name}>
         <code class="shrink-0 text-[var(--salp-text)]">{about()?.name}</code>
       </Show>
@@ -135,17 +118,6 @@ function Footer(props: { pane: JsonPane; showsBuild: boolean; onToggleBuild(): v
       >
         {about()?.text || (pane.isWaiting.value ? 'Loading what each setting means…' : '')}
       </span>
-      <Show when={pane.transformers.state.value}>
-        <Button
-          size="xs"
-          variant="ghost"
-          icon="wand-sparkles"
-          aria-expanded={props.showsBuild ? 'true' : 'false'}
-          onClick={() => props.onToggleBuild()}
-        >
-          {count() ? `Transformers ${count()}` : 'Transformers'}
-        </Button>
-      </Show>
     </div>
   )
 }
@@ -172,7 +144,7 @@ function PhoneHeader(props: { pane: JsonPane }) {
 }
 
 /** What a thumb needs, where it can reach it. Everything else is in the bar of the tab. */
-function PhoneBar(props: { pane: JsonPane; showsBuild: boolean; onToggleBuild(): void }) {
+function PhoneBar(props: { pane: JsonPane }) {
   const { pane } = props
   return (
     <div class="shrink-0 border-t border-[var(--salp-border)]">
@@ -213,10 +185,13 @@ function PhoneBar(props: { pane: JsonPane; showsBuild: boolean; onToggleBuild():
           <IconButton
             size="lg"
             variant="ghost"
-            icon="wand-sparkles"
-            label="Transformers"
-            aria-expanded={props.showsBuild ? 'true' : 'false'}
-            onClick={() => props.onToggleBuild()}
+            icon="hammer"
+            label="Build settings"
+            tone={pane.transformerProblems().length ? 'danger' : 'default'}
+            active={pane.transformers.count > 0}
+            aria-expanded={pane.isBuildOpen.value ? 'true' : 'false'}
+            data-build-settings
+            onClick={() => pane.toggleBuild()}
           />
         </Show>
       </div>

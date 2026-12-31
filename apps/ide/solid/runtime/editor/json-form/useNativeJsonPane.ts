@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signal
 import type { FormServer } from '../../../../app/features/json-form/formSchemas'
 import { JsonPane, type JsonPaneOptions } from '../../../../app/features/json-form/jsonPane'
 import { writeJsonFormViewState } from '../../../../app/features/json-form/jsonFormViewState'
-import { KeptPane } from '../../../../app/features/json-form/keptPane'
+import type { JsonFormSession } from '../../../../app/features/json-form/keptPane'
 import type {
   EditorPaneHandle,
   SourcePosition
@@ -24,6 +24,7 @@ type JsonProps = {
   lspClient?: FormServer['client']
   lspUri?: string | null
   onOpenSource?(position: SourcePosition): void
+  onOpenFile?(path: string): void
   onStateChange?(state: unknown): void
 }
 
@@ -61,6 +62,7 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
     }
     const isCurrent = () => input.isCurrent(session, key)
     const { filePath, viewState } = untrack(props)
+    const { kept, listFiles } = (session.context ?? {}) as Partial<JsonFormSession>
     const options: JsonPaneOptions = {
       identity: key,
       filePath: filePath!,
@@ -71,11 +73,14 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
       openSource: position => {
         if (isCurrent()) untrack(props).onOpenSource?.(position)
       },
+      openFile: path => {
+        if (isCurrent()) untrack(props).onOpenFile?.(path)
+      },
+      listFiles,
       saveState: state => {
         if (isCurrent()) untrack(props).onStateChange?.(state)
       }
     }
-    const kept = session.context instanceof KeptPane ? session.context : null
     const current = untrack(() => kept?.take(options) ?? new JsonPane(options))
     // Moving around in the form saves nothing. Whoever stores the tab asks for its state.
     const stopSaving = session.connectViewState?.(() => {

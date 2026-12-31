@@ -348,7 +348,7 @@ describe('shared tape across every studio', () => {
       tf.edit({
         kind: 'set',
         index: 0,
-        statement: { name: 'omit', arguments: ['dev'], options: {} }
+        statements: [{ name: 'omit', arguments: ['dev'], options: {} }]
       })
     ).toBe(true)
     expect(toStringSpy).not.toHaveBeenCalled()

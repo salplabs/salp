@@ -22,6 +22,8 @@ export interface JsonPaneOptions {
   codeOptions?(): Partial<CodeEditorInput>
   commandForKey?(event: KeyboardEvent): FormCommand | undefined
   openSource?(position: SourcePosition): void
+  openFile?(path: string): void
+  listFiles?(): Promise<string[]> | string[]
   saveState?(state: JsonFormViewState): void
 }
 
@@ -74,6 +76,7 @@ export class JsonPane {
   readonly isPhone = new Cell(false)
   readonly isWaiting = new Cell(false)
   readonly problems = new Cell<readonly FormIssue[]>([])
+  readonly isBuildOpen = new Cell(false)
   readonly canUndo = new Cell(false)
   readonly canRedo = new Cell(false)
 
@@ -145,6 +148,7 @@ export class JsonPane {
     form.pause()
     view.element.remove()
     this.closeDefinitions()
+    this.isBuildOpen.set(false)
   }
 
   /** Its tab is visible again, maybe in another group. Returns whether this is still its file. */
@@ -317,6 +321,22 @@ export class JsonPane {
     this.save()
   }
 
+  get filePath(): string {
+    return this.options.filePath
+  }
+
+  openFile(path: string): void {
+    this.options.openFile?.(path)
+  }
+
+  async listFiles(): Promise<readonly string[]> {
+    return (await this.options.listFiles?.()) ?? []
+  }
+
+  toggleBuild(): void {
+    this.isBuildOpen.set(!this.isBuildOpen.now)
+  }
+
   transformerProblems() {
     void this.problems.value
     return this.json.schemas.transformerIssues
@@ -347,7 +367,11 @@ export class JsonPane {
   revealProblem(index: number): void {
     const { form, view } = this.json
     const issue = form.problems[index]
-    if (!issue) return
+    if (!issue) {
+      // The ones after those of the form are about the comment at the top.
+      if (index < this.problems.now.length) this.isBuildOpen.set(true)
+      return
+    }
     view.field.finish(true)
     const entry = form.problemEntry(form.problems.indexOf(issue))
     if (entry !== NONE) view.reveal(entry)
@@ -358,7 +382,6 @@ export class JsonPane {
     const { form } = this.json
     this.json.view.field.finish(true)
     const { tape, active, rows } = form
-    const { text } = form.document
     let offset = 0
     if (form.isBroken) offset = tape.problem
     else if (active !== NONE)
@@ -366,6 +389,17 @@ export class JsonPane {
         rows.kind[active] === COMMENT
           ? tape.comments.start(form.commentIndex(active))
           : tape.start(rows.entry[active]!)
+    this.openSourceAt(offset)
+  }
+
+  /** The text editor opens at the comment that says what a build does with the file. */
+  openBuildSource(): void {
+    this.json.view.field.finish(true)
+    this.openSourceAt(this.transformers.state.now?.comment?.start ?? 0)
+  }
+
+  private openSourceAt(offset: number): void {
+    const { text } = this.json.form.document
     const line = text.lineAt(offset)
     this.options.openSource?.({ line, character: offset - text.lineStart(line) })
   }
@@ -422,7 +456,9 @@ export class JsonPane {
           this.problems.value.slice(0, count).map((issue, index) => ({
             location:
               'transformer' in issue
-                ? `@${String(issue.transformer)}`
+                ? issue.transformer
+                  ? `@${String(issue.transformer)}`
+                  : 'Build settings'
                 : this.json.form.pathOf(this.json.form.problemEntry(index)),
             message: issue.message,
             severity: issue.severity
@@ -433,7 +469,20 @@ export class JsonPane {
         toggleShowAllOptional: () => this.toggleAll(),
         showKeys: () => this.shown.value.showsKeys,
         toggleShowKeys: () => this.toggleKeys(),
-        openSource: () => this.openSource()
+        openSource: () => this.openSource(),
+        build: {
+          isAvailable: () => !!this.transformers.state.value,
+          count: () => this.transformers.count,
+          isUnreadable: () => !!this.transformers.state.value?.comment?.error,
+          worstProblem: () => {
+            const problems = this.transformerProblems()
+            if (!problems.length) return null
+            return problems.some(({ severity }) => severity === 'error') ? 'error' : 'warning'
+          },
+          isOpen: () => this.isBuildOpen.value,
+          toggle: () => this.toggleBuild(),
+          isAtBottom: () => this.isPhone.value && !this.isBroken.value
+        }
       }
     }
   }

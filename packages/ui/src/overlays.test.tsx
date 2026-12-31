@@ -1216,3 +1216,41 @@ it('lets Tab leave a modal dialog only for what is above it', async () => {
   expect(await tabTo('Above')).toBe(screen.getByRole('textbox', { name: 'Above' }))
   view.unmount()
 })
+
+it('leaves a press on the element it is anchored to for that element to handle', async () => {
+  render(() => {
+    const [open, setOpen] = createSignal(false)
+    const [button, setButton] = createSignal<HTMLElement>()
+    return (
+      <>
+        <button ref={setButton} onClick={() => setOpen(isOpen => !isOpen)}>
+          Toggle
+        </button>
+        <Popover
+          open={open()}
+          onOpenChange={setOpen}
+          anchor={button()}
+          returnFocus={button}
+          title="Anchored"
+        >
+          <input aria-label="Inside" />
+        </Popover>
+      </>
+    )
+  })
+  flush()
+  const button = screen.getByRole('button', { name: 'Toggle' })
+  const press = () => {
+    fireEvent.pointerDown(button)
+    fireEvent.mouseDown(button)
+    button.focus()
+    fireEvent.click(button)
+    flush()
+  }
+  press()
+  await screen.findByRole('dialog', { name: 'Anchored' })
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Inside')))
+  press()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(document.activeElement).toBe(button)
+})

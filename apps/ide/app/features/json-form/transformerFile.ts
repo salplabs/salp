@@ -1,5 +1,9 @@
 import { requestJsonTransformers } from '@salplabs/ide-runtime/browser'
-import type { JsonTransformers, LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
+import type {
+  JsonTransformers,
+  LanguageServerConnection,
+  TransformerStatementInfo
+} from '@salplabs/ide-runtime/protocol'
 import {
   planTransformerEdit,
   type FormDocument,
@@ -57,10 +61,22 @@ export class TransformerFile {
     return this.form.document.text.slice(0, this.end)
   }
 
-  /** What the comment says, as it is in the file. */
-  get comment(): string {
-    const { comment } = this.state.value ?? {}
-    return comment ? this.form.document.text.slice(comment.start + 2, comment.end - 2) : ''
+  get statements(): readonly TransformerStatementInfo[] {
+    return this.state.value?.comment?.statements ?? []
+  }
+
+  /** How many things the comment sets: each file that it names, and every other statement. */
+  get count(): number {
+    return this.statements.reduce(
+      (sum, { name, arguments: { length } }) =>
+        sum + (name === 'import' || name === 'extend' ? Math.max(1, length) : 1),
+      0
+    )
+  }
+
+  /** A statement as it is in the file. */
+  textOf({ start, end }: TransformerStatementInfo): string {
+    return this.form.document.text.slice(start, end)
   }
 
   connect(connection: LanguageServerConnection | null | undefined, uri?: string | null): void {
@@ -105,17 +121,14 @@ export class TransformerFile {
     if (to - from === insert.length && document.text.slice(from, to) === insert) return false
     const previousHead = this.head
     // The places in the comment are known already, so the next edit doesn't wait for the server.
-    if (comment !== undefined) {
-      const head = this.readHead()
-      if (to <= head.length) this.head = head.slice(0, from) + insert + head.slice(to)
-    }
+    const head = this.readHead()
+    if (to <= head.length) this.head = head.slice(0, from) + insert + head.slice(to)
     const changes = [{ from, to, insert: document.text.create(insert) }]
     if (!document.edit({ changes })) {
       this.head = previousHead
       return false
     }
-    if (comment !== undefined) this.state.set({ ...now, comment })
-    else this.load(0)
+    this.state.set({ ...now, comment })
     return true
   }
 

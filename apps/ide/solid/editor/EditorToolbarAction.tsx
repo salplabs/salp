@@ -76,6 +76,9 @@ export function EditorToolbarAction(props: {
     get 'data-editor-action'() {
       return props.action.id
     },
+    get square() {
+      return !props.expanded && badge() === undefined
+    },
     get trailing() {
       return badge() !== undefined ? (
         <Badge

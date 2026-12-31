@@ -1,6 +1,7 @@
-import { FormDocument } from '@salplabs/editor-json-form'
+import { FormDocument, type TransformerEdit } from '@salplabs/editor-json-form'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import { EditorDocument, Text } from '@salplabs/pegea/document'
+import { flush } from '@solidjs/signals'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TransformerFile } from './transformerFile'
 
@@ -11,12 +12,16 @@ vi.mock('@salplabs/ide-runtime/browser', async load => ({
 }))
 
 const SOURCE = '/* note */\n{"a":1}'
+const OMIT: TransformerEdit = {
+  kind: 'add',
+  statement: { name: 'omit', arguments: [], options: {} }
+}
 const connection = {} as LanguageServerConnection
 
 beforeEach(() => {
   vi.useFakeTimers()
   request.mockReset()
-  request.mockResolvedValue({ comment: { start: 0, end: 10, statements: [] }, available: [] })
+  request.mockResolvedValue({ comment: { start: 0, end: 10, statements: [] }, catalog: [] })
 })
 afterEach(() => vi.useRealTimers())
 
@@ -33,8 +38,7 @@ async function open() {
 }
 
 it('reads the comment, and again only when something above the JSON changes', async () => {
-  const { file, insert } = await open()
-  expect(file.comment).toBe(' note ')
+  const { insert } = await open()
   expect(request).toHaveBeenCalledTimes(1)
   await insert(SOURCE.length - 1, '0')
   expect(request).toHaveBeenCalledTimes(1)
@@ -44,8 +48,8 @@ it('reads the comment, and again only when something above the JSON changes', as
 
 it('writes a comment as one step of the history', async () => {
   const { form, file } = await open()
-  expect(file.edit({ kind: 'comment', body: ' other ' })).toBe(true)
-  expect(form.document.text.toString()).toContain('other')
+  expect(file.edit(OMIT)).toBe(true)
+  expect(form.document.text.toString()).toContain('/* note @omit */')
   expect(form.document.text.toString()).toContain('{"a":1}')
   form.undo()
   expect(form.document.text.toString()).toBe(SOURCE)
@@ -54,14 +58,20 @@ it('writes a comment as one step of the history', async () => {
 it('leaves files alone that are read-only', async () => {
   const { form, file } = await open()
   form.isReadonly = true
-  expect(file.edit({ kind: 'comment', body: ' other ' })).toBe(false)
+  expect(file.edit(OMIT)).toBe(false)
   expect(form.document.text.toString()).toBe(SOURCE)
 })
 
-it('says what the comment is to whoever watches', async () => {
-  const { file, insert } = await open()
-  const read = vi.spyOn(file.state, 'value', 'get')
-  await insert(3, 'a ')
-  expect(file.comment).toContain('a ')
-  expect(read).toHaveBeenCalled()
+it('knows what an edit wrote before the server reads it again', async () => {
+  const { form, file } = await open()
+  const files = { name: 'extend', arguments: ['./a.json', './b.json'], options: {} }
+  file.edit({ kind: 'add', statement: files })
+  file.edit(OMIT)
+  flush()
+  expect(form.document.text.toString()).toContain('/* note @extend(./a.json, ./b.json) @omit */')
+  expect(file.statements.map(statement => file.textOf(statement))).toEqual([
+    '@extend(./a.json, ./b.json)',
+    '@omit'
+  ])
+  expect(file.count).toBe(3)
 })

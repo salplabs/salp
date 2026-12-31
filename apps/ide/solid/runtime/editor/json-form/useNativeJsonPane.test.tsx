@@ -53,7 +53,7 @@ async function open(
     resources: [resource],
     viewState,
     connectViewState,
-    context: kept,
+    context: { kept },
     definition: jsonFormEditorDefinition
   } as unknown as EditorSession)
   const [readonly, setReadonly] = createSignal(false)

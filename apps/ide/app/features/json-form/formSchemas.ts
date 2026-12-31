@@ -10,11 +10,13 @@ import {
   formIssuesFromLsp,
   formSchemaFromEditorModel,
   type FormDocument,
-  type FormIssue,
   type FormOption,
-  type FormSchema
+  type FormSchema,
+  type TransformerIssue
 } from '@salplabs/editor-json-form'
 import { ARRAY, NONE, OBJECT, STRING } from '@salplabs/json-source/tape'
+import type { Text } from '@salplabs/pegea/document'
+import type * as lsp from 'vscode-languageserver-protocol'
 import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 
 export interface FormServer {
@@ -36,13 +38,19 @@ const RETRIES = [80, 160, 240]
 
 type Answer = JsonEditorView<FormSchema> | null
 
+function textIn(text: Text, { start, end }: lsp.Range): string {
+  const offsetOf = ({ line, character }: lsp.Position) =>
+    line < text.lines ? text.lineStart(line) + character : text.length
+  return text.slice(offsetOf(start), offsetOf(end))
+}
+
 /**
  * Asks the language server what the visible groups of a form can have, and what is wrong in them.
  * There is one question at a time, and it is always about what is on the screen right then.
  */
 export class FormSchemas {
   /** Problems of the comment at the top, which is not a part of the JSON. */
-  transformerIssues: readonly (FormIssue & { transformer: string })[] = []
+  transformerIssues: readonly TransformerIssue[] = []
   onIssues: (() => void) | undefined
   /** There is no answer yet, and there may be one. */
   isWaiting = false
@@ -139,7 +147,9 @@ export class FormSchemas {
       const file = client!.documents.get(uri!)
       if (!file || !client!.diagnostics.of(file).all) return
     }
-    const { issues, transformers } = formIssuesFromLsp(problems, this.placeOf)
+    const { issues, transformers } = formIssuesFromLsp(problems, this.placeOf, range =>
+      textIn(this.form.document.text, range)
+    )
     this.transformerIssues = transformers
     this.form.setIssues(issues)
     this.onIssues?.()
