@@ -374,6 +374,31 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_that_changed_while_the_session_took_a_save_is_news_again() {
+        let project = Project::open_unwatched().await;
+        let handles = project.service.state.builds.lookup(&project.id).unwrap();
+        let fs = Arc::clone(&handles.admitted.source_fs);
+        let file = project.folder.path().join("BP/a.txt");
+        project.write("BP/a.txt", "ours");
+        let taken = handles.actor.call(move |entry| {
+            Box::pin(async move {
+                let saved = BuildChange::Upsert("BP/a.txt".into());
+                let reported = entry.reported.as_mut().unwrap();
+                assert!(reported.note(&saved, fs.as_ref(), &entry.sources).await);
+                // Another program writes before the session reads the file.
+                std::fs::write(&file, "between").unwrap();
+                entry.apply(vec![saved]).await.unwrap();
+                std::fs::write(&file, "ours").unwrap();
+            })
+        });
+        taken.await.unwrap();
+        let event = [("BP/a.txt", false)];
+        assert_eq!(project.take_in(event).await.changed, ["BP/a.txt"]);
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("ours"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_build_that_reads_everything_keeps_the_saves_it_read() {
         let project = Project::open_unwatched().await;
         for full in [false, true] {
