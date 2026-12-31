@@ -227,6 +227,12 @@ impl SourceCapture {
             .map(|(entry, obs)| (entry, obs.as_ref()))
     }
 
+    /// The modules `entry` bundled last, with every path their imports led to.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn script_graph(&self, entry: &PathKey) -> Option<&EntryGraph> {
+        self.scripts.graphs.get(entry).map(Arc::as_ref)
+    }
+
     /// Whether `changed` affects any script entry (O(log M) via inverted index).
     pub(crate) fn path_affects_script(&self, changed: &Utf8Path) -> bool {
         let key = PathKey::from(changed);

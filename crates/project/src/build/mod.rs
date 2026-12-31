@@ -9,6 +9,8 @@ pub(crate) mod fingerprint;
 #[cfg(not(target_arch = "wasm32"))]
 mod identity;
 mod load;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod outside;
 pub(crate) mod partial;
 mod session;
 pub(crate) mod stamp;

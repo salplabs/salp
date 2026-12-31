@@ -4,7 +4,10 @@ pub mod archive;
 #[cfg(feature = "build")]
 mod build;
 #[cfg(all(feature = "build", not(target_arch = "wasm32")))]
-pub use build::stamp::{inputs_unchanged, now_ns, TrustedInput, TrustedSources};
+pub use build::{
+    outside::OutsideInput,
+    stamp::{inputs_unchanged, now_ns, TrustedInput, TrustedSources},
+};
 #[cfg(feature = "build")]
 mod cache;
 mod ci_workflows;

@@ -1,0 +1,215 @@
+//! What script bundles found outside the packs: `tsconfig.json`, installed
+//! packages, shared sources, and the places where one of them would be used if
+//! it existed. Discovery lists none of these, so a stamped build records them
+//! beside its sources (see [`super::stamp`]).
+
+use std::collections::BTreeMap;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use salp_bundler::{Found, FoundKind};
+use salp_fs::ProjectFs;
+use serde::{Deserialize, Serialize};
+
+use super::session::BuildHost;
+use super::stamp::{RACY_MARGIN_NS, UNVERIFIED};
+
+/// A path outside the packs with what a bundle found there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideInput {
+    path: String,
+    /// Where the path leads when it is or lies behind a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<String>,
+    state: State,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum State {
+    Missing,
+    Dir,
+    /// A file whose contents the bundle doesn't depend on.
+    File,
+    /// `modified_ns` is only a shortcut for comparing the contents.
+    Read {
+        modified_ns: u128,
+        length: u64,
+        fingerprint: String,
+    },
+}
+
+/// What a build's outputs depend on in `inputs`, for its key.
+pub(crate) fn identities(inputs: &[OutsideInput]) -> impl Iterator<Item = &[u8]> {
+    inputs.iter().flat_map(OutsideInput::identity)
+}
+
+impl OutsideInput {
+    fn identity(&self) -> [&[u8]; 4] {
+        let (kind, contents) = match &self.state {
+            State::Missing => ("missing", ""),
+            State::Dir => ("dir", ""),
+            State::File => ("file", ""),
+            State::Read { fingerprint, .. } => ("read", fingerprint.as_str()),
+        };
+        let link = self.link.as_deref().unwrap_or_default();
+        [&self.path, link, kind, contents].map(str::as_bytes)
+    }
+}
+
+/// Whether discovery lists `path` if it is a file. The inventory also holds
+/// bundled files from elsewhere.
+pub(crate) fn in_packs(host: &BuildHost, path: &Utf8Path) -> bool {
+    host.exclusions.ignore().is_pack_source_path(path)
+}
+
+/// Everything the script bundles of `host` found outside the packs, or `None`
+/// when that can't be checked again later: a bundle listed a folder there, or
+/// what it found changed since.
+pub(crate) async fn observed(host: &BuildHost, read_started_ns: u128) -> Option<Vec<OutsideInput>> {
+    let mut found = BTreeMap::<&Utf8Path, Found<'_>>::new();
+    for (entry, observed) in host.capture.script_observations() {
+        for (path, subtree) in observed {
+            if in_packs(host, path) {
+                continue;
+            }
+            if *subtree {
+                return None;
+            }
+            let here = host.capture.script_graph(entry)?.found(path)?;
+            let known = found.entry(path).or_insert(here);
+            // One bundle may read what another only looks for. Any other
+            // difference means it changed between the two.
+            let same = (known.kind, known.link) == (here.kind, here.link)
+                && (known.read == here.read || known.read.is_none() || here.read.is_none());
+            if !same {
+                return None;
+            }
+            known.read = known.read.or(here.read);
+        }
+    }
+    let mut inputs = Vec::with_capacity(found.len());
+    for (path, found) in found {
+        inputs.push(record(host.source_fs.as_ref(), path, found, read_started_ns).await?);
+    }
+    Some(inputs)
+}
+
+/// `recorded` with what a partial build found now, or `None` when the two
+/// disagree. Paths a rebuilt bundle no longer looks at stay: at worst a change
+/// there costs one full build.
+pub(crate) fn merged(
+    recorded: Vec<OutsideInput>,
+    observed: Vec<OutsideInput>,
+) -> Option<Vec<OutsideInput>> {
+    let mut inputs = recorded
+        .into_iter()
+        .map(|input| (input.path.clone(), input))
+        .collect::<BTreeMap<_, _>>();
+    for input in observed {
+        let Some(known) = inputs.get_mut(&input.path) else {
+            inputs.insert(input.path.clone(), input);
+            continue;
+        };
+        match (&known.state, &input.state) {
+            _ if known.link != input.link => return None,
+            (State::Read { .. }, State::File) => {}
+            (State::File, State::Read { .. }) => *known = input,
+            _ if known.identity() == input.identity() => *known = input,
+            _ => return None,
+        }
+    }
+    Some(inputs.into_values().collect())
+}
+
+/// `found` as an input, unless something else is at `path` by now.
+async fn record(
+    fs: &dyn ProjectFs,
+    path: &Utf8Path,
+    found: Found<'_>,
+    read_started_ns: u128,
+) -> Option<OutsideInput> {
+    let state = match (found.kind, found.read) {
+        (FoundKind::File, Some(used)) => {
+            let (bytes, metadata) = fs.read_with_metadata(path).await.ok()?;
+            if bytes != used {
+                return None;
+            }
+            let settled =
+                |modified: &u128| modified.saturating_add(RACY_MARGIN_NS) < read_started_ns;
+            State::Read {
+                modified_ns: metadata.modified_ns.filter(settled).unwrap_or(UNVERIFIED),
+                length: bytes.len() as u64,
+                fingerprint: salp_cache::hash(&bytes),
+            }
+        }
+        (FoundKind::File, None) => State::File,
+        (FoundKind::Dir, _) => State::Dir,
+        (FoundKind::Missing, _) => State::Missing,
+    };
+    let input = OutsideInput {
+        path: path.to_string(),
+        link: found.link.map(ToString::to_string),
+        state,
+    };
+    same_place(fs, &input, fs.metadata(path).await.ok().as_ref())
+        .await
+        .then_some(input)
+}
+
+/// Whether bundles would find the same at every one of `inputs`.
+pub(crate) async fn unchanged(fs: &dyn ProjectFs, inputs: &[OutsideInput]) -> bool {
+    let paths = inputs
+        .iter()
+        .map(|input| Utf8PathBuf::from(&input.path))
+        .collect::<Vec<_>>();
+    let Ok(metadata) = fs.metadata_batch(&paths).await else {
+        return false;
+    };
+    if metadata.len() != inputs.len() {
+        return false;
+    }
+    for ((path, input), metadata) in paths.iter().zip(inputs).zip(&metadata) {
+        if !same_place(fs, input, metadata.as_ref()).await {
+            return false;
+        }
+        let State::Read {
+            modified_ns,
+            length,
+            fingerprint,
+        } = &input.state
+        else {
+            continue;
+        };
+        let proven = metadata
+            .as_ref()
+            .is_some_and(|found| found.len == *length && found.modified_ns == Some(*modified_ns));
+        let same = || async {
+            let bytes = fs.read(path).await;
+            bytes.is_ok_and(|bytes| salp_cache::hash(&bytes) == *fingerprint)
+        };
+        if !proven && !same().await {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `input` is still the same kind of entry and leads to the same place.
+async fn same_place(
+    fs: &dyn ProjectFs,
+    input: &OutsideInput,
+    metadata: Option<&salp_fs::FsMetadata>,
+) -> bool {
+    let kind = match metadata {
+        None => return input.state == State::Missing,
+        Some(metadata) if metadata.is_dir => input.state == State::Dir,
+        Some(_) => matches!(input.state, State::File | State::Read { .. }),
+    };
+    if !kind {
+        return false;
+    }
+    let path = Utf8Path::new(&input.path);
+    let Ok(leads_to) = fs.canonicalize(path).await else {
+        return false;
+    };
+    leads_to == input.link.as_deref().map_or(path, Utf8Path::new)
+}

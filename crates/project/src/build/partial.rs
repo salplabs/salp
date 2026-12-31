@@ -43,6 +43,7 @@ mod native {
     use salp_project_config::ProjectConfig;
     use serde::{Deserialize, Serialize};
 
+    use super::super::outside;
     use super::super::session::BuildHost;
     use super::super::stamp::{self, StampInputs, TrustedInput, TrustedSources, STAMP_VERSION};
     use super::super::types::{BuildOptions, BuildPipeline, BuildStats};
@@ -168,10 +169,10 @@ mod native {
         let store = CacheCatalog::project().build();
         let fs = host.source_fs.as_ref();
         let name = graph_name(&host.options);
-        // Plugins may read files without recording an import, so only a pure
-        // graph says everything a change affects.
+        // Plugins may read files without recording an import, so only a graph
+        // without them says everything a change affects.
         match key.filter(|_| {
-            eligible(&host.config, &host.options, pipeline) && host.graph_is_pure(pipeline)
+            eligible(&host.config, &host.options, pipeline) && host.graph_is_recorded(pipeline)
         }) {
             Some(key) => {
                 let _ = store
@@ -211,6 +212,7 @@ mod native {
                 .files
                 .iter()
                 .map(|input| (input.path.as_str(), input.fingerprint.as_str())),
+            outside::identities(&recorded.outside),
         )?;
         let graph = store
             .load_versioned::<GraphRecord>(
@@ -419,18 +421,27 @@ mod native {
         let inputs = stamp::inputs_name(&host.options);
         let graph_name = graph_name(&host.options);
         let loaded = stamp::trusted_inputs(host, read_started_ns);
-        let merged = loaded.filter(|_| stats.warnings.is_empty()).map(|loaded| {
+        let found = if stats.warnings.is_empty() && host.graph_is_recorded(pipeline) {
+            outside::observed(host, read_started_ns)
+                .await
+                .and_then(|found| outside::merged(plan.recorded.outside, found))
+        } else {
+            None
+        };
+        let merged = loaded.zip(found).map(|(loaded, outside)| {
             let mut loaded = loaded
                 .into_iter()
                 .map(|input| (input.path.clone(), input))
                 .collect::<BTreeMap<_, _>>();
-            plan.recorded
+            let files = plan
+                .recorded
                 .files
                 .into_iter()
                 .map(|input| loaded.remove(&input.path).unwrap_or(input))
-                .collect::<Vec<TrustedInput>>()
+                .collect::<Vec<TrustedInput>>();
+            TrustedSources { files, outside }
         });
-        let Some(files) = merged else {
+        let Some(sources) = merged else {
             // Something read now can't be trusted by metadata yet: build fully next time.
             stamp::clear(fs, &host.options).await;
             let _ = fs.remove_file(&store.path(&inputs)).await;
@@ -442,9 +453,11 @@ mod native {
             &host.targets,
             &host.options,
             pipeline,
-            files
+            sources
+                .files
                 .iter()
                 .map(|input| (input.path.as_str(), input.fingerprint.as_str())),
+            outside::identities(&sources.outside),
         );
         stamp::record(host, pipeline, stats, key.as_deref()).await;
         let mut graph = plan.graph;
@@ -461,7 +474,7 @@ mod native {
                 None => graph.scripts.remove(path),
             };
         }
-        if let Some(key) = key.filter(|_| host.graph_is_pure(pipeline)) {
+        if let Some(key) = key {
             let _ = store
                 .save_versioned(fs, &graph_name, STAMP_VERSION, &key, &graph)
                 .await;
@@ -474,9 +487,7 @@ mod native {
                 &inputs,
                 STAMP_VERSION,
                 "inputs",
-                &StampInputs {
-                    sources: TrustedSources { files },
-                },
+                &StampInputs { sources },
             )
             .await;
     }

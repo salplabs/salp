@@ -536,7 +536,7 @@ fn emit(
         }),
     );
     let mut dependencies = graph.imports;
-    dependencies.extend(graph.resolver.consulted());
+    dependencies.extend(graph.resolver.consulted().into_keys());
     dependencies.remove(&entry_path);
     Ok(ScriptBundle {
         source,

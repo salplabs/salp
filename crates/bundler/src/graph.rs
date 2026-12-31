@@ -48,7 +48,7 @@ pub(crate) struct GraphTopology {
     /// shared directly into [`ModuleInput`] without rebuilding on every emit.
     dep_maps: Vec<Arc<BTreeMap<String, Option<usize>>>>,
     /// Files `oxc_resolver` read (`package.json`, `tsconfig.json`).
-    consulted: BTreeSet<Utf8PathBuf>,
+    consulted: BTreeMap<Utf8PathBuf, Arc<[u8]>>,
     /// Every path `oxc_resolver` probed and its observed [`ProbeKind`].
     probed_meta: BTreeMap<Utf8PathBuf, ProbeKind>,
     /// Indices of nodes that contain `import.meta.glob*` calls.
@@ -59,6 +59,24 @@ pub(crate) struct GraphTopology {
     imports: BTreeSet<Utf8PathBuf>,
     /// Authored modules bundled into this entry (excluding `entry`).
     bundled_sources: BTreeSet<Utf8PathBuf>,
+}
+
+/// What bundling found at a path, so a host can tell later whether it would
+/// find the same again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Found<'a> {
+    pub kind: FoundKind,
+    /// Where the path leads when it is or lies behind a link.
+    pub link: Option<&'a Utf8Path>,
+    /// The contents, if the bundle depends on them.
+    pub read: Option<&'a [u8]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundKind {
+    Missing,
+    File,
+    Dir,
 }
 
 #[derive(Debug, Clone)]
@@ -576,10 +594,32 @@ impl EntryGraph {
         for path in self.topology.probed_meta.keys() {
             obs.insert((path.clone(), false));
         }
-        for path in &self.topology.consulted {
+        for path in self.topology.consulted.keys() {
             obs.insert((path.clone(), false));
         }
         obs
+    }
+
+    /// What bundling found at `path`, or `None` if it didn't look there.
+    pub fn found(&self, path: &Utf8Path) -> Option<Found<'_>> {
+        let module = self.find_node(path.as_str());
+        let text = module.map(|id| self.payloads[id].source_text.as_bytes());
+        let read = text.or_else(|| self.topology.consulted.get(path).map(AsRef::as_ref));
+        let (kind, link) = match self.topology.probed_meta.get(path) {
+            Some(ProbeKind::Missing) => (FoundKind::Missing, None),
+            Some(ProbeKind::Dir) => (FoundKind::Dir, None),
+            Some(ProbeKind::Symlink { is_dir, canonical }) => {
+                let kind = if *is_dir {
+                    FoundKind::Dir
+                } else {
+                    FoundKind::File
+                };
+                (kind, Some(canonical.as_path()))
+            }
+            Some(ProbeKind::File) => (FoundKind::File, None),
+            None => (read.map(|_| FoundKind::File)?, None),
+        };
+        Some(Found { kind, link, read })
     }
 
     fn find_node(&self, path: &str) -> Option<usize> {
@@ -791,7 +831,9 @@ impl EntryGraph {
         let mut existence_changed_paths: Vec<Utf8PathBuf> = Vec::new();
 
         for path in changed {
-            if topo.consulted.contains(path) || topo.consulted.iter().any(|c| c.starts_with(path)) {
+            if topo.consulted.contains_key(path)
+                || topo.consulted.keys().any(|c| c.starts_with(path))
+            {
                 config_resolution_dirty = true;
             }
             let current_kind = resolve::probe_kind(fs, path, ctx).await?;
@@ -1246,7 +1288,7 @@ fn flush_failed_obs(
         for path in resolver.probed().into_keys() {
             compiler.observe(ctx.entry, &path, false);
         }
-        for path in resolver.consulted() {
+        for path in resolver.consulted().into_keys() {
             compiler.observe(ctx.entry, &path, false);
         }
     }
@@ -1263,7 +1305,7 @@ fn finalize_graph(
     mut by_path: Vec<(Arc<str>, usize)>,
     order: Vec<usize>,
     cyclic: bool,
-    consulted: BTreeSet<Utf8PathBuf>,
+    consulted: BTreeMap<Utf8PathBuf, Arc<[u8]>>,
     probed_meta: BTreeMap<Utf8PathBuf, ProbeKind>,
 ) -> EntryGraph {
     by_path.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -1305,7 +1347,7 @@ fn finalize_graph(
         }
         dep_maps.push(Arc::new(deps));
     }
-    imports.extend(consulted.iter().cloned());
+    imports.extend(consulted.keys().cloned());
     imports.remove(Utf8Path::new(entry.as_ref()));
 
     EntryGraph {

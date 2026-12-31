@@ -12,6 +12,7 @@ use super::transaction::RebuildTransaction;
 use crate::cache::BuildCache;
 use crate::graph::{ModuleContent, ModuleGraph, ModuleNode};
 use crate::output_registry::OutputRegistry;
+use salp_project_config::builtins::BuiltinLoader;
 use salp_project_config::{BuildMode, OutputTargets, ProjectConfig, TargetPlan};
 
 use crate::queries::SourceCapture;
@@ -202,26 +203,43 @@ impl BuildHost {
     /// Only graph-pure builtins may reuse evaluation after a complete fresh read.
     /// Script preparation and plugin hooks can observe inputs outside the packs.
     pub(crate) fn can_reuse_verified_graph(&self, pipeline: &dyn BuildPipeline) -> bool {
+        self.is_published(pipeline) && self.graph_is_pure(pipeline)
+    }
+
+    /// Whether a complete build with `pipeline` is what the outputs hold.
+    pub(crate) fn is_published(&self, pipeline: &dyn BuildPipeline) -> bool {
         self.warmed
             && !self.options.no_cache
             && self.pending_output.is_none()
             && self.pipeline_key == pipeline.registry().cache_key()
-            && self.graph_is_pure(pipeline)
     }
 
     /// Whether every output depends only on what the graph records: builtin
     /// query-owned loaders and transformers and the builtin encoder, with no
     /// project-global hooks.
     pub(crate) fn graph_is_pure(&self, pipeline: &dyn BuildPipeline) -> bool {
+        self.all_nodes_pure(pipeline, false)
+    }
+
+    /// [`Self::graph_is_pure`], or it bundles scripts too: those also read
+    /// what [`super::outside`] records.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn graph_is_recorded(&self, pipeline: &dyn BuildPipeline) -> bool {
+        self.all_nodes_pure(pipeline, true)
+    }
+
+    fn all_nodes_pure(&self, pipeline: &dyn BuildPipeline, or_bundled: bool) -> bool {
         let registry = pipeline.registry();
+        let pure = |loader: BuiltinLoader| {
+            loader.capabilities().query_owned || or_bundled && loader == BuiltinLoader::Script
+        };
         !registry.has_project_global_hooks()
             && self.graph.nodes().all(|node| {
-                if node.finalized_by.is_some() {
+                // A bundled file from outside the packs is no output itself.
+                if node.finalized_by.is_some() || or_bundled && node.dependency_only {
                     return true;
                 }
-                registry
-                    .builtin_loader(&node.loader)
-                    .is_some_and(|loader| loader.capabilities().query_owned)
+                registry.builtin_loader(&node.loader).is_some_and(pure)
                     && registry.uses_builtin_encoder(&node.loader)
                     && node.transformers.iter().all(|transformer| {
                         registry

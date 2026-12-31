@@ -23,7 +23,7 @@ pub use exports::{
     Analysis as ModuleAnalysis, ExportSummary, Externals, Plan as LinkPlan, Surface,
 };
 pub use glob::GlobCall;
-pub use graph::EntryGraph;
+pub use graph::{EntryGraph, Found, FoundKind};
 pub use link::LinkTemplate;
 pub use maps::SharedSourceMap;
 use oxc_sourcemap::{ConcatSourceMapBuilder, SourceMap};

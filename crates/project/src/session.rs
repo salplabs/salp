@@ -928,8 +928,8 @@ impl ProjectBuildHost {
 
     /// The sources the last full build read. Those modified within the
     /// timestamp margin before `read_started_ns` are recorded as unverified, so
-    /// they count as changed next time. `None` with unsaved edits, or when a
-    /// script bundle read files outside the packs.
+    /// they count as changed next time. `None` with unsaved edits, or when what
+    /// a script bundle found outside the packs can't be checked again.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn trusted_sources(&self, read_started_ns: u128) -> Option<crate::TrustedSources> {
         crate::build::stamp::trusted_sources(&self.inner, read_started_ns).await

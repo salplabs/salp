@@ -119,6 +119,7 @@ pub async fn build_with_config(
                 .iter()
                 .zip(&disk.states)
                 .map(|(path, state)| (path.as_str(), state.fingerprint.as_str())),
+            std::iter::empty(),
         )
     });
     if let (Some(key), Some(targets)) = (&stamp_key, &targets) {
@@ -155,7 +156,7 @@ pub async fn build_with_config(
         inner::BuildScope::OneShot,
     )
     .await?;
-    if super::stamp::applies(&host.options, pipeline) {
+    if super::stamp::applies(&host.options, pipeline) && host.graph_is_pure(pipeline) {
         super::stamp::record(&host, pipeline, &stats, stamp_key.as_deref()).await;
     }
     Ok(stats)

@@ -12,6 +12,11 @@
 //! ([`reuse_unread`]). An input is only trusted when it was last modified well
 //! before it was read, so an edit within the filesystem's timestamp
 //! granularity is never mistaken for the recorded content ("racy" timestamps).
+//!
+//! Script bundles also depend on files outside the packs. A session records
+//! those beside its inputs ([`super::outside`]), so projects with scripts are
+//! stamped too. A one-shot build doesn't look there before it builds, so it
+//! neither writes nor matches such a stamp.
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::CacheCatalog;
@@ -19,12 +24,14 @@ use salp_fs::{canonical_path_str, is_within, ProjectFs};
 use salp_project_config::{OutputTargets, ProjectConfig};
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::outside::{self, OutsideInput};
 use super::session::{validate_pack_ownership, BuildHost};
 use super::types::{BuildError, BuildOptions, BuildPipeline, BuildStats};
 use crate::cache::{BuildCache, CachedOutput};
 
 // Older stamps may certify stale outputs from an unrelated module graph.
-pub(crate) const STAMP_VERSION: u8 = 5;
+pub(crate) const STAMP_VERSION: u8 = 6;
 /// How much older than the read an input's modification time must be to trust it.
 /// Covers coarse filesystem timestamps (FAT keeps two seconds).
 #[cfg(not(target_arch = "wasm32"))]
@@ -65,6 +72,7 @@ pub(crate) fn key_of<'a>(
     options: &BuildOptions,
     pipeline: &dyn BuildPipeline,
     inputs: impl Iterator<Item = (&'a str, &'a str)>,
+    outside: impl Iterator<Item = &'a [u8]>,
 ) -> Option<String> {
     let config = serde_json::to_vec(config).ok()?;
     let target = targets.fingerprint();
@@ -80,6 +88,9 @@ pub(crate) fn key_of<'a>(
     for (path, fingerprint) in inputs {
         parts.push(path.as_bytes());
         parts.push(fingerprint.as_bytes());
+    }
+    for part in outside {
+        parts.push(part);
     }
     Some(salp_cache::fingerprint(parts))
 }
@@ -98,6 +109,9 @@ pub(crate) struct StampInputs {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustedSources {
     pub files: Vec<TrustedInput>,
+    /// What script bundles found outside the packs.
+    #[serde(default)]
+    pub outside: Vec<OutsideInput>,
 }
 
 /// A source whose size and modification time identify its content, because it
@@ -111,23 +125,10 @@ pub struct TrustedInput {
     pub fingerprint: String,
 }
 
-/// The inputs `host` read, when every one of them can be trusted by metadata.
+/// The pack sources `host` read, when every one of them can be trusted by metadata.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn trusted_inputs(host: &BuildHost, read_started_ns: u128) -> Option<Vec<TrustedInput>> {
     if !host.capture.overlays().is_empty() {
-        return None;
-    }
-    // A bundle that looked outside the packs (into `node_modules`, say) read
-    // files discovery doesn't list, so their changes can't be seen by metadata.
-    let packs = pack_roots(&host.config);
-    let outside = host.capture.script_observations().any(|(_, observed)| {
-        observed.iter().any(|(path, _)| {
-            !packs
-                .iter()
-                .any(|root| root.as_str().is_empty() || path.starts_with(root))
-        })
-    });
-    if outside {
         return None;
     }
     // An input edited just before the build could share a timestamp with its
@@ -138,6 +139,7 @@ pub(crate) fn trusted_inputs(host: &BuildHost, read_started_ns: u128) -> Option<
             .file_states()
             .as_map()
             .iter()
+            .filter(|(path, _)| outside::in_packs(host, path.as_path()))
             .map(|(path, state)| TrustedInput {
                 path: path.as_str().to_owned(),
                 length: state.length,
@@ -159,10 +161,12 @@ pub(crate) async fn trusted_sources(
 ) -> Option<TrustedSources> {
     Some(TrustedSources {
         files: trusted_inputs(host, read_started_ns)?,
+        outside: outside::observed(host, read_started_ns).await?,
     })
 }
 
-/// Whether the project's pack files are exactly those in `sources`. Only files
+/// Whether the project's pack files are exactly those in `sources` and its
+/// script bundles would find the same outside the packs. Only files
 /// whose metadata can't vouch for them are read, to compare their content: ones
 /// written just before the recorded build, or since without a change.
 #[cfg(not(target_arch = "wasm32"))]
@@ -174,7 +178,8 @@ pub async fn inputs_unchanged(
     let files = salp_workspace::discover_pack_files(source_fs, config).await?;
     Ok(changed_inputs(source_fs, files, sources)
         .await?
-        .is_some_and(|changed| changed.is_empty()))
+        .is_some_and(|changed| changed.is_empty())
+        && outside::unchanged(source_fs, &sources.outside).await)
 }
 
 /// None if the inventory changed. Otherwise, when any bytes differ, rebuild
@@ -286,6 +291,9 @@ pub(crate) async fn reuse_unread(
     let Some(changed) = changed_inputs(source_fs, files, &recorded.sources).await? else {
         return Ok(StampCheck::Full);
     };
+    if !outside::unchanged(source_fs, &recorded.sources.outside).await {
+        return Ok(StampCheck::Full);
+    }
     if !changed.is_empty() {
         return Ok(StampCheck::Changed {
             recorded: recorded.sources,
@@ -303,6 +311,7 @@ pub(crate) async fn reuse_unread(
             .files
             .iter()
             .map(|input| (input.path.as_str(), input.fingerprint.as_str())),
+        outside::identities(&recorded.sources.outside),
     ) else {
         return Ok(StampCheck::Full);
     };
@@ -551,16 +560,15 @@ pub(crate) async fn clear(fs: &dyn ProjectFs, options: &BuildOptions) {
     let _ = fs.remove_file(&store.path(&stamp_name(options))).await;
 }
 
-/// Stamp a published build when it was pure and warning-free.
+/// Stamp a published build that was warning-free. `key` has to cover all that
+/// its graph depends on.
 pub(crate) async fn record(
     host: &BuildHost,
     pipeline: &dyn BuildPipeline,
     stats: &BuildStats,
     key: Option<&str>,
 ) {
-    let Some(key) =
-        key.filter(|_| stats.warnings.is_empty() && host.can_reuse_verified_graph(pipeline))
-    else {
+    let Some(key) = key.filter(|_| stats.warnings.is_empty() && host.is_published(pipeline)) else {
         return;
     };
     let store = CacheCatalog::project().build();
@@ -591,28 +599,29 @@ pub(crate) async fn record_session(
         super::partial::record_full(host, pipeline, None).await;
         return;
     }
-    let inventory = host.capture.file_states();
-    let key = key_of(
-        &host.config,
-        &host.targets,
-        &host.options,
-        pipeline,
-        inventory
-            .as_map()
-            .iter()
-            .map(|(path, state)| (path.as_str(), state.fingerprint.as_str())),
-    );
-    record(host, pipeline, stats, key.as_deref()).await;
-    let sources = if key.is_some() && stats.warnings.is_empty() {
+    let sources = if stats.warnings.is_empty() && host.graph_is_recorded(pipeline) {
         trusted_sources(host, read_started_ns).await
     } else {
         None
     };
+    let key = sources.as_ref().and_then(|sources| {
+        key_of(
+            &host.config,
+            &host.targets,
+            &host.options,
+            pipeline,
+            sources
+                .files
+                .iter()
+                .map(|input| (input.path.as_str(), input.fingerprint.as_str())),
+            outside::identities(&sources.outside),
+        )
+    });
+    record(host, pipeline, stats, key.as_deref()).await;
     let store = CacheCatalog::project().build();
     let fs = host.source_fs.as_ref();
     let name = inputs_name(&host.options);
-    let graph_key = key.as_deref().filter(|_| sources.is_some());
-    match sources {
+    match sources.filter(|_| key.is_some()) {
         Some(sources) => {
             let _ = store
                 .save_versioned(fs, &name, STAMP_VERSION, "inputs", &StampInputs { sources })
@@ -622,7 +631,7 @@ pub(crate) async fn record_session(
             let _ = fs.remove_file(&store.path(&name)).await;
         }
     }
-    super::partial::record_full(host, pipeline, graph_key).await;
+    super::partial::record_full(host, pipeline, key.as_deref()).await;
 }
 
 /// Newly verified times when the stamped outputs are intact. Keep the
