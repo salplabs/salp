@@ -213,7 +213,7 @@ function areaCommands(mode, area, offline) {
       for (const features of ['build,language', 'world']) {
         plan.push([
           'cargo',
-          'check',
+          'clippy',
           '-p',
           'salp_wasm',
           '--target',
@@ -221,7 +221,10 @@ function areaCommands(mode, area, offline) {
           '--no-default-features',
           '--features',
           features,
-          ...flags
+          ...flags,
+          '--',
+          '-D',
+          'warnings'
         ])
       }
       plan.push(protocol)
