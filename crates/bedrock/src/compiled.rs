@@ -60,6 +60,8 @@ pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
     // Every lightning cache compiles here, so an invalid declaration fails
     // the build rather than the first file of its type.
     let lightning = compile_lightning()?;
+    let data = salp_bedrock_data::BedrockDataHandle::current().map_err(|e| e.to_string())?;
+    crate::materials::MaterialLibrary::read_vanilla(&data)?;
     let catalog = crate::BedrockCatalog::bundled().map_err(|error| error.to_string())?;
     let instructions = crate::pack_spider::compile_instructions(&catalog)?;
     let groups =
@@ -175,6 +177,7 @@ pub fn check(data: &BedrockData) -> Result<(), String> {
             .text("bedrock/fileDefinition/script.json")
             .map_err(|error| error.to_string())?,
     )?;
+    crate::materials::MaterialLibrary::read_vanilla(data)?;
     Ok(())
 }
 

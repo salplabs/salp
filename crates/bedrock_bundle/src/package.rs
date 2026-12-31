@@ -144,12 +144,7 @@ mod tests {
         let mut unique = paths.clone();
         unique.dedup();
         assert_eq!(unique, paths, "paths are sorted and unique");
-        for required in [
-            "bedrock/studio/voxel/blockModels.json",
-            "bedrock/studio/voxel/specialModels.json",
-        ] {
-            assert!(paths.contains(&required.to_owned()), "{required}");
-        }
+        assert!(paths.contains(&"bedrock/studio/voxel/blockModels.json".to_owned()));
         // The IDE imports the particle and feature studios at build time.
         assert!(paths
             .iter()

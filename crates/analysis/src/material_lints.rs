@@ -23,7 +23,7 @@ pub(crate) fn checks(definition: &str) -> bool {
     definition == "material"
 }
 
-/// Vanilla's material names, lowercase: the current list and the snapshot's.
+/// Vanilla's material names, lowercase: the current list and those with looks.
 fn is_vanilla(names: &HashSet<String>, vanilla: &MaterialLibrary, name: &str) -> bool {
     names.contains(&name.to_ascii_lowercase()) || vanilla.contains(name)
 }
@@ -51,8 +51,7 @@ pub(crate) fn material_findings(
         });
     };
     let vanilla = MaterialLibrary::vanilla();
-    // The snapshot misses names newer than it: the entity schemas list
-    // theirs, and `particles_add` is the one particles gained.
+    // The looks end at 1.16.201: the entity schemas list newer names, and `particles_add` is the one particles gained.
     let names: HashSet<String> = catalog
         .values_for_schema_reference(
             "bedrock/schema/general/vanilla/material.json",
@@ -66,7 +65,7 @@ pub(crate) fn material_findings(
         Some(index) => MaterialLibrary::for_project(index, Some((path, root))),
         None => {
             let mut materials = vanilla.clone();
-            materials.read(root, true);
+            materials.read(root);
             materials
         }
     };

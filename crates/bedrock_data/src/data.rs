@@ -883,25 +883,18 @@ impl BedrockData {
             .map(|section| (&*section.name, section.decompressed()))
     }
 
-    /// Read the two object catalogs served by the vanilla block model request,
-    /// as their checked JSON text: hosts relay them without building a tree.
-    pub fn read_voxel_models(
-        &self,
-    ) -> Result<[Box<serde_json::value::RawValue>; 2], BedrockDataError> {
-        let read = |path: &str| {
-            let text = String::from_utf8(self.bytes(path)?.to_vec())
-                .map_err(|err| error(format!("{path}: {err}")))?;
-            let value = serde_json::value::RawValue::from_string(text)
-                .map_err(|err| error(format!("{path}: {err}")))?;
-            if !value.get().starts_with('{') {
-                return Err(error(format!("{path}: expected a JSON object")));
-            }
-            Ok(value)
-        };
-        Ok([
-            read("bedrock/studio/voxel/blockModels.json")?,
-            read("bedrock/studio/voxel/specialModels.json")?,
-        ])
+    /// The shapes of vanilla blocks, as their checked JSON text: hosts relay
+    /// them without building a tree.
+    pub fn read_block_models(&self) -> Result<Box<serde_json::value::RawValue>, BedrockDataError> {
+        let path = "bedrock/studio/voxel/blockModels.json";
+        let text = String::from_utf8(self.bytes(path)?.to_vec())
+            .map_err(|err| error(format!("{path}: {err}")))?;
+        let value = serde_json::value::RawValue::from_string(text)
+            .map_err(|err| error(format!("{path}: {err}")))?;
+        if !value.get().starts_with('{') {
+            return Err(error(format!("{path}: expected a JSON object")));
+        }
+        Ok(value)
     }
 
     /// The artifact the bundle compiler wrote under `name`.

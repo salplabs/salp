@@ -27,7 +27,7 @@ const TARGET_FILES: &[&str] = &[
     "minecraftVersions.json",
     "referenceKinds.json",
     "vanillaDefinitions.json",
-    "vanillaMaterials.json",
+    "vanillaMaterialLooks.json",
 ];
 
 /// The commit of the data this checkout builds from: `data.json`.

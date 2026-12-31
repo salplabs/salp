@@ -19,7 +19,27 @@ The schema is `schema/material/main.json`, and `salp_bedrock::materials` works o
 
 ## Vanilla materials
 
-Mojang doesn't publish them. `vanillaMaterials.json` describes those of 1.16.201, the newest version we found a full copy of. For newer materials we only know the name, so previews guess what they look like.
+Mojang doesn't publish them. Salp has a list of their names, grouped by how they look, in `vanillaMaterialLooks.json`. It covers the materials of 1.16.201. For newer ones we only know the name, so previews guess what they look like.
+
+A material without any looks is opaque and only shows its front. These are the looks:
+
+| Look | Meaning | Changed by |
+| --- | --- | --- |
+| `cutout` | Pixels are either there or not | `ALPHA_TEST` |
+| `blended` | Half-transparent pixels show what is behind them | `Blending` |
+| `additive` | If it's also `blended`, it brightens what is behind it instead | `blendDst` |
+| `doubleSided` | Faces show from behind too | `DisableCulling` |
+| `ignoresDepth` | It draws over things in front of it | `DisableDepthTest` |
+| `glows` | Pixels marked by the texture's alpha ignore lighting | `USE_EMISSIVE`, `USE_ONLY_EMISSIVE` |
+| `overlay` | It takes the overlay color, such as the red of hurt mobs | `USE_OVERLAY` |
+| `colorMask` | Pixels marked by the texture's alpha are dyed | `USE_COLOR_MASK`, `MULTI_COLOR_TINT` |
+| `layered` | It draws several textures over each other | `USE_MULTITEXTURE` and similar |
+| `scrolls` | Its texture moves | `USE_UV_ANIM` |
+| `glint` | It has the enchantment glint | `GLINT` |
+
+A project's material starts with the looks of its vanilla parent. The defines and states in the project's files then switch looks on or off. Other defines and states don't change the preview.
+
+Salp doesn't know which vanilla material inherits from which. If a project changes `entity`, only `entity` and the project's own materials that build on it change in Salp. In the game, vanilla's mobs may change too.
 
 ## Open questions
 

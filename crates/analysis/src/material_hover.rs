@@ -1,8 +1,9 @@
 //! Hover for entity and particle materials: where a material comes from,
-//! what it inherits and what it ends up drawing with.
+//! what it inherits and how it looks in the end.
 
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind};
-use salp_bedrock::materials::{MaterialKey, MaterialLibrary};
+use salp_bedrock::materials::{MaterialKey, MaterialLibrary, MaterialLook};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use crate::analysis::Analysis;
@@ -85,40 +86,51 @@ fn card(name: &str, details: &str, range: Option<lsp_types::Range>) -> Hover {
     }
 }
 
-fn code(items: &[String], separator: &str) -> String {
-    items
-        .iter()
-        .map(|item| format!("`{item}`"))
-        .collect::<Vec<_>>()
-        .join(separator)
+/// How a material with `looks` draws, in a few words.
+fn describe(looks: &BTreeSet<MaterialLook>) -> String {
+    let has = |look| looks.contains(&look);
+    let mut words = vec![match () {
+        () if has(MaterialLook::Blended) && has(MaterialLook::Additive) => "additive",
+        () if has(MaterialLook::Blended) => "blended",
+        () if has(MaterialLook::Cutout) => "cutout",
+        () => "opaque",
+    }];
+    words.extend(looks.iter().filter_map(|look| {
+        Some(match look {
+            MaterialLook::Cutout | MaterialLook::Blended | MaterialLook::Additive => return None,
+            MaterialLook::DoubleSided => "double-sided",
+            MaterialLook::IgnoresDepth => "ignores depth",
+            MaterialLook::Glows => "glows",
+            MaterialLook::Overlay => "takes the overlay color",
+            MaterialLook::ColorMask => "tinted by a color mask",
+            MaterialLook::Layered => "several textures",
+            MaterialLook::Scrolls => "moving texture",
+            MaterialLook::Glint => "enchantment glint",
+        })
+    }));
+    words.join(", ")
 }
 
-/// What `name` resolves to; `None` when Salp has no definition of it.
+/// What `name` resolves to; `None` when Salp doesn't know how it looks.
 fn details(materials: &MaterialLibrary, name: &str) -> Option<String> {
     let material = materials.resolve(name)?;
     let mut lines = Vec::new();
     if !material.inherits.is_empty() {
-        lines.push(format!("Inherits {}", code(&material.inherits, " → ")));
+        let parents: Vec<_> = material
+            .inherits
+            .iter()
+            .map(|parent| format!("`{parent}`"))
+            .collect();
+        lines.push(format!("Inherits {}", parents.join(" → ")));
     }
     if let Some(parent) = &material.unknown_parent {
         lines.push(format!(
             "Salp has no definition of its parent `{parent}`, so this may be incomplete."
         ));
     }
-    if !material.defines.is_empty() {
-        lines.push(format!("Defines: {}", code(&material.defines, " ")));
-    }
-    if !material.states.is_empty() {
-        lines.push(format!("States: {}", code(&material.states, " ")));
-    }
-    if material.states.iter().any(|state| state == "Blending") {
-        lines.push(format!(
-            "Blending: material × `{}` + behind × `{}`",
-            material.blend_src, material.blend_dst
-        ));
-    }
+    lines.push(format!("Look: {}", describe(&material.looks)));
     if !materials.defined_by_project(name) {
-        lines.push("*As vanilla defined it in 1.16.201; newer versions may differ.*".into());
+        lines.push("*As in vanilla 1.16.201; newer versions may differ.*".into());
     }
     Some(lines.join("\n\n"))
 }

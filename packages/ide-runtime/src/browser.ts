@@ -138,11 +138,7 @@ export {
   type VanillaFile,
   type VanillaText
 } from './knowledge'
-export {
-  classifyBedrockFile,
-  requestVanillaBlockModels,
-  type VanillaBlockModelCatalog
-} from './bedrockCatalog'
+export { classifyBedrockFile, requestVanillaBlockModels } from './bedrockCatalog'
 export type { WorldBlocks } from './worldBlockLibraryColumns'
 export {
   removeStorage,

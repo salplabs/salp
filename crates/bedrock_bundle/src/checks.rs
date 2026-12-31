@@ -8,6 +8,12 @@ use std::collections::BTreeMap;
 /// How a schema names a file of the data by its path.
 const URLS: [&str; 2] = ["file:///data/", "/data/"];
 
+/// What a shape of a block, and one of its boxes, can have.
+const SHAPE_MEMBERS: &[&str] = &["like", "move", "textures", "textureSize", "boxes"];
+const BOX_MEMBERS: &[&str] = &[
+    "box", "texture", "faces", "unfold", "mirror", "grow", "inside", "rotation", "around",
+];
+
 pub(crate) struct Authored(BTreeMap<String, JsonDocument>);
 
 /// The line and column of `offset`, both from 1.
@@ -127,6 +133,7 @@ impl Authored {
             }
         }
         self.check_versions(&mut errors);
+        self.check_shapes(&mut errors);
         if errors.is_empty() {
             Ok(())
         } else {
@@ -210,6 +217,61 @@ impl Authored {
             if formats.last().and_then(|format| format.as_str()) != preview.as_str() {
                 let message = format!("the preview version must be the last of {formats_path}");
                 error(&latest_path, preview, message);
+            }
+        }
+    }
+
+    /// The app expands the shapes of blocks when it starts, so a mistake has to
+    /// show up here: a member it wouldn't read, or a shape that leads nowhere.
+    fn check_shapes(&self, errors: &mut Vec<String>) {
+        let path = format!("{TARGET}/studio/voxel/blockModels.json");
+        let Some(document) = self.0.get(&path) else {
+            // Loading the data names what is missing.
+            return;
+        };
+        let Some(shapes) = document.root().and_then(JsonNode::as_object) else {
+            errors.push(format!("{path}: expected a JSON object"));
+            return;
+        };
+        let mut error = |node: JsonNode<'_>, message: String| {
+            errors.push(at(&path, document.source(), node.span().start, message));
+        };
+        for (_, shape) in shapes.iter() {
+            // An entry with bones is a Bedrock geometry.
+            if shape.get("bones").is_some() {
+                continue;
+            }
+            let boxes = shape.get("boxes").and_then(JsonNode::as_array);
+            let boxes: Vec<_> = boxes.into_iter().flat_map(|boxes| boxes.iter()).collect();
+            let known = std::iter::once((shape, SHAPE_MEMBERS))
+                .chain(boxes.iter().map(|node| (*node, BOX_MEMBERS)));
+            for (node, members) in known {
+                let object = node.as_object();
+                for (name, value) in object.into_iter().flat_map(|object| object.iter()) {
+                    if !members.contains(&name) {
+                        error(value, format!("a shape has no `{name}`"));
+                    }
+                }
+            }
+            for node in boxes {
+                let sides = node.get("box").and_then(JsonNode::as_array);
+                if sides.is_none_or(|sides| sides.iter().filter_map(JsonNode::as_f64).count() != 6)
+                {
+                    error(node, "write `box` as six numbers".into());
+                }
+            }
+            let (mut base, mut steps) = (shape, 0);
+            while let Some(like) = base.get("like") {
+                let Some(next) = like.as_str().and_then(|name| shapes.get(name)) else {
+                    error(like, "no shape has this name".into());
+                    break;
+                };
+                steps += 1;
+                if next.get("bones").is_some() || steps > shapes.len() {
+                    error(like, "a shape can only be like another shape".into());
+                    break;
+                }
+                base = next;
             }
         }
     }
@@ -388,6 +450,29 @@ mod tests {
             (r#"["1.9.0"]"#, "must be the last"),
         ] {
             let error = check(latest, formats);
+            assert!(error.contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn shapes_have_known_members_and_an_existing_base() {
+        let check = |shape: &str| {
+            let models = format!(
+                "{{\"geo\": {{\"bones\": []}},\n\"cube\": {{\"boxes\": [{{\"box\": [0, 0, 0, 1, 1, 1]}}]}},\n\"a\": {shape}}}"
+            );
+            errors(&[("bedrock/studio/voxel/blockModels.json", &models)])
+        };
+        assert_eq!(check(r#"{"like": "cube", "textures": {"*": "a"}}"#), "");
+        for (shape, message) in [
+            (r#"{"texture": "a"}"#, "a shape has no `texture`"),
+            (r#"{"boxes": [{"box": [0, 0, 0, 1, 1]}]}"#, "six numbers"),
+            (r#"{"boxes": [{"size": 1}]}"#, "a shape has no `size`"),
+            (r#"{"like": "b"}"#, "no shape has this name"),
+            (r#"{"like": "geo"}"#, "like another shape"),
+            (r#"{"like": "a"}"#, "like another shape"),
+        ] {
+            let error = check(shape);
+            assert!(error.contains("blockModels.json:3:"), "{error}");
             assert!(error.contains(message), "{error}");
         }
     }

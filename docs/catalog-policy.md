@@ -71,8 +71,4 @@ It only guesses: `stone` is a block, an item and a texture. Either give the fiel
 
 ## Block shapes
 
-`bedrock/studio/voxel/blockModels.json` describes block shapes and is written by hand. `specialModels.json` holds blocks such as chests and signs. It is generated from Minecraft Java:
-
-```sh
-node apps/ide/build/importVoxelModels.mjs <1.21.4 client.jar> <bedrock-samples folder> <1.21.9 client.jar>
-```
+`bedrock/studio/voxel/blockModels.json` holds the shapes of all vanilla blocks that aren't simple cubes. We write them ourselves. Never copy or convert a model from Minecraft Java or from Mojang's packs. The [format](https://github.com/salplabs/data/blob/main/bedrock/studio/README.md#block-shapes) is described next to the file.

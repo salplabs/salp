@@ -1289,17 +1289,16 @@ mod tests {
         let raw =
             |text: &str| RawJson(serde_json::value::RawValue::from_string(text.into()).unwrap());
         let response = Response::Language(LanguageResponse::BlockModels {
-            geometries: raw(r#"{"b":1,"a":[2]}"#),
-            templates: raw("{}"),
+            models: raw(r#"{"b":1,"a":[2]}"#),
         });
         let frame = frame::encode(&response).unwrap();
         let json = std::str::from_utf8(&frame[4..]).unwrap();
-        assert!(json.contains(r#""geometries":{"b":1,"a":[2]}"#), "{json}");
+        assert!(json.contains(r#""models":{"b":1,"a":[2]}"#), "{json}");
         let decoded: Response = frame::decode(&frame).unwrap();
-        let Response::Language(LanguageResponse::BlockModels { geometries, .. }) = decoded else {
+        let Response::Language(LanguageResponse::BlockModels { models }) = decoded else {
             panic!("expected block models");
         };
-        assert_eq!(geometries.0.get(), r#"{"b":1,"a":[2]}"#);
+        assert_eq!(models.0.get(), r#"{"b":1,"a":[2]}"#);
     }
 
     struct FsOnly;

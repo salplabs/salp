@@ -1552,7 +1552,7 @@ fn material_files_accept_their_version_and_check_their_materials() {
 }
 
 #[test]
-fn material_files_accept_what_vanilla_and_the_docs_use() {
+fn material_files_accept_what_the_docs_use() {
     let catalog = catalog();
     let schema = catalog.resolve_schema("material", None).unwrap();
     // Ignored keys and defines only warn.
@@ -1579,15 +1579,6 @@ fn material_files_accept_what_vanilla_and_the_docs_use() {
         let findings = errors(&file);
         assert!(findings.is_empty(), "{findings:?}");
     }
-    let vanilla: Value = serde_json::from_str(
-        &salp_bedrock_data::bedrock_data()
-            .unwrap()
-            .text("bedrock/vanillaMaterials.json")
-            .unwrap(),
-    )
-    .unwrap();
-    let findings = errors(&vanilla["materials"]);
-    assert!(findings.is_empty(), "{findings:?}");
     for rejected in [
         json!({"states": ["DisableCuling"]}),
         json!({"-states": ["DisableCuling"]}),

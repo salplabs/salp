@@ -170,7 +170,7 @@ pub fn compile(source: &Path, version: &str, frame: Frame) -> io::Result<Compile
     // Read the bundle back as hosts will, through every owner's decoders.
     let written =
         BedrockData::from_versioned_bundle(bytes.clone().into(), version).map_err(invalid)?;
-    written.read_voxel_models().map_err(invalid)?;
+    written.read_block_models().map_err(invalid)?;
     for pass in PASSES {
         (pass.check)(&written).map_err(|error| invalid(format!("{}: {error}", pass.owner)))?;
     }

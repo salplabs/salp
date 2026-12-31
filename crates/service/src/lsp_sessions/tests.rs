@@ -2703,8 +2703,12 @@ fn materials_resolve_over_vanilla_with_unsaved_edits() {
             .unwrap()
     };
     let ghost = find("ghost");
-    assert!(ghost.project && ghost.states.contains(&"Blending".to_owned()));
-    assert_eq!(ghost.blend_dst, "One");
+    assert!(ghost.project);
+    let additive = [
+        salp_protocol::MaterialLook::Blended,
+        salp_protocol::MaterialLook::Additive,
+    ];
+    assert!(ghost.looks.is_superset(&additive.into()));
     assert!(!find("entity_alphablend").project);
 }
 

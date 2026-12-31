@@ -77,7 +77,7 @@ async fn run(cli: Cli) -> Result<()> {
                 .into_diagnostic()?;
             salp_bedrock_catalog::BedrockCatalog::bundled().into_diagnostic()?;
             salp_mcfunction::CommandCatalog::bundled().into_diagnostic()?;
-            data.read_voxel_models().into_diagnostic()?;
+            data.read_block_models().into_diagnostic()?;
             salp_bedrock_data::pack_definitions().into_diagnostic()?;
             salp_bedrock_data::experimental_gameplay_definitions().into_diagnostic()?;
             salp_bedrock_data::format_versions().into_diagnostic()?;
