@@ -877,7 +877,8 @@ impl ProjectBuildHost {
     /// Prepare a fresh session's first build when only some sources changed
     /// since the last recorded build: those and their dependents, without
     /// reading the rest. `None` when it has to build everything, including
-    /// when a rebuilt output would land where a module it didn't rebuild writes.
+    /// when a rebuilt output would land where a module it didn't rebuild writes,
+    /// or when a source changed after the changed ones were found.
     #[cfg(not(target_arch = "wasm32"))]
     async fn prepare_partial(
         &mut self,
@@ -911,6 +912,7 @@ impl ProjectBuildHost {
         if crate::build::partial::collides(&self.inner, &plan)
             || crate::build::partial::reaches_unloaded(&self.inner, &plan)
             || crate::build::partial::omits(&self.inner, &plan)
+            || crate::build::partial::outdated(&self.inner, &plan)
         {
             self.inner.discard_pending_output();
             self.inner.mark_cold();
