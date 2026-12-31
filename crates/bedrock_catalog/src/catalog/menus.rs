@@ -718,6 +718,9 @@ impl BedrockCatalog {
         if runs > 1 {
             matches.merge();
         }
+        if let Some(query) = &typed.query {
+            matches.score_records(query);
+        }
         Ok(matches)
     }
 
@@ -845,9 +848,10 @@ impl BedrockCatalog {
 }
 
 impl PropertyMatches {
-    /// Adds the entries whose slots hold and whose names fit, as a sorted run.
+    /// Adds the entries whose slots hold and whose names can fit, as a sorted
+    /// run for [`Self::score_records`].
     fn match_entries(&mut self, entries: &[u32], slots: &Slots, table: u32, typed: &Typed<'_>) {
-        // Whether the name at hand has an entry, and its match if it fits.
+        // Whether the name at hand has an entry, and a place in the run.
         let mut taken = false;
         let mut matched = false;
         let own = self.menus(table);
@@ -875,28 +879,37 @@ impl PropertyMatches {
             taken = true;
             let at = entry & (table::RECORD | table::COMMON | table::REQUIRED) | table;
             let is_common = at & table::COMMON != 0;
-            let place = entry & table::RECORD;
+            let place = (entry & table::RECORD) as usize;
             // Most names lack a letter, and need not be read to know that.
-            if let Some(letters) = letters[usize::from(is_common)].get(place as usize) {
+            if let Some(letters) = letters[usize::from(is_common)].get(place) {
                 if typed.letters & !letters != 0 {
                     continue;
                 }
             }
-            let record = if is_common { common } else { own }.record(place);
-            let score = match &typed.query {
-                None => 0,
-                Some(query) => match query.score(record.name()) {
-                    Some(score) => score,
-                    None => continue,
-                },
-            };
-            let hidden = record.flags() & table::HIDDEN != 0;
             matched = true;
+            let record = if is_common { common } else { own }.record(place as u32);
+            let hidden = record.flags() & table::HIDDEN != 0;
             self.found.push(Match {
-                score,
+                score: 0,
                 at: at | if hidden { HIDDEN } else { 0 },
             });
         }
+    }
+
+    /// Scores the records, once where several menus had a name, and drops
+    /// those that do not fit.
+    fn score_records(&mut self, query: &FuzzyQuery<'_>) {
+        let mut found = std::mem::take(&mut self.found);
+        found.retain_mut(|found| {
+            // Names of the project have their score.
+            if found.at & LIVE != 0 {
+                return true;
+            }
+            let score = query.score(self.name(found.at));
+            found.score = score.unwrap_or_default();
+            score.is_some()
+        });
+        self.found = found;
     }
 }
 
