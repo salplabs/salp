@@ -1,4 +1,14 @@
-import type { LanguageRequest } from '@salpland/protocol'
+import {
+  EDITOR_BINARY,
+  EDITOR_COMMAND_COLORS,
+  EDITOR_COMMAND_COMPLETION,
+  EDITOR_COMMAND_EDIT,
+  EDITOR_COMMAND_HEADER,
+  EDITOR_COMMAND_ID,
+  EDITOR_COMMAND_KIND,
+  EDITOR_COMMAND_URI_LENGTH,
+  type LanguageRequest
+} from '@salpland/protocol'
 import { decodeBatch } from './lspBinary'
 import type { ConnectLink, LinkEvents, LspLink, Position, Range } from './lspLink'
 import type { MessageInfo } from '@salpland/pegea-lsp'
@@ -28,9 +38,10 @@ const HEADER = 32
 const KIND = {
   /** A JSON-RPC message. `lane` says what it means for others, `request` whom it is about. */
   message: 0,
-  edit: 1,
-  tokens: 2,
-  complete: 3,
+  /** These three are the kinds of the engine. */
+  edit: EDITOR_COMMAND_EDIT,
+  tokens: EDITOR_COMMAND_COLORS,
+  complete: EDITOR_COMMAND_COMPLETION,
   /** The text is the URI that the document stands for until it is forgotten. */
   open: 4,
   close: 5,
@@ -315,13 +326,13 @@ export function serveEditorPort(
 
   /** The binary command of the engine, which names the file by its URI. */
   function command(kind: number, header: Uint8Array, uri: Uint8Array, text: Uint8Array) {
-    const at = 26 + uri.length
+    const at = EDITOR_COMMAND_HEADER + uri.length
     const bytes = new Uint8Array(at + text.length)
-    bytes[0] = 255
-    bytes[1] = kind
-    bytes.set(header, 2)
-    new DataView(bytes.buffer).setUint32(22, uri.length, true)
-    bytes.set(uri, 26)
+    bytes[0] = EDITOR_BINARY
+    bytes[EDITOR_COMMAND_KIND] = kind
+    bytes.set(header, EDITOR_COMMAND_ID)
+    new DataView(bytes.buffer).setUint32(EDITOR_COMMAND_URI_LENGTH, uri.length, true)
+    bytes.set(uri, EDITOR_COMMAND_HEADER)
     bytes.set(text, at)
     return bytes
   }
@@ -337,7 +348,7 @@ export function serveEditorPort(
       const from = at + HEADER
       const next = from + view.getUint32(at + 28, true)
       const text = bytes.subarray(from, next)
-      // Version or request and the range keep their order.
+      // The engine has version or request and the range in the same order, before the length.
       const header = bytes.subarray(at + 8, at + 28)
       at = next
       switch (kind) {

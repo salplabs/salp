@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+pub mod editor_wire;
+
 /// Image formats Bedrock reads for a texture, in the order a reference
 /// without an extension resolves them. One list for packs, previews and the
 /// IDE (exported as `IMAGE_EXTENSIONS` in `@salpland/protocol`).

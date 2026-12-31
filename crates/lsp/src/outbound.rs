@@ -1,5 +1,6 @@
 //! Outbound JSON-RPC messages, as values or already encoded.
 
+use salp_editor_types::editor_wire::*;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -24,7 +25,7 @@ impl Outbound {
         Self(Message::Json(json))
     }
 
-    /// Service protocol 74. Most viewports fit one byte per integer.
+    /// An answer of [`salp_editor_types::editor_wire`]. Most viewports fit one byte per integer.
     pub(crate) fn colors(id: u32, data: &[u32]) -> Self {
         let max = data.iter().copied().max().unwrap_or(0);
         let width = if max <= 255 {
@@ -34,12 +35,13 @@ impl Outbound {
         } else {
             4
         };
-        // Service blobs are eight-byte aligned. Keep u32 payloads aligned too.
-        let header = if width == 4 { 8 } else { 6 };
-        let mut bytes = Vec::with_capacity(header + data.len() * width);
-        bytes.extend([255, width as u8]);
-        bytes.extend(id.to_le_bytes());
-        bytes.resize(header, 0);
+        let mut header = [0; EDITOR_COLORS_WIDE_HEADER];
+        header[0] = EDITOR_BINARY;
+        header[EDITOR_ANSWER_KIND] = width as u8;
+        header[EDITOR_ANSWER_ID..][..4].copy_from_slice(&id.to_le_bytes());
+        let header = &header[..colors_header(width as u8)];
+        let mut bytes = Vec::with_capacity(header.len() + data.len() * width);
+        bytes.extend_from_slice(header);
         match width {
             1 => bytes.extend(data.iter().map(|&n| n as u8)),
             2 => {
@@ -87,10 +89,11 @@ impl Outbound {
         match self.0 {
             Message::Value(value) => value,
             Message::Colors(bytes) => {
-                let id = u32::from_le_bytes(bytes[2..6].try_into().unwrap());
-                let header = if bytes[1] == 4 { 8 } else { 6 };
-                let data = bytes[header..]
-                    .chunks_exact(bytes[1] as usize)
+                let id = bytes[EDITOR_ANSWER_ID..][..4].try_into().unwrap();
+                let id = u32::from_le_bytes(id);
+                let width = bytes[EDITOR_ANSWER_KIND];
+                let data = bytes[colors_header(width)..]
+                    .chunks_exact(width.into())
                     .map(|word| {
                         let mut n = [0; 4];
                         n[..word.len()].copy_from_slice(word);
@@ -102,6 +105,15 @@ impl Outbound {
             // Only `Encoding::Json` builds these, from serialized messages.
             Message::Json(json) => serde_json::from_str(&json).expect("outbound json"),
         }
+    }
+}
+
+/// Service blobs are aligned to eight bytes. This aligns integers of four too.
+fn colors_header(width: u8) -> usize {
+    if width == 4 {
+        EDITOR_COLORS_WIDE_HEADER
+    } else {
+        EDITOR_COLORS_HEADER
     }
 }
 
@@ -131,16 +143,29 @@ impl Encoding {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::tests::{bytes, differs, examples};
+
+    #[test]
+    fn color_answers_are_the_example_messages() {
+        for case in examples("colorsAnswer") {
+            let data: Vec<u32> = serde_json::from_value(case["data"].clone()).unwrap();
+            let data = data.repeat(case["times"].as_u64().unwrap_or(1) as usize);
+            let answer = Outbound::colors(case["id"].as_u64().unwrap() as u32, &data);
+            let packed = answer.into_editor_bytes();
+            assert!(packed == bytes(&case), "{}", differs(&case));
+        }
+    }
+
     #[test]
     fn color_answers_use_the_narrowest_lossless_aligned_width() {
         for (n, width) in [(255, 1), (256, 2), (65535, 2), (65536, 4), (u32::MAX, 4)] {
             let words = [0, n, 1, 2, 0];
             let message = Outbound::colors(u32::MAX, &words);
             let bytes = message.clone().into_editor_bytes();
-            assert_eq!(bytes[1], width);
+            assert_eq!(bytes[EDITOR_ANSWER_KIND], width);
             assert_eq!(
                 bytes.len(),
-                if width == 4 { 8 } else { 6 } + 5 * usize::from(width)
+                colors_header(width) + words.len() * usize::from(width)
             );
             let value = message.into_value();
             assert_eq!(value["id"], u32::MAX);

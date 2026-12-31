@@ -1604,9 +1604,8 @@ sessionId: string | null, query: LanguageQuery, };
 
 export type LspSendRequest = { sessionId: string,
 /**
- * UTF-8 JSON-RPC or 0xff, kind (1 edit or 2 range), six LE u32s
- * (version/request ID, start and end line/column, URI length),
- * UTF-8 URI and, only for edits, UTF-8 replacement text.
+ * JSON-RPC in UTF-8, or a binary edit or request for colors or a
+ * completion menu, as [`editor_wire`] describes it.
  */
 messages: Array<Uint8Array>, };
 
@@ -2473,6 +2472,38 @@ export const WORLD_GENERATORS = ["void","superflat"] as const satisfies readonly
 
 /** Image formats Bedrock reads for a texture, in resolution order (`salp_editor_types::IMAGE_EXTENSIONS`). */
 export const IMAGE_EXTENSIONS = ["png","tga","jpg","jpeg"] as const
+
+// Layout of the binary editor messages, as `salp_protocol::editor_wire` describes it.
+export const EDITOR_BINARY = 255 as const
+export const EDITOR_COMMAND_KIND = 1 as const
+export const EDITOR_COMMAND_ID = 2 as const
+export const EDITOR_COMMAND_START_LINE = 6 as const
+export const EDITOR_COMMAND_START_CHARACTER = 10 as const
+export const EDITOR_COMMAND_END_LINE = 14 as const
+export const EDITOR_COMMAND_END_CHARACTER = 18 as const
+export const EDITOR_COMMAND_URI_LENGTH = 22 as const
+export const EDITOR_COMMAND_HEADER = 26 as const
+export const EDITOR_COMMAND_EDIT = 1 as const
+export const EDITOR_COMMAND_COLORS = 2 as const
+export const EDITOR_COMMAND_COMPLETION = 3 as const
+export const EDITOR_ANSWER_KIND = 1 as const
+export const EDITOR_ANSWER_ID = 2 as const
+export const EDITOR_COLORS_HEADER = 6 as const
+export const EDITOR_COLORS_WIDE_HEADER = 8 as const
+export const EDITOR_COLORS_WORDS = 5 as const
+export const EDITOR_MENU = 3 as const
+export const EDITOR_MENU_FLAGS = 6 as const
+export const EDITOR_MENU_HANDLE = 8 as const
+export const EDITOR_MENU_COUNT = 16 as const
+export const EDITOR_MENU_SHAPES_LENGTH = 20 as const
+export const EDITOR_MENU_HEADER = 24 as const
+export const EDITOR_MENU_INCOMPLETE = 1 as const
+export const EDITOR_MENU_SORTED = 2 as const
+export const EDITOR_MENU_COLUMNS = 4 as const
+export const EDITOR_MENU_SHAPE = 0 as const
+export const EDITOR_MENU_LABEL_END = 1 as const
+export const EDITOR_MENU_DETAIL_START = 2 as const
+export const EDITOR_MENU_DETAIL_END = 3 as const
 
 /** Where Salp keeps each storage area (`salp_protocol::StorageArea::info`). */
 export const STORAGE_AREAS = {

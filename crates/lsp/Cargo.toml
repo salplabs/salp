@@ -16,6 +16,7 @@ salp_analysis.workspace = true
 salp_fs.workspace = true
 salp_workspace.workspace = true
 salp_project_config.workspace = true
+salp_editor_types.workspace = true
 camino.workspace = true
 futures-util.workspace = true
 lsp-types.workspace = true

@@ -1,11 +1,13 @@
-//! The frequent messages in a language-service frame. JSON-RPC is
-//! still accepted, including for mixed ordered batches and extension calls.
+//! The frequent messages in a language-service frame, which
+//! [`salp_editor_types::editor_wire`] describes. JSON-RPC is still accepted,
+//! including for mixed ordered batches and extension calls.
 use crate::{Dispatcher, Language, Outbound};
 use lsp_types::{
     CompletionContext, CompletionParams, CompletionTriggerKind, DidChangeTextDocumentParams,
     Position, Range, TextDocumentContentChangeEvent, TextDocumentIdentifier,
     TextDocumentPositionParams, VersionedTextDocumentIdentifier,
 };
+use salp_editor_types::editor_wire::*;
 use serde_json::Value;
 
 const COMPLETION: &str = "textDocument/completion";
@@ -47,26 +49,35 @@ impl EditorMessage {
         fn invalid() -> serde_json::Error {
             <serde_json::Error as serde::de::Error>::custom("invalid editor command")
         }
-        if bytes.first() != Some(&255) {
+        if bytes.first() != Some(&EDITOR_BINARY) {
             return serde_json::from_slice(bytes).map(Self::Rpc);
         }
-        let header = bytes.get(..26).ok_or_else(invalid)?;
+        let (header, rest) = bytes
+            .split_first_chunk::<EDITOR_COMMAND_HEADER>()
+            .ok_or_else(invalid)?;
         let word = |i: usize| u32::from_le_bytes(header[i..i + 4].try_into().unwrap());
         let range = Range::new(
-            Position::new(word(6), word(10)),
-            Position::new(word(14), word(18)),
+            Position::new(
+                word(EDITOR_COMMAND_START_LINE),
+                word(EDITOR_COMMAND_START_CHARACTER),
+            ),
+            Position::new(
+                word(EDITOR_COMMAND_END_LINE),
+                word(EDITOR_COMMAND_END_CHARACTER),
+            ),
         );
-        let (raw, text) = bytes[26..]
-            .split_at_checked(word(22) as usize)
+        let (raw, text) = rest
+            .split_at_checked(word(EDITOR_COMMAND_URI_LENGTH) as usize)
             .ok_or_else(invalid)?;
         let uri = crate::escape_non_ascii_uri(std::str::from_utf8(raw).map_err(|_| invalid())?)
             .parse()
             .map_err(|_| invalid())?;
-        match header[1] {
-            1 => Ok(Self::Edit(DidChangeTextDocumentParams {
+        let id = word(EDITOR_COMMAND_ID);
+        match header[EDITOR_COMMAND_KIND] {
+            EDITOR_COMMAND_EDIT => Ok(Self::Edit(DidChangeTextDocumentParams {
                 text_document: VersionedTextDocumentIdentifier {
                     uri,
-                    version: word(2) as i32,
+                    version: id as i32,
                 },
                 content_changes: vec![TextDocumentContentChangeEvent {
                     range: Some(range),
@@ -74,14 +85,10 @@ impl EditorMessage {
                     text: std::str::from_utf8(text).map_err(|_| invalid())?.to_owned(),
                 }],
             })),
-            2 if text.is_empty() => Ok(Self::Colors {
-                id: word(2),
-                uri,
-                range,
-            }),
+            EDITOR_COMMAND_COLORS if text.is_empty() => Ok(Self::Colors { id, uri, range }),
             // The end of the range has the kind and character of the trigger.
-            3 if text.is_empty() => Ok(Self::Completion {
-                id: word(2),
+            EDITOR_COMMAND_COMPLETION if text.is_empty() => Ok(Self::Completion {
+                id,
                 params: CompletionParams {
                     text_document_position: TextDocumentPositionParams {
                         text_document: TextDocumentIdentifier { uri },
@@ -183,3 +190,7 @@ impl Dispatcher {
         replies.into_iter().map(EditorReply::Rpc).collect()
     }
 }
+
+#[cfg(test)]
+#[path = "editor_messages_tests.rs"]
+pub(crate) mod tests;

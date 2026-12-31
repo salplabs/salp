@@ -103,7 +103,7 @@ mod world_requests;
 pub use world_requests::*;
 mod world;
 pub use salp_editor_types::{
-    is_image_extension, JsonEditorDiagnostic, JsonEditorModel, SchemaReferencePlace,
+    editor_wire, is_image_extension, JsonEditorDiagnostic, JsonEditorModel, SchemaReferencePlace,
     IMAGE_EXTENSIONS,
 };
 pub use world::*;

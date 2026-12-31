@@ -5369,6 +5369,7 @@ dependencies = [
  "salp_analysis",
  "salp_bedrock_catalog",
  "salp_bedrock_data",
+ "salp_editor_types",
  "salp_extension_host",
  "salp_fs",
  "salp_json",

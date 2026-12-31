@@ -35,7 +35,9 @@ The options are explained in `crates/lsp/examples/typing_latency.rs`.
 
 ## Binary messages
 
-Edits, colors and completion lists travel between our own apps and the server as small binary messages, which saves writing and reading JSON on every key press. `crates/protocol/src/language.rs` describes them. Every other client gets ordinary JSON.
+Edits, colors and completion lists travel between our own apps and the server as small binary messages, which saves writing and reading JSON on every key press. Every other client gets ordinary JSON.
+
+`crates/editor_types/src/editor_wire.rs` describes them, holds every number of their layout and says how to add a field or a kind. Rust and TypeScript both test against the examples in `crates/lsp/tests/editor_messages`.
 
 ## Completion in the editor
 

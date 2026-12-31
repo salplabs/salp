@@ -1,25 +1,13 @@
 //! A completion menu for editor sessions, which ask with a binary command.
 //! Every other client gets the standard list from [`CompletionReply::body`].
 //!
-//! Items of a menu differ in their label and detail. The rest is one of a few
-//! shapes, written once as JSON. Integers are little endian, and text lengths
-//! count UTF-16 units, so a client decodes all text at once and slices it:
-//!
-//! | Bytes | |
-//! | --- | --- |
-//! | 0..2 | 255, 3 |
-//! | 2..6 | request id |
-//! | 6 | 1: incomplete, 2: already in the order a client sorts items in |
-//! | 8..16 | handle for resolving |
-//! | 16..20 | number of items |
-//! | 20..24 | bytes of the shapes |
-//! | then | for all items: shape, label end, detail start, detail end (`u32`) |
-//! | then | shapes, labels, details |
+//! [`salp_editor_types::editor_wire`] describes its layout.
 
 use super::{opens_completion_slot, opens_slot, trigger_suggest_command, CompletionReply};
 use crate::Language;
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, TextEdit};
 use salp_analysis::{CompletionItems, PropertyMenu};
+use salp_editor_types::editor_wire::*;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
@@ -49,10 +37,8 @@ struct Shape<'a> {
 }
 
 struct Menu<'a> {
-    shape_of: Vec<u32>,
-    label_ends: Vec<u32>,
-    detail_starts: Vec<u32>,
-    detail_ends: Vec<u32>,
+    /// Shape, label end, detail start and detail end of every item.
+    columns: [Vec<u32>; EDITOR_MENU_COLUMNS],
     shapes: Vec<u8>,
     shape_count: u32,
     labels: String,
@@ -66,10 +52,7 @@ struct Menu<'a> {
 impl<'a> Menu<'a> {
     fn new(count: usize) -> Self {
         Self {
-            shape_of: Vec::with_capacity(count),
-            label_ends: Vec::with_capacity(count),
-            detail_starts: Vec::with_capacity(count),
-            detail_ends: Vec::with_capacity(count),
+            columns: std::array::from_fn(|_| Vec::with_capacity(count)),
             shapes: vec![b'['],
             shape_count: 0,
             labels: String::with_capacity(count.min(512) * 24),
@@ -90,10 +73,10 @@ impl<'a> Menu<'a> {
     }
 
     fn push(&mut self, shape: u32, label: &str, detail: Option<&'a str>) {
-        self.shape_of.push(shape);
+        self.columns[EDITOR_MENU_SHAPE].push(shape);
         self.labels.push_str(label);
         self.label_end += utf16_length(label);
-        self.label_ends.push(self.label_end);
+        self.columns[EDITOR_MENU_LABEL_END].push(self.label_end);
         let detail = detail.unwrap_or_default();
         if detail != self.last_detail.0 {
             self.last_detail = (detail, self.detail_end);
@@ -101,9 +84,9 @@ impl<'a> Menu<'a> {
             self.detail_end += utf16_length(detail);
         }
         let start = self.last_detail.1;
-        self.detail_starts.push(start);
+        self.columns[EDITOR_MENU_DETAIL_START].push(start);
         // The last detail is also the last text.
-        self.detail_ends.push(if detail.is_empty() {
+        self.columns[EDITOR_MENU_DETAIL_END].push(if detail.is_empty() {
             start
         } else {
             self.detail_end
@@ -112,21 +95,21 @@ impl<'a> Menu<'a> {
 
     fn finish(mut self, id: u32, flags: u8, handle: u64) -> Vec<u8> {
         self.shapes.push(b']');
-        let count = self.shape_of.len();
-        let size = 24 + count * 16 + self.shapes.len() + self.labels.len() + self.details.len();
-        let mut out = Vec::with_capacity(size);
-        out.extend_from_slice(&[255, 3]);
-        out.extend_from_slice(&id.to_le_bytes());
-        out.extend_from_slice(&[flags, 0]);
-        out.extend_from_slice(&handle.to_le_bytes());
-        out.extend_from_slice(&(count as u32).to_le_bytes());
-        out.extend_from_slice(&(self.shapes.len() as u32).to_le_bytes());
-        for column in [
-            &self.shape_of,
-            &self.label_ends,
-            &self.detail_starts,
-            &self.detail_ends,
-        ] {
+        let count = self.columns[EDITOR_MENU_SHAPE].len();
+        let mut header = [0; EDITOR_MENU_HEADER];
+        header[0] = EDITOR_BINARY;
+        header[EDITOR_ANSWER_KIND] = EDITOR_MENU;
+        header[EDITOR_ANSWER_ID..][..4].copy_from_slice(&id.to_le_bytes());
+        header[EDITOR_MENU_FLAGS] = flags;
+        header[EDITOR_MENU_HANDLE..][..8].copy_from_slice(&handle.to_le_bytes());
+        header[EDITOR_MENU_COUNT..][..4].copy_from_slice(&(count as u32).to_le_bytes());
+        header[EDITOR_MENU_SHAPES_LENGTH..][..4]
+            .copy_from_slice(&(self.shapes.len() as u32).to_le_bytes());
+        let columns = count * EDITOR_MENU_COLUMNS * size_of::<u32>();
+        let texts = self.shapes.len() + self.labels.len() + self.details.len();
+        let mut out = Vec::with_capacity(EDITOR_MENU_HEADER + columns + texts);
+        out.extend_from_slice(&header);
+        for column in &self.columns {
             out.extend(column.iter().flat_map(|word| word.to_le_bytes()));
         }
         out.extend_from_slice(&self.shapes);
@@ -167,7 +150,13 @@ impl CompletionReply {
             CompletionItems::Properties(properties) => pack_properties(properties, &mut menu),
             CompletionItems::Items(items) => pack_items(items, self.language, &mut menu),
         };
-        let flags = u8::from(self.is_incomplete) | (u8::from(sorted) << 1);
+        let mut flags = 0;
+        if self.is_incomplete {
+            flags |= EDITOR_MENU_INCOMPLETE;
+        }
+        if sorted {
+            flags |= EDITOR_MENU_SORTED;
+        }
         menu.finish(id, flags, self.handle)
     }
 }
@@ -372,11 +361,13 @@ mod tests {
     /// The items as a client makes them, and how many shapes they share.
     fn unpack(bytes: &[u8]) -> (Vec<Value>, usize) {
         let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-        assert_eq!(bytes[..2], [255, 3]);
-        let handle = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
-        let (count, shapes) = (word(16), word(20));
-        let column = |column: usize, index: usize| word(24 + 4 * (column * count + index));
-        let shapes_at = 24 + 16 * count;
+        assert_eq!(bytes[0], EDITOR_BINARY);
+        assert_eq!(bytes[EDITOR_ANSWER_KIND], EDITOR_MENU);
+        let handle = u64::from_le_bytes(bytes[EDITOR_MENU_HANDLE..][..8].try_into().unwrap());
+        let (count, shapes) = (word(EDITOR_MENU_COUNT), word(EDITOR_MENU_SHAPES_LENGTH));
+        let column =
+            |column: usize, index: usize| word(EDITOR_MENU_HEADER + 4 * (column * count + index));
+        let shapes_at = EDITOR_MENU_HEADER + 4 * EDITOR_MENU_COLUMNS * count;
         let text_at = shapes_at + shapes;
         let shapes: Vec<Value> = serde_json::from_slice(&bytes[shapes_at..text_at]).unwrap();
         let text: Vec<u16> = std::str::from_utf8(&bytes[text_at..])
@@ -384,11 +375,15 @@ mod tests {
             .encode_utf16()
             .collect();
         let slice = |from: usize, to: usize| String::from_utf16(&text[from..to]).unwrap();
-        let labels = count.checked_sub(1).map_or(0, |last| column(1, last));
+        let labels = count
+            .checked_sub(1)
+            .map_or(0, |last| column(EDITOR_MENU_LABEL_END, last));
         let items = (0..count).map(|index| {
-            let shape = &shapes[column(0, index)];
-            let start = index.checked_sub(1).map_or(0, |before| column(1, before));
-            let label = slice(start, column(1, index));
+            let shape = &shapes[column(EDITOR_MENU_SHAPE, index)];
+            let start = index
+                .checked_sub(1)
+                .map_or(0, |before| column(EDITOR_MENU_LABEL_END, before));
+            let label = slice(start, column(EDITOR_MENU_LABEL_END, index));
             let around = |parts: &Value| {
                 let before = parts[0].as_str().unwrap();
                 let after = parts[1].as_str();
@@ -397,7 +392,10 @@ mod tests {
             let mut item = shape["item"].clone();
             item["label"] = label.clone().into();
             item["data"] = json!({ "$salp": [handle, index] });
-            let detail = slice(labels + column(2, index), labels + column(3, index));
+            let detail = slice(
+                labels + column(EDITOR_MENU_DETAIL_START, index),
+                labels + column(EDITOR_MENU_DETAIL_END, index),
+            );
             if !detail.is_empty() {
                 item["detail"] = detail.into();
             }
@@ -419,12 +417,13 @@ mod tests {
     fn check(mut reply: CompletionReply) -> (Vec<u8>, usize) {
         reply.defaults = ItemDefaults::default();
         let bytes = reply.pack(258);
-        assert_eq!(bytes[2..6], [2, 1, 0, 0]);
-        assert_eq!(bytes[6] & 1 != 0, reply.is_incomplete);
+        assert_eq!(bytes[EDITOR_ANSWER_ID..][..4], [2, 1, 0, 0]);
+        let flags = bytes[EDITOR_MENU_FLAGS];
+        assert_eq!(flags & EDITOR_MENU_INCOMPLETE != 0, reply.is_incomplete);
         let body: Value = serde_json::from_str(&reply.body(&json!(258))).unwrap();
         let list = &body["result"];
         let mut expected = list.get("items").unwrap_or(list).clone();
-        if bytes[6] & 2 != 0 {
+        if flags & EDITOR_MENU_SORTED != 0 {
             for item in expected.as_array_mut().unwrap() {
                 item.as_object_mut().unwrap().remove("sortText");
             }
@@ -432,6 +431,34 @@ mod tests {
         let (items, shapes) = unpack(&bytes);
         assert_eq!(Value::Array(items), expected);
         (bytes, shapes)
+    }
+
+    /// The items of the example messages, which editors read as well.
+    #[test]
+    fn menus_are_the_example_messages() {
+        for case in crate::editor::tests::examples("menu") {
+            let items = case["items"].as_array().unwrap().iter().map(|item| {
+                let mut item = item.clone();
+                for field in ["label", "detail"] {
+                    if item.get(field).is_some() {
+                        item[field] = crate::editor::tests::text(&item[field]).into();
+                    }
+                }
+                serde_json::from_value(item).unwrap()
+            });
+            let packed = CompletionReply {
+                handle: case["handle"].as_u64().unwrap(),
+                is_incomplete: case["isIncomplete"] == true,
+                ..reply(items.collect())
+            }
+            .pack(case["id"].as_u64().unwrap() as u32);
+            let expected = crate::editor::tests::bytes(&case);
+            assert!(
+                packed == expected,
+                "{}",
+                crate::editor::tests::differs(&case)
+            );
+        }
     }
 
     fn reply(items: Vec<CompletionItem>) -> CompletionReply {
@@ -512,7 +539,7 @@ mod tests {
             }
         });
         let (bytes, shapes) = check(reply(items.collect()));
-        assert_eq!((bytes[6], shapes), (3, 1));
+        assert_eq!((bytes[EDITOR_MENU_FLAGS], shapes), (3, 1));
         assert!(bytes.len() < 600 * 36 + 300, "{}", bytes.len());
     }
 
@@ -549,7 +576,7 @@ mod tests {
                 } }
             }));
             let request = |trigger: u32, character_code: u32| {
-                let mut bytes = vec![255, 3];
+                let mut bytes = vec![EDITOR_BINARY, EDITOR_COMMAND_COMPLETION];
                 for word in [
                     258,
                     line,
@@ -581,7 +608,8 @@ mod tests {
             let expected = check(reply).0;
             let mut packed = server.handle_editor(message).remove(0).into_editor_bytes();
             // The second request has the next handle.
-            packed[8..16].copy_from_slice(&expected[8..16]);
+            let handle = EDITOR_MENU_HANDLE..EDITOR_MENU_COUNT;
+            packed[handle.clone()].copy_from_slice(&expected[handle]);
             assert_eq!(packed, expected);
         }
     }

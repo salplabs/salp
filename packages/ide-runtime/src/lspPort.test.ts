@@ -1,5 +1,17 @@
 import { createHook } from 'node:async_hooks'
-import { decodeFrame, encodeFrame, type Request } from '@salpland/protocol'
+import {
+  decodeFrame,
+  EDITOR_BINARY,
+  EDITOR_COMMAND_EDIT,
+  EDITOR_COMMAND_END_CHARACTER,
+  EDITOR_COMMAND_HEADER,
+  EDITOR_COMMAND_ID,
+  EDITOR_COMMAND_KIND,
+  EDITOR_COMMAND_START_CHARACTER,
+  EDITOR_COMMAND_URI_LENGTH,
+  encodeFrame,
+  type Request
+} from '@salpland/protocol'
 import type { MessageInfo } from '@salpland/pegea-lsp'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import type { LspMessageBatch } from './lspBinary'
@@ -48,7 +60,7 @@ class Engine {
   }
 
   #handle(message: Uint8Array): string[] {
-    if (message[0] !== 255) {
+    if (message[0] !== EDITOR_BINARY) {
       const { id, method, params } = JSON.parse(decoder.decode(message))
       this.log.push(id === undefined ? method : `${method} ${id}`)
       if (method === 'textDocument/didOpen')
@@ -60,13 +72,18 @@ class Engine {
       return id === undefined ? [] : [JSON.stringify({ id, result: params ?? null })]
     }
     const view = new DataView(message.buffer, message.byteOffset, message.byteLength)
-    const value = view.getUint32(2, true)
-    const at = 26 + view.getUint32(22, true)
-    const uri = decoder.decode(message.subarray(26, at))
-    this.log.push(`${message[1]} ${value | 0}`)
-    if (message[1] === 1) {
+    const value = view.getUint32(EDITOR_COMMAND_ID, true)
+    const at = EDITOR_COMMAND_HEADER + view.getUint32(EDITOR_COMMAND_URI_LENGTH, true)
+    const uri = decoder.decode(message.subarray(EDITOR_COMMAND_HEADER, at))
+    this.log.push(`${message[EDITOR_COMMAND_KIND]} ${value | 0}`)
+    if (message[EDITOR_COMMAND_KIND] === EDITOR_COMMAND_EDIT) {
       const text = decoder.decode(message.subarray(at))
-      this.#edit(uri, view.getUint32(10, true), view.getUint32(18, true), text)
+      this.#edit(
+        uri,
+        view.getUint32(EDITOR_COMMAND_START_CHARACTER, true),
+        view.getUint32(EDITOR_COMMAND_END_CHARACTER, true),
+        text
+      )
       return []
     }
     return [JSON.stringify({ id: value, result: this.texts.get(uri) })]

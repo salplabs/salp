@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// One blob per message. UTF-8 JSON-RPC except for an explicit binary
-/// range request's answer (0xff, width, little-endian u32 id, words aligned to width).
+/// One blob per message: JSON-RPC in UTF-8, or the answer to a binary request
+/// for colors or a completion menu, as [`editor_wire`] describes it.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,9 +76,8 @@ pub struct SessionIdRequest {
 #[serde(rename_all = "camelCase")]
 pub struct LspSendRequest {
     pub session_id: String,
-    /// UTF-8 JSON-RPC or 0xff, kind (1 edit or 2 range), six LE u32s
-    /// (version/request ID, start and end line/column, URI length),
-    /// UTF-8 URI and, only for edits, UTF-8 replacement text.
+    /// JSON-RPC in UTF-8, or a binary edit or request for colors or a
+    /// completion menu, as [`editor_wire`] describes it.
     #[cfg_attr(feature = "typescript", ts(type = "Array<Uint8Array>"))]
     pub messages: Vec<Blob>,
 }
