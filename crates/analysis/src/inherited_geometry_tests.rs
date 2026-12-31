@@ -133,3 +133,95 @@ fn molang_and_renaming_reach_inherited_bones() {
         assert_eq!(changed, everywhere, "{path}");
     }
 }
+
+/// `geometry.king` in one file with a model that inherits nothing, one that
+/// inherits from elsewhere, or both.
+fn files_with_neighbors() -> Vec<String> {
+    let king = r#""geometry.king":{"bones":[{"name":"head"}]}"#;
+    let heir = r#""geometry.heir:geometry.knight":{"bones":[{"name":"crown"}]}"#;
+    let stray = r#""geometry.stray:geometry.nobody":{"bones":[{"name":"tail"}]}"#;
+    let orders = [
+        vec![king, heir],
+        vec![heir, king],
+        vec![king, stray],
+        vec![stray, king],
+        vec![heir, king, stray],
+    ];
+    orders
+        .map(|models| format!(r#"{{"format_version":"1.8.0",{}}}"#, models.join(",")))
+        .to_vec()
+}
+
+#[test]
+fn a_model_inherits_nothing_from_the_parents_of_others_in_its_file() {
+    for models in files_with_neighbors() {
+        let mut analysis = analysis(&[(KING, &models), (KNIGHT, KNIGHT_MODEL)]);
+        // `hand` is a locator of the knight, `geometry.nobody` is unknown.
+        assert_eq!(missing(&analysis, ANIMATION), ["hand"], "{models}");
+        assert!(missing(&analysis, RENDER).is_empty(), "{models}");
+
+        // The knight has a `head` too, which stays as it is.
+        let uri = format!("{ROOT}/{ENTITY}");
+        let source = analysis.project_source(ENTITY).unwrap().to_string();
+        let offset = source.find("head").unwrap() + 1;
+        analysis.open_document(uri.clone(), "json".into(), 1, source, false);
+        let document = analysis.document(&uri).unwrap();
+        let edit = analysis.rename_document_symbol(document, offset, "skull", false);
+        let changes = edit.and_then(|edit| edit.changes).into_iter().flatten();
+        let mut changed: Vec<_> = changes.map(|(uri, _)| uri.as_str().to_owned()).collect();
+        changed.sort();
+        let used = [ANIMATION, ENTITY, KING, RENDER].map(|path| format!("{ROOT}/{path}"));
+        assert_eq!(changed, used, "{models}");
+    }
+}
+
+/// The file names the same models and the same parents before and after.
+#[test]
+fn a_model_can_take_the_parent_of_another_one_in_its_file() {
+    let squire = KNIGHT_MODEL
+        .replace("geometry.knight", "geometry.squire")
+        .replace("head", "body")
+        .replace("hand", "foot");
+    let models = |king: &str| {
+        format!(
+            r#"{{"format_version":"1.8.0","geometry.king:geometry.{king}":{{}},"geometry.duke:geometry.knight":{{}},"geometry.heir:geometry.squire":{{}}}}"#
+        )
+    };
+    let mut analysis = analysis(&[
+        (KING, &models("knight")),
+        (KNIGHT, KNIGHT_MODEL),
+        ("RP/models/entity/squire.json", &squire),
+    ]);
+    for (revision, king, hand, head) in [
+        (1, "knight", vec![], vec![]),
+        (2, "squire", vec!["hand"], vec!["head"]),
+        (3, "knight", vec![], vec![]),
+    ] {
+        analysis.apply_workspace_file_change(KING, Some(&models(king)), Some(revision));
+        assert_eq!(missing(&analysis, ANIMATION), hand, "{king}");
+        assert_eq!(missing(&analysis, RENDER), head, "{king}");
+        assert_eq!(missing(&analysis, BLOCK), head, "{king}");
+    }
+}
+
+#[test]
+fn models_in_one_file_each_have_their_own_parent() {
+    let squire = KNIGHT_MODEL
+        .replace("geometry.knight", "geometry.squire")
+        .replace("head", "body")
+        .replace("hand", "foot");
+    for (king, heir, expected) in [
+        ("knight", "squire", vec![]),
+        ("squire", "knight", vec!["hand"]),
+    ] {
+        let models = format!(
+            r#"{{"format_version":"1.8.0","geometry.king:geometry.{king}":{{"bones":[]}},"geometry.heir:geometry.{heir}":{{"bones":[]}}}}"#
+        );
+        let analysis = analysis(&[
+            (KING, &models),
+            (KNIGHT, KNIGHT_MODEL),
+            ("RP/models/entity/squire.json", &squire),
+        ]);
+        assert_eq!(missing(&analysis, ANIMATION), expected);
+    }
+}

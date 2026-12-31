@@ -37,7 +37,7 @@ pub use schema_keywords::{
     query_pack_directory, relative_project_path, resolve_reference_path_files,
     BedrockSchemaContext, BuildState, FileOutput, IndexQuery, Provider as BedrockSchemaProvider,
     QueryOutput, QueryScope, ReferenceCheck, ReferencePath, ReferencePathBase, ValueTransform,
-    TRANSFORMED_KEY,
+    PARENT_KEY, TRANSFORMED_KEY,
 };
 pub use texture_set::{
     TextureSetDiagnostic, TextureSetDocument, TextureSetLayer, TextureSetLayerKind,
