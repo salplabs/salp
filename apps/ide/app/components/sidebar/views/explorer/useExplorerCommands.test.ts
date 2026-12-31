@@ -14,8 +14,8 @@ import type { useExplorerTree } from './useExplorerTree'
 import { useExplorerCommands } from './useExplorerCommands'
 
 const trashMocks = vi.hoisted(() => ({ list: vi.fn(), restore: vi.fn(), purge: vi.fn() }))
-vi.mock('@salpland/ide-runtime/browser/shell', async original => ({
-  ...(await original<typeof import('@salpland/ide-runtime/browser/shell')>()),
+vi.mock('@salpland/ide-runtime/browser/trash', async original => ({
+  ...(await original<typeof import('@salpland/ide-runtime/browser/trash')>()),
   listProjectTrash: trashMocks.list,
   restoreProjectTrash: trashMocks.restore,
   purgeProjectTrash: trashMocks.purge
@@ -402,7 +402,7 @@ it('admits only one Trash writer before reactive pending state settles', async (
   const pending = f.commands.restoreTrash('old-item')
   await f.commands.restoreTrash('old-item')
   await f.commands.purgeTrash('old-item')
-  expect(trashMocks.restore).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(trashMocks.restore).toHaveBeenCalledOnce())
   expect(trashMocks.purge).not.toHaveBeenCalled()
   disk.resolve('a.json')
   await pending

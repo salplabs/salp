@@ -26,9 +26,13 @@ import {
 } from '@salpland/json-source'
 import { mapConcurrent } from '@salpland/task-queue'
 import { langValues } from './langFile'
-import { isProjectPathEqualOrUnder, joinProjectPath, normalizeProjectPath } from './paths'
+import {
+  isProjectPathEqualOrUnder,
+  isTextFilePath,
+  joinProjectPath,
+  normalizeProjectPath
+} from './paths'
 
-const TEXT_FILE = /\.(?:json|jsonc|lang|mcfunction|txt|js|material|fragment|vertex)$/i
 /** Independent files read at once while copying. */
 const CONCURRENT_READS = 8
 const REFERENCE_PREFIXES = [
@@ -37,11 +41,6 @@ const REFERENCE_PREFIXES = [
   'animation.',
   'geometry.'
 ]
-
-/** Pack files read and written as text rather than bytes. */
-export function isTextFilePath(path: string): boolean {
-  return TEXT_FILE.test(path)
-}
 
 /** Where a copied feature's files come from: vanilla packs or the project. */
 export type FeatureCopySource = {

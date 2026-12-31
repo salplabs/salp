@@ -9,7 +9,7 @@ import type {
   FeatureCopyOperation,
   FeatureFileChoice,
   FeatureMemberRole
-} from '@salpland/ide-runtime/browser'
+} from '@salpland/ide-runtime/browser/feature-copy'
 import type {
   FeatureCatalogEntry,
   FeatureGroup,

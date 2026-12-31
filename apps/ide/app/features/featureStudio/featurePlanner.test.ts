@@ -3,14 +3,14 @@ import type { FeatureCatalogEntry, FeatureGroup } from '@salpland/ide-runtime/pr
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { encode, decode, featureProject, boxTemplate } from '../../../test/featureFixtures'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
+import { createLateFeaturePlanner } from './lateFeaturePlanner'
 import {
-  createFeaturePlanner,
   featureFileRole,
   type FeatureCreateRequest,
   type FeatureGenerator,
   type FeaturePlan,
   type FeaturePlanResult
-} from './featurePlanner'
+} from '~/shared/featurePlanning'
 
 vi.mock('@salpland/ide-runtime/browser/shell', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -127,7 +127,7 @@ function harness(
     scheduleWatchBuild: vi.fn(),
     markProjectIndexDirty: vi.fn()
   }
-  const planner = createFeaturePlanner({
+  const planner = createLateFeaturePlanner({
     project: workspace.currentProject as never,
     documents,
     packRoots: () => options.packRoots ?? { behaviorPack: 'BP', resourcePack: 'RP' },

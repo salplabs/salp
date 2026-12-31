@@ -13,14 +13,16 @@ import type { SidebarHost } from '~/shared/sidebarHost'
 import type { LanguageServerConnection, OpenedProject } from '@salpland/ide-runtime/protocol'
 import type { ProjectOperation } from '~/utils/projectOperation'
 import {
-  listProjectDrafts,
-  openProjectDraft,
-  type ProjectDraft,
   requestKnowledge,
   requestLightningFind,
   vanillaQueries,
   requestWorldBlocks
 } from '@salpland/ide-runtime/browser'
+import {
+  listProjectDrafts,
+  openProjectDraft,
+  type ProjectDraft
+} from '@salpland/ide-runtime/browser/drafts'
 import { layeredFiles, releaseFor } from '~/shared/preview/layeredFiles'
 import type { GeometrySources } from './visualToolkit'
 import { ideContributions } from '~/workbench/editor/ideComposition'

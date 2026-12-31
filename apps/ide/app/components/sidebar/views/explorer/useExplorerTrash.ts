@@ -1,17 +1,14 @@
 import { createSignal, getOwner, onCleanup } from '@solidjs/signals'
-import {
-  isProjectPathEqualOrUnder,
-  listProjectTrash,
-  restoreProjectTrash,
-  purgeProjectTrash,
-  purgeExpiredProjectTrash,
-  type ProjectTrashEntry
-} from '@salpland/ide-runtime/browser/shell'
+import { isProjectPathEqualOrUnder } from '@salpland/ide-runtime/browser/shell'
+import type { ProjectTrashEntry } from '@salpland/ide-runtime/browser/trash'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
 import { taskProgress } from '~/shared/taskProgress'
 import { parentPath } from '~/utils/fileTree'
 import { preferenceSnapshot } from '~/utils/idePreferences'
 import type { useExplorerTree } from './useExplorerTree'
+
+/** Loads when the trash is opened, or swept a moment after the start. */
+const projectTrash = () => import('@salpland/ide-runtime/browser/trash')
 
 /** What was deleted from the project, and how it comes back or goes for good. */
 export function useExplorerTrash(options: {
@@ -58,6 +55,7 @@ export function useExplorerTrash(options: {
       request = ++trashRequest
     const isCurrent = () => active && trashVisible && intent === trashIntent && owner.isCurrent()
     try {
+      const { listProjectTrash } = await projectTrash()
       const listing = await listProjectTrash(owner.fs, { isCurrent })
       if (request !== trashRequest || !isCurrent()) return
       acceptedTrashEntries = listing.entries
@@ -92,6 +90,7 @@ export function useExplorerTrash(options: {
       detail: entry.path
     })
     try {
+      const { restoreProjectTrash } = await projectTrash()
       const restored = await owner.runWrite(() =>
         restoreProjectTrash(owner.fs, id, {
           to: path,
@@ -149,6 +148,7 @@ export function useExplorerTrash(options: {
       detail: acceptedTrashEntries.find(entry => entry.id === id)?.path
     })
     try {
+      const { purgeProjectTrash } = await projectTrash()
       await owner.runWrite(() => purgeProjectTrash(owner.fs, id, { scope: fs, isCurrent }))
       if (isCurrent()) await refreshTrash()
     } catch (error) {
@@ -177,6 +177,7 @@ export function useExplorerTrash(options: {
     })
     let completed = 0
     try {
+      const { purgeProjectTrash } = await projectTrash()
       for (const id of ids) {
         if (!isCurrent()) break
         task.update({ detail: acceptedTrashEntries.find(entry => entry.id === id)?.path })
@@ -203,6 +204,7 @@ export function useExplorerTrash(options: {
     const fs = host.fs
     if (!owner || !fs) return
     try {
+      const { purgeExpiredProjectTrash } = await projectTrash()
       const purged = await owner.runWrite(() =>
         purgeExpiredProjectTrash(owner.fs, days, {
           scope: fs,

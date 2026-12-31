@@ -1,5 +1,5 @@
 import type { DraftFileChange, LintDiagnostic } from '@salpland/protocol'
-import type { ProjectDraft } from '@salpland/ide-runtime/browser'
+import type { ProjectDraft } from '@salpland/ide-runtime/browser/drafts'
 import {
   createAgentDraft,
   draftIdOf,

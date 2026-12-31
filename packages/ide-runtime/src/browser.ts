@@ -64,13 +64,11 @@ export {
   parseMcstructure
 } from './mcstructure'
 
-export { WORLD_CHUNK_AXIS, dimensionId, openWorldSession } from './worldPreview'
 export { packModelInstances } from './modelInstances'
 export { createWorld, createVoidWorld } from './worldCreation'
 export { createWorldLevelDat } from './levelDat'
 export { createProjectSearch } from './projectSearch'
 export { discoverProjectFiles } from './projectDiscovery'
-export { listProjectDrafts, openProjectDraft, type ProjectDraft } from './projectDraft'
 export {
   openLanguageServer,
   joinWorkspaceUri,
@@ -89,23 +87,6 @@ export {
   requestFeatureVisual,
   includeBuildDependencies
 } from './featureGroups'
-export {
-  classifyFeatureMembers,
-  featureCopyTargets,
-  copyFeature,
-  decodeUtf8,
-  isTextFilePath,
-  projectFeatureSource,
-  rewriteJsoncStrings,
-  type FeatureCopy,
-  type FeatureCopyOperation,
-  type FeatureCopyOptions,
-  type FeatureCopySource,
-  type FeatureFileChoice,
-  type FeatureMemberChoices,
-  type FeatureMemberClass,
-  type FeatureMemberRole
-} from './featureCopy'
 export {
   MISSING_BLOCK_TEXTURE,
   UNDECODED_BLOCK_TEXTURE,

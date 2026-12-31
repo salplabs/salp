@@ -24,21 +24,22 @@
  */
 import { mapConcurrent } from '@salpland/task-queue'
 import {
+  isNamespacedIdentifier,
+  isTextFilePath,
+  joinProjectPath,
+  normalizeProjectPath,
+  upsertLangEntries
+} from '@salpland/ide-runtime/browser'
+import {
   classifyFeatureMembers,
   copyFeature,
   decodeUtf8,
   featureCopyTargets,
-  isNamespacedIdentifier,
-  isProjectPathEqualOrUnder,
-  isTextFilePath,
-  joinProjectPath,
-  normalizeProjectPath,
   projectFeatureSource,
-  upsertLangEntries,
   type FeatureCopyOperation,
   type FeatureCopySource,
   type FeatureMemberClass
-} from '@salpland/ide-runtime/browser'
+} from '@salpland/ide-runtime/browser/feature-copy'
 import type {
   FeatureCatalogEntry,
   FeatureDuplicateRule,
@@ -46,10 +47,7 @@ import type {
   OpenedProject,
   VanillaVersion
 } from '@salpland/ide-runtime/protocol'
-import {
-  parseVanillaResourcePath,
-  vanillaResourcePath
-} from '@salpland/ide-runtime/vanilla-resource'
+import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import { projectFormatter } from '~/utils/projectFormatting'
 import { readableName } from '@salpland/json-source'
@@ -90,6 +88,7 @@ import {
   unsavedDocumentPaths
 } from '~/utils/authoredPlanCapture'
 import { captureProjectOperation, type ProjectOperation } from '~/utils/projectOperation'
+import { featureRoots, inPack } from './featureOrigins'
 import {
   applyFeatureSettings,
   featureKindSettings,
@@ -98,9 +97,7 @@ import {
   validateFeatureSettings
 } from './featureSettings'
 
-export * from '~/shared/featurePlanning'
-
-type FeaturePlannerOptions = {
+export type FeaturePlannerOptions = {
   project(): OpenedProject | null
   documents: Pick<
     IdeDocuments,
@@ -154,31 +151,17 @@ const fileName = (path: string) =>
   )
 
 /** Create Feature's planner over one workspace. */
-export function createFeaturePlanner(options: FeaturePlannerOptions): FeaturePlanner {
+export function createFeaturePlanner(
+  options: FeaturePlannerOptions
+): Pick<FeaturePlanner, 'list' | 'inspect' | 'plan'> {
   const generators = options.generators ?? []
   const generatorFor = (kind: string) => generators.find(generator => generator.kind.id === kind)
-  const kinds = () => {
-    const native = featureKinds().filter(kind => !generatorFor(kind.id))
-    return [
-      ...native,
-      ...generators.map(generator => ({ ...generator.kind, sources: ['template' as const] }))
-    ]
-  }
-  /** The project's behavior and resource pack roots; a pack it lacks is absent. */
-  const roots = () => {
-    const packs = options.packRoots()
-    const root = (value: string | undefined) =>
-      value === undefined ? undefined : normalizeProjectPath(value)
-    return { behaviorPack: root(packs.behaviorPack), resourcePack: root(packs.resourcePack) }
-  }
+  const roots = () => featureRoots(options.packRoots())
   /** The project's language file, or null when it has no resource pack. */
   const langPath = () => {
     const pack = roots().resourcePack
     return pack === undefined ? null : joinProjectPath(pack, 'texts/en_US.lang')
   }
-  /** Whether a project path is inside one of the project's packs. */
-  const inPack = (path: string) =>
-    Object.values(roots()).some(root => root !== undefined && isProjectPathEqualOrUnder(path, root))
   /** `[key, text]` translations merged into the project's language file, or none. */
   const translations = async (
     capture: Capture,
@@ -741,7 +724,7 @@ export function createFeaturePlanner(options: FeaturePlannerOptions): FeaturePla
         outside.push(path)
         return path
       }
-      if (!normalized || !inPack(normalized)) outside.push(path)
+      if (!normalized || !inPack(roots(), normalized)) outside.push(path)
       return normalized
     }
     const generatedOperations = generated.operations.map(output => ({
@@ -887,28 +870,5 @@ export function createFeaturePlanner(options: FeaturePlannerOptions): FeaturePla
     }
   }
 
-  /**
-   * The source a base path names: a `__vanilla__/` path or a vanilla pack
-   * path outside the project's packs is vanilla, a path in the project's
-   * packs the project's; null when the path says neither.
-   */
-  function sourceOf(path: string): FeatureSource | null {
-    if (parseVanillaResourcePath(path)) return 'vanilla'
-    const normalized = path.replace(/^\/+/, '')
-    try {
-      if (inPack(normalized)) return 'project'
-    } catch {
-      return null
-    }
-    return isVanillaSourcePath(normalized) ? 'vanilla' : null
-  }
-
-  return {
-    kinds,
-    list,
-    inspect,
-    plan,
-    sourceOf,
-    vanillaAvailable: async () => !!(await options.vanilla.version().catch(() => null))
-  }
+  return { list, inspect, plan }
 }

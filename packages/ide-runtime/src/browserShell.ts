@@ -32,6 +32,7 @@ export {
   parentProjectPath,
   entryName,
   isProjectPathEqualOrUnder,
+  isTextFilePath,
   isWindowsDeviceName,
   moveTargetPath,
   portableFolderName,
@@ -57,15 +58,6 @@ export {
 export type { FileIconAppearance, PackTypeInfo } from './fileTypeIcons'
 
 export { formatSource, parseJsonc } from './parseJsonc'
-export {
-  PROJECT_TRASH_ROOT,
-  trashProjectPath,
-  listProjectTrash,
-  restoreProjectTrash,
-  purgeProjectTrash,
-  purgeExpiredProjectTrash,
-  type ProjectTrashEntry
-} from './projectTrash'
 export { validateMcstructurePath, type McStructurePathOptions } from './mcstructurePath'
 
 export {
