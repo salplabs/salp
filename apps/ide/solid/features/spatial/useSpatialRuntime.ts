@@ -18,15 +18,12 @@ import {
   VOXEL_STUDIO_PANEL_DESCRIPTORS
 } from '../../../app/features/voxel-studio/studioPanels'
 import { createVoxelStudio } from '../../../app/features/voxel-studio/engine/createVoxelStudio'
-import { createStructureStudioSource } from '../../../app/features/voxel-studio/adapters/structureStudioSourceModel'
-import { createWorldStudioSource } from '../../../app/features/voxel-studio/adapters/worldStudioSourceModel'
 import { createVoxelClipboardBinding } from '../../../app/shared/voxelClipboardModel'
 import { loadWorldBlockLibrary } from '../../../app/features/shared/worldBlocks'
 import { vanillaPacks } from '../../../app/shared/vanillaPacks'
 import { previewReleaseRevision } from '../../../app/shared/preview/previewReleaseRevision'
 import { jsonEquals } from '@salpland/json-source/jsonEquals'
 import type { StructureResource } from '../../../app/features/structure/structureResource'
-import type { WorldPreviewResource } from '../../../app/features/world/worldResource'
 import type { WorldBlockLibrary, WorldDimension } from '@salpland/ide-runtime/protocol'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import { createJigsawRuntime } from './jigsaw/createJigsawRuntime'
@@ -138,20 +135,15 @@ function createSpatialRuntime(model: SpatialPaneModel) {
   // textures and materials built from it) unless its contents changed.
   const library = createMemo(() => catalog().library, { equals: jsonEquals })
   const librarySettled = createMemo(() => catalog() !== emptyCatalog)
-  const source =
-    kind === 'world'
-      ? createWorldStudioSource({
-          resource: () => resource() as WorldPreviewResource | undefined,
-          dimension,
-          renderDistance: () => props.worldRenderDistance,
-          farDistance: () => props.worldFarDistance ?? 0,
-          readonly: () => !!props.readonly
-        })
-      : createStructureStudioSource({
-          resource: () => resource() as StructureResource | undefined,
-          layer,
-          editable: () => props.mode === 'edit' && !props.readonly && !isJigsaw
-        })
+  const source = model.createSource({
+    resource,
+    dimension,
+    layer,
+    renderDistance: () => props.worldRenderDistance,
+    farDistance: () => props.worldFarDistance ?? 0,
+    readonly: () => !!props.readonly,
+    editable: () => props.mode === 'edit' && !props.readonly && !isJigsaw
+  })
   const clipboard = createVoxelClipboardBinding(model.commands.clipboard)
   const jigsaw = isJigsaw
     ? createJigsawRuntime({
@@ -219,7 +211,7 @@ function createSpatialRuntime(model: SpatialPaneModel) {
       if (!current() || admitted !== resource()) return false
     }
     const result = await admitted.revert()
-    if (current() && admitted === resource() && 'reset' in source) await source.reset()
+    if (current() && admitted === resource()) await source.reset?.()
     return result
   }
   const handle: EditorPaneHandle = {

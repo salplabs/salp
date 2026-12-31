@@ -11,6 +11,7 @@ import { modelFeature } from './model/modelFeature'
 import { textureFeature } from './texture/textureFeature'
 import { flowFeature } from './flow/flowFeature'
 import { spatialFeature } from './spatial/spatialFeature'
+import { worldFeature } from './world/worldFeature'
 import { biomeFeature } from './biome/biomeFeature'
 import {
   modelAgentContribution,
@@ -31,6 +32,7 @@ export const ideFeatureDescriptors: readonly IdeFeatureDescriptor[] = [
   jsonFormFeature,
   flowFeature,
   spatialFeature,
+  worldFeature,
   textureFeature,
   modelFeature,
   particleFeature,

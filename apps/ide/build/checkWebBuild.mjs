@@ -17,6 +17,9 @@ export const STUDIO_CONTRIBUTIONS = {
   spatial: {
     source: 'app/features/spatial/spatialFeatureContribution.ts'
   },
+  world: {
+    source: 'app/features/world/worldFeatureContribution.ts'
+  },
   texture: {
     source: 'app/features/texture/textureFeatureContribution.ts'
   },

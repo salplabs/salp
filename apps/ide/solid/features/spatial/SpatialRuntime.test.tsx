@@ -4,6 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { WorldPreviewResource } from '../../../app/features/world/worldResource'
 import type { StructureResource } from '../../../app/features/structure/structureResource'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
+import { createStructureStudioSource } from '../../../app/features/voxel-studio/adapters/structureStudioSourceModel'
+import { createWorldStudioSource } from '../../../app/features/voxel-studio/adapters/worldStudioSourceModel'
+import type { CreateSpatialSource } from '../../../app/features/voxel-studio/adapters/spatialSource'
 import type { SpatialPaneModel, SpatialProps } from './contracts'
 import { opens } from '../studio/opens.fixture'
 import { useSpatialRuntime, type SpatialRuntime } from './useSpatialRuntime'
@@ -138,6 +141,7 @@ function fixture(initialState: Record<string, unknown> = {}) {
     worldRenderDistance: 8
   }
   const model: SpatialPaneModel = {
+    createSource: createStructureStudioSource as CreateSpatialSource,
     getSnapshot: () => props,
     subscribe(listener) {
       listeners.add(listener)
@@ -286,6 +290,7 @@ function worldPane(
   getSnapshot: SpatialPaneModel['getSnapshot']
 ): SpatialPaneModel {
   return {
+    createSource: createWorldStudioSource as CreateSpatialSource,
     getSnapshot,
     subscribe(listener) {
       listeners.add(listener)
@@ -469,6 +474,7 @@ function worldRevertFixture() {
   }
   let handle: EditorPaneHandle | undefined
   const model: SpatialPaneModel = {
+    createSource: createWorldStudioSource as CreateSpatialSource,
     getSnapshot: () => ({ ...props }),
     subscribe(listener) {
       listeners.add(listener)
