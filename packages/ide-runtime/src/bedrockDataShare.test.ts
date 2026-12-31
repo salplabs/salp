@@ -137,7 +137,12 @@ describe('bedrockDataShare', () => {
       deliverBedrockDataToWorker(worker as unknown as Worker)
       expect(worker.postMessage).toHaveBeenCalled()
     })
-    expect(new Uint8Array(worker.postMessage.mock.calls[0]![0].buffer)).toEqual(payload)
+    const delivered = await vi.waitFor(() => {
+      const message = worker.postMessage.mock.calls.map(([data]) => data).find(data => data.buffer)
+      expect(message).toBeDefined()
+      return message
+    })
+    expect(new Uint8Array(delivered.buffer)).toEqual(payload)
     expect(fetchMock).toHaveBeenCalledOnce()
   })
 
@@ -151,11 +156,35 @@ describe('bedrockDataShare', () => {
       }
     } as unknown as Worker
     deliverBedrockDataToWorker(worker)
-    await vi.waitFor(() => expect(posts).toHaveLength(1))
-    expect(posts[0]!.message).toMatchObject({ type: BEDROCK_DATA_MESSAGE })
-    expect(posts[0]!.transfer).toHaveLength(1)
-    expect(posts[0]!.transfer![0]).toBeInstanceOf(ArrayBuffer)
-    expect((posts[0]!.transfer![0] as ArrayBuffer).byteLength).toBe(BEDROCK_BYTES)
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
+    expect(posts[1]!.message).toMatchObject({ type: BEDROCK_DATA_MESSAGE })
+    expect(posts[1]!.transfer).toHaveLength(1)
+    expect(posts[1]!.transfer![0]).toBeInstanceOf(ArrayBuffer)
+    expect((posts[1]!.transfer![0] as ArrayBuffer).byteLength).toBe(BEDROCK_BYTES)
+  })
+
+  it.each([
+    { page: 'has the catalog', isOffline: false },
+    { page: 'fails to load it', isOffline: true }
+  ])('lets a worker wait for the page, which $page', async ({ isOffline }) => {
+    vi.stubGlobal('navigator', {})
+    const { fetchMock, payload } = mockBedrockFetch()
+    if (isOffline) fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+    class Scope extends EventTarget {}
+    const scope = new Scope()
+    vi.stubGlobal('DedicatedWorkerGlobalScope', Scope)
+    vi.stubGlobal('self', scope)
+    vi.resetModules()
+    const worker = await import('./bedrockDataShare')
+    worker.installWorkerBedrockDataReceiver()
+    deliverBedrockDataToWorker({
+      postMessage: (data: unknown) => scope.dispatchEvent(new MessageEvent('message', { data }))
+    } as unknown as Worker)
+
+    // The engine asks at once, long before the page has the bytes.
+    expect(await worker.loadSharedBedrockBytes()).toEqual(payload)
+    // One download, or the page's failed one and then the worker's own.
+    expect(fetchMock).toHaveBeenCalledTimes(isOffline ? 2 : 1)
   })
 
   it('transfers only the shared byte range while preserving bytes for later workers', async () => {

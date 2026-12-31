@@ -18,16 +18,21 @@ export const BEDROCK_DATA_MESSAGE = 'salp/bedrock-data' as const
 export const BEDROCK_CACHE_NAME = BEDROCK_ASSET_CACHE
 const BEDROCK_FETCH_LOCK = 'salp-bedrock-data-fetch'
 
-/** The bytes, or the `salp data dev` server that has them. */
+/**
+ * The bytes, whether the page is about to send them, or the `salp data dev` server
+ * that has them.
+ */
 type BedrockDataMessage = {
   type: typeof BEDROCK_DATA_MESSAGE
-} & ({ buffer: ArrayBuffer } | { server: string })
+} & ({ buffer: ArrayBuffer } | { delivery: 'coming' | 'failed' } | { server: string })
 
 /** Set while `salp data dev` provides the data. Nothing is stored then. */
 let dataServer: string | undefined
 
 // The promise itself owns the result and identifies the current attempt.
 let shared: Promise<Uint8Array> | undefined
+/** Worker: ends the wait for the bytes that the page announced. */
+let deliver: ((bytes: Uint8Array | Promise<Uint8Array>) => void) | undefined
 let receiverInstalled = false
 let storageFailed = false
 let handover: BroadcastChannel | undefined
@@ -75,6 +80,20 @@ async function fetchFromDataServer(server: string): Promise<Uint8Array> {
 /** Inject bytes from a transferable main-thread delivery (or tests). */
 export function provideSharedBedrockBytes(bytes: Uint8Array): void {
   shared = Promise.resolve(bytes)
+  deliver?.(bytes)
+  deliver = undefined
+}
+
+/** Worker: whoever needs the bytes waits for the page instead of loading them again. */
+function expectDelivery(): void {
+  shared ??= new Promise(resolve => (deliver = resolve))
+}
+
+function giveUpDelivery(): void {
+  if (!deliver) return
+  const settle = deliver
+  deliver = shared = undefined
+  settle(loadSharedBedrockBytes())
 }
 
 async function fetchUnderLock(): Promise<Uint8Array> {
@@ -167,19 +186,14 @@ export function deliverBedrockDataToWorker(worker: Worker): void {
     acceptHandover()
     return
   }
+  const post = (message: BedrockDataMessage, transfer: Transferable[] = []) =>
+    worker.postMessage(message, transfer)
+  // Now, so that it arrives before anything that makes the worker load the catalog.
+  post({ type: BEDROCK_DATA_MESSAGE, delivery: 'coming' })
   void cloneBedrockBufferForTransfer()
-    .then(buffer => {
-      try {
-        worker.postMessage({ type: BEDROCK_DATA_MESSAGE, buffer } satisfies BedrockDataMessage, [
-          buffer
-        ])
-      } catch {
-        // Terminated or non-cloneable worker — it can still use Cache Storage.
-      }
-    })
-    .catch(() => {
-      // Worker falls back to loadSharedBedrockBytes() on demand.
-    })
+    .then(buffer => post({ type: BEDROCK_DATA_MESSAGE, buffer }, [buffer]))
+    // The worker then loads the catalog itself and reports its own error.
+    .catch(() => post({ type: BEDROCK_DATA_MESSAGE, delivery: 'failed' }))
 }
 
 /**
@@ -200,13 +214,16 @@ export function installWorkerBedrockDataReceiver(): void {
   self.addEventListener('message', (event: MessageEvent) => {
     if (!isBedrockDataMessage(event.data)) return
     if ('server' in event.data) useBedrockDataServer(event.data.server)
-    else provideSharedBedrockBytes(new Uint8Array(event.data.buffer))
+    else if ('buffer' in event.data) provideSharedBedrockBytes(new Uint8Array(event.data.buffer))
+    else if (event.data.delivery === 'coming') expectDelivery()
+    else giveUpDelivery()
   })
 }
 
 /** Clear in-memory memos (and optionally Cache Storage), e.g. between tests. */
 export async function resetBedrockDataShare(options?: { clearCache?: boolean }): Promise<void> {
   shared = undefined
+  deliver = undefined
   dataServer = undefined
   storageFailed = false
   handover?.close()
