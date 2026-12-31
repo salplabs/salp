@@ -41,7 +41,7 @@ import {
 } from '~/workbench/codeEditor/editorKeymapMetadata'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
 import type { SettingsDependencies } from '../serviceContracts'
-import { minecraftInstall } from '~/composables/useMinecraftSync'
+import { installPlace, minecraftInstall } from '~/composables/useMinecraftSync'
 import type { useColorMode } from '~/composables/useColorMode'
 import type { EditorDefaultRow, KeybindDraft, SettingsField } from '../../windows/contracts'
 import {
@@ -236,7 +236,7 @@ export function createSettings(
           {
             value: 'auto',
             label: 'Automatic',
-            description: found()?.comMojang ?? 'Not found on this computer'
+            description: installPlace(found())
           },
           ...(chosen.kind === 'folder'
             ? [{ value: 'folder', label: 'Custom folder', description: chosen.path }]
