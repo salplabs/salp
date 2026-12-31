@@ -279,8 +279,8 @@ pub fn check_collected_names(collects: impl Fn(&str, &str) -> bool) -> Result<()
 const OWN_SECTION_BYTES: usize = 40 * 1024;
 
 /// The bundle section of an artifact of this crate, by its path and size.
-/// The IR's index, common and standalone chunks and each large definition
-/// chunk get their own, the small definition chunks share `ir/kinds`, and
+/// The IR's index, common and standalone chunks and each other large chunk
+/// get their own, the small definition chunks share `ir/kinds`, and
 /// the other schema artifacts and the embedded-language automata share
 /// `schema`; the file definitions stay in the core section, which every host
 /// reads.

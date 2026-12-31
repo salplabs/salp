@@ -4,8 +4,9 @@
 //! Chunk 0 holds every node that documents of more than one chunk share.
 //! Chunk 1 holds the documents no file definition reaches through `$ref`
 //! (shared fragments that projections and `resolve_schema` name directly).
+//! The next ones hold the shared documents that only list vanilla's names.
 //! Every other chunk is one file definition's schema entry: the documents
-//! only that definition reaches, linking to chunk 0 for the rest. A
+//! only that definition reaches. All link to chunk 0 for the rest. A
 //! document's key maps to its chunk and root in the index.
 
 use super::{index, link, Bytes, Chunk, SchemaArc, Tag, Word};

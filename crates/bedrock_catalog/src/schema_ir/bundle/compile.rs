@@ -4,6 +4,22 @@ use super::{chunk_path, COMMON, INDEX, INDEX_MAGIC, STANDALONE};
 use crate::schema_ir::{index, word, Builder, Chunk, NodeId, Tag, Word};
 use std::{collections::HashMap, sync::Arc};
 
+/// Shared documents that list the names vanilla has get chunks of their own:
+/// they are most of what entries share, and few requests read them. The first
+/// prefix of a document's key names its chunk.
+const NAME_LISTS: [(&str, &str); 3] = [
+    ("general/vanilla/paths.json", "vanillaPaths"),
+    ("general/vanilla/identifiers.json", "vanillaIdentifiers"),
+    ("general/vanilla/", "vanillaNames"),
+];
+
+/// The place of document `key`'s chunk in [`NAME_LISTS`].
+fn name_list(key: &str) -> Option<usize> {
+    NAME_LISTS
+        .iter()
+        .position(|(prefix, _)| key.starts_with(prefix))
+}
+
 /// One document to compile.
 pub(crate) struct Source<'v> {
     pub(crate) key: &'v str,
@@ -80,10 +96,14 @@ pub(crate) fn compile(
             );
         }
     }
-    for owner in &mut owners {
-        if *owner == Owner::None {
-            *owner = Owner::Chunk(1);
-        }
+    let lists = names.len();
+    names.extend(NAME_LISTS.map(|(_, chunk)| chunk.to_owned()));
+    for (owner, document) in owners.iter_mut().zip(documents) {
+        *owner = match (*owner, name_list(document.key)) {
+            (Owner::None, _) => Owner::Chunk(1),
+            (Owner::Common, Some(list)) => Owner::Chunk((lists + list) as u32),
+            (owner, _) => owner,
+        };
     }
 
     // Which chunk each node belongs to: its documents' one chunk, or the
@@ -92,6 +112,9 @@ pub(crate) fn compile(
     for (position, document_roots) in roots.iter().enumerate() {
         for &root in document_roots {
             labels.mark(&global, root, owners[position]);
+        }
+        if name_list(documents[position].key).is_some() {
+            labels.share_texts(&global, document_roots[0]);
         }
     }
 
@@ -250,6 +273,24 @@ impl Labels {
             *slot = merged;
             if let Some(children) = children(global, word) {
                 stack.extend(children);
+            }
+        }
+    }
+
+    /// Keep the texts of the schemas below `word` in the common chunk: the
+    /// menus of other chunks show the description of a list they refer to.
+    fn share_texts(&mut self, global: &Chunk, word: Word) {
+        let mut stack = vec![word];
+        while let Some(word) = stack.pop() {
+            let Some(object) = global.node(word).as_object() else {
+                continue;
+            };
+            for member in 0..object.len() {
+                let (_, value) = object.member(member).expect("in range");
+                match value.tag() {
+                    Tag::String => self.mark(global, value.word(), Owner::Common),
+                    _ => stack.push(value.word()),
+                }
             }
         }
     }

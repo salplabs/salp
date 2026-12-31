@@ -348,6 +348,11 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
             json!({"$ref": "../common.json", "properties": {"only_b": shared}}),
         ),
         ("common.json", json!({"properties": {"name": shared}})),
+        (
+            "general/vanilla/identifiers.json",
+            json!({"description": "What vanilla has.", "enum": ["pig", "cow"]}),
+        ),
+        ("general/vanilla/new.json", json!({"enum": ["a new list"]})),
         ("loose.json", json!({"x-salp-version": {}})),
     ];
     let sources: Vec<Source<'_>> = documents
@@ -357,7 +362,11 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
             value,
             validation: None,
             references: if key.ends_with("main.json") {
-                vec!["common.json".into()]
+                vec![
+                    "common.json".into(),
+                    "general/vanilla/identifiers.json".into(),
+                    "general/vanilla/new.json".into(),
+                ]
             } else {
                 Vec::new()
             },
@@ -378,6 +387,9 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
             bundle::chunk_path(bundle::COMMON),
             bundle::INDEX.to_owned(),
             bundle::chunk_path(bundle::STANDALONE),
+            bundle::chunk_path("vanillaIdentifiers"),
+            bundle::chunk_path("vanillaNames"),
+            bundle::chunk_path("vanillaPaths"),
         ]
     );
     let schemas = load_bundle(&files);
@@ -388,6 +400,8 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
             ("a/main.json", "a"),
             ("b/main.json", "b"),
             ("common.json", "common"),
+            ("general/vanilla/identifiers.json", "vanillaIdentifiers"),
+            ("general/vanilla/new.json", "vanillaNames"),
             ("loose.json", "standalone"),
         ]
         .map(|(key, chunk)| (key.to_owned(), chunk.to_owned()))
@@ -407,12 +421,18 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
         a.get().pointer("/properties/only_b").unwrap().id(),
         common.get().pointer("/properties/name").unwrap().id()
     );
+    // Menus elsewhere show a list's description, but not its names.
+    let texts: Vec<_> = (schemas.bundled(0).unwrap().strings())
+        .filter_map(|text| text.as_str())
+        .collect();
+    assert!(texts.contains(&"What vanilla has."));
+    assert!(!texts.contains(&"pig"));
     assert!(schemas.document("missing.json").is_none());
     assert!(SchemaBundle::load(b"SIX1", |_| unreachable!()).is_err());
 }
 
 #[test]
-fn the_bundle_holds_a_chunk_per_schema_entry_beside_common_and_standalone_chunks() {
+fn the_bundle_holds_a_chunk_per_schema_entry_beside_the_shared_ones() {
     let schemas = crate::compiled::schema_bundle().unwrap();
     schemas.check().unwrap();
     let sizes = schemas.chunk_sizes();
@@ -422,10 +442,15 @@ fn the_bundle_holds_a_chunk_per_schema_entry_beside_common_and_standalone_chunks
         assert!(names.contains(&entry), "{entry}");
     }
     let chunks = bundle::document_chunks(schemas);
-    // A definition's root lives in its own chunk; shared fragments in common.
+    // A definition's root lives in its own chunk; shared fragments in common,
+    // unless they are long lists of names.
     assert_eq!(chunks["entity/main.json"], "entity");
     assert_eq!(chunks["clientEntity/main.json"], "clientEntity");
-    assert_eq!(chunks["general/vanilla/identifiers.json"], bundle::COMMON);
+    assert_eq!(chunks["entity/general/filter.json"], bundle::COMMON);
+    assert_eq!(
+        chunks["general/vanilla/identifiers.json"],
+        "vanillaIdentifiers"
+    );
     // Entry chunks hold what only their entry reaches; the largest entries
     // keep most of their nodes to themselves.
     let size = |name: &str| sizes.iter().find(|(chunk, _)| *chunk == name).unwrap().1;
