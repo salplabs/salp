@@ -103,7 +103,7 @@ describe('composable tab surfaces', () => {
               <TabTrigger value="draft" disabled={disabled()}>
                 <Label />
                 <TabStatus dirty />
-                <TabAction icon="x" label="Close draft" reveal="hover" onClick={closed} />
+                <TabAction icon="x" label="Close draft" onClick={closed} />
               </TabTrigger>
             </TabList>
           </TabsRoot>

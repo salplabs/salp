@@ -220,7 +220,7 @@ export function connectButtons(run: typeof connect) {
 
 /** What a kind of button adds to the shared element. Everything is read when it is needed. */
 export type ButtonKind = {
-  /** `label` is the button's accessible name, and only its icon shows. */
+  /** `label` is the button's accessible name, and only its icon or children show. */
   iconOnly?: boolean
   /** The same for all buttons of the kind, because their looks are kept with it. */
   class?: string
@@ -273,7 +273,7 @@ const TRAILING = `salp-button-trailing ${primitiveStyles.BUTTON_ADORNMENT}`
 export function buttonElement(props: ButtonProps, kind?: ButtonKind) {
   const given = (key: keyof ButtonProps) => key in props
   const has = untrack(() => ({
-    label: !kind?.iconOnly && (given('label') || given('children') || given('loadingLabel')),
+    label: given('children') || (!kind?.iconOnly && (given('label') || given('loadingLabel'))),
     leading: given('icon') || given('leadingIcon') || given('leading') || given('loading'),
     trailing: given('trailing') || given('trailingIcon'),
     // Content that a caller passed as an element may only be read once.
@@ -281,9 +281,12 @@ export function buttonElement(props: ButtonProps, kind?: ButtonKind) {
     trailingSlot: given('trailing')
   }))
   const label = has.label
-    ? children(() =>
-        props.loading && props.loadingLabel ? props.loadingLabel : (props.label ?? props.children)
-      )
+    ? children(() => {
+        if (kind?.iconOnly) return props.children
+        return props.loading && props.loadingLabel
+          ? props.loadingLabel
+          : (props.label ?? props.children)
+      })
     : () => undefined
   const leading = has.leadingSlot ? children(() => props.leading) : () => undefined
   const trailing = has.trailingSlot ? children(() => props.trailing) : () => undefined
@@ -345,7 +348,7 @@ export function buttonElement(props: ButtonProps, kind?: ButtonKind) {
       data-size={size()}
       data-loading={props.loading || undefined}
       data-active={(kind?.pressed?.() ?? props.active) || undefined}
-      data-square={(props.square ?? !hasLabel()) ? '' : undefined}
+      data-square={(props.square ?? (kind?.iconOnly || !hasLabel())) ? '' : undefined}
       data-block={props.block || undefined}
     >
       {leadingPart}

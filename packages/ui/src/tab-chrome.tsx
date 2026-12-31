@@ -1,9 +1,9 @@
-import { createContext, merge, omit, Show, useContext } from 'solid-js'
+import { createContext, omit, Show, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Button, type ButtonProps } from './primitives'
+import { buttonElement, LOOK_PROPS, type ButtonProps } from './primitives'
 import { callEvent } from './events'
-import { Tooltip } from './overlays/tooltip'
-import { mergeOverlayTriggerProps } from './toolbar'
+import { hintRef } from './overlays/hint'
+import { ownProps } from './rest'
 import { tabStyles as t } from './tabs.styles'
 import { classes } from './classes'
 
@@ -28,78 +28,74 @@ export function TabLabel(
   )
 }
 
+const TAB_ACTION_PROPS = ownProps(
+  ...LOOK_PROPS,
+  'tooltip',
+  'shortcuts',
+  'disabled',
+  'aria-disabled',
+  'onPointerDown',
+  'onMouseDown',
+  'onClick',
+  'onDblClick'
+)
+
+type OnButton<E extends Event> = E & { currentTarget: HTMLButtonElement }
+
 /** A hinted icon action does not select or drag its parent tab. */
 export function TabAction(
   props: Omit<ButtonProps, 'label'> & {
     label: string
     /** Short visible hint; `label` stays the full accessible name. */ tooltip?: string
-    reveal?: 'always' | 'hover'
     shortcuts?: readonly string[]
   }
 ) {
-  const state = useContext(TabActionContext)
-  const rest = omit(
-    props,
-    'label',
-    'tooltip',
-    'class',
-    'reveal',
-    'shortcuts',
-    'onPointerDown',
-    'onMouseDown',
-    'onClick',
-    'onDblClick',
-    'disabled',
-    'title'
-  )
-  const events: JSX.ButtonHTMLAttributes<HTMLButtonElement> = {
-    onPointerDown: event => {
-      event.stopPropagation()
-      event.preventDefault()
-      callEvent(props.onPointerDown, event)
+  const tab = useContext(TabActionContext)
+  const isDisabled = () => !!tab?.disabled()
+  const hint = hintRef({
+    get content() {
+      return props.tooltip ?? props.label
     },
-    onMouseDown: event => {
-      event.stopPropagation()
-      event.preventDefault()
-      callEvent(props.onMouseDown, event)
+    get shortcuts() {
+      return props.shortcuts
     },
-    onClick: event => {
-      event.stopPropagation()
-      callEvent(props.onClick, event)
-    },
-    onDblClick: event => {
-      event.stopPropagation()
-      callEvent(props.onDblClick, event)
+    // A trigger whose popup is open would only cover that popup with its own hint.
+    get disabled() {
+      return (
+        props.disabled || isDisabled() || props.loading || String(props['aria-expanded']) === 'true'
+      )
     }
-  }
-  const button = merge(rest, events)
-  const disabled = () => props.disabled || state?.disabled()
-  // A trigger whose popup is open would only cover that popup with its own hint.
-  const expanded = () => String(props['aria-expanded']) === 'true'
-  return (
-    <Tooltip
-      content={props.tooltip ?? props.label}
-      shortcuts={props.shortcuts}
-      disabled={disabled() || props.loading || expanded()}
-      trigger={attributes => (
-        <Button
-          {...mergeOverlayTriggerProps(attributes, button)}
-          square
-          aria-label={props.label}
-          disabled={disabled()}
-          variant={props.variant ?? 'ghost'}
-          size={props.size ?? 'xs'}
-          class={classes(
-            'salp-icon-button',
-            t.action,
-            props.reveal === 'hover' && t.revealAction,
-            props.class
-          )}
-          data-tab-action=""
-        />
-      )}
-    />
-  )
+  })
+  return buttonElement(props, {
+    iconOnly: true,
+    variant: 'ghost',
+    size: 'xs',
+    class: `salp-icon-button ${t.action}`,
+    focusable: true,
+    disabled: isDisabled,
+    own: TAB_ACTION_PROPS,
+    attach(element) {
+      hint(element)
+      element.addEventListener('pointerdown', event => {
+        event.stopPropagation()
+        event.preventDefault()
+        callEvent(props.onPointerDown, event as OnButton<PointerEvent>)
+      })
+      element.addEventListener('mousedown', event => {
+        event.stopPropagation()
+        event.preventDefault()
+        callEvent(props.onMouseDown, event as OnButton<MouseEvent>)
+      })
+      element.addEventListener('dblclick', event => {
+        event.stopPropagation()
+        callEvent(props.onDblClick, event as OnButton<MouseEvent>)
+      })
+    },
+    press(event) {
+      event.stopPropagation()
+      callEvent(props.onClick, event as OnButton<MouseEvent>)
+    }
+  })
 }
 
 /** Occupies the action slot until hover/focus exposes a closing action. */

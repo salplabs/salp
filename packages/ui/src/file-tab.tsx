@@ -135,8 +135,10 @@ function FileTabContents(props: FileTabProps) {
             icon="x"
             label={props.closeLabel ?? `Close ${props.label}`}
             tooltip="Close"
-            class="absolute inset-0"
-            reveal={props.closeVisibility ?? 'hover'}
+            class={classes(
+              'absolute inset-0',
+              (props.closeVisibility ?? 'hover') === 'hover' && tabStyles.revealAction
+            )}
             onClick={() => props.onClose?.()}
           />
         </Show>
