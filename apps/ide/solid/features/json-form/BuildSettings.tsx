@@ -26,6 +26,7 @@ export function BuildSettings(props: { pane: JsonPane; editor: HTMLElement }) {
     next = open
     pane.isBuildOpen.set(false)
   }
+  const error = () => pane.transformers.state.value?.comment?.error
   const editText = () => leaveFor(() => pane.openBuildSource())
   return (
     <Popover
@@ -43,11 +44,11 @@ export function BuildSettings(props: { pane: JsonPane; editor: HTMLElement }) {
       class="w-96 [&>.salp-popover-body]:-m-2 [&>.salp-popover-body]:p-2"
     >
       <Show
-        when={!pane.transformers.state.value?.comment?.error}
+        when={!error()}
         fallback={
           <div class="flex flex-col items-start gap-3">
             <p role="alert" class="text-xs text-[var(--salp-danger)]">
-              The comment at the top of this file has a mistake.
+              {`The comment at the top of this file can't be read: ${error()}`}
             </p>
             <Button size="sm" icon="file-code" onClick={editText}>
               Fix it as text

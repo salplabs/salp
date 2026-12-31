@@ -200,6 +200,7 @@ it('adds what an extension offers', async () => {
 it('leads to the text when it cannot read the comment', async () => {
   const { press, text, openSource } = await open('/* @import( */\n', { error: 'No end.' })
   expect(screen.queryByRole('switch')).toBeNull()
+  expect(screen.getByRole('alert').textContent).toContain('No end.')
   press('button', 'Fix it as text')
   await waitFor(() => expect(openSource).toHaveBeenCalled())
   expect(text()).toBe('/* @import( */\n')

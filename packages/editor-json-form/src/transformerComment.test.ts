@@ -250,6 +250,9 @@ describe('notes beside the statements', () => {
     ['one on each line', '/**\n * @import<array=replace>(./a.json)\n *\n * @omit\n */', []],
     ['windows line ends', '/**\r\n * @omit\r\n */', []],
     ['a list on several lines', '/* @import(\n  ./a.json,\n  ./b.json\n) */', []],
+    ['one with nothing in its lists', '/* @omit<>() @mine:step< >( ) */', []],
+    ['one with a comma at the end', '/* @import<array=replace, >(./a.json, ) */', []],
+    ['one with quotes', `/* @mine:step<a=",=>", b=''>(",)", '') */`, []],
     ['a note on the same line', '/* A bee. @omit */', ['/* A bee. */']],
     ['a note behind one', '/* @extend(./a.json) for its wings */', ['/* for its wings */']],
     [
@@ -271,7 +274,14 @@ describe('notes beside the statements', () => {
     '/* salp-ignore a/b: hits @s */',
     // The user has to see what is wrong with these.
     '/* @import(./a.json */',
-    '/* @omit this one */'
+    '/* @omit this one */',
+    '/* @import(,./a.json) */',
+    '/* @import(./a.json, ,./b.json) */',
+    '/* @import<array=replace>(,./a.json) */',
+    '/* @import<omit>(./a.json) */',
+    '/* @import<omit=>(./a.json) */',
+    '/* @import<=true>(./a.json) */',
+    '/* @import<a=b=c>(./a.json) */'
   ])('leaves %j as it is', source => {
     expect(notesIn(source)).toBeNull()
   })

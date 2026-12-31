@@ -292,12 +292,20 @@ export function planTransformerEdit(
 }
 
 const QUOTED = String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`
-/** A whole statement. A broken one isn't, and neither is an `@` within a word. */
+/** Something other than spaces, up to one of the characters that end it. */
+const until = (ends: string) =>
+  String.raw`\s*(?:${QUOTED}|[^\s${ends}"'])(?:${QUOTED}|[^${ends}"'])*`
+const ARGUMENT = until(',)')
+const OPTION = `(?:${until(',=>')}=${until(',=>')}|\\s*)`
+/**
+ * A whole statement. One that a build can't read isn't, so that the user sees what is wrong with
+ * it, and neither is an `@` within a word.
+ */
 const STATEMENT = new RegExp(
   String.raw`(?<![^\s*)>])@[^\s@<>(),*]+` +
-    String.raw`(?:[^\S\n]*<(?:${QUOTED}|[^>"'])*>)?` +
+    String.raw`(?:[^\S\n]*<${OPTION}(?:,${OPTION})*>)?` +
     // Without a list behind it, a name is alone until the next statement or the end of the line.
-    String.raw`(?:[^\S\n]*\((?:${QUOTED}|[^)"'])*\)|(?<=>)|(?=[^\S\n]*(?:\n|@|\*/)))`,
+    String.raw`(?:[^\S\n]*\((?:${ARGUMENT}(?:,${ARGUMENT})*,?)?\s*\)|(?<=>)(?!\s*\()|(?=[^\S\n]*(?:\n|@|\*/)))`,
   'g'
 )
 const hasWords = (line: string) => /[^\s/*]/.test(line)
