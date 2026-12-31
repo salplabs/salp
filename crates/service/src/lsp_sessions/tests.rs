@@ -2654,7 +2654,7 @@ fn schema_values_offer_vanilla_project_and_unsaved_materials() {
     state.send_batch(vec![serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///salp/test/RP/materials/glow.material","languageId":"json","version":1,"text":unsaved}}})]).unwrap();
     let salp_protocol::LanguageQueryResult::SchemaValues { values } = state
         .query(salp_protocol::LanguageQuery::SchemaValues {
-            reference: "general/reference/material.json".into(),
+            reference: "bedrock/schema/general/reference/material.json".into(),
         })
         .unwrap()
     else {
@@ -2703,8 +2703,12 @@ fn materials_resolve_over_vanilla_with_unsaved_edits() {
             .unwrap()
     };
     let ghost = find("ghost");
-    assert!(ghost.project && ghost.states.contains(&"Blending".to_owned()));
-    assert_eq!(ghost.blend_dst, "One");
+    assert!(ghost.project);
+    let additive = [
+        salp_protocol::MaterialLook::Blended,
+        salp_protocol::MaterialLook::Additive,
+    ];
+    assert!(ghost.looks.is_superset(&additive.into()));
     assert!(!find("entity_alphablend").project);
 }
 

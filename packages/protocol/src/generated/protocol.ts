@@ -1488,7 +1488,7 @@ shapes?: Array<string | null>, } | { "type": "schemaReferencePlaces", places: Ar
 
 export type LanguageRequest = { "type": "openSession" } & LspOpenRequest | { "type": "awaitWorkspaceSeed" } & SessionIdRequest | { "type": "sendMessages" } & LspSendRequest | { "type": "pollDiagnostics" } & LspPollRequest | { "type": "awaitMessages" } & SessionIdRequest | { "type": "query" } & LspQueryRequest | { "type": "applyWorkspaceFileChange" } & LspFileChangeRequest | { "type": "applyWorkspaceFileChanges" } & LspFileChangesRequest | { "type": "setWorkspaceSnapshot" } & LspSnapshotRequest<string> | { "type": "disposeSession" } & SessionIdRequest | { "type": "classifyFiles" } & ClassifyFilesRequest | { "type": "parseJsonc" } & SourceRequest | { "type": "formatSource" } & FormatSourceRequest | { "type": "parseTextureSet" } & SourceRequest | { "type": "vanillaBlockModels" } | { "type": "featureView" } | { "type": "assembleJigsaw" } & JigsawPreviewRequest;
 
-export type LanguageResponse = { "type": "sessionOpened" } & LspSessionOpen | { "type": "empty" } | { "type": "messages" } & LspMessageBatch | { "type": "diagnostics" } & LspMessageBatch | { "type": "queryResult", result: LanguageQueryResult, } | { "type": "classifications", kinds: Array<string | null>, } | { "type": "blockModels", geometries: RawJson, templates: RawJson, } | { "type": "featureView", fileTypes: { [key in string]: FeatureViewPresentation }, } | { "type": "json", value: JsonDocument, } | { "type": "jsonBuffer", buffer: Uint8Array, } | { "type": "formatted", text?: string, } | { "type": "jigsaw" } & JigsawPreviewResult<StructurePreviewWire<BlockDefinition>>;
+export type LanguageResponse = { "type": "sessionOpened" } & LspSessionOpen | { "type": "empty" } | { "type": "messages" } & LspMessageBatch | { "type": "diagnostics" } & LspMessageBatch | { "type": "queryResult", result: LanguageQueryResult, } | { "type": "classifications", kinds: Array<string | null>, } | { "type": "blockModels", models: RawJson, } | { "type": "featureView", fileTypes: { [key in string]: FeatureViewPresentation }, } | { "type": "json", value: JsonDocument, } | { "type": "jsonBuffer", buffer: Uint8Array, } | { "type": "formatted", text?: string, } | { "type": "jigsaw" } & JigsawPreviewResult<StructurePreviewWire<BlockDefinition>>;
 
 export type LayeredWorldBlocks = { library: WorldBlockLibraryColumns, files: WorldBlockFiles, };
 
@@ -1624,6 +1624,8 @@ export type MachineSettings = { minecraft: MachineTarget, minecraftPreview: Mach
 withoutMinecraft?: WithoutMinecraft, };
 
 export type MachineTarget = { "kind": "auto" } | { "kind": "folder", path: string, } | { "kind": "off" };
+
+export type MaterialLook = "cutout" | "blended" | "additive" | "doubleSided" | "ignoresDepth" | "glows" | "overlay" | "colorMask" | "layered" | "scrolls" | "glint";
 
 export type McStructureSessionOpen = { sessionId: string,
 /**
@@ -1889,7 +1891,7 @@ export type Request = { "domain": "project", "request": ProjectRequest } | { "do
 
 export type ResolvedMaterial = { name: string,
 /**
- * The materials it inherits from, nearest first.
+ * The materials it inherits from, nearest first, up to vanilla's.
  */
 inherits: Array<string>,
 /**
@@ -1899,7 +1901,7 @@ unknownParent: string | null,
 /**
  * Whether a project file defines it or something it inherits from.
  */
-project: boolean, defines: Array<string>, states: Array<string>, blendSrc: string, blendDst: string, alphaSrc: string, alphaDst: string, };
+project: boolean, looks: Array<MaterialLook>, };
 
 export type Response = { "domain": "project", "response": ProjectResponse } | { "domain": "fs", "response": FsResponse } | { "domain": "search", "response": SearchResponse } | { "domain": "build", "response": BuildResponse } | { "domain": "world", "response": WorldResponse } | { "domain": "git", "response": GitResponse } | { "domain": "language", "response": LanguageResponse } | { "domain": "hub", "response": HubResponse } | { "domain": "debugger", "response": DebuggerResponse } | { "domain": "contentLog", "response": ContentLogResponse } | { "domain": "lint", "response": LintResponse } | { "domain": "knowledge", "response": KnowledgeResponse } | { "domain": "bds", "response": BdsResponse } | { "domain": "vanilla", "response": VanillaResponse } | { "domain": "storage", "response": StorageResponse } | { "domain": "draft", "response": DraftResponse };
 
@@ -2025,7 +2027,7 @@ export type SourceReplacement = { path: string, before: string, after: string, r
 
 export type SourceRequest = { source: string, };
 
-export type StorageArea = "vanilla" | "bds" | "scriptTypes" | "extensions" | "worldPreview" | "servers" | "ide" | "agent" | "installedExtensions" | "liveReload" | "state" | "projectCache" | "projectTrash" | "projectDrafts" | "projectLibrary" | "packIcons" | "thumbnails" | "agentThreads" | "agentImages" | "agentJournal" | "workspaceRecovery";
+export type StorageArea = "vanilla" | "bds" | "scriptTypes" | "extensions" | "dataSources" | "worldPreview" | "servers" | "ide" | "agent" | "installedExtensions" | "liveReload" | "state" | "projectCache" | "projectTrash" | "projectDrafts" | "projectLibrary" | "packIcons" | "thumbnails" | "agentThreads" | "agentImages" | "agentJournal" | "workspaceRecovery";
 
 export type StorageBackend = "files" | "browserDatabase";
 
@@ -2478,6 +2480,7 @@ export const STORAGE_AREAS = {
   bds: {"path":"cache/bds","scope":"device","backend":"files","label":"Dedicated servers","partitioned":true,"rebuildable":true,"removable":true},
   scriptTypes: {"path":"cache/script_types","scope":"device","backend":"files","label":"Script API types","partitioned":true,"rebuildable":true,"removable":true},
   extensions: {"path":"cache/extensions","scope":"device","backend":"files","label":"Compiled extensions","partitioned":true,"rebuildable":true,"removable":true},
+  dataSources: {"path":"cache/data","scope":"device","backend":"files","label":"Data for building Salp","partitioned":true,"rebuildable":true,"removable":true},
   worldPreview: {"path":"cache/world_preview","scope":"device","backend":"files","label":"World previews","partitioned":false,"rebuildable":true,"removable":true},
   packIcons: {"path":"salp_pack_icons","scope":"device","backend":"browserDatabase","label":"Pack icons","partitioned":false,"rebuildable":true,"removable":true},
   thumbnails: {"path":"salp_thumbnails","scope":"device","backend":"browserDatabase","label":"Preview thumbnails","partitioned":false,"rebuildable":true,"removable":true},

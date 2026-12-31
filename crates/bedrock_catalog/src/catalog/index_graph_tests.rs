@@ -356,7 +356,7 @@ fn compiled_index_walk_matches_the_original_walker_on_bundled_schemas() {
 fn compiled_index_walk_matches_the_original_walker_on_override_schemas() {
     let mut catalog = BedrockCatalog::bundled().unwrap();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "entity/main.json".into(),
+        "bedrock/schema/entity/main.json".into(),
         json!({
             "definitions": {
                 "tree": {
@@ -407,7 +407,7 @@ fn compiled_index_walk_matches_the_original_walker_on_override_schemas() {
 fn single_indexed_property_uses_the_visible_value_and_escapes_its_path() {
     let mut catalog = BedrockCatalog::bundled().unwrap();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "entity/main.json".into(),
+        "bedrock/schema/entity/main.json".into(),
         json!({
             "properties": {
                 "ignored": {},
@@ -428,7 +428,7 @@ fn single_indexed_property_uses_the_visible_value_and_escapes_its_path() {
 fn nested_pattern_matches_keep_the_parent_walks_remaining_children() {
     let mut catalog = BedrockCatalog::bundled().unwrap();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "entity/main.json".into(),
+        "bedrock/schema/entity/main.json".into(),
         json!({
             "patternProperties": {
                 "^branch": {

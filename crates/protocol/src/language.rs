@@ -922,25 +922,50 @@ pub enum LanguageQueryResult {
     },
 }
 
-/// An entity or particle material with its inheritance and list operations
-/// applied; see `salp_bedrock::materials`.
+/// One way a material can look; a material with none draws solid faces that
+/// show only their front.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+pub enum MaterialLook {
+    /// Pixels are either there or not, by the texture's alpha.
+    Cutout,
+    /// Mixes with what is behind it, by the texture's alpha.
+    Blended,
+    /// When blended, brightens what is behind it instead.
+    Additive,
+    /// Faces show from behind, too.
+    DoubleSided,
+    /// Draws over what is in front of it.
+    IgnoresDepth,
+    /// The texture's alpha marks pixels that ignore lighting.
+    Glows,
+    /// Takes on the overlay color, as a hurt mob does.
+    Overlay,
+    /// The texture's alpha marks pixels that a color tints.
+    ColorMask,
+    /// Draws several textures over each other.
+    Layered,
+    /// Its texture moves.
+    Scrolls,
+    /// Shimmers like an enchanted item.
+    Glint,
+}
+
+/// How an entity or particle material looks with everything it inherits; see
+/// `salp_bedrock::materials`.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedMaterial {
     pub name: String,
-    /// The materials it inherits from, nearest first.
+    /// The materials it inherits from, nearest first, up to vanilla's.
     pub inherits: Vec<String>,
     /// The parent nothing defines, where the inheritance ends early.
     pub unknown_parent: Option<String>,
     /// Whether a project file defines it or something it inherits from.
     pub project: bool,
-    pub defines: Vec<String>,
-    pub states: Vec<String>,
-    pub blend_src: String,
-    pub blend_dst: String,
-    pub alpha_src: String,
-    pub alpha_dst: String,
+    pub looks: std::collections::BTreeSet<MaterialLook>,
 }
 
 /// How a block material takes its color from the biome (`tint_method`).

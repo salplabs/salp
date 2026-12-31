@@ -76,7 +76,13 @@ async function smoke(archive) {
     await extractArchive(archive, extracted)
     const bundles = readdirSync(extracted).filter(name => /^salp-bedrock-.*\.bin$/.test(name))
     assert.equal(bundles.length, 1, JSON.stringify(bundles))
-    for (const name of [binary, 'LICENSE', 'bedrock-LICENSE.bridge-core', 'bedrock-README.md'])
+    for (const name of [
+      binary,
+      'LICENSE',
+      'bedrock-LICENSE',
+      'bedrock-LICENSE.bridge-core',
+      'bedrock-README.md'
+    ])
       assert.equal(statSync(join(extracted, name)).isFile(), true, name)
     const served = join(root, 'releases')
     mkdirSync(served)

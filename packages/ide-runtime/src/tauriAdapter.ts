@@ -83,13 +83,13 @@ export async function classifyNativeBedrockFiles(
   return result.kinds
 }
 
-/** Vanilla block model geometry from the native host's bundled Bedrock data. */
+/** The shapes of vanilla blocks from the native host's bundled Bedrock data. */
 export async function nativeVanillaBlockModels() {
-  const { geometries, templates } = await tauriServiceRequest({
+  const result = await tauriServiceRequest({
     domain: 'language',
     request: { type: 'vanillaBlockModels' }
   })
-  return { geometries, templates }
+  return result.models
 }
 
 export async function parseNativeMcstructure(bytes: Uint8Array): Promise<McStructurePreview> {

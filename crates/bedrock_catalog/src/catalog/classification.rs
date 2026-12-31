@@ -555,7 +555,7 @@ impl BedrockCatalog {
         }
         let data = salp_bedrock_data::BedrockDataHandle::current()?;
         TEXT.get_or_init(|| {
-            data.text("language/mcfunction/main.json")
+            data.text("bedrock/language/mcfunction/main.json")
                 .map_err(Into::into)
         })
         .clone()

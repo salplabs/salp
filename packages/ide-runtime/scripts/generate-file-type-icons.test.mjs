@@ -164,16 +164,17 @@ test('pack accents require a known hex for every pack definition', () => {
 test('freshness check rejects stale projections and accepts the regenerated content', () => {
   const root = mkdtempSync(join(tmpdir(), 'salp-file-type-icons-'))
   onTestFinished(() => rmSync(root, { recursive: true, force: true }))
-  const data = join(root, 'crates/bedrock/bedrock_data')
+  const data = join(root, 'packages/data/source')
   const generated = join(root, 'packages/ide-runtime/src/generated')
-  mkdirSync(join(data, 'fileDefinition'), { recursive: true })
+  for (const folder of ['bedrock', 'salp'])
+    mkdirSync(join(data, folder, 'fileDefinition'), { recursive: true })
   mkdirSync(generated, { recursive: true })
   const definitions = [definition('example')]
   const packs = [
     { id: 'behaviorPack', defaultPackPath: 'BP', icon: 'mdi-wrench', color: 'behaviorPack' }
   ]
-  writeFileSync(join(data, 'fileDefinition/example.json'), JSON.stringify(definitions[0]))
-  writeFileSync(join(data, 'packDefinitions.json'), JSON.stringify(packs))
+  writeFileSync(join(data, 'bedrock/fileDefinition/example.json'), JSON.stringify(definitions[0]))
+  writeFileSync(join(data, 'bedrock/packDefinitions.json'), JSON.stringify(packs))
   writeFileSync(join(generated, 'fileTypeIcons.json'), '[]\n')
   writeFileSync(join(generated, 'packTypes.json'), '[]\n')
   assert.throws(

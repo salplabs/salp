@@ -10,7 +10,6 @@
 use std::cmp::Ordering;
 
 use salp_json::JsonNode;
-use salp_project_config::MinecraftVersions;
 use salp_protocol::MinecraftEdition;
 
 /// Partition for declarations that do not belong to one game build:
@@ -95,7 +94,7 @@ pub(super) fn project_target(sources: &crate::Sources) -> Option<GameBuild> {
 /// What counts for a project that names no build: preview APIs are only for
 /// those that ask for them.
 pub(super) fn latest_stable() -> Option<GameBuild> {
-    GameBuild::parse_target(&MinecraftVersions::latest().stable)
+    GameBuild::parse_target(salp_project_config::latest_stable()?)
 }
 
 /// Cache partition for one package archive.

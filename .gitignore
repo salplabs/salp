@@ -39,3 +39,7 @@ packages/image-codec/src/generated/
 # Local Void CLI state and generated Cloudflare config
 .void/
 .void-wrangler.jsonc
+
+# The data folder to use instead of the pinned commit, and the link to the data in use.
+/data.local.json
+/packages/data/source

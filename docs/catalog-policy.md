@@ -2,7 +2,7 @@
 
 ## What Salp bundles
 
-Salp bundles its own description of Minecraft: schemas, commands and Molang queries. It **never bundles Mojang's files**, such as textures, sounds or `blocks.json`. `apps/ide/build/vanillaAssets.mjs` fails the build if one slips in.
+Salp bundles its own description of Minecraft: schemas, commands and Molang queries. They live in [`salplabs/data`](https://github.com/salplabs/data) under the MIT license, and `data.json` names [the commit that Salp uses](../CONTRIBUTING.md#data). Salp **never bundles Mojang's files**, such as textures, sounds or `blocks.json`. `apps/ide/build/vanillaAssets.mjs` fails the build if one slips in.
 
 Users download Mojang's `bedrock-samples` in **Settings → Vanilla Packs**. Salp uses only the full download, because the small one lacks textures. Web pages can't download it from GitHub, so users of the web app pick the ZIP themselves.
 
@@ -28,8 +28,10 @@ Each kind of data has a `StorageArea` in `crates/protocol`. Get paths from there
 
 ## New Minecraft version
 
+Work in a [checkout of the data](../CONTRIBUTING.md#data) that `data.local.json` names, because the commands below write to it.
+
 1. Update the schemas, commands and Molang queries from Mojang's changelog and sample files. Note the version and source in the commit.
-   If the data now covers a newer version, add it to `formatVersions.json` and set `stable` or `preview` in `minecraftVersions.json`. Everything else reads the latest versions from there: `MinecraftVersions::latest()` in Rust, `currentStable` of the scaffold catalog in the IDE. `cargo test -p salp_architecture` checks that both files agree, and looks for other places that name a latest version.
+   If the data now covers a newer version, add it to `formatVersions.json` and set `stable` or `preview` in `minecraftVersions.json`. Everything else reads the latest versions from there: `latest_stable()` of `salp_project_config` in Rust, `currentStable` of the scaffold catalog in the IDE. `salp data test` checks that both files agree, and `cargo test -p salp_architecture` looks for other places that name a latest version.
 2. Update the vanilla names:
 
    ```sh
@@ -57,18 +59,16 @@ Each kind of data has a `StorageArea` in `crates/protocol`. Get paths from there
    cargo test -p salp_json -p salp_bedrock -p salp_molang -p salp_mcfunction -p salp_lsp
    ```
 
-Keep names that older versions still use. The [schema docs](schema-extensions.md#unknown-members) explain what counts as proof for a member or a version.
+7. Merge the data first, then [move the pin](../CONTRIBUTING.md#data).
+
+Keep names that older versions still use. The [schema docs](https://github.com/salplabs/data/blob/main/docs/writing-schemas.md#adding-a-member) explain what counts as proof for a member or a version.
 
 ## Fields without a reference
 
 A field that holds a name but is a plain string in the schema gets no check, completion or navigation. `cargo vanilla-fields` finds such fields in Mojang's packs. For each one it prints the place, the kinds of name, how many values matched and a few examples. Run it after schema changes too.
 
-It only guesses: `stone` is a block, an item and a texture. Either give the field a [reference](schema-extensions.md), or add it to `plainFields.json` with a reason. Entries there go by file type (`*` for all) and place. In a place, `*` stands for one segment and `**` for any number. The command also lists entries that no longer match anything.
+It only guesses: `stone` is a block, an item and a texture. Either give the field a [reference](https://github.com/salplabs/data/blob/main/docs/schema-keywords.md), or add it to `plainFields.json` with a reason. Entries there go by file type (`*` for all) and place. In a place, `*` stands for one segment and `**` for any number. The command also lists entries that no longer match anything.
 
 ## Block shapes
 
-`studio/voxel/blockModels.json` describes block shapes and is written by hand. `specialModels.json` holds blocks such as chests and signs. It is generated from Minecraft Java:
-
-```sh
-node apps/ide/build/importVoxelModels.mjs <1.21.4 client.jar> <bedrock-samples folder> <1.21.9 client.jar>
-```
+`bedrock/studio/voxel/blockModels.json` holds the shapes of all vanilla blocks that aren't simple cubes. We write them ourselves. Never copy or convert a model from Minecraft Java or from Mojang's packs. The [format](https://github.com/salplabs/data/blob/main/bedrock/studio/README.md#block-shapes) is described next to the file.

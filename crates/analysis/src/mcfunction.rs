@@ -723,8 +723,7 @@ mod tests {
             .diagnostics_with_index(source, &document, &provider);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         for reference in ["entityTag.json", "scoreboardObjective.json"] {
-            let reference =
-                format!("/data/packages/minecraftBedrock/schema/general/reference/{reference}");
+            let reference = format!("/data/bedrock/schema/general/reference/{reference}");
             assert!(!provider
                 .schema_values(&reference)
                 .iter()

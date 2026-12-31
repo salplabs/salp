@@ -266,7 +266,7 @@ fn custom_json_argument_discovery_obeys_its_schema_reference() {
             is_optional: false,
             allow_multiple: false,
             additional: AdditionalData {
-                schema_reference: Some("general/tellraw.json".into()),
+                schema_reference: Some("bedrock/schema/general/tellraw.json".into()),
                 ..Default::default()
             },
         }],
@@ -274,7 +274,10 @@ fn custom_json_argument_discovery_obeys_its_schema_reference() {
     let source = r#"execute as @s run custom {"rawtext": []}"#;
     let arguments = service.embedded_json_arguments(source, &CommandDocument::new(source));
     assert_eq!(arguments.len(), 1);
-    assert_eq!(arguments[0].schema_reference, "general/tellraw.json");
+    assert_eq!(
+        arguments[0].schema_reference,
+        "bedrock/schema/general/tellraw.json"
+    );
 }
 
 #[test]

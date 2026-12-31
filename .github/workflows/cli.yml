@@ -8,6 +8,10 @@ on:
         description: Prerelease version to build instead of the workspace version
         type: string
         default: ''
+      data:
+        description: Data commit to build with instead of the one in data.json
+        type: string
+        default: ''
   workflow_dispatch:
 
 permissions:
@@ -28,6 +32,9 @@ jobs:
       - name: Set the prerelease version
         if: ${{ inputs.version != '' }}
         run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
+      - name: Use the data of this release
+        if: ${{ inputs.data != '' }}
+        run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
       - name: Install the pinned Rust toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
@@ -63,6 +70,9 @@ jobs:
       - name: Set the prerelease version
         if: ${{ inputs.version != '' }}
         run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
+      - name: Use the data of this release
+        if: ${{ inputs.data != '' }}
+        run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
       - name: Install the pinned Rust toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2

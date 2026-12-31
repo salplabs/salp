@@ -20,6 +20,7 @@ name = "salp"
 path = "src/main.rs"
 
 [dependencies]
+salp_bedrock_bundle.workspace = true
 salp_bedrock_catalog.workspace = true
 salp_extension_host.workspace = true
 salp_bedrock_data.workspace = true
@@ -39,11 +40,12 @@ salp_world = { workspace = true }
 salp_bds = { workspace = true }
 salp_protocol = { workspace = true }
 salp_export = { workspace = true }
+salp_text = { workspace = true }
 salp_service = { workspace = true, features = ["native", "build", "language", "world", "lint", "bds", "debugger", "vanilla", "device"] }
 clap = { workspace = true }
 clap_complete = { workspace = true }
 miette = { workspace = true, features = ["fancy"] }
-tokio = { workspace = true, features = ["signal"] }
+tokio = { workspace = true, features = ["net", "process", "signal", "time"] }
 camino = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }

@@ -1,27 +1,15 @@
-//! The latest Minecraft versions Salp's data covers.
-
-use std::sync::LazyLock;
+//! The latest Minecraft versions Salp's data covers, for projects that name none.
 
 use serde::{Deserialize, Deserializer};
 
-/// `minecraftVersions.json`, the only place that names them.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MinecraftVersions {
-    /// What counts where nobody chose a version.
-    pub stable: String,
-    /// The newest version the data knows anything about.
-    pub preview: String,
+/// The latest stable Minecraft version the data covers. It counts where nobody
+/// chose a version. `None` only while the data cannot be loaded, which is an
+/// error wherever something reads it.
+pub fn latest_stable() -> Option<&'static str> {
+    salp_bedrock_data::minecraft_versions()
+        .ok()
+        .map(|versions| versions.stable.as_str())
 }
-
-/// Compiled in, unlike the rest of the Bedrock data: rules need a version
-/// even where no data is loaded.
-static LATEST: LazyLock<MinecraftVersions> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
-        "../../bedrock/bedrock_data/minecraftVersions.json"
-    ))
-    .expect("minecraftVersions.json names a stable and a preview version")
-});
 
 /// A `targetVersion`. A blank one chooses nothing, just like a missing one.
 pub(crate) fn target_version<'de, D: Deserializer<'de>>(
@@ -29,10 +17,4 @@ pub(crate) fn target_version<'de, D: Deserializer<'de>>(
 ) -> Result<Option<String>, D::Error> {
     let version = Option::<String>::deserialize(deserializer)?;
     Ok(version.filter(|version| !version.trim().is_empty()))
-}
-
-impl MinecraftVersions {
-    pub fn latest() -> &'static Self {
-        &LATEST
-    }
 }

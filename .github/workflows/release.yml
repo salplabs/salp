@@ -8,9 +8,12 @@ permissions:
   contents: read
 
 jobs:
+  # Every other job needs this one, so a fork skips the whole release.
   verify-tag:
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && github.repository == 'salplabs/salp' }}
     runs-on: ubuntu-22.04
+    outputs:
+      data: ${{ steps.data.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -22,30 +25,73 @@ jobs:
         run: node .github/scripts/release.mjs check-tag
       - name: Reject nightly tags, which only the nightly workflow publishes
         run: test "$(node .github/scripts/release.mjs channel)" != nightly
+      # Once, so that every job builds with the same data.
+      - id: data
+        name: Choose the commit of salplabs/data
+        run: |
+          commit="$(node .github/scripts/data.mjs resolve --tag "$GITHUB_REF_NAME")"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
   cli:
     if: ${{ !github.event.repository.private }}
     needs: verify-tag
     uses: ./.github/workflows/cli.yml
+    with:
+      data: ${{ needs.verify-tag.outputs.data }}
 
   desktop:
     if: ${{ !github.event.repository.private }}
     needs: verify-tag
     uses: ./.github/workflows/desktop.yml
     secrets: inherit
+    with:
+      data: ${{ needs.verify-tag.outputs.data }}
 
   # Prereleases have no extension, as VS Code doesn't know their versions.
   vscode:
     if: ${{ !github.event.repository.private && !contains(github.ref_name, '-') }}
     needs: verify-tag
     uses: ./.github/workflows/vscode.yml
+    with:
+      data: ${{ needs.verify-tag.outputs.data }}
 
-  publish:
+  # Only once everything is built and tested, so a failed release leaves no tag.
+  tag-data:
     # A prerelease skips `vscode`, which must not skip this job too.
     if: >-
       ${{ !cancelled() && !failure() && !github.event.repository.private &&
-      needs.cli.result == 'success' && needs.desktop.result == 'success' }}
-    needs: [cli, desktop, vscode]
+      needs.cli.result == 'success' && needs.desktop.result == 'success' &&
+      github.repository == 'salplabs/salp' }}
+    needs: [verify-tag, cli, desktop, vscode]
+    name: Tag salplabs/data
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    environment: Publish Data
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - uses: actions/checkout@v7
+        with:
+          repository: salplabs/data
+          ref: ${{ needs.verify-tag.outputs.data }}
+          # A deploy key that can only write to that repository.
+          ssh-key: ${{ secrets.DATA_DEPLOY_KEY }}
+          path: target/data
+      - run: >-
+          node .github/scripts/data.mjs tag --directory target/data
+          --tag "$GITHUB_REF_NAME" --commit "$DATA_COMMIT"
+        env:
+          DATA_COMMIT: ${{ needs.verify-tag.outputs.data }}
+
+  publish:
+    if: >-
+      ${{ !cancelled() && !failure() && !github.event.repository.private &&
+      needs.tag-data.result == 'success' }}
+    needs: [verify-tag, tag-data]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -96,7 +142,8 @@ jobs:
               --notes-file docs/release-notice.md
           fi
           if [ "$channel" = beta ]; then
-            node .github/scripts/publish-channel.mjs --channel beta --tag "$TAG"
+            node .github/scripts/publish-channel.mjs --channel beta --tag "$TAG" \
+              --data ${{ needs.verify-tag.outputs.data }}
           fi
 
   # Both stores trust this file and environment by name, so renaming either breaks it.
@@ -130,7 +177,7 @@ jobs:
   # The hosts show the latest stable release, so prereleases skip them.
   web:
     if: ${{ !contains(github.ref_name, '-') && github.repository == 'salplabs/salp' }}
-    needs: publish
+    needs: [verify-tag, publish]
     name: Deploy ${{ matrix.host }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
@@ -157,6 +204,8 @@ jobs:
         with:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile
+      - name: Use the data of this release
+        run: node .github/scripts/data.mjs set --commit ${{ needs.verify-tag.outputs.data }}
       - name: Install the pinned Rust toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
@@ -179,7 +228,7 @@ jobs:
     if: >-
       ${{ !cancelled() && !failure() && needs.publish.result == 'success' &&
       github.repository == 'salplabs/salp' }}
-    needs: [publish, web]
+    needs: [verify-tag, publish, web]
     name: Update salplabs/actions
     runs-on: ubuntu-22.04
     timeout-minutes: 30
@@ -191,6 +240,8 @@ jobs:
         with:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile
+      - name: Use the data of this release
+        run: node .github/scripts/data.mjs set --commit ${{ needs.verify-tag.outputs.data }}
       - name: Install the pinned Rust toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2

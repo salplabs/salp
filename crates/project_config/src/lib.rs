@@ -64,7 +64,7 @@ pub use requires::{
     compare_versions, evaluate_requires, parse_version_parts, RequiresCacheKey, RequiresContext,
     RequiresEvaluation, RequiresFailure,
 };
-pub use versions::MinecraftVersions;
+pub use versions::latest_stable;
 
 /// Fields shared by editor and language tooling.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]

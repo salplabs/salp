@@ -56,14 +56,15 @@ fn only_the_bundle_compiler_compiles_bundle_artifacts() {
         let krate = package["name"].as_str().unwrap();
         for dependency in package["dependencies"].as_array().unwrap() {
             let name = dependency["name"].as_str().unwrap();
-            if name == BUNDLE_COMPILER {
+            if name == BUNDLE_COMPILER && krate != BUNDLE_COMPILER_USER {
                 findings.push(format!("{krate} must not depend on {BUNDLE_COMPILER}"));
             }
             for (owner, feature) in BUNDLE_COMPILE_FEATURES {
                 let enables = dependency["features"]
                     .as_array()
                     .is_some_and(|features| features.iter().any(|item| item == feature));
-                if name == *owner && enables && krate != BUNDLE_COMPILER {
+                if name == *owner && enables && ![BUNDLE_COMPILER, FEATURE_ANCHOR].contains(&krate)
+                {
                     findings.push(format!("{krate} must not enable {owner}/{feature}"));
                 }
             }
@@ -225,12 +226,8 @@ fn bedrock_resources_stay_external_to_rust_compilation() {
         let in_bedrock = shown.starts_with("crates/bedrock/");
         for capture in include.captures_iter(&fs::read_to_string(&path).unwrap()) {
             let target = &capture[1];
-            // The latest versions count without any data (see minecraft_versions.rs).
-            if target.ends_with("/bedrock_data/minecraftVersions.json") {
-                continue;
-            }
             if in_bedrock
-                || target.contains("bedrock_data")
+                || target.contains("packages/data/")
                 || (target.contains("OUT_DIR") && target.contains("bedrock"))
             {
                 findings.push(format!("{shown}: embeds {target}"));

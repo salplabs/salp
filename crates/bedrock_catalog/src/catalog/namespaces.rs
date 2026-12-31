@@ -84,9 +84,7 @@ pub(crate) fn expand_namespaces(
 }
 
 fn error(key: &str, pointer: &str, message: String) -> BedrockSchemaError {
-    BedrockSchemaError::Data(format!(
-        "schema/{key}#{pointer}: {NAMESPACE_KEYWORD}: {message}"
-    ))
+    BedrockSchemaError::Data(format!("{key}#{pointer}: {NAMESPACE_KEYWORD}: {message}"))
 }
 
 /// Follow the same schema positions as the IR builder. Literal objects in
@@ -228,10 +226,14 @@ mod tests {
 
     fn expand(mut document: Value) -> Result<Value, BedrockSchemaError> {
         let other = json!({"enum": ["acacia", "birch"]});
-        expand_namespaces(&mut document, "general/example.json", |key| {
-            assert_eq!(key, "general/other.json");
-            Ok(other.clone())
-        })?;
+        expand_namespaces(
+            &mut document,
+            "bedrock/schema/general/example.json",
+            |key| {
+                assert_eq!(key, "bedrock/schema/general/other.json");
+                Ok(other.clone())
+            },
+        )?;
         Ok(document)
     }
 
@@ -275,7 +277,7 @@ mod tests {
         crate::BedrockCatalog::bundled().unwrap();
         let schemas = super::super::EmbeddedSchemas::bundled().unwrap();
         let identifiers = schemas
-            .raw("general/vanilla/identifiers.json")
+            .raw("bedrock/schema/general/vanilla/identifiers.json")
             .unwrap()
             .to_value();
         for kind in ["block", "item", "entity"] {
@@ -295,7 +297,7 @@ mod tests {
         let items = crate::BedrockCatalog::bundled()
             .unwrap()
             .values_for_schema_reference(
-                "general/vanilla/identifiers.json#/definitions/prefixed_item_identifiers",
+                "bedrock/schema/general/vanilla/identifiers.json#/definitions/prefixed_item_identifiers",
                 &Default::default(),
             );
         assert!(items.iter().any(|item| item == "minecraft:acacia_boat"));
@@ -315,14 +317,17 @@ mod tests {
         assert!(prefixed.contains(&json!("minecraft:ice_caves")));
         assert!(prefixed.iter().all(|name| either.contains(name)));
         let groups = schemas
-            .raw("general/vanilla/prefixedItemGroup.json")
+            .raw("bedrock/schema/general/vanilla/prefixedItemGroup.json")
             .unwrap()
             .to_value();
         assert!(groups["enum"]
             .as_array()
             .unwrap()
             .contains(&json!("minecraft:itemGroup.name.planks")));
-        let general = schemas.raw("lootTable/general.json").unwrap().to_value();
+        let general = schemas
+            .raw("bedrock/schema/lootTable/general.json")
+            .unwrap()
+            .to_value();
         let functions = general["definitions"]["functions"]["enum"]
             .as_array()
             .unwrap();

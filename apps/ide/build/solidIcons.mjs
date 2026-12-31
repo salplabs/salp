@@ -75,11 +75,15 @@ export function discoverSolidIcons(root) {
 
 /** Protocol metadata owners whose icon fields can arrive through a runtime request. */
 function metadataIconSources(root) {
-  const data = resolve(root, '../../crates/bedrock/bedrock_data')
+  const data = resolve(root, '../../packages/data/source')
   return [
-    ...['fileDefinition', 'packDefinitions.json', 'experimentalGameplay.json', 'studio'].map(path =>
-      join(data, path)
-    ),
+    ...[
+      'salp/fileDefinition',
+      'bedrock/fileDefinition',
+      'bedrock/packDefinitions.json',
+      'bedrock/experimentalGameplay.json',
+      'bedrock/studio'
+    ].map(path => join(data, path)),
     resolve(root, '../../crates/project/src/scaffold.rs')
   ]
 }

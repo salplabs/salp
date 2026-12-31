@@ -11,7 +11,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import minecraft from '../../../crates/bedrock/bedrock_data/minecraftVersions.json' with { type: 'json' }
+import minecraft from '@salplabs/data/bedrock/minecraftVersions.json' with { type: 'json' }
 import dataUrl from '../generated/data/bedrock-data.js'
 import { decodeFrame, encodeFrame, lspMessage, lspValue } from '../smoke/support/frames.mjs'
 import { memoryProject } from '../smoke/support/memoryProject.mjs'

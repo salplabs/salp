@@ -54,7 +54,7 @@ impl LightningResources {
         Option<Arc<crate::lightning_cache::CompiledLightningInstructions>>,
         BedrockSchemaError,
     > {
-        let name = name.strip_prefix("lightningCache/").unwrap_or(name);
+        let name = name.strip_prefix("bedrock/lightningCache/").unwrap_or(name);
         Ok(self.lightning()?.get(name).cloned())
     }
 
@@ -64,7 +64,7 @@ impl LightningResources {
     /// Used by packaging / upgrade validation.
     pub fn validate_lightning_caches(&self) -> Result<(), BedrockSchemaError> {
         crate::script_query::ScriptCommandEmbedding::parse(
-            &self.data.text("fileDefinition/script.json")?,
+            &self.data.text("bedrock/fileDefinition/script.json")?,
         )
         .map_err(BedrockSchemaError::Data)?;
         self.lightning().map(|_| ())
@@ -152,7 +152,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let second = data
-            .load_lightning_instructions("lightningCache/function.json")
+            .load_lightning_instructions("bedrock/lightningCache/function.json")
             .unwrap()
             .unwrap();
         assert!(Arc::ptr_eq(&first, &second));

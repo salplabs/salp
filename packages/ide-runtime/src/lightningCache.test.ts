@@ -186,11 +186,11 @@ describe('requestSchemaValues', () => {
       values: ['entity_alphatest', 'ghost']
     }))
     await expect(
-      requestSchemaValues(connection, 'general/reference/material.json')
+      requestSchemaValues(connection, 'bedrock/schema/general/reference/material.json')
     ).resolves.toEqual(['entity_alphatest', 'ghost'])
     expect(connection.query).toHaveBeenCalledWith({
       type: 'schemaValues',
-      reference: 'general/reference/material.json'
+      reference: 'bedrock/schema/general/reference/material.json'
     })
   })
 })

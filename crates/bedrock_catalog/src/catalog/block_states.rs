@@ -37,7 +37,7 @@ impl BedrockCatalog {
         if !block.starts_with("minecraft:") {
             return None;
         }
-        if let Ok(schema) = self.schemas.get("general/blockState.json") {
+        if let Ok(schema) = self.schemas.get("bedrock/schema/general/blockState.json") {
             if let Some(properties) = schema.get("properties").and_then(Schema::as_object) {
                 for (name, property) in properties {
                     let values = property
