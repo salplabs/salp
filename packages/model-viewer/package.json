@@ -5,6 +5,7 @@
   "description": "Bedrock model compilation, editing and Pyrosome rendering",
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "main": "./lib/main.ts",
   "imports": {
     "#geometry-compiler": {

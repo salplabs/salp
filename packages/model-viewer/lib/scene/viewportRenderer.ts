@@ -12,7 +12,8 @@ import {
   type InstancedMesh,
   type BufferAttribute
 } from '@salpland/scene'
-import { ParticleDrawList, type ParticleRuntime } from '@salpland/particle-renderer'
+import { ParticleDrawList } from '@salpland/particle-renderer/core'
+import type { ParticleRuntime } from '@salpland/particle-renderer'
 import type { BillboardSurface } from '@salpland/pyrosome/billboards'
 import {
   openEntity,

@@ -1,4 +1,4 @@
-/** Renderer-independent Bedrock particle parsing and schema contracts. */
+/** What works without the simulation: parsing, schema contracts and drawing finished batches. */
 export { parseParticleDocument } from './config'
 export { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
 export { parseBedrockHexColor, parseBedrockHexColorOrDefault } from './bedrockHexColor'
@@ -28,6 +28,7 @@ export type {
   Vec4
 } from './types'
 
+export { ParticleDrawList } from './particleDrawList'
 export { SeededRandom } from './prng'
 export { curveType, CurveType, readParticleCurveShape, sampleParticleCurve } from './particleCurve'
 export type { ParticleCurveShape } from './particleCurve'
