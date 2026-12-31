@@ -6,12 +6,7 @@ import { createMemo, createSignal, getOwner, onCleanup } from '@solidjs/signals'
 import {
   isProjectPathEqualOrUnder,
   joinProjectPath,
-  moveTargetPath,
-  listProjectTrash,
-  restoreProjectTrash,
-  purgeProjectTrash,
-  purgeExpiredProjectTrash,
-  type ProjectTrashEntry
+  moveTargetPath
 } from '@salpland/ide-runtime/browser/shell'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
 import type { IdeMenuItem, IdeMenuSections } from '~/utils/contextMenu'
@@ -36,7 +31,6 @@ import {
   type ExplorerClipboardStore
 } from '~/utils/explorerClipboard'
 import { hasAltModifier, isMacPlatform, normalizeKeyboardShortcut } from '~/utils/keyboard'
-import { preferenceSnapshot } from '~/utils/idePreferences'
 import { treeRenameKey, writeClipboardText } from '@salpland/ui'
 import {
   ancestorPaths,
@@ -48,6 +42,7 @@ import {
 } from '~/utils/fileTree'
 import type { NotificationSink } from '~/utils/notifications'
 import type { useExplorerTree } from './useExplorerTree'
+import { useExplorerTrash } from './useExplorerTrash'
 
 type Tree = ReturnType<typeof useExplorerTree>
 
@@ -74,6 +69,14 @@ export function useExplorerCommands(options: {
   )
   const inputValue = createSignal('')
   const pending = createSignal(false)
+  let pendingRequest = 0
+  function beginPending() {
+    const request = ++pendingRequest
+    pending[1](() => true)
+    return () => {
+      if (request === pendingRequest) pending[1](() => false)
+    }
+  }
   let active = true
   let deleteIntent = 0
   let deleting: symbol | null = null
@@ -102,197 +105,7 @@ export function useExplorerCommands(options: {
       pending: pending[0]()
     }
   })
-  const trashOpen = createSignal(false)
-  const trashEntries = createSignal<ProjectTrashEntry[]>([])
-  const trashError = createSignal<string | null>(null)
-  let trashOwner: SidebarProjectOperation | null = null
-  let acceptedTrashEntries: ProjectTrashEntry[] = []
-  let trashVisible = false
-  let trashWriting = false
-  let trashIntent = 0
-  let trashRequest = 0
-  function setTrashOpen(open: boolean) {
-    if (!active) return
-    trashVisible = open
-    trashOpen[1](() => open)
-    if (!open) {
-      trashIntent++
-      trashOwner = null
-      acceptedTrashEntries = []
-      trashRequest++
-      trashEntries[1](() => [])
-      trashError[1](() => null)
-    } else {
-      void sweepTrash()
-      void refreshTrash()
-    }
-  }
-  async function refreshTrash() {
-    if (!active || !trashVisible) return
-    const owner = host.captureProjectOperation()
-    if (!owner) return
-    trashOwner = owner
-    acceptedTrashEntries = []
-    const intent = trashIntent,
-      request = ++trashRequest
-    const isCurrent = () => active && trashVisible && intent === trashIntent && owner.isCurrent()
-    try {
-      const listing = await listProjectTrash(owner.fs, { isCurrent })
-      if (request !== trashRequest || !isCurrent()) return
-      acceptedTrashEntries = listing.entries
-      trashEntries[1](() => listing.entries)
-      trashError[1](() => (listing.problems.length ? listing.problems.join('\n') : null))
-    } catch (error) {
-      if (request === trashRequest && isCurrent())
-        trashError[1](() => (error instanceof Error ? error.message : String(error)))
-    }
-  }
-  async function restoreTrash(id: string, to?: string) {
-    const owner = trashOwner,
-      fs = host.fs,
-      intent = trashIntent
-    const entry = acceptedTrashEntries.find(entry => entry.id === id)
-    const isCurrent = () => active && trashVisible && intent === trashIntent && !!owner?.isCurrent()
-    if (trashWriting || !isCurrent() || !owner || !fs || !entry) return
-    const path = to ?? entry.path
-    const draftMessage =
-      'Close editors at the restore destination before restoring; their drafts will be preserved.'
-    const hasDestinationEditor = () =>
-      host.openEditors.some(editor => isProjectPathEqualOrUnder(editor.path, path))
-    if (hasDestinationEditor()) {
-      trashError[1](() => draftMessage)
-      return
-    }
-    trashWriting = true
-    const finish = beginPending()
-    const task = taskProgress.start({
-      label: 'Restore from Trash',
-      icon: 'undo',
-      detail: entry.path
-    })
-    try {
-      const restored = await owner.runWrite(() =>
-        restoreProjectTrash(owner.fs, id, {
-          to: path,
-          scope: fs,
-          isCurrent,
-          publish: async restored => {
-            task.update({ detail: `Refreshing ${restored}` })
-            // Publish admitted disk effects through the captured project before
-            // releasing its recovery copy, even if publication itself fails.
-            if (hasDestinationEditor()) throw new Error(draftMessage)
-            await owner.run(() =>
-              host.notifyMutation({
-                kind: 'copy',
-                path: entry.path,
-                to: restored,
-                requirePublication: true
-              })
-            )
-            await owner.run(() => tree.refreshDirectories([parentPath(restored)]))
-          }
-        })
-      )
-      if (!isCurrent()) return
-      options.reveal(restored, true)
-      await refreshTrash()
-    } catch (error) {
-      if (owner.isCurrent()) task.fail(error)
-      if (owner.isCurrent())
-        await owner.run(() => tree.refreshDirectories([parentPath(path)])).catch(() => {})
-      if (isCurrent()) trashError[1](() => (error instanceof Error ? error.message : String(error)))
-    } finally {
-      task.finish()
-      trashWriting = false
-      finish()
-    }
-  }
-  async function purgeTrash(id: string) {
-    const owner = trashOwner,
-      fs = host.fs,
-      intent = trashIntent
-    const isCurrent = () => active && trashVisible && intent === trashIntent && !!owner?.isCurrent()
-    if (
-      trashWriting ||
-      !isCurrent() ||
-      !owner ||
-      !fs ||
-      !acceptedTrashEntries.some(entry => entry.id === id)
-    )
-      return
-    trashWriting = true
-    const finish = beginPending()
-    const task = taskProgress.start({
-      label: 'Delete Trash item',
-      icon: 'trash-2',
-      detail: acceptedTrashEntries.find(entry => entry.id === id)?.path
-    })
-    try {
-      await owner.runWrite(() => purgeProjectTrash(owner.fs, id, { scope: fs, isCurrent }))
-      if (isCurrent()) await refreshTrash()
-    } catch (error) {
-      if (owner.isCurrent()) task.fail(error)
-      if (isCurrent()) trashError[1](() => (error instanceof Error ? error.message : String(error)))
-    } finally {
-      task.finish()
-      trashWriting = false
-      finish()
-    }
-  }
-  async function emptyTrash() {
-    const owner = trashOwner,
-      fs = host.fs,
-      intent = trashIntent
-    const isCurrent = () => active && trashVisible && intent === trashIntent && !!owner?.isCurrent()
-    if (trashWriting || !isCurrent() || !owner || !fs) return
-    const ids = acceptedTrashEntries.map(entry => entry.id)
-    trashWriting = true
-    const finish = beginPending()
-    const task = taskProgress.start({
-      label: 'Empty Trash',
-      icon: 'trash-2',
-      completed: 0,
-      total: ids.length
-    })
-    let completed = 0
-    try {
-      for (const id of ids) {
-        if (!isCurrent()) break
-        task.update({ detail: acceptedTrashEntries.find(entry => entry.id === id)?.path })
-        await owner.runWrite(() => purgeProjectTrash(owner.fs, id, { scope: fs, isCurrent }))
-        task.update({ completed: ++completed })
-      }
-      if (isCurrent()) await refreshTrash()
-    } catch (error) {
-      if (owner.isCurrent()) task.fail(error)
-      if (isCurrent()) {
-        trashError[1](() => (error instanceof Error ? error.message : String(error)))
-        await refreshTrash()
-      }
-    } finally {
-      task.finish()
-      trashWriting = false
-      finish()
-    }
-  }
-  /** Apply the Project Trash retention preference; failures are retried by the next sweep. */
-  async function sweepTrash() {
-    const days = preferenceSnapshot().trashRetentionDays
-    const owner = active && days > 0 ? host.captureProjectOperation() : null
-    const fs = host.fs
-    if (!owner || !fs) return
-    try {
-      const purged = await owner.runWrite(() =>
-        purgeExpiredProjectTrash(owner.fs, days, {
-          scope: fs,
-          isCurrent: () => active && owner.isCurrent()
-        })
-      )
-      if (purged && active && trashVisible && owner.isCurrent()) await refreshTrash()
-    } catch {
-      /* stale project or storage busy */
-    }
-  }
+  const trash = useExplorerTrash({ ...options, beginPending })
   function setDeleteOpen(open: boolean) {
     if (!open) {
       deleteIntent++
@@ -303,7 +116,6 @@ export function useExplorerCommands(options: {
   if (getOwner())
     onCleanup(() => {
       setDeleteOpen(false)
-      setTrashOpen(false)
       active = false
     })
   const cutPaths = createMemo(() => {
@@ -330,15 +142,6 @@ export function useExplorerCommands(options: {
   let inputOwner: SidebarProjectOperation | null = null
   let inputRequest = 0
   let deleteOwner: SidebarProjectOperation | null = null
-  let pendingRequest = 0
-  function beginPending() {
-    const request = ++pendingRequest
-    pending[1](() => true)
-    return () => {
-      if (request === pendingRequest) pending[1](() => false)
-    }
-  }
-
   async function startCreate(kind: 'file' | 'directory', parent = '') {
     const operation = host.captureProjectOperation()
     if (!operation) return
@@ -1350,15 +1153,7 @@ export function useExplorerCommands(options: {
     deleteDialog,
     setDeleteOpen,
     setDeleteConnected,
-    trashOpen,
-    trashEntries,
-    trashError,
-    setTrashOpen,
-    refreshTrash,
-    restoreTrash,
-    purgeTrash,
-    emptyTrash,
-    sweepTrash,
+    ...trash,
     cutPaths,
     startCreate,
     commitCreate,
