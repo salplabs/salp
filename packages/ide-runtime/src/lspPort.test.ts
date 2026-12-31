@@ -238,9 +238,11 @@ it('leaves large texts to the worker to encode, in order with all others', async
   const engine = new Engine()
   const { link, channel } = throughPort(engine)
   const [a, b] = uris as [string, string]
-  const large = 'ü😀 a'.repeat(20_000)
+  const large = 'ü😀 "a'.repeat(20_000)
+  const broken = large + '\ud800'
   const encode = vi.spyOn(TextEncoder.prototype, 'encodeInto')
-  json(link, 'textDocument/didOpen', { textDocument: { uri: a, version: 1, text: large } })
+  expect(link.open(a, 'json', 1, broken)).toBe(true)
+  expect(link.open(b, 'json', 1, '')).toBe(false)
   json(link, 'textDocument/didOpen', { textDocument: { uri: b, version: 1, text: '' } })
   link.edit(a, 2, range(0, 0), '1')
   link.edit(b, 2, range(0, 0), large)
@@ -249,7 +251,7 @@ it('leaves large texts to the worker to encode, in order with all others', async
   await link.barrier.wait()
   expect(channel.port1.sent).toHaveLength(1)
   for (const [text] of encode.mock.calls) expect(text.length).toBeLessThan(200)
-  expect(engine.texts.get(a) === '1' + large + large).toBe(true)
+  expect(engine.texts.get(a) === '1' + large + broken).toBe(true)
   expect(engine.texts.get(b) === '2' + large).toBe(true)
 
   // The next turn has none of them left.

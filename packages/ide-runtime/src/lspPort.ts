@@ -50,7 +50,9 @@ const KIND = {
   open: 4,
   close: 5,
   /** Reports back once no work is pending. */
-  listen: 6
+  listen: 6,
+  /** What `textDocument/didOpen` says of a file, whose text goes along as a string. */
+  openLarge: 7
 } as const
 
 /** The request has a name instead of a number, which only the message says. */
@@ -119,6 +121,18 @@ class PortLink implements LspLink {
     this.#sent++
     this.#command(KIND.message, lane, 0, isNamed ? 0 : (id ?? 0), 0, 0, 0, 0, message)
     if (method === 'textDocument/didClose' && uri !== undefined) this.#close(uri)
+  }
+
+  open(uri: string, languageId: string, version: number, text: string): boolean {
+    if (text.length <= LARGE) return false
+    if (this.#isStopped) return true
+    this.#open(uri)
+    this.barrier.admitted++
+    this.#sent++
+    const file = JSON.stringify({ uri, languageId, version })
+    this.#texts.push(text)
+    this.#command(KIND.openLarge, LANE.sync, 0, 0, 0, 0, 0, 0, file)
+    return true
   }
 
   edit(uri: string, version: number, { start, end }: Range, text: string): boolean {
@@ -389,6 +403,9 @@ export function serveEditorPort(
             post(undefined)
           })
           break
+        case KIND.openLarge:
+          queue.send(openMessage(decoder.decode(text), texts[large++]!), lane, undefined)
+          break
         case KIND.message:
           queue.send(text, lane & ~NAMED, lane & NAMED ? nameOf(text) : value)
           break
@@ -402,6 +419,11 @@ export function serveEditorPort(
       }
     }
   }
+}
+
+function openMessage(file: string, text: string): Uint8Array {
+  const params = { textDocument: { ...JSON.parse(file), text } }
+  return encoder.encode(JSON.stringify({ jsonrpc: '2.0', method: 'textDocument/didOpen', params }))
 }
 
 /** The request that a message makes, or else cancels. */

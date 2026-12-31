@@ -11,6 +11,8 @@ export interface LspLink {
   readonly barrier: SyncBarrier
   /** Sends a JSON-RPC message. */
   send(message: string, info: MessageInfo): void
+  /** Opens a file whose text is too large to make a message of here. False if it is not. */
+  open(uri: string, languageId: string, version: number, text: string): boolean
   /** The messages editors send most, without JSON. False asks for the ordinary message. */
   edit(uri: string, version: number, range: Range, text: string): boolean
   tokens(uri: string, id: number, range: Range): boolean
@@ -50,6 +52,7 @@ export const serviceLink =
     return {
       barrier: queue.barrier,
       send: (message, { method, id }) => queue.send(message, laneOf(method), id),
+      open: () => false,
       edit: (uri, version, range, text) =>
         admit(editorCommand(uri, range, version, text), LANE.sync),
       tokens: (uri, id, range) => admit(editorCommand(uri, range, id), LANE.background, id),

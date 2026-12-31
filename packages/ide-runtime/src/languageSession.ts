@@ -159,6 +159,9 @@ export async function openLanguageSession(
     ...transport.handlers,
     // The link ignores what comes after its end.
     commands: {
+      'textDocument/didOpen'({ textDocument: { uri, languageId, version, text } }) {
+        return link.open(uri, languageId, version, text)
+      },
       'textDocument/didChange'({ textDocument: { uri, version }, contentChanges }) {
         const edit = contentChanges[0]
         if (contentChanges.length !== 1 || !edit || !('range' in edit) || !edit.range) return false
