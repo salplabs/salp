@@ -1119,6 +1119,7 @@ async fn supervise(session: Weak<Session>, mut changes: watch::Receiver<Flow>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{within, PATIENCE};
 
     #[test]
     fn console_flood_preserves_the_latest_pause_and_stays_bounded() {
@@ -1235,13 +1236,10 @@ mod tests {
         assert!(sending.await.is_err());
         assert!(!session.connected());
         let next = session.request(DebuggerCommand::Continue, Value::Null);
-        tokio::time::timeout(Duration::from_secs(1), next)
-            .await
-            .expect("fails at once")
-            .unwrap_err();
+        within(100, next).await.expect("fails at once").unwrap_err();
         // The game notices too.
         let mut rest = Vec::new();
-        tokio::time::timeout(Duration::from_secs(5), game.read_to_end(&mut rest))
+        within(PATIENCE, game.read_to_end(&mut rest))
             .await
             .expect("the connection closed")
             .unwrap();
