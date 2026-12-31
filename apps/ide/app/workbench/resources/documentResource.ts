@@ -396,7 +396,7 @@ function createOwnedDocumentResource<T>(
     if (options.optional && !sourceValue.length) return { ok: true }
     const { normalized } = readSource(sourceValue)
     const probe = new Tape(normalized, new Strings())
-    if (probe.isBroken || !probe.count) return { ok: false, error: 'Incomplete JSONC' }
+    if (probe.isBroken || !probe.count) return { ok: false, error: 'This file is not valid JSON.' }
     return { ok: true }
   }
 

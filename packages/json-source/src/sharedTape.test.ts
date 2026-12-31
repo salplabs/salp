@@ -274,7 +274,7 @@ it('publishes values that share what is the same, across skipped and broken vers
   expect(next.a).toBe(before.a)
   expect(next.b[1]).toBe(before.b[2])
   replace('"x":1', '"x":-')
-  expect(value).toThrow('Incomplete JSONC')
+  expect(value).toThrow('This file is not valid JSON.')
   replace('"x":-', '"x":-5')
   expect(value().a).toEqual({ x: -5, y: [1, 2] })
   expect(value().b).toBe(next.b)
