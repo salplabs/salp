@@ -1,11 +1,9 @@
 //! One project's files and settings, and the facts derived from them.
 //!
-//! Clones of a database share a [`Cell`] while neither is written, so what one
-//! of them derives answers for all. A write gives the writer a cell of its own
-//! when it shares one, starting from the last finished state. The states a
-//! database updates are therefore always its own earlier ones, a snapshot
-//! keeps its answers, and neither waits for the other.
+//! Databases share a state and write independently of each other: see
+//! [`super::cell`].
 
+use super::cell::{Cell, Start};
 use super::{IndexDatabase, IndexInputs};
 use crate::derived::Effect;
 use crate::facts::{position, Change, Facts, Outputs, Pack};
@@ -15,7 +13,7 @@ use crate::{BedrockProjectIndex, BedrockProjectSettings, PackRoots};
 use salp_source::SourceFile;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 
 /// The settings and files a project index is derived from.
 #[derive(Debug, Clone, Default)]
@@ -105,84 +103,35 @@ impl Data {
 #[derive(Clone)]
 pub(super) struct Workspace {
     data: Arc<Data>,
-    cell: Arc<Cell>,
-    /// Until a state exists that later ones start from.
-    warmup: Option<Arc<Warmup>>,
-    /// The writes to this project since `warmup` began, on any branch, when
-    /// this one was last written.
-    writes: u64,
+    shared: Arc<Shared>,
 }
 
+/// What clones of a database share until one is written.
 #[derive(Default)]
-struct Cell {
-    /// The last state before the writes this cell answers for.
-    base: Mutex<Option<Arc<State>>>,
-    current: OnceLock<Arc<State>>,
+struct Shared {
+    cell: Cell<State, FirstRows>,
     /// Only out-of-order publishers and renames can need a separate ordering.
     reordered: OnceLock<Box<[SourceFile]>>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    // Every critical section leaves its value whole.
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Workspace {
     /// Prepare for a write. Never waits for a reader deriving something.
     pub fn before_write(&mut self) {
-        // Before looking for a state: see [`Warmup::retire`].
-        if let Some(warmup) = &self.warmup {
-            let mut newest = lock(&warmup.writes);
-            *newest += 1;
-            self.writes = *newest;
+        if let Some(shared) = Arc::get_mut(&mut self.shared) {
+            shared.cell.advance();
+            shared.reordered.take();
+        } else {
+            self.shared = Arc::new(Shared {
+                cell: self.shared.cell.next(),
+                reordered: OnceLock::new(),
+            });
         }
-        if self.park() {
-            self.warmup = None;
-        }
-    }
-
-    /// Make the last state the base of the next; whether there is one.
-    fn park(&mut self) -> bool {
-        if let Some(cell) = Arc::get_mut(&mut self.cell) {
-            cell.reordered.take();
-            let base = cell.base.get_mut().unwrap_or_else(PoisonError::into_inner);
-            if let Some(state) = cell.current.take() {
-                *base = Some(state);
-            }
-            return base.is_some();
-        }
-        let base = match self.cell.current.get() {
-            Some(state) => Some(Arc::clone(state)),
-            None => lock(&self.cell.base).clone(),
-        };
-        let found = base.is_some();
-        self.cell = Arc::new(Cell {
-            base: Mutex::new(base),
-            current: OnceLock::new(),
-            reordered: OnceLock::new(),
-        });
-        found
     }
 }
 
 /// Rows of files read before the first state is built, on any thread. They
 /// carry the generation they were read at, so they serve every branch.
-#[derive(Default)]
-struct Warmup {
-    state: Mutex<WarmState>,
-    /// See [`Workspace::writes`].
-    writes: Mutex<u64>,
-}
-
-#[derive(Default)]
-enum WarmState {
-    #[default]
-    Pending,
-    Reading(Arc<WarmRows>),
-    /// The newest database sharing this built its first state. Snapshots that
-    /// did not must not start over for rows nothing will read.
-    Finished,
-}
+type FirstRows = Arc<OnceLock<WarmRows>>;
 
 /// A file's rows with the generation they were read at.
 pub(crate) type ReadRows = (u64, Option<SharedLightningEntry>);
@@ -226,31 +175,6 @@ impl WarmRows {
             row.clone()
         } else {
             extract()
-        }
-    }
-}
-
-impl Warmup {
-    /// The rows to fill or read, `None` once a state was built from them.
-    fn rows(&self, db: &IndexDatabase, data: &Arc<Data>) -> Option<Arc<WarmRows>> {
-        let mut state = lock(&self.state);
-        if matches!(*state, WarmState::Pending) {
-            *state = WarmState::Reading(Arc::new(WarmRows::new(db, data)));
-        }
-        match &*state {
-            WarmState::Reading(rows) => Some(Arc::clone(rows)),
-            _ => None,
-        }
-    }
-
-    /// Release the rows after a database last written at `writes` published
-    /// its state, unless a later one still has to start from them. That one
-    /// counts its write before it looks for a state: either it is seen here,
-    /// or it sees the state.
-    fn retire(&self, writes: u64) {
-        let newest = *lock(&self.writes);
-        if newest == writes {
-            *lock(&self.state) = WarmState::Finished;
         }
     }
 }
@@ -336,12 +260,8 @@ impl State {
         self.members.contains(file)
     }
 
-    fn build(db: &IndexDatabase, data: &Arc<Data>, warmup: Option<&Warmup>) -> Arc<Self> {
-        let rows = warmup
-            .and_then(|warmup| warmup.rows(db, data))
-            .filter(|rows| rows.fit(db, data))
-            .unwrap_or_else(|| Arc::new(WarmRows::new(db, data)));
-        Self::update(Arc::new(Self::from_rows(db, &rows)), db, data)
+    fn build(db: &IndexDatabase, data: &Arc<Data>, rows: &WarmRows) -> Arc<Self> {
+        Self::update(Arc::new(Self::from_rows(db, rows)), db, data)
     }
 
     /// The state of the project `rows` were laid out for.
@@ -542,9 +462,7 @@ impl IndexWorkspace {
         let id = u32::try_from(db.workspaces.len()).expect("workspace handles fit in 32 bits");
         db.workspaces.push(Workspace {
             data: Arc::new(Data::new(db, inputs)),
-            cell: Arc::default(),
-            warmup: Some(Arc::default()),
-            writes: 0,
+            shared: Arc::default(),
         });
         Self(id)
     }
@@ -562,7 +480,7 @@ impl IndexWorkspace {
         let data = &workspace.data;
         let mut files = data.inputs.built_outputs.as_slice();
         if files.len() > 1 && data.ordered_at != Some(db.path_generation()) {
-            let ordered = workspace.cell.reordered.get_or_init(|| {
+            let ordered = workspace.shared.reordered.get_or_init(|| {
                 if files.is_sorted_by_key(|file| file.path(db)) {
                     return Box::default();
                 }
@@ -583,59 +501,34 @@ impl IndexWorkspace {
     }
 
     pub(crate) fn state(self, db: &IndexDatabase) -> &State {
-        let Workspace {
-            data,
-            cell,
-            warmup,
-            writes,
-        } = self.get(db);
-        let mut derived = false;
-        let state = cell.current.get_or_init(|| {
-            derived = true;
-            let base = {
-                let mut base = lock(&cell.base);
-                // Another holder of this cell may still branch from the base.
-                // A sole one lets the update edit its tables in place.
-                if Arc::strong_count(cell) == 1 {
-                    base.take()
-                } else {
-                    base.clone()
-                }
-            };
+        let Workspace { data, shared } = self.get(db);
+        let alone = Arc::strong_count(shared) == 1;
+        shared.cell.state(alone, |start| match start {
             // One too far off is dropped before its successor is built.
-            match base.filter(|base| base.is_near(db, data)) {
-                Some(base) => State::update(base, db, data),
-                None => State::build(db, data, warmup.as_deref()),
+            Some(Start::State(last)) if last.is_near(db, data) => State::update(last, db, data),
+            Some(Start::Rows(rows)) => {
+                let rows = rows.get_or_init(|| WarmRows::new(db, data));
+                if rows.fit(db, data) {
+                    State::build(db, data, rows)
+                } else {
+                    State::build(db, data, &WarmRows::new(db, data))
+                }
             }
-        });
-        if derived {
-            // Branches start from the current state now.
-            lock(&cell.base).take();
-            if let Some(warmup) = warmup {
-                warmup.retire(*writes);
+            last => {
+                drop(last);
+                State::build(db, data, &WarmRows::new(db, data))
             }
-        }
-        state
-    }
-
-    /// The rows to read ahead of the first state. Later states update an
-    /// earlier one and need none.
-    fn rows_to_fill(self, db: &IndexDatabase) -> Option<Arc<WarmRows>> {
-        let Workspace {
-            data, cell, warmup, ..
-        } = self.get(db);
-        if cell.current.get().is_some() || lock(&cell.base).is_some() {
-            return None;
-        }
-        warmup.as_ref()?.rows(db, data)
+        })
     }
 
     /// Read the rows of `file` ahead of the first index, on any thread that
     /// holds a clone of the database.
     pub fn read_ahead(self, db: &IndexDatabase, file: SourceFile) {
-        let Some(rows) = self.rows_to_fill(db) else {
+        // Later states update an earlier one and need no rows.
+        let Some(rows) = self.get(db).shared.cell.rows() else {
             return;
         };
+        let rows = rows.get_or_init(|| WarmRows::new(db, self.data(db)));
         if let Some(at) = position(db, &rows.files, file.path(db)) {
             if rows.files[at] == file {
                 rows.row(db, at);
@@ -651,7 +544,8 @@ impl IndexWorkspace {
         from: usize,
         is_enough: &dyn Fn() -> bool,
     ) -> Option<usize> {
-        let rows = self.rows_to_fill(db)?;
+        let rows = self.get(db).shared.cell.rows()?;
+        let rows = rows.get_or_init(|| WarmRows::new(db, self.data(db)));
         for at in from..rows.files.len() {
             rows.row(db, at);
             if is_enough() {
@@ -675,9 +569,7 @@ impl IndexWorkspace {
         if moved || (relisted && is_reseed(&held.inputs.files, &data.inputs.files)) {
             // Nothing will start from the old state, so do not hold it until
             // the next read.
-            workspace.cell = Arc::default();
-            workspace.warmup = Some(Arc::default());
-            workspace.writes = 0;
+            workspace.shared = Arc::default();
         }
         workspace.data = Arc::new(data);
     }
@@ -766,9 +658,8 @@ mod tests {
         (db, workspace, files)
     }
 
-    fn rows(db: &IndexDatabase, workspace: IndexWorkspace) -> Option<Arc<WarmRows>> {
-        let warmup = workspace.get(db).warmup.as_ref()?;
-        warmup.rows(db, workspace.data(db))
+    fn rows(db: &IndexDatabase, workspace: IndexWorkspace) -> Option<FirstRows> {
+        workspace.get(db).shared.cell.rows()
     }
 
     #[test]
@@ -792,7 +683,7 @@ mod tests {
     }
 
     fn warmed(db: &IndexDatabase, workspace: IndexWorkspace, at: usize) -> SharedLightningEntry {
-        rows(db, workspace).unwrap().rows[at]
+        rows(db, workspace).unwrap().get().unwrap().rows[at]
             .get()
             .unwrap()
             .1
@@ -824,19 +715,18 @@ mod tests {
     }
 
     #[test]
-    fn an_old_snapshot_does_not_warm_again_after_the_first_state() {
+    fn the_first_state_needs_no_more_rows() {
         let (mut db, workspace, files) = project();
         let old = db.clone();
         workspace.read_ahead(&old, files[0]);
         let held = Arc::downgrade(&rows(&old, workspace).unwrap());
         files[1].set_revision(db.write(), "say 1".into());
         workspace.state(&db);
-        // The rows went into the state, and a late warmup makes no others.
-        assert!(held.upgrade().is_none());
+        assert!(rows(&db, workspace).is_none());
+        // The snapshot can still start from the same ones.
         workspace.read_ahead(&old, files[2]);
-        assert!(rows(&old, workspace).is_none());
-        // The snapshot can still be read.
         assert_eq!(workspace.state(&old).files(), files);
+        assert!(held.upgrade().is_none());
         // Another root starts over.
         workspace.set_root_uri(db.write(), "elsewhere".into());
         assert!(rows(&db, workspace).is_some());
@@ -874,35 +764,6 @@ mod tests {
         });
         // The live state was the last to need them.
         assert!(warm.upgrade().is_none());
-    }
-
-    #[test]
-    fn rows_a_newer_branch_never_used_go_with_the_next_write() {
-        let (mut db, workspace, files) = project();
-        let mut branch = db.clone();
-        files[0].set_revision(branch.write(), "say 1".into());
-        drop(branch);
-        workspace.state(&db);
-        let warm = Arc::downgrade(&rows(&db, workspace).unwrap());
-        assert!(warm.upgrade().is_some());
-        files[0].set_revision(db.write(), "say 2".into());
-        assert!(warm.upgrade().is_none());
-    }
-
-    #[test]
-    fn edits_racing_the_first_build_never_lose_both_rows_and_state() {
-        for _ in 0..200 {
-            let (mut db, workspace, files) = project();
-            let reader = db.clone();
-            std::thread::scope(|scope| {
-                scope.spawn(move || {
-                    workspace.state(&reader);
-                });
-                files[0].set_revision(db.write(), "say 1".into());
-            });
-            let cell = &workspace.get(&db).cell;
-            assert!(lock(&cell.base).is_some() || rows(&db, workspace).is_some());
-        }
     }
 
     #[test]

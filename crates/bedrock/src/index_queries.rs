@@ -5,6 +5,7 @@
 //! changes (see `files`), and a project's facts are updated from the files
 //! changed since they were last read (see `workspace`).
 
+mod cell;
 mod files;
 mod workspace;
 
