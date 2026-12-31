@@ -582,6 +582,30 @@ describe('Pins', () => {
     expect(within(again).getAllByRole('option')).toHaveLength(3)
   })
 
+  it('keeps the other cards when one is pinned', async () => {
+    const root = await mount(harness({}, new Map([['project', [refOf(cow)]]])))
+    // Two recent ones.
+    for (const name of [/Villager/, /Pig/]) {
+      await configure(root, name)
+      fireEvent.click(within(root).getByRole('button', { name: 'Back to browsing' }))
+      flush()
+      await within(root).findByRole('listbox', { name: 'All entities' })
+    }
+    const card = (list: string, name: RegExp) =>
+      within(within(root).getByRole('listbox', { name: list })).getByRole('option', { name })
+    const shown = () =>
+      [
+        card('Pinned', /Cow/),
+        card('Recent', /Villager/),
+        card('All entities', /Cow/),
+        card('All entities', /Pig/)
+      ].flatMap(option => [option, option.firstElementChild])
+    const before = shown()
+    fireEvent.click(pinToggle(root, 'All entities', 'Pin Pig'))
+    await waitFor(() => expect(card('Pinned', /Pig/)).toBeTruthy())
+    shown().forEach((element, index) => expect(element).toBe(before[index]))
+  })
+
   it('hides missing pins without rewriting them when unpinning another base', async () => {
     const gone = {
       kind: 'entity',
