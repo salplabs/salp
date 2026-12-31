@@ -8,8 +8,9 @@ permissions:
   contents: read
 
 jobs:
+  # Every other job needs this one, so a fork skips the whole release.
   verify-tag:
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && github.repository == 'salplabs/salp' }}
     runs-on: ubuntu-22.04
     outputs:
       data: ${{ steps.data.outputs.commit }}

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ROOT, isMain, run } from './commands.mjs'
-import { releaseChannel } from './release.mjs'
+import { isLatest, releaseChannel, remoteTags } from './release.mjs'
 
 const COMMIT = /^[0-9a-f]{40}$/
 const pinFile = root => join(root, 'data.json')
@@ -15,28 +15,37 @@ function git(args, cwd = ROOT) {
   return run('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' }).stdout.trim()
 }
 
-/** The commits that the `patterns` name in `repository`, by ref. */
-function remoteCommits(repository, ...patterns) {
-  const lines = git(['ls-remote', repository, ...patterns]).split('\n')
+/**
+ * The commits that the `patterns` name in `repository`, by ref. A remote needs
+ * the checkout it belongs to as `cwd`, which may also hold the key to read it.
+ */
+function remoteCommits(repository, patterns, cwd) {
+  const lines = git(['ls-remote', repository, ...patterns], cwd).split('\n')
   return new Map(lines.filter(Boolean).map(line => line.split('\t').reverse()))
 }
 
 /** An annotated tag also lists the commit it points at, as `^{}`. */
-function tagged(repository, tag) {
+function tagged(repository, tag, cwd) {
   const ref = `refs/tags/${tag}`
-  const commits = remoteCommits(repository, ref, `${ref}^{}`)
+  const commits = remoteCommits(repository, [ref, `${ref}^{}`], cwd)
   return commits.get(`${ref}^{}`) ?? commits.get(ref)
 }
 
 /**
  * The data commit that `tag` of Salp is built with: the data's own tag if it
- * has one, as in a rerun, or else its newest commit. Nightlies pass no tag.
+ * has one, as in a rerun, or else its newest commit. A patch or prerelease of
+ * an older version, going by Salp's `released` tags, takes the commit that
+ * `root` pins instead. Nightlies pass no tag.
  */
-export function releaseData(repository, tag) {
-  if (tag) releaseChannel(tag)
-  const commit =
-    (tag && tagged(repository, tag)) ??
-    remoteCommits(repository, 'refs/heads/main').get('refs/heads/main')
+export function releaseData(tag, released = [], root = ROOT) {
+  const { repository, commit: pinned } = readPin(root)
+  if (tag) {
+    releaseChannel(tag)
+    const own = tagged(repository, tag)
+    if (own) return own
+    if (!isLatest(tag.split('-')[0], released)) return pinned
+  }
+  const commit = remoteCommits(repository, ['refs/heads/main']).get('refs/heads/main')
   if (!COMMIT.test(commit ?? '')) throw new Error(`${repository} has no main branch`)
   return commit
 }
@@ -79,7 +88,7 @@ export function checkPin(root = ROOT) {
 /** Tag `commit` in a checkout of the data. Returns false if it already has the tag. */
 export function tagData(directory, tag, commit) {
   if (releaseChannel(tag) === 'nightly') throw new Error('Nightly builds have no data tag')
-  const existing = tagged(git(['remote', 'get-url', 'origin'], directory), tag)
+  const existing = tagged('origin', tag, directory)
   if (existing === commit) return false
   if (existing) throw new Error(`The data's ${tag} is ${existing}, not ${commit}`)
   // A push without force also fails if someone else added the tag meanwhile.
@@ -98,7 +107,7 @@ if (isMain(import.meta.url)) {
       }
     })
     const [action] = positionals
-    if (action === 'resolve') console.log(releaseData(readPin(ROOT).repository, values.tag))
+    if (action === 'resolve') console.log(releaseData(values.tag, values.tag && remoteTags()))
     else if (action === 'set' && values.commit) setData(values.commit)
     else if (action === 'check-pin') console.log(`${checkPin()} is on main`)
     else if (action === 'tag' && values.directory && values.tag && values.commit) {

@@ -42,7 +42,9 @@ node .github/scripts/smoke-cli.mjs --archive dist/salp-darwin-aarch64.tar.gz
 
 A release uses the newest commit of [`salplabs/data`](https://github.com/salplabs/data), not the one in `data.json`. The workflow looks it up at the start and uses it in every job. Once all builds and tests have passed, it tags the commit with the version of the release.
 
-If the data already has that tag, the release uses the tagged commit. This keeps the data the same when you rerun a release. To release a patch with older data, tag the commit in `salplabs/data` before you push the Salp tag.
+If the data already has that tag, the release uses the tagged commit. This keeps the data the same when you rerun a release.
+
+A patch for an older version uses the commit in its own `data.json` instead, because the newest data may need a newer Salp. Before you tag such a patch, run `cargo bedrock-data --pin v0.14.2` on its branch, with the version you are patching. The pin is often older than the data of that release.
 
 Nightlies also use the newest data, but don't tag it.
 
@@ -66,7 +68,7 @@ The actions download the archives by name. If you rename one, change the action 
 
 ### Set up once
 
-Everything after the first step only runs in `salplabs/salp`, and every job only while that repository is public. Create these environments under **Settings → Environments** and allow only `v*` tags in them:
+Releases only run in `salplabs/salp`, and only while that repository is public. In a fork, GitHub shows the workflow as skipped and nothing is built or published. Create these environments under **Settings → Environments** and allow only `v*` tags in them:
 
 | Environment | Holds |
 | --- | --- |
