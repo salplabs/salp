@@ -2237,8 +2237,6 @@ impl BedrockCatalog {
         &self,
         requirement: crate::schema_keywords::FormatRequirement,
     ) -> bool {
-        #[cfg(any(test, feature = "compile"))]
-        menus::compile::note_bound(requirement);
         self.schemas.context.admits_requirement(requirement)
     }
 

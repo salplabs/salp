@@ -38,6 +38,9 @@ pub(crate) struct ContextRead {
     read: Read,
 }
 
+/// The key of every [`Read::FormatVersion`].
+pub(crate) const FORMAT_VERSION: &str = "formatVersion";
+
 impl ContextRead {
     pub(crate) fn key(&self) -> &str {
         &self.key
@@ -1658,7 +1661,7 @@ impl BedrockSchemaContext {
     pub(crate) fn admits_requirement(&self, requirement: FormatRequirement) -> bool {
         if is_recording_reads() {
             static KEY: std::sync::LazyLock<Arc<str>> =
-                std::sync::LazyLock::new(|| Arc::from("formatVersion"));
+                std::sync::LazyLock::new(|| Arc::from(FORMAT_VERSION));
             record_reads(&[ContextRead {
                 key: Arc::clone(&KEY),
                 read: Read::FormatVersion(self.document_version),

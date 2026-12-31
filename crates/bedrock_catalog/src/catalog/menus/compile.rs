@@ -9,7 +9,7 @@
 use super::*;
 use crate::schema_ir::menus::{Columns, Group, GroupKind, Part, RecordWords};
 use crate::schema_ir::{word, Tag, Word, NULL};
-use crate::schema_keywords::FormatRequirement;
+use crate::schema_keywords::{FormatRequirement, FORMAT_VERSION};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -17,21 +17,6 @@ use std::rc::Rc;
 const MAX_SLOTS: usize = 1 << (32 - table::SLOT_SHIFT);
 /// Requirements on the project's settings one property may have.
 const MAX_SETTINGS: usize = 3;
-
-thread_local! {
-    static BOUNDS: RefCell<Option<Vec<FormatRequirement>>> = const { RefCell::new(None) };
-}
-
-/// Notes a format-version bound something read, for the record compiled now.
-pub(crate) fn note_bound(requirement: FormatRequirement) {
-    BOUNDS.with_borrow_mut(|bounds| {
-        if let Some(bounds) = bounds {
-            if !bounds.contains(&requirement) {
-                bounds.push(requirement);
-            }
-        }
-    });
-}
 
 /// The format versions something applies to; see [`Menus::band`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -469,34 +454,18 @@ impl<'c> Compiler<'c> {
         if let Some(known) = self.properties.borrow().get(&key) {
             return Ok(Rc::clone(known));
         }
-        let unknown = self.bands.len() - 1;
-        let mut bounds = Vec::new();
-        let mut read: Vec<Option<Rc<Read>>> = vec![None; self.bands.len()];
-        read[unknown] = Some(Rc::new(self.read(unknown, node, document, &mut bounds)?));
-        // A version can lead to more bounds.
-        let mut classes: HashMap<Vec<bool>, (usize, Mask)>;
-        loop {
-            let known = bounds.len();
-            classes = HashMap::new();
-            for (band, (version, _)) in self.bands.iter().enumerate().rev() {
-                let answers = bounds.iter().map(|bound| bound.admits_version(*version));
-                let class = classes
-                    .entry(answers.collect())
-                    .or_insert((band, Mask::default()));
-                class.1 = class.1.or(Mask::one(band));
-            }
-            for (band, _) in classes.values() {
-                if read[*band].is_none() {
-                    read[*band] = Some(Rc::new(self.read(*band, node, document, &mut bounds)?));
-                }
-            }
-            if bounds.len() == known {
-                break;
-            }
+        // Every version reads the property alike if the last one, of a
+        // document without a version, never asks for its version.
+        let last = self.bands.len() - 1;
+        let (read, asked) = recording_reads(|| self.read(last, node, document));
+        let is_bounded = asked.iter().any(|asked| asked.key() == FORMAT_VERSION);
+        let mut found = vec![(Mask::one(last), read?)];
+        if !is_bounded {
+            found[0].0 = self.all;
         }
-        let mut found: Vec<(Mask, Rc<Read>)> = Vec::new();
-        for (band, mask) in classes.into_values() {
-            let read = read[band].clone().expect("every class was read");
+        for band in (0..last).filter(|_| is_bounded) {
+            let read = self.read(band, node, document)?;
+            let mask = Mask::one(band);
             match found.iter_mut().find(|(_, known)| *known == read) {
                 Some((known, _)) => *known = known.or(mask),
                 None => found.push((mask, read)),
@@ -524,18 +493,12 @@ impl<'c> Compiler<'c> {
 
     /// The property in one version, for every combination of the settings it
     /// asks for.
-    fn read(
-        &self,
-        band: usize,
-        node: Node,
-        document: &'static str,
-        bounds: &mut Vec<FormatRequirement>,
-    ) -> Result<Read, Unfit> {
+    fn read(&self, band: usize, node: Node, document: &'static str) -> Result<Read, Unfit> {
         let catalog = self.band(band);
         let live = catalog
             .in_context(node, document)
             .map_err(|_| "a schema has no projection")?;
-        let mut read = |failing: &[String]| {
+        let read = |failing: &[String]| {
             let mut probe = Probe {
                 metadata: Default::default(),
                 schemas: &catalog.schemas,
@@ -545,9 +508,7 @@ impl<'c> Compiler<'c> {
                 in_names: false,
                 has_name: false,
             };
-            let before = BOUNDS.replace(Some(std::mem::take(bounds)));
             let objectish = catalog.completion_metadata(live, document, &mut probe);
-            *bounds = BOUNDS.replace(before).unwrap_or_default();
             let is_live = probe.undecided && probe.metadata.default.is_none();
             let is_open = is_live && !probe.has_name;
             let property = probe.metadata.into_live("", objectish);
