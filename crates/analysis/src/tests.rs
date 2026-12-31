@@ -285,7 +285,7 @@ fn json_diagnostics_carry_the_pointer_of_their_value() {
         },
         crate::Finding {
             context: crate::FindingContext {
-                path: Some("/a/b/0".into()),
+                pointer: Some("/a/b/0".into()),
                 ..Default::default()
             },
             ..Default::default()

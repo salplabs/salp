@@ -40,9 +40,9 @@ pub(crate) fn controller_findings(
         findings.push(Finding {
             range: pointers.range(&pointer),
             severity: Severity::Warning,
-            code: Some(format!("salp.controller.{name}")),
+            code: Some(format!("salp.controller.{name}").into()),
             source: Some("salp".into()),
-            rule: format!("std/controller/{name}"),
+            rule: format!("std/controller/{name}").into(),
             message,
             ..Default::default()
         })

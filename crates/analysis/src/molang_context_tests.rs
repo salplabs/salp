@@ -1059,7 +1059,7 @@ fn controller_files_report_what_the_schema_cannot() {
             .findings
             .iter()
             .filter(|finding| finding.rule.starts_with("std/controller/"))
-            .map(|finding| (finding.rule.clone(), finding.message.clone()))
+            .map(|finding| (finding.rule.to_string(), finding.message.clone()))
             .collect();
         found.sort();
         found

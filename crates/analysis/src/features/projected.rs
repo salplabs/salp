@@ -12,6 +12,7 @@ use salp_bedrock_catalog::{BedrockCatalog, BedrockCompletionTarget};
 use salp_extension_host::{Candidate, CompletionKind, PathSegment, QuickFixKind, QuickFixRequest};
 use salp_json::{JsonDocument, JsonKind, JsonNode, JsonPathSegment, TransformerComment};
 use serde_json::Value;
+use std::{borrow::Cow, sync::Arc};
 
 pub(super) struct Projected;
 
@@ -490,7 +491,7 @@ pub(crate) fn findings(
     let Some(language) = snapshot.extension_language() else {
         return Vec::new();
     };
-    let rule = language.syntax_rule();
+    let rule: Cow<'static, str> = language.syntax_rule().into();
     let Some(projected) = snapshot.projected() else {
         return snapshot
             .projection_error()
@@ -562,31 +563,35 @@ pub(crate) fn findings(
         .resolve_schema(definition, Some(&context))
         .and_then(|schema| schema.validate_shared(document));
     match validated {
-        Ok(schema_findings) => findings.extend(
-            schema_findings
-                .into_iter()
-                .filter(|finding| projected.projection.issues.is_empty() || finding.span.is_some())
-                .map(|finding| Finding {
-                    severity: match finding.severity {
-                        salp_json::Severity::Error => Severity::Error,
-                        salp_json::Severity::Warning => Severity::Warning,
-                    },
-                    range: finding.span.map_or(0..0, |span| span.range()),
-                    message: finding.message,
-                    help: (!finding.help.is_empty()).then_some(finding.help),
-                    code: Some(format!("salp.schema.{definition}")),
-                    source: Some("salp".into()),
-                    context: FindingContext {
-                        definition: Some(definition.into()),
-                        path: Some(finding.instance_path.clone()),
-                        pointer: Some(finding.instance_path),
-                        subcode: Some(finding.code),
-                        accepts_string: finding.accepts_string,
+        Ok(schema_findings) => {
+            let schema: Arc<str> = definition.into();
+            findings.extend(
+                schema_findings
+                    .into_iter()
+                    .filter(|finding| {
+                        projected.projection.issues.is_empty() || finding.span.is_some()
+                    })
+                    .map(|finding| Finding {
+                        severity: match finding.severity {
+                            salp_json::Severity::Error => Severity::Error,
+                            salp_json::Severity::Warning => Severity::Warning,
+                        },
+                        range: finding.span.map_or(0..0, |span| span.range()),
+                        message: finding.message,
+                        help: (!finding.help.is_empty()).then_some(finding.help.into()),
+                        code: Some("salp.schema".into()),
+                        source: Some("salp".into()),
+                        context: FindingContext {
+                            definition: Some(schema.clone()),
+                            pointer: Some(finding.instance_path),
+                            subcode: Some(finding.code.into()),
+                            accepts_string: finding.accepts_string,
+                            ..Default::default()
+                        },
                         ..Default::default()
-                    },
-                    ..Default::default()
-                }),
-        ),
+                    }),
+            );
+        }
         Err(error) => findings.push(Finding {
             severity: Severity::Warning,
             code: Some("salp.schema.unavailable".into()),

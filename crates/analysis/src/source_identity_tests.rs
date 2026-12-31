@@ -1312,6 +1312,59 @@ fn removing_the_definition_clears_embedded_editor_languages() {
     assert!(snapshot.embedded_molang().is_empty());
 }
 
+/// Edits hand on what the path says a file is. An open document must still
+/// have the type a document opened now gets, after edits that only the content
+/// can tell apart and after every change of the packs.
+#[test]
+fn edited_documents_keep_the_type_a_fresh_open_finds() {
+    let configs = ["behaviorPack", "resourcePack", "skinPack"]
+        .map(|pack| format!(r#"{{"name":"demo","packs":{{"{pack}":"custom"}}}}"#));
+    let texts = [
+        entity("demo:cow"),
+        r#"{"format_version":"1.21.0","minecraft:item":{"description":{"identifier":"demo:sword"}}}"#.into(),
+        "{}".into(),
+        "{\"minecraft:entity\":".into(),
+    ];
+    // The path decides the first one, the content the second.
+    let paths = ["custom/entities/cow.json", "custom/cow.json"];
+    let files = paths.map(|path| (path, texts[0].clone()));
+    let mut probe = Probe::with_config("file:///workspace", &configs[0], &files);
+    let uris = paths.map(|path| probe.uri(path));
+    for uri in &uris {
+        let text = texts[0].clone();
+        probe
+            .analysis
+            .open_document(uri.clone(), "json".into(), 1, text, true);
+    }
+    let mut seen = BTreeSet::new();
+    let mut random = 0x9e37_79b9_u32;
+    for version in 2..60 {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        let pick = |count: usize, shift: u32| (random >> shift) as usize % count;
+        let uri = &uris[pick(2, 4)];
+        match pick(3, 8) {
+            0 => {
+                let config = configs[pick(3, 12)].as_str();
+                probe
+                    .analysis
+                    .apply_workspace_file_change("config.json", Some(config), None);
+            }
+            _ => probe.edit(uri, version, texts[pick(4, 12)].clone(), true),
+        }
+        for uri in &uris {
+            let document = probe.analysis.document(uri).unwrap();
+            let kept = document.snapshot.schema_context();
+            let fresh = document.input.unwrap().definition(&probe.analysis.db);
+            assert_eq!(kept, fresh, "{uri} at step {version}");
+            seen.insert((uri.clone(), fresh));
+        }
+    }
+    // Both documents had several types on the way.
+    assert!(seen.len() >= 5, "{seen:?}");
+}
+
 #[test]
 fn standard_config_target_version_reaches_json_diagnostics() {
     let source = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:cow"},"components":{"minecraft:breedable":{"combine_parent_colors":true}}}}"#;

@@ -3687,9 +3687,8 @@ impl Failure<'_, '_> {
                     "Use `beta` as the file's `format_version`, or remove this value."
                 }
                 _ => help(code),
-            }
-            .into(),
-            code: code.into(),
+            },
+            code,
             instance_path: pointer,
             message,
             fixes,
@@ -4144,7 +4143,7 @@ mod tests {
             let found = validator
                 .validate(environment, document.root().unwrap(), Some(&document))
                 .unwrap();
-            let codes: Vec<_> = found.iter().map(|finding| finding.code.as_str()).collect();
+            let codes: Vec<_> = found.iter().map(|finding| finding.code).collect();
             assert_eq!(codes, ["validation-limit"], "{source}");
         }
     }
@@ -4499,7 +4498,7 @@ mod tests {
         assert_eq!(
             first(plain.clone(), json!("glow")),
             (
-                "validation".into(),
+                "validation",
                 r#"Expected a string matching `^#[a-z]+$`; found "glow"."#.into(),
                 0
             )
@@ -4507,7 +4506,7 @@ mod tests {
         assert_eq!(
             first(explained.clone(), json!("glow")),
             (
-                "validation".into(),
+                "validation",
                 r#""glow" is not valid here. Start with `#`."#.into(),
                 0
             )
@@ -4515,7 +4514,7 @@ mod tests {
         assert_eq!(
             first(json!({"propertyNames": plain}), json!({"glow": 1})),
             (
-                "property-name".into(),
+                "property-name",
                 "Property name `glow` must match `^#[a-z]+$`.".into(),
                 1
             )
@@ -4523,7 +4522,7 @@ mod tests {
         assert_eq!(
             first(json!({"propertyNames": explained}), json!({"glow": 1})),
             (
-                "property-name".into(),
+                "property-name",
                 "`glow` is not a valid name. Start with `#`.".into(),
                 1
             )
@@ -4712,7 +4711,7 @@ mod tests {
             .into_iter()
             .map(|finding| (finding.instance_path, finding.code))
             .collect::<Vec<_>>();
-        let found = |path: &str, code: &str| (path.to_owned(), code.to_owned());
+        let found = |path: &str, code: &'static str| (path.to_owned(), code);
         assert_eq!(
             codes,
             [
@@ -4785,7 +4784,7 @@ mod tests {
         let found = findings(schema.clone(), json!({"a": "x", "b": 1}));
         let found: Vec<_> = found
             .iter()
-            .map(|finding| (finding.code.as_str(), finding.instance_path.as_str()))
+            .map(|finding| (finding.code, finding.instance_path.as_str()))
             .collect();
         assert_eq!(found, [("validation-limit", "/b")]);
         assert_eq!(findings(schema, json!({"a": 1}))[0].code, "type");
@@ -5164,7 +5163,7 @@ mod tests {
                 .map(|found| (found.instance_path, found.code))
                 .collect::<Vec<_>>()
         };
-        let found = |path: &str, code: &str| (path.to_owned(), code.to_owned());
+        let found = |path: &str, code: &'static str| (path.to_owned(), code);
         let instance = |last: &str| {
             json!({
                 "list": [{}, "x"], "one": "x", "either": "a", "asked": "a",

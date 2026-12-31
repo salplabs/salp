@@ -45,6 +45,9 @@ pub(crate) struct Document {
     pub(crate) analysis: Arc<OnceLock<DocumentSnapshot>>,
     /// The document's one source input, set when it is installed.
     pub(crate) input: Option<DocumentInput>,
+    /// The file type its path alone gives a JSON document, if it does: edits
+    /// keep it, only the project's configuration can change it.
+    pub(crate) path_definition: Option<&'static str>,
     pub(crate) lineage: Arc<DocumentLineage>,
 }
 
@@ -92,7 +95,7 @@ impl DocumentLineage {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DocumentInput {
     pub(crate) file: crate::queries::SourceFile,
     pub(crate) workspace: Option<crate::queries::ProjectWorkspaceInput>,
@@ -101,6 +104,11 @@ pub(crate) struct DocumentInput {
 impl DocumentInput {
     pub(crate) fn definition(self, db: &crate::queries::SalpDatabase) -> Option<&'static str> {
         crate::queries::file_definition(db, self.workspace, self.file)
+    }
+
+    /// [`Self::definition`], unless it takes the file's content to tell.
+    pub(crate) fn path_definition(self, db: &crate::queries::SalpDatabase) -> Option<&'static str> {
+        crate::queries::path_definition(db, self.workspace, self.file)
     }
 }
 
@@ -115,6 +123,7 @@ impl Clone for Document {
             snapshot: self.snapshot.clone(),
             analysis: Arc::clone(&self.analysis),
             input: self.input,
+            path_definition: self.path_definition,
             lineage: Arc::clone(&self.lineage),
         }
     }
@@ -154,6 +163,7 @@ impl Document {
             snapshot,
             analysis: Arc::new(OnceLock::new()),
             input: None,
+            path_definition: None,
             lineage: Arc::default(),
         }
     }

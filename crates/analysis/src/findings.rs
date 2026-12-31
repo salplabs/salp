@@ -2,7 +2,7 @@
 use salp_bedrock_catalog::{BedrockSchemaFix, UndeclaredName};
 pub use salp_text::Severity;
 use salp_text::SourceDiagnostic;
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range, sync::Arc};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindingEdit {
@@ -18,11 +18,12 @@ pub struct FindingFix {
 /// Schema and embedded-language context stays typed until LSP serialization.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FindingContext {
+    /// The JSON value the finding is about.
     pub pointer: Option<String>,
-    pub path: Option<String>,
-    pub definition: Option<String>,
-    pub subcode: Option<String>,
-    pub syntax_code: Option<String>,
+    /// The schema a schema finding comes from, shared by those of a document.
+    pub definition: Option<Arc<str>>,
+    pub subcode: Option<Cow<'static, str>>,
+    pub syntax_code: Option<Cow<'static, str>>,
     pub transformer: Option<String>,
     pub schema_fixes: Vec<BedrockSchemaFix>,
     pub accepts_string: bool,
@@ -41,14 +42,16 @@ pub struct FindingRelated {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Finding {
-    pub rule: String,
+    // Rule, help, code and source are mostly fixed text: a document can have
+    // thousands of findings, and each edit replaces them all.
+    pub rule: Cow<'static, str>,
     pub severity: Severity,
     pub message: String,
-    pub help: Option<String>,
+    pub help: Option<Cow<'static, str>>,
     pub range: Range<usize>,
     pub fixes: Vec<FindingFix>,
-    pub code: Option<String>,
-    pub source: Option<String>,
+    pub code: Option<Cow<'static, str>>,
+    pub source: Option<Cow<'static, str>>,
     pub context: FindingContext,
     pub related: Vec<FindingRelated>,
 }

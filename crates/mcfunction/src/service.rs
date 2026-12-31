@@ -331,6 +331,7 @@ impl McfunctionLanguageService {
                             "salp::mcfunction::embedded::{}",
                             code.strip_prefix("salp::mcfunction::").unwrap_or(&code)
                         )
+                        .into()
                     },
                 ));
             }

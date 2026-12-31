@@ -159,7 +159,7 @@ fn unreferenced(analysis: &mut Analysis) -> Vec<(String, String)> {
         .map(|finding| {
             assert_eq!(finding.severity, Severity::Hint);
             let name = &file.source[finding.range.clone()];
-            (finding.rule.clone(), name.trim_matches('"').to_owned())
+            (finding.rule.to_string(), name.trim_matches('"').to_owned())
         })
         .collect();
     found.sort();
@@ -259,7 +259,7 @@ fn a_translation_key_in_the_keep_list_is_not_used_there() {
         analysis.apply_workspace_file_change("config.json", Some(&config(keep)), None);
         analysis.commit_project_now();
         let (_, file) = analysis.findings_at(&uri, None).unwrap();
-        let rules = file.findings.iter().map(|finding| finding.rule.as_str());
+        let rules = file.findings.iter().map(|finding| finding.rule.as_ref());
         rules
             .filter(|rule| *rule == "std/lang/unreferenced-key")
             .count()
@@ -292,7 +292,7 @@ fn findings_wait_for_what_a_build_may_add() {
             .map(|(rule, _)| rule)
             .collect();
         let (_, file) = analysis.findings_at(&pig, None).unwrap();
-        let findings = file.findings.iter().map(|finding| finding.rule.clone());
+        let findings = file.findings.iter().map(|finding| finding.rule.to_string());
         rules.extend(findings.filter(|rule| rule.starts_with("std/entity/")));
         let (unused, _) = analysis.unused_files();
         rules.extend(unused.into_iter().map(|file| file.kind));

@@ -97,10 +97,10 @@ fn consume_schema_property_traversal_budget(budget: &mut usize, depth: usize) ->
 pub struct BedrockSchemaDiagnostic {
     /// An error for a violation; a warning where checking stopped undecided.
     pub severity: salp_syntax::Severity,
-    pub code: String,
+    pub code: &'static str,
     pub instance_path: String,
     pub message: String,
-    pub help: String,
+    pub help: &'static str,
     /// Edits that resolve the finding, best first. Editors offer them as quick
     /// fixes (text) or buttons (visual editors).
     pub fixes: Vec<BedrockSchemaFix>,
@@ -3594,10 +3594,10 @@ fn missing_required_root_diagnostics(
             declare: None,
             accepts_string: false,
             severity: salp_syntax::Severity::Error,
-            code: "required".into(),
+            code: "required",
             instance_path: String::new(),
             message: format!("Missing required property `{name}`."),
-            help: "Add the required property to this object.".into(),
+            help: "Add the required property to this object.",
             fixes: vec![BedrockSchemaFix {
                 title: format!("Add `{name}`"),
                 pointer: format!("/{}", salp_json::escape_pointer_segment(name)),

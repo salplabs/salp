@@ -57,7 +57,7 @@ fn batch_findings_preserve_editor_rule_severity_and_unicode_fix_bytes() {
         .iter()
         .find(|diagnostic| diagnostic["message"] == syntax.message)
         .unwrap();
-    assert_eq!(diagnostic["data"]["rule"], syntax.rule);
+    assert_eq!(diagnostic["data"]["rule"], syntax.rule.as_ref());
     assert_eq!(diagnostic["severity"], 1);
     assert_eq!(
         diagnostic["range"]["start"]["character"],
@@ -106,8 +106,7 @@ fn typed_schema_context_and_fixes_survive_unicode_and_client_metadata_changes() 
         .unwrap();
     assert_eq!(finding.rule, "std/schema/version-mismatch");
     assert_eq!(finding.context.definition.as_deref(), Some("entity"));
-    assert_eq!(finding.context.path.as_deref(), Some(pointer));
-    assert_eq!(finding.context.pointer, finding.context.path);
+    assert_eq!(finding.context.pointer.as_deref(), Some(pointer));
     assert_eq!(&source[finding.range.clone()], "\"lifetime\"");
     assert!(finding.help.as_deref().is_some_and(|help| !help.is_empty()));
     let fix = finding.fixes.first().expect("canonical schema edit");
@@ -131,7 +130,8 @@ fn typed_schema_context_and_fixes_survive_unicode_and_client_metadata_changes() 
         .unwrap()
         .clone();
     assert_eq!(diagnostic["data"]["pointer"], pointer);
-    assert_eq!(diagnostic["data"]["rule"], finding.rule);
+    assert_eq!(diagnostic["data"]["path"], pointer);
+    assert_eq!(diagnostic["data"]["rule"], finding.rule.as_ref());
     // Clients may omit or replace diagnostic data. Fix computation must use the
     // retained source and typed findings rather than deserialize that payload.
     diagnostic["data"] =

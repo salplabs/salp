@@ -42,15 +42,31 @@ pub(crate) fn file_definition(
     workspace: Option<ProjectWorkspaceInput>,
     file: SourceFile,
 ) -> Option<&'static str> {
-    let unscoped;
-    let roots = match workspace {
-        Some(workspace) => workspace.pack_roots(db),
-        None => {
-            unscoped = salp_bedrock_catalog::PackRoots::default();
-            &unscoped
-        }
-    };
-    salp_bedrock::index_queries::file_definition(db, file, roots)
+    with_pack_roots(db, workspace, |roots| {
+        salp_bedrock::index_queries::file_definition(db, file, roots)
+    })
+}
+
+/// [`file_definition`] if the path decides it, whatever the file contains.
+pub(crate) fn path_definition(
+    db: &SalpDatabase,
+    workspace: Option<ProjectWorkspaceInput>,
+    file: SourceFile,
+) -> Option<&'static str> {
+    with_pack_roots(db, workspace, |roots| {
+        salp_bedrock::index_queries::classify_pack_file(db, file, roots).kind()
+    })
+}
+
+fn with_pack_roots<T>(
+    db: &SalpDatabase,
+    workspace: Option<ProjectWorkspaceInput>,
+    read: impl FnOnce(&salp_bedrock_catalog::PackRoots) -> T,
+) -> T {
+    match workspace {
+        Some(workspace) => read(workspace.pack_roots(db)),
+        None => read(&salp_bedrock_catalog::PackRoots::default()),
+    }
 }
 
 #[cfg(test)]

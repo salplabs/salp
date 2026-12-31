@@ -1,5 +1,6 @@
 //! Catalog-aware Molang language service.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -260,7 +261,7 @@ impl MolangLanguageService {
                         crate::parser::diagnostic_message(parsed.expression.source(), &d),
                         help,
                     ),
-                    help: help.map(str::to_owned),
+                    help: help.map(Cow::from),
                     undeclared: None,
                 }
             })
@@ -1536,9 +1537,9 @@ fn path_span(expression: MolangNode<'_>) -> Span {
 fn builtin_diagnostic(
     span: Span,
     severity: salp_text::Severity,
-    code: &str,
+    code: &'static str,
     message: String,
-    help: Option<&str>,
+    help: Option<&'static str>,
 ) -> salp_text::SourceDiagnostic {
     salp_text::SourceDiagnostic {
         range: span,
@@ -1546,7 +1547,7 @@ fn builtin_diagnostic(
         code: Some(code.into()),
         source: Some("salp-molang".into()),
         message: diagnostics::display_message(message, help),
-        help: help.map(str::to_owned),
+        help: help.map(Cow::from),
         undeclared: None,
     }
 }
@@ -1666,12 +1667,13 @@ fn builtin_word_at(source: &str, offset: usize) -> Option<&str> {
     (start < end).then_some(&source[start..end])
 }
 
-fn embedded_code(code: Option<String>) -> Option<String> {
+fn embedded_code(code: Option<Cow<'static, str>>) -> Option<Cow<'static, str>> {
     code.map(|code| {
         format!(
             "salp::molang::embedded::{}",
             code.strip_prefix("salp::molang::").unwrap_or(&code)
         )
+        .into()
     })
 }
 

@@ -585,8 +585,8 @@ impl ScriptSnapshot {
                     .is_some_and(|items| items.len() > 1);
                 let mut related_indices = std::collections::HashMap::new();
                 let code = diagnostic.code.map(|code| match code {
-                    lsp_types::NumberOrString::Number(code) => code.to_string(),
-                    lsp_types::NumberOrString::String(code) => code,
+                    lsp_types::NumberOrString::Number(code) => code.to_string().into(),
+                    lsp_types::NumberOrString::String(code) => code.into(),
                 });
                 crate::Finding {
                     range: lines.offset(source.len(), diagnostic.range.start)
@@ -599,7 +599,7 @@ impl ScriptSnapshot {
                     },
                     message: diagnostic.message,
                     code,
-                    source: diagnostic.source,
+                    source: diagnostic.source.map(Into::into),
                     related: diagnostic
                         .related_information
                         .as_ref()
@@ -644,6 +644,7 @@ impl ScriptSnapshot {
                                 })
                                 .collect::<Vec<_>>()
                                 .join("\n")
+                                .into()
                         }),
                     ..Default::default()
                 }

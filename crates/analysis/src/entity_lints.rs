@@ -212,11 +212,11 @@ fn finding(
     Finding {
         range: pointers.range(&pointer),
         severity: Severity::Hint,
-        code: Some(format!("salp.entity.{name}")),
+        code: Some(format!("salp.entity.{name}").into()),
         source: Some("salp".into()),
-        rule: format!("std/entity/{name}"),
+        rule: format!("std/entity/{name}").into(),
         message,
-        help: Some(help),
+        help: Some(help.into()),
         ..Default::default()
     }
 }

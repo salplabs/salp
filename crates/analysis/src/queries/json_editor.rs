@@ -257,10 +257,10 @@ pub(crate) fn json_editor_model(
                     findings
                         .into_iter()
                         .map(|finding| JsonEditorDiagnostic {
-                            code: finding.code,
+                            code: finding.code.into(),
                             pointer: finding.instance_path,
                             message: finding.message,
-                            help: finding.help,
+                            help: finding.help.into(),
                         })
                         .collect::<Vec<_>>(),
                 )

@@ -107,12 +107,12 @@ pub(crate) fn geometry_findings(root: &Value, pointers: &SourcePointers<'_>) -> 
         findings.push(Finding {
             range: pointers.range(&pointer),
             severity: Severity::Warning,
-            code: Some(format!("salp.geometry.{}", subcode.unwrap_or(rule))),
+            code: Some(format!("salp.geometry.{}", subcode.unwrap_or(rule)).into()),
             source: Some("salp".into()),
-            rule: format!("std/geometry/{rule}"),
+            rule: format!("std/geometry/{rule}").into(),
             message,
             context: crate::FindingContext {
-                subcode: subcode.map(str::to_owned),
+                subcode: subcode.map(|subcode| subcode.to_owned().into()),
                 ..Default::default()
             },
             ..Default::default()

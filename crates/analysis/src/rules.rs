@@ -1,7 +1,7 @@
 //! Stable rule ids for language diagnostics and `salp.check.rules` overrides.
 //!
 //! Language services report historical codes (`salp.json.syntax.*`,
-//! `salp::molang::*`, `salp.schema.<definition>`, …). Every published
+//! `salp::molang::*`, `salp.schema`, …). Every published
 //! diagnostic also carries a hierarchical rule id in `data.rule` (for example
 //! `std/schema/deprecated` or `std/molang/unknown-query`). The linter reports the
 //! same ids, and `salp.check.rules` resolves severities through them.
@@ -17,14 +17,14 @@ pub(crate) const UNDECLARED_RULE: &str = "std/schema/undeclared-name";
 
 /// Map a historical diagnostic code to a rule id. `subcode` says what kind of
 /// problem a schema finding is; `source` decides for code-less findings.
-pub fn rule_id_for(code: &str, subcode: Option<&str>, source: &str) -> String {
+pub fn rule_id_for(code: &str, subcode: Option<&str>, source: &str) -> Cow<'static, str> {
     if code.starts_with("salp.json.syntax") || code == "salp.json.embedded.syntax" {
         return "std/json/syntax".into();
     }
     if code == "salp.schema.unavailable" {
         return "std/schema/incomplete".into();
     }
-    if code.starts_with("salp.schema.") {
+    if code == "salp.schema" {
         return schema_rule(subcode.unwrap_or_default()).into();
     }
     if let Some(rest) = code.strip_prefix("salp::molang::") {
@@ -32,7 +32,8 @@ pub fn rule_id_for(code: &str, subcode: Option<&str>, source: &str) -> String {
         return format!(
             "std/molang/{}",
             kebab(if name.is_empty() { "other" } else { name })
-        );
+        )
+        .into();
     }
     if let Some(rest) = code.strip_prefix("salp::mcfunction::") {
         let name = rest.strip_prefix("embedded::").unwrap_or(rest);
@@ -42,23 +43,24 @@ pub fn rule_id_for(code: &str, subcode: Option<&str>, source: &str) -> String {
         return format!(
             "std/mcfunction/{}",
             kebab(if name.is_empty() { "embedded" } else { name })
-        );
+        )
+        .into();
     }
     if let Some(rest) = code.strip_prefix("salp.controller.") {
-        return format!("std/controller/{}", kebab(rest));
+        return format!("std/controller/{}", kebab(rest)).into();
     }
     if let Some(rest) = code.strip_prefix("salp.entity.") {
-        return format!("std/entity/{}", kebab(rest));
+        return format!("std/entity/{}", kebab(rest)).into();
     }
     if let Some(rest) = code.strip_prefix("salp.material.") {
-        return format!("std/material/{}", kebab(rest));
+        return format!("std/material/{}", kebab(rest)).into();
     }
     if let Some(rest) = code.strip_prefix("salp.lang.") {
-        return format!("std/lang/{}", kebab(rest));
+        return format!("std/lang/{}", kebab(rest)).into();
     }
     if let Some(rest) = code.strip_prefix("salp.transformer.") {
         let name = rest.split('.').next().unwrap_or(rest);
-        return format!("std/transformer/{}", kebab(name));
+        return format!("std/transformer/{}", kebab(name)).into();
     }
     match source {
         "ts" | "tsrs" => "std/typescript/check".into(),
@@ -70,7 +72,8 @@ pub fn rule_id_for(code: &str, subcode: Option<&str>, source: &str) -> String {
         _ => format!(
             "std/other/{}",
             kebab(code.rsplit(['.', ':']).next().unwrap_or(code))
-        ),
+        )
+        .into(),
     }
 }
 
@@ -391,10 +394,9 @@ mod tests {
     #[test]
     fn schema_findings_are_grouped_by_the_validators_code() {
         for (subcode, rule) in SCHEMA_RULES {
-            for code in ["salp.schema.entity", "salp.schema.embedded.json"] {
-                assert_eq!(rule_id_for(code, Some(subcode), "salp"), rule, "{subcode}");
-                assert!(rule_description(rule, None).is_some(), "{rule}");
-            }
+            let id = rule_id_for("salp.schema", Some(subcode), "salp");
+            assert_eq!(id, rule, "{subcode}");
+            assert!(rule_description(rule, None).is_some(), "{rule}");
         }
     }
 
@@ -403,7 +405,7 @@ mod tests {
         let kept = |rule: &str| {
             let mut findings = SCHEMA_RULES
                 .map(|(subcode, _)| crate::Finding {
-                    code: Some("salp.schema.entity".into()),
+                    code: Some("salp.schema".into()),
                     context: crate::FindingContext {
                         subcode: Some(subcode.into()),
                         ..Default::default()
@@ -445,14 +447,14 @@ mod tests {
             ]
             .into(),
         );
-        let diagnostic = |code: &str| crate::Finding {
+        let diagnostic = |code: &'static str| crate::Finding {
             code: Some(code.into()),
             severity: crate::Severity::Error,
             message: code.into(),
             ..Default::default()
         };
         let mut diagnostics = vec![
-            diagnostic("salp.schema.x"),
+            diagnostic("salp.schema"),
             diagnostic("salp::molang::parse"),
             diagnostic("salp.lang.bom"),
         ];
@@ -469,7 +471,7 @@ mod tests {
     #[test]
     fn ignores_silence_named_rules_but_never_syntax_errors() {
         let source = "// salp-ignore std/molang/*, std/lang/bom\nx\ny";
-        let finding = |code: &str, start: usize| crate::Finding {
+        let finding = |code: &'static str, start: usize| crate::Finding {
             code: Some(code.into()),
             range: start..start + 1,
             ..Default::default()
@@ -482,7 +484,7 @@ mod tests {
             )]
             .into(),
         );
-        let rules = |codes: &[(&str, usize)], complete: bool| {
+        let rules = |codes: &[(&'static str, usize)], complete: bool| {
             let mut findings = codes
                 .iter()
                 .map(|(code, start)| finding(code, *start))
@@ -516,7 +518,7 @@ mod tests {
         );
         assert!(rules(&[], false).is_empty());
         // Validation that stopped early may have missed what they silence.
-        let mut stopped = vec![finding("salp.schema.entity", x)];
+        let mut stopped = vec![finding("salp.schema", x)];
         stopped[0].context.subcode = Some("validation-limit".into());
         finish_findings(&mut stopped, (&off, None), "a.json", source, None, || true);
         assert_eq!(stopped.len(), 1);

@@ -29,7 +29,7 @@ fn findings(files: &[(&str, &str)]) -> Vec<(String, String, String)> {
         .into_iter()
         .map(|finding| {
             (
-                finding.rule,
+                finding.rule.into_owned(),
                 source[finding.range.clone()].to_owned(),
                 finding.message,
             )

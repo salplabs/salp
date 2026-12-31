@@ -421,6 +421,7 @@ impl Analysis {
         for document in self.documents.values_mut() {
             if document.language == Language::Json {
                 document.analysis = Arc::default();
+                document.path_definition = None;
                 let definition = self
                     .bedrock
                     .as_ref()
@@ -1325,16 +1326,20 @@ impl Analysis {
                 json_index,
             ),
         };
-        if builtin == Language::Json {
-            let definition = self
-                .bedrock
-                .as_ref()
-                .and_then(|_| input?.definition(&self.db));
-            editor.set_editor_definition(self.bedrock.as_ref(), definition);
+        let previous = self.documents.get(uri);
+        let mut path_definition = None;
+        if let (Language::Json, Some(catalog), Some(input)) = (builtin, &self.bedrock, input) {
+            path_definition = previous
+                .filter(|previous| previous.input == Some(input))
+                .and_then(|previous| previous.path_definition)
+                .or_else(|| input.path_definition(&self.db));
+            let definition = path_definition.or_else(|| input.definition(&self.db));
+            editor.set_editor_definition(Some(catalog), definition);
         }
         let mut document = Document::new(uri.to_owned(), language_id, version, editor);
         document.input = input;
-        if let Some(previous) = self.documents.get(uri) {
+        document.path_definition = path_definition;
+        if let Some(previous) = previous {
             document.lineage = Arc::clone(&previous.lineage);
         }
         document

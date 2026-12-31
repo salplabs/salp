@@ -155,10 +155,10 @@ impl<'d> Walk<'_, 'd> {
         self.findings.push(BedrockSchemaDiagnostic {
             declare: None,
             severity: Severity::Warning,
-            code: UNKNOWN.into(),
+            code: UNKNOWN,
             instance_path: pointer,
             message,
-            help: HELP.into(),
+            help: HELP,
             fixes,
             accepts_string: false,
             span: Some(key),
@@ -204,12 +204,12 @@ pub(super) fn report_alike(
             return false;
         }
         finding.severity = Severity::Warning;
-        finding.help = HELP.into();
+        finding.help = HELP;
         // As in `report`, only a misspelling can be fixed.
         finding.fixes.retain(|fix| fix.rename.is_some());
         if declared(&finding.instance_path, name) {
             finding.message = format!("Property `{name}` is not available here.");
-            finding.help = ELSEWHERE_HELP.into();
+            finding.help = ELSEWHERE_HELP;
             finding.fixes.clear();
         }
         true

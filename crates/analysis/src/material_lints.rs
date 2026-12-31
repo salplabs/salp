@@ -43,9 +43,9 @@ pub(crate) fn material_findings(
         findings.push(Finding {
             range: pointers.range(pointer),
             severity,
-            code: Some(format!("salp.material.{rule}")),
+            code: Some(format!("salp.material.{rule}").into()),
             source: Some("salp".into()),
-            rule: format!("std/material/{rule}"),
+            rule: format!("std/material/{rule}").into(),
             message,
             ..Default::default()
         });

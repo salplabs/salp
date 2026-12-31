@@ -67,12 +67,12 @@ pub(crate) fn convert(file: &FileFindings, rules: &RuleSet) -> Vec<LintDiagnosti
                 }
             };
             LintDiagnostic {
-                rule,
+                rule: rule.into_owned(),
                 category: LintCategory::Language,
                 severity,
                 path: Some(file.path.clone()),
                 message: diagnostic.message.clone(),
-                help,
+                help: help.map(Into::into),
                 range: Some(map.range(diagnostic.range.start, diagnostic.range.end)),
                 fixes: diagnostic
                     .fixes

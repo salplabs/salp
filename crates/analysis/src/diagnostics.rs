@@ -14,6 +14,7 @@ use salp_molang::{MolangLanguageService, MolangSource, ParsedEmbeddedMolang};
 use salp_syntax::Trivia;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 
 use std::sync::Arc;
 
@@ -29,23 +30,19 @@ use salp_text::LineIndex;
 fn schema_fixes_native(
     catalog: &BedrockCatalog,
     definition: &str,
-    fixes: &[salp_bedrock_catalog::BedrockSchemaFix],
+    mut fixes: Vec<salp_bedrock_catalog::BedrockSchemaFix>,
 ) -> Vec<salp_bedrock_catalog::BedrockSchemaFix> {
-    fixes
-        .iter()
-        .map(|fix| {
-            let mut fix = fix.clone();
-            if fix.value == Some(Value::Null) {
-                if let Some((object, name)) = fix.pointer.rsplit_once('/') {
-                    let name = salp_json::decode_pointer_segment(name);
-                    fix.value = Some(crate::handlers::quick_fixes::required_property_value(
-                        catalog, definition, object, &name,
-                    ));
-                }
+    for fix in &mut fixes {
+        if fix.value == Some(Value::Null) {
+            if let Some((object, name)) = fix.pointer.rsplit_once('/') {
+                let name = salp_json::decode_pointer_segment(name);
+                fix.value = Some(crate::handlers::quick_fixes::required_property_value(
+                    catalog, definition, object, &name,
+                ));
             }
-            fix
-        })
-        .collect()
+        }
+    }
+    fixes
 }
 
 /// Tag each diagnostic with the JSON Pointer of the value it is about
@@ -58,18 +55,15 @@ pub(crate) fn attach_json_pointers(findings: &mut [Finding], document: &JsonDocu
         if finding.context.pointer.is_some() || finding.context.transformer.is_some() {
             continue;
         }
-        finding.context.pointer = finding.context.path.clone().or_else(|| {
-            // The document's structure, which also places schema findings.
-            document.value_path_at(finding.range.start).map(|path| {
-                path.iter()
-                    .map(|segment| match segment {
-                        JsonPathSegment::Property(key) => {
-                            format!("/{}", key.replace('~', "~0").replace('/', "~1"))
-                        }
-                        JsonPathSegment::ArrayIndex(index) => format!("/{index}"),
-                    })
-                    .collect::<String>()
-            })
+        finding.context.pointer = document.value_path_at(finding.range.start).map(|path| {
+            path.iter()
+                .map(|segment| match segment {
+                    JsonPathSegment::Property(key) => {
+                        format!("/{}", key.replace('~', "~0").replace('/', "~1"))
+                    }
+                    JsonPathSegment::ArrayIndex(index) => format!("/{index}"),
+                })
+                .collect::<String>()
         });
     }
 }
@@ -329,43 +323,36 @@ fn json_findings(
                 return transformer_diags;
             };
             let mut diagnostics = transformer_diags;
-            diagnostics.extend(match validation {
-                Ok(findings) => findings
-                    .into_iter()
-                    .map(|finding| {
-                        let subcode = finding.code.clone();
-                        Finding {
-                            range: schema_finding_range(pointers, &finding),
-                            severity: schema_severity(finding.severity),
-                            code: Some(format!("salp.schema.{definition}")),
-                            source: Some("salp".into()),
-                            help: Some(finding.help),
-                            context: FindingContext {
-                                path: Some(finding.instance_path),
-                                definition: Some(definition.into()),
-                                subcode: Some(subcode),
-                                undeclared: finding.declare,
-                                schema_fixes: schema_fixes_native(
-                                    catalog,
-                                    definition,
-                                    &finding.fixes,
-                                ),
-                                ..Default::default()
-                            },
-                            message: finding.message,
+            match validation {
+                Ok(findings) => {
+                    let schema: Arc<str> = definition.into();
+                    diagnostics.extend(findings.into_iter().map(|finding| Finding {
+                        range: schema_finding_range(pointers, &finding),
+                        severity: schema_severity(finding.severity),
+                        code: Some("salp.schema".into()),
+                        source: Some("salp".into()),
+                        help: Some(finding.help.into()),
+                        context: FindingContext {
+                            pointer: Some(finding.instance_path),
+                            definition: Some(schema.clone()),
+                            subcode: Some(finding.code.into()),
+                            undeclared: finding.declare,
+                            schema_fixes: schema_fixes_native(catalog, definition, finding.fixes),
                             ..Default::default()
-                        }
-                    })
-                    .collect::<Vec<_>>(),
-                Err(error) => vec![Finding {
+                        },
+                        message: finding.message,
+                        ..Default::default()
+                    }));
+                }
+                Err(error) => diagnostics.push(Finding {
                     range: 0..0,
                     severity: Severity::Warning,
                     code: Some("salp.schema.unavailable".into()),
                     source: Some("salp".into()),
                     message: error.to_string(),
                     ..Default::default()
-                }],
-            });
+                }),
+            }
 
             append_embedded_molang_findings(
                 &mut diagnostics,
@@ -448,9 +435,9 @@ fn json_findings(
                 code: Some("salp.json.syntax".into()),
                 source: Some("salp.json".into()),
                 message: diagnostic.message,
-                help: diagnostic.help,
+                help: diagnostic.help.map(Into::into),
                 context: FindingContext {
-                    syntax_code: Some(diagnostic_code),
+                    syntax_code: Some(diagnostic_code.into()),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -572,18 +559,19 @@ pub(crate) fn append_embedded_json_findings(
             }
         };
         let pointers = SourcePointers::new(&embedded.source, &embedded.json_index, document);
+        let schema: Arc<str> = embedded.schema_reference.as_str().into();
         diagnostics.extend(findings.into_iter().map(|finding| {
             let range = schema_finding_range(&pointers, &finding);
             Finding {
                 range: embedded.map_byte_range(range),
                 severity: schema_severity(finding.severity),
-                code: Some("salp.schema.embedded.json".into()),
+                code: Some("salp.schema".into()),
                 source: Some("salp".into()),
-                help: Some(finding.help),
+                help: Some(finding.help.into()),
                 context: FindingContext {
-                    path: Some(finding.instance_path),
-                    definition: Some(embedded.schema_reference.clone()),
-                    subcode: Some(finding.code),
+                    pointer: Some(finding.instance_path),
+                    definition: Some(schema.clone()),
+                    subcode: Some(finding.code.into()),
                     ..Default::default()
                 },
                 message: finding.message,
@@ -629,7 +617,11 @@ pub(crate) fn append_embedded_molang_findings(
 }
 
 pub(crate) fn normalize_findings(findings: &mut Vec<Finding>) {
-    findings.sort_by_key(|finding| (finding.range.start, finding.range.end, finding.code.clone()));
+    fn place(finding: &Finding) -> (usize, usize, Option<&str>) {
+        let Range { start, end } = finding.range;
+        (start, end, finding.code.as_deref())
+    }
+    findings.sort_by(|left, right| place(left).cmp(&place(right)));
     findings.dedup_by(|left, right| {
         left.range == right.range && left.code == right.code && left.message == right.message
     });

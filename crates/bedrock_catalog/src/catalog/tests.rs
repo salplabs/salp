@@ -49,7 +49,7 @@ fn validation_codes(
     catalog: &BedrockCatalog,
     definition: &str,
     document: &Value,
-) -> Vec<(String, String)> {
+) -> Vec<(String, &'static str)> {
     catalog
         .validate_value(definition, document)
         .unwrap()
@@ -915,7 +915,7 @@ fn bedrock_filter_tests_are_scoped_to_their_introducing_format_version() {
     assert_eq!(
         findings
             .iter()
-            .map(|finding| (finding.code.as_str(), finding.message.as_str()))
+            .map(|finding| (finding.code, finding.message.as_str()))
             .collect::<Vec<_>>(),
         [(
             "format-version",
@@ -943,7 +943,7 @@ fn bedrock_filter_tests_are_scoped_to_their_introducing_format_version() {
             .validate_value("entity", &tamed("1.26.0"))
             .unwrap()
             .iter()
-            .map(|finding| finding.code.as_str())
+            .map(|finding| finding.code)
             .collect::<Vec<_>>(),
         ["format-version"]
     );
@@ -3349,9 +3349,8 @@ fn shared_sets_report_exactly_like_inline_enums() {
             // Only the kind of finding says that the names are the project's.
             for finding in &mut found {
                 if finding.code == "reference" {
-                    finding.code = "enum".into();
-                    finding.help =
-                        "Replace the highlighted value with one of the allowed values.".into();
+                    finding.code = "enum";
+                    finding.help = "Replace the highlighted value with one of the allowed values.";
                 }
             }
             assert_eq!(found, expected, "{instance}");
@@ -3534,7 +3533,7 @@ fn format_versions_before_a_file_type_are_reported_not_skipped() {
     };
     assert_eq!(
         codes("aimAssistPreset", &preset("1.21.40")),
-        [(String::new(), "format-version".to_owned())]
+        [(String::new(), "format-version")]
     );
     assert_eq!(codes("aimAssistPreset", &preset("1.21.50")), []);
 
@@ -3542,7 +3541,7 @@ fn format_versions_before_a_file_type_are_reported_not_skipped() {
     let geometry = json!({ "format_version": "1.26.10", "minecraft:geometry": "nope" });
     assert_eq!(
         codes("geometry", &geometry),
-        [("/minecraft:geometry".to_owned(), "type".to_owned())]
+        [("/minecraft:geometry".to_owned(), "type")]
     );
 }
 
@@ -3616,7 +3615,7 @@ fn merged_version_lists_keep_each_versions_members() {
     let precipitation = "/minecraft:client_biome/components/minecraft:precipitation";
     assert_eq!(
         codes("clientBiome", &client_biome("1.21.100")),
-        [(precipitation.to_owned(), "format-version".to_owned())]
+        [(precipitation.to_owned(), "format-version")]
     );
     assert!(!codes("clientBiome", &client_biome("1.21.110"))
         .iter()
@@ -3659,7 +3658,7 @@ fn smithing_results_keep_their_item_objects_and_gate_identifiers() {
         codes(&early),
         [(
             "/minecraft:recipe_smithing_transform/result".to_owned(),
-            "format-version".to_owned()
+            "format-version"
         )]
     );
 }
@@ -5356,8 +5355,8 @@ fn removed_members_are_errors_from_the_version_minecraft_rejects_them() {
             .map(|finding| (finding.code, finding.severity))
             .collect::<Vec<_>>()
     };
-    let removed = || vec![("removed".to_owned(), Severity::Error)];
-    let deprecated = || vec![("deprecated".to_owned(), Severity::Warning)];
+    let removed = || vec![("removed", Severity::Error)];
+    let deprecated = || vec![("deprecated", Severity::Warning)];
     let goal = json!({"priority": 1});
     for (kind, component, value, accepted, rejected) in [
         (
@@ -5695,8 +5694,8 @@ fn unknown_components_stay_silent_where_the_catalog_cannot_tell() {
     assert_eq!(codes(Some("1.26.60"), None), ["unknown-property"]);
     // A newer Minecraft may have the component.
     assert_eq!(codes(Some("1.26.60"), Some("99.0.0")), [""; 0]);
-    assert!(!codes(Some("99.0.0"), None).contains(&"unknown-property".into()));
-    assert!(!codes(Some("soon"), None).contains(&"unknown-property".into()));
+    assert!(!codes(Some("99.0.0"), None).contains(&"unknown-property"));
+    assert!(!codes(Some("soon"), None).contains(&"unknown-property"));
 }
 
 /// What `kind` warns about in `document`, as `(object, message)`.
@@ -6254,7 +6253,7 @@ fn gated_branches_and_missing_references_are_told_apart_from_mistakes() {
     assert_eq!(version(json!("1.26.0")), ["newer-version"]);
     let array = version(json!([1, 21, 0]));
     assert!(
-        !array.is_empty() && !array.contains(&"unavailable".into()),
+        !array.is_empty() && !array.contains(&"unavailable"),
         "{array:?}"
     );
 
@@ -6300,7 +6299,7 @@ fn forbidden_members_are_errors() {
     // The version lacks it, so every finding about it but its type says so.
     let codes = findings
         .iter()
-        .map(|finding| finding.code.as_str())
+        .map(|finding| finding.code)
         .collect::<BTreeSet<_>>();
     assert_eq!(codes, ["format-version", "removed", "type"].into());
     let removed = findings
