@@ -8,6 +8,10 @@
 //! outdates instead, through their [`JobStop`]. A stopped job comes back
 //! without a result, and its scheduler starts it again.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::outbound::{Encoding, Outbound};
@@ -43,7 +47,7 @@ fn can_dispatch(deadline: Option<Instant>) -> bool {
 
 /// Work for a [`Worker`].
 pub(crate) trait Job: Send + 'static {
-    /// Names the job in [`Finished`].
+    /// Names the job, and tells it to stop.
     fn stop(&self) -> &JobStop;
 }
 
@@ -65,23 +69,36 @@ impl Job for SemanticJob {
     }
 }
 
-/// A job's result, or the stop of a job that panicked.
-type Finished<R> = Result<R, JobStop>;
+/// A job that ended.
+pub(crate) struct Finished<R> {
+    /// The [`Job::stop`] of the job.
+    stop: JobStop,
+    /// `None` when the job panicked.
+    result: Option<R>,
+}
 
 /// Runs jobs off the actor where the platform allows it.
 pub(crate) struct Worker<J, R> {
-    #[cfg(not(target_arch = "wasm32"))]
-    jobs: std::sync::mpsc::Sender<J>,
-    #[cfg(not(target_arch = "wasm32"))]
-    results: std::sync::mpsc::Receiver<Finished<R>>,
-    #[cfg(target_arch = "wasm32")]
     run: fn(J) -> R,
-    /// Accepted jobs with no result collected yet. The actor keeps pending
-    /// requests as IDs until a worker is free, so they hold no database view.
     #[cfg(not(target_arch = "wasm32"))]
+    tasks: Sender<Task>,
+    /// Jobs submitted and not collected yet. The actor keeps pending requests
+    /// as IDs until a worker is free, so they hold no database view.
     outstanding: usize,
-    /// Results produced inline (WASM) or injected by tests.
-    done: Vec<Finished<R>>,
+    done: Arc<Mutex<Vec<Finished<R>>>>,
+}
+
+/// Runs one job and stores its result.
+#[cfg(not(target_arch = "wasm32"))]
+type Task = Box<dyn FnOnce() + Send>;
+
+/// The thread of a worker, until that is dropped.
+#[cfg(not(target_arch = "wasm32"))]
+fn work(tasks: Receiver<Task>, wake: BackgroundWake) {
+    for task in tasks {
+        task();
+        wake.notify();
+    }
 }
 
 impl<J, R> std::fmt::Debug for Worker<J, R> {
@@ -92,83 +109,60 @@ impl<J, R> std::fmt::Debug for Worker<J, R> {
 
 impl<J: Job, R: Send + 'static> Worker<J, R> {
     pub(crate) fn spawn(name: &str, run: fn(J) -> R, wake: BackgroundWake) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (jobs, queue) = std::sync::mpsc::channel::<J>();
-            let (results, result_receiver) = std::sync::mpsc::channel();
-            std::thread::Builder::new()
-                .name(name.into())
-                .spawn(move || {
-                    while let Ok(job) = queue.recv() {
-                        let stop = job.stop().clone();
-                        // The panic hook has logged a panic already. The job
-                        // owns all it can leave half done.
-                        let run = std::panic::AssertUnwindSafe(|| run(job));
-                        let finished = std::panic::catch_unwind(run).map_err(|_| stop);
-                        if results.send(finished).is_err() {
-                            break;
-                        }
-                        wake.notify();
-                    }
-                })
-                .expect("failed to start LSP worker thread");
-            Self {
-                jobs,
-                results: result_receiver,
-                outstanding: 0,
-                done: Vec::new(),
-            }
-        }
         #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (name, wake);
-            Self {
-                run,
-                done: Vec::new(),
-            }
+        let _ = (name, wake);
+        #[cfg(not(target_arch = "wasm32"))]
+        let (tasks, queue) = channel();
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || work(queue, wake))
+            .expect("failed to start LSP worker thread");
+        Self {
+            run,
+            #[cfg(not(target_arch = "wasm32"))]
+            tasks,
+            outstanding: 0,
+            done: Arc::default(),
         }
     }
 
+    /// Without threads, a job has ended when [`Self::submit`] returns.
     fn available(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.outstanding == 0
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            true
-        }
+        cfg!(target_arch = "wasm32") || self.outstanding == 0
     }
 
     /// Start a job, on an [`Self::available`] worker right away.
     pub(crate) fn submit(&mut self, job: J) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.jobs.send(job).expect("the thread outlives its worker");
-            self.outstanding += 1;
-        }
+        let (run, done) = (self.run, Arc::clone(&self.done));
+        let task = move || {
+            let stop = job.stop().clone();
+            // The panic hook has logged a panic already. The job owns all it
+            // can leave half done.
+            let result = catch_unwind(AssertUnwindSafe(|| run(job))).ok();
+            done.lock().unwrap().push(Finished { stop, result });
+        };
+        self.outstanding += 1;
         #[cfg(target_arch = "wasm32")]
-        self.done.push(Ok((self.run)(job)));
+        task();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tasks
+            .send(Box::new(task))
+            .expect("the thread outlives its worker");
     }
 
     /// Jobs finished since the last call.
     pub(crate) fn completed(&mut self) -> Vec<Finished<R>> {
-        #[cfg(not(target_arch = "wasm32"))]
-        let done = {
-            let mut done = std::mem::take(&mut self.done);
-            let injected = done.len();
-            done.extend(self.results.try_iter());
-            self.outstanding -= done.len() - injected;
-            done
-        };
-        #[cfg(target_arch = "wasm32")]
-        let done = std::mem::take(&mut self.done);
+        let done = std::mem::take(&mut *self.done.lock().unwrap());
+        self.outstanding -= done.len();
         done
     }
 
     #[cfg(test)]
-    pub(crate) fn inject(&mut self, result: R) {
-        self.done.push(Ok(result));
+    pub(crate) fn inject(&mut self, stop: JobStop, result: R) {
+        self.outstanding += 1;
+        let result = Some(result);
+        self.done.lock().unwrap().push(Finished { stop, result });
     }
 }
 
@@ -422,12 +416,9 @@ impl DiagnosticScheduler {
         for finished in self.worker.completed() {
             // Only the job in flight for a document may publish, not one that
             // was cancelled, even when its version was opened again.
-            let stop = finished
-                .as_ref()
-                .map_or_else(|stop| stop, |result| &result.stop);
             let in_flight = |&id: &SlotId| {
                 let in_flight = self.documents.get(id).in_flight.as_ref();
-                in_flight.is_some_and(|(_, running)| running.is_same(stop))
+                in_flight.is_some_and(|(_, running)| running.is_same(&finished.stop))
             };
             let Some(id) = self.documents.ids().find(in_flight) else {
                 continue;
@@ -435,7 +426,7 @@ impl DiagnosticScheduler {
             let document = self.documents.get_mut(id);
             document.in_flight = None;
             // The next version gets another try.
-            let Ok(result) = finished else {
+            let Some(result) = finished.result else {
                 self.documents.release(id);
                 continue;
             };
@@ -464,7 +455,7 @@ impl DiagnosticScheduler {
     #[cfg(test)]
     pub(crate) fn inject(&mut self, result: DiagnosticResult) {
         self.track_in_flight(&result.uri, result.version, result.stop.clone());
-        self.worker.inject(result);
+        self.worker.inject(result.stop.clone(), result);
     }
 
     #[cfg(test)]
@@ -908,7 +899,7 @@ impl WorkspaceDiagnosticScheduler {
                 return true;
             };
             for finished in index.completed() {
-                let Ok(result) = finished else {
+                let Some(result) = finished.result else {
                     // Fold on the actor from now on.
                     self.index = None;
                     return true;
@@ -1021,22 +1012,19 @@ impl WorkspaceDiagnosticScheduler {
         }
         for finished in completed {
             // Results match their job by its stop, not by path.
-            let stop = finished
-                .as_ref()
-                .map_or_else(|stop| stop, |result| &result.stop);
             let Some(position) = self.in_flight.iter().position(|&id| {
                 self.files
                     .get(id)
                     .in_flight
                     .as_ref()
-                    .is_some_and(|running| running.is_same(stop))
+                    .is_some_and(|running| running.is_same(&finished.stop))
             }) else {
                 continue;
             };
             let id = self.in_flight.swap_remove(position);
             self.files.get_mut(id).in_flight = None;
             // The next change of the file or the project gets another try.
-            let Ok(result) = finished else {
+            let Some(result) = finished.result else {
                 self.files.release(id);
                 continue;
             };
@@ -1127,7 +1115,7 @@ impl WorkspaceDiagnosticScheduler {
 
     #[cfg(test)]
     fn inject(&mut self, result: DiagnosticResult) {
-        self.worker.as_mut().expect("enabled").workers[0].inject(result);
+        self.worker.as_mut().expect("enabled").workers[0].inject(result.stop.clone(), result);
     }
 
     #[cfg(test)]
@@ -1331,17 +1319,14 @@ impl SemanticScheduler {
         for finished in finished {
             // The stop names the job, even across a close and reopen with
             // the same version and id.
-            let stop = finished
-                .as_ref()
-                .map_or_else(|stop| stop, |result| &result.stop);
             let Some(i) = self.requests.iter().position(|request| {
                 let running = request.running.as_ref();
-                running.is_some_and(|running| running.is_same(stop))
+                running.is_some_and(|running| running.is_same(&finished.stop))
             }) else {
                 continue;
             };
             let request = &mut self.requests[i];
-            let Ok(result) = finished else {
+            let Some(result) = finished.result else {
                 request.terminate(&mut responses, -32603, "semantic tokens failed");
                 self.requests.remove(i);
                 continue;
@@ -1380,14 +1365,13 @@ impl SemanticScheduler {
                 request.running = Some(result.stop.clone());
             }
         }
-        self.worker.inject(result);
+        self.worker.inject(result.stop.clone(), result);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -1468,11 +1452,14 @@ mod tests {
         assert!(!original.is_set());
         scheduler.schedule(json!(1), uri.into(), 1, Some(Range::default()), None, due);
         assert_eq!(scheduler.requests.len(), 2);
-        scheduler.worker.inject(SemanticResult {
-            version: 1,
-            tokens: Some(Box::new([0, 0, 4, 0, 0])),
-            stop: original,
-        });
+        scheduler.worker.inject(
+            original.clone(),
+            SemanticResult {
+                version: 1,
+                tokens: Some(Box::new([0, 0, 4, 0, 0])),
+                stop: original,
+            },
+        );
         let (errors, done) = scheduler.poll(&analysis, false, Some(Instant::now()));
         assert!(errors.is_empty());
         assert_eq!(done.len(), 1);
@@ -2055,14 +2042,17 @@ mod tests {
             "params": {"textDocument": {"uri": uri}}
         }));
         server.handle(open);
-        server.diagnostics.worker.inject(DiagnosticResult {
-            uri: uri.into(),
-            version: 1,
-            findings: Some(Vec::new()),
-            source: "".into(),
-            stop: JobStop::default(),
-            lines: None,
-        });
+        server.diagnostics.worker.inject(
+            JobStop::default(),
+            DiagnosticResult {
+                uri: uri.into(),
+                version: 1,
+                findings: Some(Vec::new()),
+                source: "".into(),
+                stop: JobStop::default(),
+                lines: None,
+            },
+        );
         assert!(server
             .diagnostics
             .poll(
