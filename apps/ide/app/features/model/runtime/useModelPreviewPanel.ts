@@ -1809,7 +1809,8 @@ export function useModelPreviewPanel(
     if (!wanted()) return null
     geometryBlock[1](block)
     const state = owner ? await loadEntityState(context, owner).catch(() => null) : null
-    entityResolved[1](true)
+    // A load that was replaced knows nothing of the one that runs now.
+    if (wanted()) entityResolved[1](true)
     return state
   }
 

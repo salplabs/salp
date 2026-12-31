@@ -1230,3 +1230,22 @@ it('retires a new viewer when reapplying changed pixels fails during startup', a
   expect(f.api.exposed.isReady()).toBe(false)
   expect(viewer.dispose).toHaveBeenCalledOnce()
 })
+
+it('knows its entity once the load that runs has read it, not one it replaced', async () => {
+  const path = 'RP/entity/test.json'
+  const reads: Array<(source: string) => void> = []
+  const readText = () => new Promise<string>(resolve => reads.push(resolve))
+  const f = fixture(true, {
+    path,
+    allowEmptyModel: true,
+    context: { readText, requestModelAssets: async () => ({ owners: [] }) as never }
+  })
+  await vi.waitFor(() => expect(reads).toHaveLength(1))
+  void f.api.exposed.reload()
+  await vi.waitFor(() => expect(reads).toHaveLength(2))
+  reads[0]!('{}')
+  await flushPromises()
+  expect(f.api.exposed.entityResolved()).toBe(false)
+  reads[1]!('{}')
+  await vi.waitFor(() => expect(f.api.exposed.entityResolved()).toBe(true))
+})
