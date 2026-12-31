@@ -1642,8 +1642,6 @@ pub struct BedrockCatalog {
     /// A test catalog's embedded languages, compiled over its overrides.
     #[cfg(test)]
     embedded_overrides: Arc<Mutex<HashMap<String, EmbeddedLanguages>>>,
-    #[cfg(any(test, feature = "compile"))]
-    embedded_reachable: Arc<Mutex<HashMap<String, Arc<EmbeddedReachableSchemas>>>>,
 }
 
 impl Clone for BedrockCatalog {
@@ -1658,8 +1656,6 @@ impl Clone for BedrockCatalog {
             validators: Arc::clone(&self.validators),
             #[cfg(test)]
             embedded_overrides: Arc::clone(&self.embedded_overrides),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::clone(&self.embedded_reachable),
         }
     }
 }
@@ -1940,14 +1936,8 @@ impl BedrockCatalog {
             feature_presentation: Arc::clone(&self.feature_presentation),
             schemas: self.schemas.with_fresh_context_caches(),
             validators: Arc::new(Mutex::new(ValidatorCache::default())),
-            #[cfg(any(test, feature = "compile"))]
-            // These caches depend only on immutable bundled schemas. Sharing
-            // them avoids repeating the large entity-schema walk for every
-            // language-server/session instance.
             #[cfg(test)]
             embedded_overrides: Arc::clone(&self.embedded_overrides),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::clone(&self.embedded_reachable),
         }
     }
 
@@ -2221,8 +2211,6 @@ impl BedrockCatalog {
             validators: Arc::new(Mutex::new(ValidatorCache::default())),
             #[cfg(test)]
             embedded_overrides: Arc::new(Mutex::new(HashMap::new())),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -2369,8 +2357,6 @@ impl BedrockCatalog {
             validators: Arc::clone(&self.validators),
             #[cfg(test)]
             embedded_overrides: Arc::clone(&self.embedded_overrides),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::clone(&self.embedded_reachable),
         }
     }
 
@@ -3877,49 +3863,6 @@ fn embedded_activation_prefixes(value: Option<Schema<'_>>) -> Result<Vec<String>
         Some(_) => {
             Err("activation prefixes must be a string or an array of non-empty strings".into())
         }
-    }
-}
-
-#[cfg(any(test, feature = "compile"))]
-fn collect_embedded_schema_dependencies(
-    value: Schema<'_>,
-    schema_key: &str,
-    dependencies: &mut BTreeSet<String>,
-    markers: &mut [bool; 2],
-) {
-    match value.kind() {
-        Kind::Object(object) => {
-            if let Some(language) = embedded_language_kind(value) {
-                markers[language as usize] = true;
-            }
-            if let Some(reference) = object.get("$ref").and_then(Schema::as_str) {
-                if let Some(target) = resolve_schema_reference(schema_key, reference) {
-                    dependencies.insert(target);
-                }
-            }
-            for child in object.values() {
-                collect_embedded_schema_dependencies(child, schema_key, dependencies, markers);
-            }
-        }
-        Kind::Array(values) => {
-            for child in values {
-                collect_embedded_schema_dependencies(child, schema_key, dependencies, markers);
-            }
-        }
-        _ => {}
-    }
-}
-
-#[cfg(any(test, feature = "compile"))]
-/// Schemas reachable from one root that can lead to each embedded language,
-/// indexed by [`EmbeddedLanguageKind`].
-#[derive(Debug)]
-struct EmbeddedReachableSchemas([BTreeSet<String>; 2]);
-
-#[cfg(any(test, feature = "compile"))]
-impl EmbeddedReachableSchemas {
-    fn get(&self, language: EmbeddedLanguageKind) -> &BTreeSet<String> {
-        &self.0[language as usize]
     }
 }
 

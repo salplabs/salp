@@ -406,9 +406,6 @@ impl RuleTable {
 #[cfg(any(test, feature = "compile"))]
 struct GraphBuilder<'a> {
     graph: SchemaGraph<'a>,
-    /// Documents that can lead to an embedded language; references to others
-    /// are not followed.
-    reachable: BTreeSet<String>,
     /// What each accepting location's annotation says, by raw rule id.
     options: Vec<(EmbeddedLanguageKind, EmbeddedLanguageOptions)>,
 }
@@ -418,7 +415,6 @@ impl<'a> GraphBuilder<'a> {
     fn new(catalog: &'a BedrockCatalog) -> Self {
         Self {
             graph: SchemaGraph::new(catalog),
-            reachable: BTreeSet::new(),
             options: Vec::new(),
         }
     }
@@ -451,11 +447,9 @@ impl<'a> GraphBuilder<'a> {
             if let Some((document, fragment)) =
                 resolve_schema_reference_with_pointer(key, reference)
             {
-                if self.reachable.contains(&document) {
-                    let (node, document) = self.graph.target(&document, fragment.as_deref())?;
-                    let to = self.graph.state(node, &document);
-                    self.graph.nfa.empty(state, to);
-                }
+                let (node, document) = self.graph.target(&document, fragment.as_deref())?;
+                let to = self.graph.state(node, &document);
+                self.graph.nfa.empty(state, to);
             }
         }
         if let Some(properties) = object.get("properties").and_then(Schema::as_object) {
@@ -568,12 +562,6 @@ impl BedrockCatalog {
         let start = if root.is_empty() {
             builder.graph.nfa.state()
         } else {
-            let reachable = self.embedded_reachable_schemas(root)?;
-            builder.reachable = reachable
-                .get(EmbeddedLanguageKind::Molang)
-                .union(reachable.get(EmbeddedLanguageKind::Mcfunction))
-                .cloned()
-                .collect();
             let (node, key) = builder.graph.target(root, None)?;
             let start = builder.graph.state(node, &key);
             builder.run()?;
