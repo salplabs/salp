@@ -4,8 +4,7 @@ mod parity;
 include!("support/corpus.rs");
 
 // Captured from the boxed parser before its removal. Hash node printing and
-// locations in bottom-up order, plus diagnostic codes/locations. Keeping the
-// input discovery live also detects drift in the bundled reference corpus.
+// locations in bottom-up order, plus diagnostic codes/locations.
 #[test]
 fn bundled_parser_snapshot() {
     let sources = inputs();

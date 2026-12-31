@@ -172,7 +172,7 @@ fn move_pin_in(root: &Path, downloads: &Path, name: &str) -> io::Result<()> {
     let pin = Pin { repository, commit };
     download(downloads, &pin)?;
     let text = format!(
-        "{{\n\t\"repository\": \"{}\",\n\t\"commit\": \"{}\"\n}}\n",
+        "{{\n  \"repository\": \"{}\",\n  \"commit\": \"{}\"\n}}\n",
         pin.repository, pin.commit
     );
     write_atomically(&root.join("data.json"), text.as_bytes())?;

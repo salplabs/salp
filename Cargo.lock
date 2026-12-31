@@ -5499,7 +5499,6 @@ dependencies = [
  "indexmap 2.15.0",
  "lsp-types",
  "miette",
- "salp_bedrock_data",
  "salp_editor_types",
  "salp_json",
  "salp_molang_syntax",

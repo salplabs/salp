@@ -21,7 +21,6 @@ salp_project_config = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-salp_bedrock_data.workspace = true
 criterion = { workspace = true }
 
 [[bench]]

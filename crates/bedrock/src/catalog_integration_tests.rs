@@ -185,7 +185,7 @@ fn schema_reference_lists_agree_with_the_materialized_values() {
         (*index.schema_context()).clone(),
     ] {
         for reference in references {
-            let reference = format!("/data/bedrock/schema/{reference}");
+            let reference = format!("/data/{reference}");
             let expected = catalog.values_for_schema_reference(&reference, &context);
             let lists = catalog.schema_reference_values(&reference, &context);
             assert_eq!(lists.is_empty(), expected.is_empty(), "{reference}");

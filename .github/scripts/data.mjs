@@ -44,7 +44,7 @@ export function releaseData(repository, tag) {
 /** Build this checkout with the data of `commit`. */
 export function setData(commit, root = ROOT) {
   if (!COMMIT.test(commit)) throw new Error(`${commit} is not a full commit ID`)
-  writeFileSync(pinFile(root), `${JSON.stringify({ ...readPin(root), commit }, null, '\t')}\n`)
+  writeFileSync(pinFile(root), `${JSON.stringify({ ...readPin(root), commit }, null, 2)}\n`)
 }
 
 /** A pull request may pin an open data change, but `main` needs one that is merged. */
