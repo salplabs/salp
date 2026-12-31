@@ -1,5 +1,6 @@
 import {
   consumeDurableAssetResponse,
+  holdDurableAsset,
   shouldUseDurableAssetCache,
   WASM_ASSET_CACHE
 } from './durableAssetCache'
@@ -40,9 +41,11 @@ export function wasmResponse(url: string, response: Response): Response {
 }
 
 async function compileWorkspaceModule(): Promise<WebAssembly.Module> {
-  const { workspaceWasmUrl: url } = await import('@salplabs/salp-wasm/wasm-urls')
+  const { workspaceWasmUrl: url, worldWasmUrl } = await import('@salplabs/salp-wasm/wasm-urls')
   if (!shouldUseDurableAssetCache())
     return WebAssembly.compileStreaming(wasmResponse(url, await fetch(url)))
+  holdDurableAsset(url)
+  holdDurableAsset(worldWasmUrl)
   let module: WebAssembly.Module | undefined
   await consumeDurableAssetResponse({
     consume: async response => {

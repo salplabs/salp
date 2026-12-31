@@ -6,6 +6,7 @@ import {
   consumeDurableAssetResponse,
   deleteDurableAsset,
   deleteDurableCache,
+  holdDurableAsset,
   loadDurableAsset,
   putDurableAsset,
   setDurableAssetCacheTestOverride,
@@ -273,6 +274,25 @@ describe('durableAssetCache', () => {
     await putDurableAsset(BEDROCK_ASSET_CACHE, oldUrl, new Uint8Array([1]))
     await putDurableAsset(BEDROCK_ASSET_CACHE, newUrl, new Uint8Array([2]))
     expect([...stores.get(BEDROCK_ASSET_CACHE)!.keys()]).toEqual([newUrl])
+  })
+
+  it('keeps what an open page uses until that page is gone', async () => {
+    const stores = installMemoryCaches()
+    const held = installLockQueue()
+    const url = (release: number) => `https://example.test/assets/salp-bedrock-0.${release}.0.bin`
+    const release = (n: number) => putDurableAsset(BEDROCK_ASSET_CACHE, url(n), new Uint8Array([n]))
+    const kept = () => [...stores.get(BEDROCK_ASSET_CACHE)!.keys()]
+    holdDurableAsset(url(1))
+    holdDurableAsset(url(1))
+    expect(held).toHaveLength(1)
+    await release(1)
+    await release(2)
+    await release(3)
+    expect(kept()).toEqual([url(1), url(3)])
+
+    held.length = 0
+    await release(4)
+    expect(kept()).toEqual([url(4)])
   })
 
   it('keeps every WASM file of a release and evicts the previous release', async () => {

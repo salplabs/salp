@@ -20,8 +20,8 @@ export const WASM_ASSET_CACHE = 'salp-wasm-artifacts-v1'
  * Entries kept per cache. Keys are content-hashed or versioned URLs, so a new
  * release adds new keys and would otherwise leave the old ~MBs behind forever.
  * After each write the oldest entries beyond this limit are evicted
- * (`Cache#keys` is insertion ordered). Bedrock holds one catalog; the WASM
- * cache holds the workspace and world engines.
+ * (`Cache#keys` is insertion ordered), except those that an open page holds.
+ * Bedrock holds one catalog; the WASM cache holds the workspace and world engines.
  */
 const MAX_ENTRIES: Record<string, number> = {
   [BEDROCK_ASSET_CACHE]: 1,
@@ -128,11 +128,35 @@ export async function putDurableAsset(
   return stored
 }
 
+const held = new Set<string>()
+
+const holdLock = (url: string) =>
+  `salp-asset:${new URL(url, (globalThis as { location?: Location }).location?.href).href}`
+
+/**
+ * Keep an asset while this page is open, stored already or not. A tab with a newer
+ * release would evict it otherwise, and a worker that starts again offline needs it.
+ */
+export function holdDurableAsset(url: string): void {
+  if (held.has(url) || typeof navigator === 'undefined' || !navigator.locks?.request) return
+  held.add(url)
+  // The browser releases the lock with the page.
+  void navigator.locks
+    .request(holdLock(url), { mode: 'shared' }, () => new Promise<never>(() => {}))
+    .catch(() => held.delete(url))
+}
+
 async function evictOldestEntries(cache: Cache, cacheName: string): Promise<void> {
   const limit = MAX_ENTRIES[cacheName]
   if (limit === undefined) return
   const keys = await cache.keys()
-  await Promise.all(keys.slice(0, Math.max(0, keys.length - limit)).map(key => cache.delete(key)))
+  const surplus = keys.slice(0, Math.max(0, keys.length - limit))
+  if (!surplus.length) return
+  const locks = typeof navigator === 'undefined' ? undefined : await navigator.locks?.query?.()
+  const inUse = new Set(locks?.held?.map(lock => lock.name))
+  await Promise.all(
+    surplus.filter(key => !inUse.has(holdLock(key.url))).map(key => cache.delete(key))
+  )
 }
 
 export async function deleteDurableCache(cacheName: string): Promise<void> {

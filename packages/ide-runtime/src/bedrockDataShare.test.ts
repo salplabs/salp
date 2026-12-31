@@ -175,11 +175,29 @@ describe('bedrockDataShare', () => {
   })
 
   it('invalidates cached bytes after a rejected catalog so the next load refetches', async () => {
+    installMemoryCaches('withDelete')
     const { fetchMock } = mockBedrockFetch()
     await loadSharedBedrockBytes()
     await invalidateSharedBedrockBytes()
     await loadSharedBedrockBytes()
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('throws away only its own catalog when that is damaged', async () => {
+    const stores = installMemoryCaches()
+    mockBedrockFetch()
+    const other = 'https://example.test/assets/salp-bedrock-0.0.9.bin'
+    await (await caches.open(BEDROCK_CACHE_NAME)).put(other, new Response('other release'))
+    await invalidateSharedBedrockBytes()
+    expect([...stores.get(BEDROCK_CACHE_NAME)!.keys()]).toEqual([other])
+  })
+
+  it('holds the catalog for as long as the page is open', async () => {
+    const held = installLockQueue()
+    vi.resetModules()
+    const page = await import('./bedrockDataShare')
+    page.deliverBedrockDataToWorker({ postMessage: vi.fn() } as unknown as Worker)
+    expect(held).toEqual([expect.stringContaining(bedrockDataUrl)])
   })
 
   it('does not let a late in-flight fetch overwrite provideSharedBedrockBytes', async () => {

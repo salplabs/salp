@@ -2,7 +2,9 @@ import bedrockDataUrl from '@salplabs/salp-wasm/bedrock-data'
 import {
   BEDROCK_ASSET_CACHE,
   canUseCacheStorage,
+  deleteDurableAsset,
   deleteDurableCache,
+  holdDurableAsset,
   loadDurableAsset
 } from './durableAssetCache'
 
@@ -137,7 +139,7 @@ function workersShareStorage(): boolean {
 /** Drop memoized / cached bytes so the next load retries (e.g. bad checksum). */
 export async function invalidateSharedBedrockBytes(): Promise<void> {
   shared = undefined
-  if (!dataServer) await deleteDurableCache(BEDROCK_CACHE_NAME)
+  if (!dataServer) await deleteDurableAsset(BEDROCK_CACHE_NAME, bedrockDataUrl)
 }
 
 /** ArrayBuffer copy safe to transfer to one worker without emptying the share. */
@@ -161,6 +163,7 @@ export function nameDataServer(worker: Worker): void {
 export function deliverBedrockDataToWorker(worker: Worker): void {
   if (dataServer) return nameDataServer(worker)
   if (workersShareStorage()) {
+    holdDurableAsset(bedrockDataUrl)
     acceptHandover()
     return
   }
