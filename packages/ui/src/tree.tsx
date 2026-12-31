@@ -86,10 +86,41 @@ export function TreeRow(props: TreeRowProps) {
   )
 }
 
+type RowShape = {
+  depth: number
+  twistie: TreeTwistie
+  tone: string | undefined
+  preview: boolean
+  deleted: boolean
+}
+const sameShape = (a: RowShape, b: RowShape) =>
+  a.depth === b.depth &&
+  a.twistie === b.twistie &&
+  a.tone === b.tone &&
+  a.preview === b.preview &&
+  a.deleted === b.deleted
+
+const twistieOf = (row: { directory?: boolean; expanded?: boolean }): TreeTwistie =>
+  row.directory ? (row.expanded ? 'open' : 'closed') : 'none'
+
 /** Slots must resolve under the context so that actions inherit the row's state. */
 function TreeRowContent(props: TreeRowProps) {
-  // A function, because a condition in the property itself would be a new memo for each read.
-  const twistie = () => (props.flat ? 'hidden' : props.twistie)
+  // Scrolling gives the element to another row, which seldom differs in these. As one value that
+  // is compared, they cost one look at the row instead of one for each part that shows them.
+  const shape = createMemo<RowShape>(
+    () => ({
+      depth: props.depth ?? 0,
+      twistie: props.loading
+        ? 'loading'
+        : props.flat
+          ? 'hidden'
+          : (props.twistie ?? twistieOf(props)),
+      tone: props.labelTone,
+      preview: !!props.preview,
+      deleted: !!(props.deleted || props.strikethrough)
+    }),
+    { equals: sameShape }
+  )
   return (
     <div
       aria-current={props['aria-current']}
@@ -110,13 +141,8 @@ function TreeRowContent(props: TreeRowProps) {
     >
       {props.leading ?? (
         <>
-          <TreeIndent depth={props.depth ?? 0} />
-          <TreeIndicator
-            state={twistie()}
-            directory={props.directory}
-            expanded={props.expanded}
-            loading={props.loading}
-          />
+          <TreeIndent depth={shape().depth} />
+          <TreeIndicator state={shape().twistie} />
           <Show when={props.icon}>
             <TreeIcon name={props.icon!} color={props.iconColor} class={props.iconClass} />
           </Show>
@@ -127,9 +153,9 @@ function TreeRowContent(props: TreeRowProps) {
           <TreeLabel
             label={props.label}
             highlights={props.highlights}
-            preview={props.preview}
-            deleted={props.deleted || props.strikethrough}
-            tone={props.labelTone}
+            preview={shape().preview}
+            deleted={shape().deleted}
+            tone={shape().tone}
             class={props.labelClass}
           />
         )}
@@ -192,10 +218,7 @@ export function TreeIndicator(props: {
   loading?: boolean
   class?: JSX.ClassValue
 }) {
-  const state = () =>
-    props.loading
-      ? 'loading'
-      : (props.state ?? (props.directory ? (props.expanded ? 'open' : 'closed') : 'none'))
+  const state = () => (props.loading ? 'loading' : (props.state ?? twistieOf(props)))
   return (
     <span
       aria-hidden="true"
