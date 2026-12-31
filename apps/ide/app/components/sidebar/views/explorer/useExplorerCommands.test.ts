@@ -656,6 +656,31 @@ it('renames to the name typed when it repeats the extension the field kept', asy
   })
 })
 
+it('does not rename onto a file in another folder, but changes the case of a name', async () => {
+  const f = fixture()
+  f.fs.exists.mockResolvedValue(true)
+  const rename = async (name: string) => {
+    f.commands.startRename(file('a.json'))
+    f.commands.inputValue[1](name)
+    await whenSettled()
+    await f.commands.commitRename()
+  }
+  await rename('archive/a.json')
+  expect(f.applied).not.toHaveBeenCalled()
+  expect(f.add).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      title: 'Rename failed',
+      description: '“archive/a.json” already exists.'
+    })
+  )
+  await rename('A.json')
+  expect(f.applied).toHaveBeenCalledExactlyOnceWith({
+    kind: 'rename',
+    path: 'a.json',
+    to: 'A.json'
+  })
+})
+
 it.each(['rename', 'move', 'paste'] as const)(
   'awaits an admitted %s without remapping replacement-project folders',
   async action => {

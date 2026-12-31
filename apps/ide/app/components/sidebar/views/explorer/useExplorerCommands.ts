@@ -322,6 +322,10 @@ export function useExplorerCommands(options: {
     const entry = tree.findEntry(from)
     const finish = beginPending()
     try {
+      // The name can lead into another folder. Only the case may differ where that is the same file.
+      if (to.toLowerCase() !== from.toLowerCase() && (await operation.fs.exists(to)))
+        throw new Error(`“${to}” already exists.`)
+      operation.assertCurrent()
       await operation.runWrite(() => host.applyMutation({ kind: 'rename', path: from, to }))
       operation.assertCurrent()
       if (entry?.kind === 'directory') tree.remapExpanded(from, to)
