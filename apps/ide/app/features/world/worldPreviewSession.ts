@@ -1,4 +1,4 @@
-import { assertPhase, createGenerationGate, type GenerationGate } from '@salpland/task-queue'
+import { assertPhase, createGenerationGate, type GenerationGate } from '@salplabs/task-queue'
 
 /**
  * LevelDB session lifecycle for a world preview resource.

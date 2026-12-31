@@ -1,7 +1,7 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, createStore, flush, OBSERVE } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import type { JsonTransformers as TransformerState } from '@salpland/ide-runtime/protocol'
+import type { JsonTransformers as TransformerState } from '@salplabs/ide-runtime/protocol'
 import { JsonTransformers } from './JsonTransformers'
 
 it('tracks reconciled transformer offsets before copying the editable comment draft', () => {

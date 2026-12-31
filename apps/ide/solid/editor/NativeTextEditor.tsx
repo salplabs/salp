@@ -8,7 +8,7 @@ import {
   Show,
   untrack
 } from 'solid-js'
-import { Button, Empty, LoadingState } from '@salpland/ui'
+import { Button, Empty, LoadingState } from '@salplabs/ui'
 import type { NativePane, NativeTextPane } from './nativePane'
 
 type EditorModule = Pick<

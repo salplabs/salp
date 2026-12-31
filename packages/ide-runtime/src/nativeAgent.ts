@@ -1,6 +1,6 @@
 import { Channel } from '@tauri-apps/api/core'
-import { sanitizeToolResult } from '@salpland/agent-host/toolBroker'
-import type { ToolResultData } from '@salpland/agent-host/toolResults'
+import { sanitizeToolResult } from '@salplabs/agent-host/toolBroker'
+import type { ToolResultData } from '@salplabs/agent-host/toolResults'
 import type {
   AgentEvent,
   AgentHostEvent,
@@ -9,7 +9,7 @@ import type {
   AgentProviderId,
   AgentSteerRequest,
   AgentTurnRequest
-} from '@salpland/agent-host/protocol'
+} from '@salplabs/agent-host/protocol'
 import { nativeInvoke } from './nativeInvoke'
 
 const owners = new Map<string, string>()
@@ -157,7 +157,7 @@ export function decideNativeAgentPermission(requestId: string, allow: boolean): 
 
 export function answerNativeAgentInput(
   requestId: string,
-  answers: import('@salpland/agent-host/protocol').AgentInputSubmission
+  answers: import('@salplabs/agent-host/protocol').AgentInputSubmission
 ): Promise<void> {
   const sessionId = owners.get(requestId)
   if (!sessionId) return Promise.reject(new Error('This agent question has expired.'))

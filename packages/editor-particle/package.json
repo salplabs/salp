@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/editor-particle",
+  "name": "@salplabs/editor-particle",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -11,9 +11,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/json-source": "workspace:*",
-    "@salpland/molang": "workspace:*",
-    "@salpland/particle-renderer": "workspace:*"
+    "@salplabs/json-source": "workspace:*",
+    "@salplabs/molang": "workspace:*",
+    "@salplabs/particle-renderer": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

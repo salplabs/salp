@@ -1,4 +1,4 @@
-import type { Changes } from '@salpland/pegea/document'
+import type { Changes } from '@salplabs/pegea/document'
 import { Edits, type Lines } from './edits'
 import { lastPointerSegmentOf, parentPointerOf } from './jsonPointer'
 import { ARRAY, NONE, OBJECT, type Tape } from './tape'

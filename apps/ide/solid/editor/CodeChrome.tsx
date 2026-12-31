@@ -1,5 +1,5 @@
 import { lazy, Loading, Show } from 'solid-js'
-import { Alert } from '@salpland/ui'
+import { Alert } from '@salplabs/ui'
 import type { EditorCode } from '../runtime/editor/group'
 
 const CodeChromePanels = lazy(() =>

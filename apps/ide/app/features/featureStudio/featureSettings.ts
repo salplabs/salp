@@ -25,7 +25,7 @@ import {
   pointerSegments,
   replaceJsoncValue,
   valueAtPointer as valueAt
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 import settingsData from '../../../../../crates/bedrock/bedrock_data/studio/feature/settings.json'
 import type {
   FeatureKindSettings,

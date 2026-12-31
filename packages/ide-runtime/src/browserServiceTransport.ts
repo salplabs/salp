@@ -1,5 +1,5 @@
 import type { ServiceTransport } from './serviceClient'
-import type { Request, Response } from '@salpland/protocol'
+import type { Request, Response } from '@salplabs/protocol'
 import { createServiceClient, type ServiceClient } from './serviceClient'
 import { decodeResponseFrame, encodeRequestFrame } from './serviceFrames'
 

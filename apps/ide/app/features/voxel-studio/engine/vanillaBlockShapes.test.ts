@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import { prepareBlockModelIcon } from './blockModelIcons'
 import { resolveBlockModel } from './blockModels'
 import { createBlockTextureStore, type BlockTextureStore } from './blockTextures'

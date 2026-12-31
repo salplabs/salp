@@ -1,5 +1,5 @@
 import { createEffect, onCleanup, untrack } from 'solid-js'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import { JsonForm } from '../../../app/features/json-form/jsonForm'
 import { LocalText } from '../../../app/features/json-form/localText'
 import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'

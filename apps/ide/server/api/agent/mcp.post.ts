@@ -1,7 +1,7 @@
 import { defineHandler, readBody } from 'h3'
 import { requireAgentAccess } from '../../utils/agentAccess'
 import { callSessionTool, getToolSession } from '../../utils/agentHost'
-import { handleMcpRpc } from '@salpland/agent-host/mcp'
+import { handleMcpRpc } from '@salplabs/agent-host/mcp'
 
 export default defineHandler(async event => {
   requireAgentAccess(event, 'mcp')

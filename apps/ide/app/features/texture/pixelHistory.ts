@@ -1,14 +1,14 @@
 import { StudioDelta } from './model/texturePixels'
 import { HistoryEntries } from '~/workbench/editor/historyEntries'
-import type { ResourceTransaction } from '@salpland/ide-core/workspace'
+import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
 import type {
   HistoryTransition,
   RedoItem,
   ReversibleHistory,
   UndoItem
 } from '~/workbench/editor/history'
-import { SPRITE_HISTORY_LIMIT } from '@salpland/editor-texture/sprite'
-import { cloneImageData } from '@salpland/asset-source/imageData'
+import { SPRITE_HISTORY_LIMIT } from '@salplabs/editor-texture/sprite'
+import { cloneImageData } from '@salplabs/asset-source/imageData'
 import type { TextureResourceState } from './textureEditorResource'
 import { cloneTextureResourceState, sameTextureContent } from './textureResourceValues'
 

@@ -10,7 +10,7 @@ import {
   ToolbarButton,
   classes,
   type SidebarAction
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { baseName, consoleSegments } from '../../app/workbench/debugger/debuggerView'
 import { useOutput } from './OutputContext'
 

@@ -1,5 +1,5 @@
 import { type Accessor, createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
-import type { SalpBuildMode, SessionConfiguration } from '@salpland/ide-runtime/browser/hub'
+import type { SalpBuildMode, SessionConfiguration } from '@salplabs/ide-runtime/browser/hub'
 import {
   DEFAULT_PROFILE,
   findProfile,

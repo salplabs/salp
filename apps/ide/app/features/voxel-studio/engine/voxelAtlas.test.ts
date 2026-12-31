@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import * as three from '@salpland/scene'
+import * as three from '@salplabs/scene'
 import { BLOCK_TEXTURE_TILE } from './blockTextures'
 import { createVoxelAtlas } from './voxelAtlas'
 

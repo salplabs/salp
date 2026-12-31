@@ -1,9 +1,9 @@
-import type { BedrockGeometry, Vec3 } from '@salpland/model-viewer/core'
-import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+import type { BedrockGeometry, Vec3 } from '@salplabs/model-viewer/core'
+import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import type { BlockModelDefinition } from './blockModels'
 import type { Face, StudioBlock } from './studioTypes'
 import { faceTextureFor, texturePathFor } from '~/features/shared/worldBlocks'
-import { boxFaceUv } from '@salpland/pyrosome/blockUv'
+import { boxFaceUv } from '@salplabs/pyrosome/blockUv'
 
 /** `[minX, minY, minZ, maxX, maxY, maxZ]` in block sixteenths, as the Rust shapes use. */
 export type ShapeBox = readonly [number, number, number, number, number, number]

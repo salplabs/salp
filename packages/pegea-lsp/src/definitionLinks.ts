@@ -1,5 +1,5 @@
-import { MarkBuffer, markValue, MarkSet, wordAt } from '@salpland/pegea'
-import { pause } from '@salpland/pegea/extensions/pause'
+import { MarkBuffer, markValue, MarkSet, wordAt } from '@salplabs/pegea'
+import { pause } from '@salplabs/pegea/extensions/pause'
 import type { LanguageClient, LanguageFeatures } from './client'
 import { isHeld, LINK } from './links'
 import { offsetOf, textAt } from './positions'

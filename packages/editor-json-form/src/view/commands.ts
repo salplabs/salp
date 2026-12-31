@@ -1,4 +1,4 @@
-import { ARRAY, NONE, STRING } from '@salpland/json-source/tape'
+import { ARRAY, NONE, STRING } from '@salplabs/json-source/tape'
 import { CODE, COLOR, GROUP, LIST, TOGGLE } from '../control'
 import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import type { FormView } from './formView'

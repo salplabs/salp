@@ -1,8 +1,8 @@
 import { runLanguageQuery, type LanguageQueryConnection } from './languageQueries'
 import { oneShotRequest, type LspRequestConnection } from './lspRequests'
-import type { TransformerComment, TransformerDescriptor } from '@salpland/protocol'
+import type { TransformerComment, TransformerDescriptor } from '@salplabs/protocol'
 
-import type { JsonEditorModel, JsonEditorValue, SchemaReferencePlace } from '@salpland/protocol'
+import type { JsonEditorModel, JsonEditorValue, SchemaReferencePlace } from '@salplabs/protocol'
 export type {
   JsonEditorProperty,
   JsonEditorConstraints,
@@ -13,7 +13,7 @@ export type {
   JsonEditorPropertyNamePattern,
   JsonEditorModel,
   JsonEditorDiagnostic
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 export type JsonEditorCompletionPage = { items: JsonEditorValue[]; isIncomplete: boolean }
 

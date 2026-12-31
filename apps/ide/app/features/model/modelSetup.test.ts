@@ -1,5 +1,5 @@
-import { Jsonc } from '@salpland/json-source'
-import { onTexts } from '@salpland/json-source/testing'
+import { Jsonc } from '@salplabs/json-source'
+import { onTexts } from '@salplabs/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   attachableSetupPlan,

@@ -50,7 +50,7 @@ Previews, studios and go-to-definition look for a file in this order:
 
 ## The app
 
-- `packages/ide-core` holds the workspace without any UI. `packages/editor-*` and `packages/ui` are libraries: they don't import the app, `ide-core` or `ide-runtime`. They get wire types from `@salpland/protocol`.
+- `packages/ide-core` holds the workspace without any UI. `packages/editor-*` and `packages/ui` are libraries: they don't import the app, `ide-core` or `ide-runtime`. They get wire types from `@salplabs/protocol`.
 - Features register themselves in `apps/ide/app/features`. Studios load only when someone opens one.
 - One owner holds each open file with its unsaved changes and undo history. Several views can show it. An edit that changes several files is one undo step.
 - When a project closes, everything still waiting for it is cancelled. A write that has started finishes, but its result never reaches the next project.
@@ -58,8 +58,8 @@ Previews, studios and go-to-definition look for a file in this order:
 
 ## Images
 
-`salp_image_codec` is the only PNG and TGA code. The CLI and services link it, and the app loads it as a small WebAssembly module through `@salpland/image-codec`. Browsers can't replace it: a canvas changes the colors of transparent pixels. The release build of the module has a size limit.
+`salp_image_codec` is the only PNG and TGA code. The CLI and services link it, and the app loads it as a small WebAssembly module through `@salplabs/image-codec`. Browsers can't replace it: a canvas changes the colors of transparent pixels. The release build of the module has a size limit.
 
 ## Molang in previews
 
-A preview runs Molang on every frame. `salp_molang_compiler` parses it once in WebAssembly, and `@salpland/molang` runs the result in JavaScript. It never uses `eval`. An expression with an error counts as `0`.
+A preview runs Molang on every frame. `salp_molang_compiler` parses it once in WebAssembly, and `@salplabs/molang` runs the result in JavaScript. It never uses `eval`. An expression with an error counts as `0`.

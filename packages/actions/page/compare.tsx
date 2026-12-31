@@ -8,7 +8,7 @@ import {
   ViewportBar,
   ViewportNotice,
   ViewportSlot
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { JSX } from '@solidjs/web'
 import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
 import { linkViews, type Size, type View } from './view'

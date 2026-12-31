@@ -3,7 +3,7 @@ import { fireEvent } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
 import { flush } from 'solid-js'
 import { expect, it } from 'vite-plus/test'
-import { UiProvider } from '@salpland/ui'
+import { UiProvider } from '@salplabs/ui'
 import { WorkbenchModelProvider } from './model'
 import { ActionExamples } from './ActionExamples'
 

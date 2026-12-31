@@ -1,7 +1,7 @@
 import { render, screen } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import { Menu } from '@salpland/ui'
+import { Menu } from '@salplabs/ui'
 import { menuSectionsFromActions } from '../../../app/utils/contextMenu'
 import { menuGroups } from '../../shell/menuItems'
 

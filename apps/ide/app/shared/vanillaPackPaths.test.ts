@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import {
   canonicalVanillaPath,
   packFolder,

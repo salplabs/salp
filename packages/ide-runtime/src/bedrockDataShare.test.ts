@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { installLockQueue, installMemoryCaches } from './test/cacheStorage'
-import bedrockDataUrl from '@salpland/salp-wasm/bedrock-data'
+import bedrockDataUrl from '@salplabs/salp-wasm/bedrock-data'
 import {
   BEDROCK_CACHE_NAME,
   BEDROCK_DATA_MESSAGE,

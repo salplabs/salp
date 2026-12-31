@@ -1,5 +1,5 @@
 import { fileRow } from './fileRow'
-import { announce } from '@salpland/ui'
+import { announce } from '@salplabs/ui'
 import {
   isCaret,
   mainRange,
@@ -9,8 +9,8 @@ import {
   rangeTo,
   Text,
   type EditorDocument
-} from '@salpland/pegea'
-import { offsetOf, positionOf, type Rename } from '@salpland/pegea-lsp'
+} from '@salplabs/pegea'
+import { offsetOf, positionOf, type Rename } from '@salplabs/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import { isFormattableDocumentPath } from '../lsp/documentPathKinds'
@@ -422,7 +422,7 @@ export class LanguageCommands {
     return true
   }
 
-  private visitProblem({ from, to, diagnostic }: import('@salpland/pegea-lsp').Problem): void {
+  private visitProblem({ from, to, diagnostic }: import('@salplabs/pegea-lsp').Problem): void {
     this.editor.goTo(from, to)
     const { line, character } = positionOf(this.editor.model.text, from)
     const { message, severity = 1 } = diagnostic

@@ -5,7 +5,7 @@ import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
 import { textureCreateTargetForPath } from '~/shared/assets/textureCreation'
 import { isBiomeTintAlbedoPath } from '~/features/biome'
 import { createTextureEditorActions, type TextureActionState } from './textureActions'
-import { hasTextureClipboard } from '@salpland/editor-texture'
+import { hasTextureClipboard } from '@salplabs/editor-texture'
 import { storedTgaView } from './studio/studioTgaView'
 
 /** Studio tool names for the tool ids sessions stored before the redesign. */

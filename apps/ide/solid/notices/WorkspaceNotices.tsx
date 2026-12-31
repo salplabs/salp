@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js'
-import { Button, Collapsible, ConfirmationDialog, Divider, Icon, TooltipArea } from '@salpland/ui'
+import { Button, Collapsible, ConfirmationDialog, Divider, Icon, TooltipArea } from '@salplabs/ui'
 import type { Notices } from '../runtime/notices'
 
 export function WorkspaceNotices(props: { notices: Notices }) {

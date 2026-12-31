@@ -1,5 +1,5 @@
 import { lazy, Loading } from 'solid-js'
-import { useCommands, useResources, useSettings, useSidebars } from '@salpland/ide-extension-api'
+import { useCommands, useResources, useSettings, useSidebars } from '@salplabs/ide-extension-api'
 
 const VanillaExplorer = lazy(() => import('./VanillaExplorer'))
 

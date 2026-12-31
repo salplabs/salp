@@ -1,4 +1,4 @@
-import { Molang, onIndexedWrite, type MolangEnvironment } from '@salpland/molang'
+import { Molang, onIndexedWrite, type MolangEnvironment } from '@salplabs/molang'
 import {
   EntityScripts,
   type HeldVariables,

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js'
-import { CommandPalette } from '@salpland/ui'
+import { CommandPalette } from '@salplabs/ui'
 import type { SourceControl } from '../runtime/panels/sourceControl'
 
 // Git forbids colons in branch names, so this action cannot shadow a branch.

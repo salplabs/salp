@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, runWithOwner, untrack } from '@solidjs/signals'
 
-import type { ConfirmationTicket } from '@salpland/ui'
+import type { ConfirmationTicket } from '@salplabs/ui'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import type { NotificationSink } from '~/utils/notifications'
 import type { PanelMenu, PanelMenuItem } from '../../panels/contracts'
@@ -13,7 +13,7 @@ type MenuDefinitions = readonly (readonly MenuDefinition[])[]
 type Confirmation = ConfirmationTicket & { run: () => unknown }
 
 export type PanelDependencies = {
-  uiExtensions?: import('@salpland/ide-extension-api').UiExtensionHost | null
+  uiExtensions?: import('@salplabs/ide-extension-api').UiExtensionHost | null
   host: SidebarHost
   toast: NotificationSink
   ownerRevision?: () => number

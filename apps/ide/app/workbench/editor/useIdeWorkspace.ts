@@ -1,11 +1,11 @@
 import { createMemo, createSignal, runWithOwner } from '@solidjs/signals'
 import { isReadonlyResourcePath } from '../resources/resourceAccess'
-import { materializeJson } from '@salpland/protocol'
+import { materializeJson } from '@salplabs/protocol'
 import {
   WorkspaceController,
   hasUnsavedResourceChanges,
   type WorkspaceProjectIdentity
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import {
   createProjectDocumentResource,
   type DocumentResource,
@@ -29,7 +29,7 @@ import {
   hasPendingResourceWork,
   hasTrackedResourceWork
 } from '../resources/resourcePendingWork'
-import { createGenerationGate } from '@salpland/task-queue'
+import { createGenerationGate } from '@salplabs/task-queue'
 
 export type IdeWorkspaceOptions = {
   tabState?: TabStateStore
@@ -367,7 +367,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     patch: string
     original?: string | null
     modified?: string | null
-    texture?: import('@salpland/ide-runtime/protocol').GitTextureDiff | null
+    texture?: import('@salplabs/ide-runtime/protocol').GitTextureDiff | null
     staged: boolean
     title?: string
   }) {

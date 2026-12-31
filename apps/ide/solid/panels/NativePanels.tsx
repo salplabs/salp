@@ -1,5 +1,5 @@
 import { createComponent, createSignal, Match, Show, Switch, type Component } from 'solid-js'
-import { Button, Empty } from '@salpland/ui'
+import { Button, Empty } from '@salplabs/ui'
 import type { Panels } from '../runtime/panels'
 import type { NativePanelId } from './contracts'
 

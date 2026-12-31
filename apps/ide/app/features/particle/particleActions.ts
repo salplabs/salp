@@ -1,7 +1,7 @@
 import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorActions'
 import { PARTICLE_KEYBINDS } from './particleKeybinds'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
-import type { ParticleDiagnostic } from '@salpland/particle-renderer/core'
+import type { ParticleDiagnostic } from '@salplabs/particle-renderer/core'
 import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
 import { PARTICLE_PANELS } from './particlePanels'
 import type { ParticlePreviewSettings } from './types'

@@ -1,13 +1,13 @@
-import { configuredWorldDirectories } from '@salpland/ide-runtime/browser/shell'
-import { Text } from '@salpland/pegea/document'
+import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
+import { Text } from '@salplabs/pegea/document'
 import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from './useIdeDocuments'
 import { createProjectLanguageOperations } from './projectLanguageOperations'
 
-vi.mock('@salpland/ide-runtime/browser/shell', () => ({
+vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
   configuredWorldDirectories: vi.fn(async () => ['worlds'])
 }))
 

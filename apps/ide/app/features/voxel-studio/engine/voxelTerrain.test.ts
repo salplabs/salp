@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import * as three from '@salpland/scene'
-import { writeRectQuad } from '@salpland/ide-runtime/protocol'
+import * as three from '@salplabs/scene'
+import { writeRectQuad } from '@salplabs/ide-runtime/protocol'
 import { ARENA_ROW_QUADS } from './terrainArena'
 import { ALL_FACES_CONNECTED } from './terrainVisibility'
 import { createVoxelTerrain, SECTION_SIZE } from './voxelTerrain'
 import { createVoxelAtlas } from './voxelAtlas'
-import { glWorld } from '@salpland/pyrosome/worldGl'
-import { glslFaceUv } from '@salpland/pyrosome/blockUv'
+import { glWorld } from '@salplabs/pyrosome/worldGl'
+import { glslFaceUv } from '@salplabs/pyrosome/blockUv'
 
 type Call = [string, unknown[]]
 

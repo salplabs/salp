@@ -1,4 +1,4 @@
-import type { JsonEdit } from '@salpland/json-source/tape'
+import type { JsonEdit } from '@salplabs/json-source/tape'
 import type { FormDynamicProperties } from './formSchema'
 
 /**

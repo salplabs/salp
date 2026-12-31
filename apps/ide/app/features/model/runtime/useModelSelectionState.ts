@@ -8,7 +8,7 @@ import {
   type GeometryDocument,
   type ModelElementRef,
   snapToStep
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { EditorPanelLayoutState } from '~/workbench/panels/editorPanels'
 import type { ModelSelectionSnapshot } from '../modelEditorResource'
 

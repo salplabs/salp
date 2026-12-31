@@ -3,8 +3,8 @@ import {
   sanitizeToolData,
   type ToolResultData,
   type ToolResultImage
-} from '@salpland/agent-host/toolResults'
-import type { AgentEvent, AgentWriting } from '@salpland/agent-host/protocol'
+} from '@salplabs/agent-host/toolResults'
+import type { AgentEvent, AgentWriting } from '@salplabs/agent-host/protocol'
 import { STEP_LIMIT, type AgentFileSummary, type AgentTranscriptMessage } from './threads'
 
 function upsert(

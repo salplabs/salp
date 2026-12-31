@@ -1,6 +1,6 @@
 import type { useOpenedFileServices } from './useOpenedFileServices'
 import type { OpenedFileStore } from '~/utils/openedFiles'
-import { validateMcstructurePath } from '@salpland/ide-runtime/browser/shell'
+import { validateMcstructurePath } from '@salplabs/ide-runtime/browser/shell'
 import {
   useIdeDocumentPersistence,
   type IdeDocumentPersistenceOptions

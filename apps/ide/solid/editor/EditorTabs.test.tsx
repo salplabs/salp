@@ -7,7 +7,7 @@ import {
 } from '../../test/editorGroup'
 import { createSignal, createStore, flush, OBSERVE, reconcile } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { TabsRoot } from '@salpland/ui'
+import { TabsRoot } from '@salplabs/ui'
 import { EditorTabs } from './EditorTabs'
 import { EditorToolbar } from './EditorToolbar'
 

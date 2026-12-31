@@ -1,5 +1,5 @@
-import { kindOf, NONE } from '@salpland/catena/graph'
-import { FLOW_LAYOUT_FILE, type EventSlot } from '@salpland/editor-flow'
+import { kindOf, NONE } from '@salplabs/catena/graph'
+import { FLOW_LAYOUT_FILE, type EventSlot } from '@salplabs/editor-flow'
 import { createDocumentResource } from '~/workbench/resources/documentResource'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { FlowPane, type FlowPaneOptions } from './flowPane'

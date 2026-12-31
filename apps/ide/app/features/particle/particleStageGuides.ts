@@ -4,8 +4,8 @@ import {
   particleStageHandles,
   type ParticleStageGuides,
   type ParticleStageHandle
-} from '@salpland/editor-particle'
-import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salpland/particle-renderer/core'
+} from '@salplabs/editor-particle'
+import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salplabs/particle-renderer/core'
 import type { PreviewColorMode } from '~/shared/preview/previewColorMode'
 
 type ThreeModule = typeof import('~/shared/preview/scenePrimitives')

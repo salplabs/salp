@@ -1,13 +1,13 @@
-import { createAnimationPreviewExecutor, evaluateVec3 } from '@salpland/model-viewer/core'
+import { createAnimationPreviewExecutor, evaluateVec3 } from '@salplabs/model-viewer/core'
 import {
   isMolangExpressionObject,
   normalizeMolangExpressions,
   preserveMolangVersions,
   type NormalizedMolang,
   type VersionedMolangExpression
-} from '@salpland/molang/json'
-import { cloneJson } from '@salpland/json-source'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+} from '@salplabs/molang/json'
+import { cloneJson } from '@salplabs/json-source'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import { bakeBezierChannel, type BezierHandles, type BezierKeyframes } from './animationBezier'
 
 /** Bedrock bone modifiers may be scalar, vector, Molang, or timestamp objects. */

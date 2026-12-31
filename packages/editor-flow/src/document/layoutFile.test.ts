@@ -1,4 +1,4 @@
-import { EditorDocument } from '@salpland/pegea/document'
+import { EditorDocument } from '@salplabs/pegea/document'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { FlowLayoutFile } from './layoutFile'
 

@@ -8,7 +8,7 @@ import {
   InspectorSection,
   PanelIdentity,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { ShortNameKind } from '../../../app/features/model/shortNameRename'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
 import type { PartsSelection } from './ModelParts'
@@ -17,7 +17,7 @@ import { ModelTexture } from './ModelTexture'
 import { ModelBrush } from './ModelBrush'
 import { ModelLook } from './ModelLook'
 import { blockVisualLabel, ModelBlockLook } from './ModelBlockLook'
-import { blockVisuals, cubeUvRects, readBlockVisual } from '@salpland/editor-model'
+import { blockVisuals, cubeUvRects, readBlockVisual } from '@salplabs/editor-model'
 import { blockFaceTexture, blockMaterialsNow } from '../../../app/features/model/blockFaceTexture'
 import { ModelAnimation } from './ModelAnimation'
 import { ModelEntity } from './ModelEntity'

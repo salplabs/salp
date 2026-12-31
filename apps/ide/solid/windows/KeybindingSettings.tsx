@@ -25,7 +25,7 @@ import {
   ShortcutChip,
   ToolbarToggleButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { Settings } from '../runtime/windows/settings'
 import type { KeybindDraft, SettingsAction } from './contracts'
 

@@ -1,5 +1,5 @@
 import { createMemo, Show } from 'solid-js'
-import { TreeActionButton, TreeRow } from '@salpland/ui'
+import { TreeActionButton, TreeRow } from '@salplabs/ui'
 import type { ScmRow } from '~/utils/scmRows'
 import { baseName, gitDecorationFor, parentPath } from '~/utils/fileTree'
 import { gitDecorationColor } from '../sidebar/decorations'

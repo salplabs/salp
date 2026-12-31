@@ -1,4 +1,4 @@
-import type { MinecraftEdition } from '@salpland/protocol'
+import type { MinecraftEdition } from '@salplabs/protocol'
 
 import { openExternalUri } from './externalUri'
 

@@ -1,8 +1,8 @@
-import { Strings } from '@salpland/columns'
-import { isJsonObject } from '@salpland/json-source'
-import { ARRAY, OBJECT, NONE, Edits, Tape } from '@salpland/json-source/tape'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
-import type { Changes, EditorDocument } from '@salpland/pegea/document'
+import { Strings } from '@salplabs/columns'
+import { isJsonObject } from '@salplabs/json-source'
+import { ARRAY, OBJECT, NONE, Edits, Tape } from '@salplabs/json-source/tape'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
+import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import {
   animationDocumentValue,
   animationEditorDataValue,
@@ -12,7 +12,7 @@ import {
   type EditableGeometry,
   type GeometryDocument,
   type AnimationDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 /** One index per open text. The weak key and the document's own listener
  * have the same lifetime, including when a code pane also owns the file. */

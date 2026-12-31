@@ -1,7 +1,7 @@
 import { taskProgress, type ProgressTask } from '~/shared/taskProgress'
-import type { NativeProjectLibrary } from '@salpland/ide-runtime/desktop'
-import { importProjectMcaddon, portableFolderName } from '@salpland/ide-runtime/browser'
-import { createProjectSelection } from '@salpland/ide-runtime/selection'
+import type { NativeProjectLibrary } from '@salplabs/ide-runtime/desktop'
+import { importProjectMcaddon, portableFolderName } from '@salplabs/ide-runtime/browser'
+import { createProjectSelection } from '@salplabs/ide-runtime/selection'
 import {
   createMemo,
   createSignal,
@@ -43,14 +43,14 @@ import {
   type SessionConfiguration,
   type ScaffoldCatalog,
   type ScaffoldOptions
-} from '@salpland/ide-runtime/browser/hub'
+} from '@salplabs/ide-runtime/browser/hub'
 import { isFolderSelectionCancelled } from '../utils/folderSelection'
 import { canLocateProject } from '../utils/libraryCatalog'
 import type { CreateProjectResult } from '../utils/libraryTypes'
 import { trackProjectWrites } from '../utils/projectWrites'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
-import { assertPhase, phaseAllows } from '@salpland/task-queue'
+import { assertPhase, phaseAllows } from '@salplabs/task-queue'
 
 /** Private workspace + catalog machines. Callers see loading / catalogBusy / catalogLabel projections only. */
 
@@ -99,10 +99,10 @@ function catalogLabelFor(catalog: CatalogState): string | null {
   return null
 }
 
-let desktopRuntimeModule: typeof import('@salpland/ide-runtime/desktop') | undefined
+let desktopRuntimeModule: typeof import('@salplabs/ide-runtime/desktop') | undefined
 
 async function loadDesktopRuntime() {
-  desktopRuntimeModule ??= await import('@salpland/ide-runtime/desktop')
+  desktopRuntimeModule ??= await import('@salplabs/ide-runtime/desktop')
   return desktopRuntimeModule
 }
 

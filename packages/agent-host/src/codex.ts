@@ -383,7 +383,7 @@ function operatesSalp(params: Json): boolean {
   const { connector_id, tool_params, tool_params_display } = object(params._meta)
   // By bundle id on macOS, by what Windows calls the app there.
   const named = JSON.stringify([tool_params, tool_params_display, params.message])
-  return connector_id === 'computer-use' && /salp[ -]ide|dev\.salpland\.ide/i.test(named)
+  return connector_id === 'computer-use' && /salp[ -]ide|dev\.salplabs\.ide/i.test(named)
 }
 
 /** How far Codex may go by itself; the same choices as Codex's own approval presets. */

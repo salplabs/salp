@@ -3,7 +3,7 @@ import type {
   OpenedProject,
   ProjectSession,
   SessionConfiguration
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 
 /** Changes held beside the project that builds can use in place of its files. */
 export type TestedDraft = {
@@ -17,7 +17,7 @@ async function openDraftSession(
   root: string,
   configuration: SessionConfiguration
 ): Promise<ProjectSession> {
-  const { openNativeProjectSession } = await import('@salpland/ide-runtime/desktop')
+  const { openNativeProjectSession } = await import('@salplabs/ide-runtime/desktop')
   return openNativeProjectSession(root, { ...configuration, savedOnly: true, lazy: true })
 }
 

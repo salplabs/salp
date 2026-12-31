@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { requestVanillaCatalog, requestVanillaFile } from '@salpland/ide-runtime/browser'
+import { requestVanillaCatalog, requestVanillaFile } from '@salplabs/ide-runtime/browser'
 import { resetPreference, updatePreference } from '~/utils/idePreferences'
 import {
   forgetVanillaCatalogs,
@@ -9,7 +9,7 @@ import {
   vanillaSourceOptions
 } from './vanillaSource'
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   requestVanillaCatalog: vi.fn(),
   requestVanillaFile: vi.fn()
 }))

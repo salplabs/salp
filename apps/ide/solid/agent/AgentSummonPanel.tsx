@@ -1,5 +1,5 @@
 import { Show } from 'solid-js'
-import { AgentPanel, Button, Kbd, ToolbarButton } from '@salpland/ui'
+import { AgentPanel, Button, Kbd, ToolbarButton } from '@salplabs/ui'
 import { AgentChangeTray } from './AgentChangeTray'
 import { AgentComposer } from './AgentComposer'
 import { AgentConnection } from './AgentConnection'

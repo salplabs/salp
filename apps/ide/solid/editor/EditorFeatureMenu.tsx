@@ -7,7 +7,7 @@ import {
   resolveMenuAction,
   type MenuItem,
   type OverlayTrigger
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { FeatureMenu, FeatureMenuContent } from '../runtime/editor/featureMenu'
 import { featureFileChoices, groupPanelChoices, type FeatureFileChoice } from './featureMenuModel'
 import { GroupPanelBody } from './GroupPanelBody'

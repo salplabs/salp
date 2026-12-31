@@ -12,7 +12,7 @@ import {
   type TreeHandle,
   ToolbarToggleButton,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { baseName, parentPath } from '~/utils/fileTree'
 import { searchPreview } from '~/utils/searchResults'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'

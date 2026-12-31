@@ -1,4 +1,4 @@
-import type { ModelAssetOwner, ModelAssets } from '@salpland/ide-runtime/protocol'
+import type { ModelAssetOwner, ModelAssets } from '@salplabs/ide-runtime/protocol'
 import type { ModelPreviewSeedKind } from './modelKinds'
 import {
   builtinBlockGeometry,
@@ -19,7 +19,7 @@ import {
   geometryIdentifiersFromValue,
   parseGeometryJson,
   type GeometryEntry
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 /**
  * The layered index answers which owners bind which assets, with final paths

@@ -1,4 +1,4 @@
-import { type Jsonc } from '@salpland/json-source'
+import { type Jsonc } from '@salplabs/json-source'
 import { createSignal, For, Show } from 'solid-js'
 import {
   Icon,
@@ -11,7 +11,7 @@ import {
   Switch,
   TagsInput,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   appendDescriptionItem,
   moveDescriptionItem,

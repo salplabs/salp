@@ -1,6 +1,6 @@
 import { createMemo, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Divider, Icon } from '@salpland/ui'
+import { Divider, Icon } from '@salplabs/ui'
 import { useOutput } from './OutputContext'
 
 export function OutputSubbar(props: { children: JSX.Element }) {

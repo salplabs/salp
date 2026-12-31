@@ -1,5 +1,5 @@
 import { createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
-import { ToolbarButton } from '@salpland/ui'
+import { ToolbarButton } from '@salplabs/ui'
 import {
   share,
   type AliasEntry,

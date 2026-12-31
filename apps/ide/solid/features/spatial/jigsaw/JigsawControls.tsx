@@ -8,7 +8,7 @@ import {
   ViewportBar,
   ViewportBarDivider,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { JigsawRuntime } from './createJigsawRuntime'
 
 export function JigsawControls(props: { runtime: JigsawRuntime }) {

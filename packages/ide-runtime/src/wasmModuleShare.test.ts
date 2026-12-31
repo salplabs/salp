@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 const MAIN = 'https://example.test/assets/salp_wasm_workspace_bg.wasm'
 const DEFERRED = 'https://example.test/assets/salp_wasm_workspace_deferred.wasm'
 const urls = vi.hoisted(() => ({ deferred: null as string | null }))
-vi.mock('@salpland/salp-wasm/wasm-urls', () => ({
+vi.mock('@salplabs/salp-wasm/wasm-urls', () => ({
   workspaceWasmUrl: 'https://example.test/assets/salp_wasm_workspace_bg.wasm',
   get deferredWasmUrl() {
     return urls.deferred

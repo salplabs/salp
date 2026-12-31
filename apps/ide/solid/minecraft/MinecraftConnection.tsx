@@ -3,8 +3,8 @@ import {
   MINECRAFT_LINK_PORT,
   type MinecraftLinkState,
   type MinecraftSetup
-} from '@salpland/protocol'
-import { Button, CommandRow, Field, Icon, Input, classes } from '@salpland/ui'
+} from '@salplabs/protocol'
+import { Button, CommandRow, Field, Icon, Input, classes } from '@salplabs/ui'
 import { AboutMinecraftConnection } from './AboutMinecraftConnection'
 
 const OPEN_WORLD_COMMAND = `/script debugger connect localhost ${MINECRAFT_LINK_PORT}`

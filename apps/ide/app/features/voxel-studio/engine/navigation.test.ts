@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import * as three from '@salpland/scene'
+import * as three from '@salplabs/scene'
 import { expect, it } from 'vitest'
 import { createNavigation } from './navigation'
 import { DEFAULT_NAVIGATION_PREFS } from './navigationInputModel'

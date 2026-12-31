@@ -6,7 +6,7 @@ import {
   type ParticleChoiceId,
   type ParticleSectionId,
   type ParticleSetting
-} from '@salpland/editor-particle'
+} from '@salplabs/editor-particle'
 import {
   ColorField,
   Button,
@@ -15,7 +15,7 @@ import {
   SegmentedControl,
   Select,
   TagsInput
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { JSX } from '@solidjs/web'
 import { createSignal, For, Match, Show, Switch as Branch } from 'solid-js'
 import { TINT_POINTER as TINT } from '../../../app/features/particle/runtime/particleTimeline'

@@ -28,8 +28,8 @@ import {
   ViewportSlot,
   ViewportToolRail,
   classes
-} from '@salpland/ui'
-import { readableName } from '@salpland/json-source'
+} from '@salplabs/ui'
+import { readableName } from '@salplabs/json-source'
 import { STUDIO_TOOLS } from '../../../app/features/voxel-studio/ui/studioToolList'
 import { boxSize, type StudioToolId } from '../../../app/features/voxel-studio/engine/studioTypes'
 import type { StructureResource } from '../../../app/features/structure/structureResource'

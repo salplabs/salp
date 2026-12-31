@@ -1,5 +1,5 @@
-import { useOptionalToast } from '@salpland/ui'
-import { type EditorPanelLayoutState } from '@salpland/ui/editor-panel-model'
+import { useOptionalToast } from '@salplabs/ui'
+import { type EditorPanelLayoutState } from '@salplabs/ui/editor-panel-model'
 import { createEffect, createSignal, onCleanup, onSettled, untrack } from 'solid-js'
 import type { FeatureRuntime } from '../../../app/features/studio/runtime/featureRuntime'
 import {

@@ -1,5 +1,5 @@
-import { executeAuthoredPlan, type AuthoredPlanWrite } from '@salpland/ide-core/workspace'
-import type { AssetKind } from '@salpland/asset-source'
+import { executeAuthoredPlan, type AuthoredPlanWrite } from '@salplabs/ide-core/workspace'
+import type { AssetKind } from '@salplabs/asset-source'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { ProjectOperation, CaptureFileChangeNotifications } from './projectOperation'
 import type { createAuthoredPlanCapture } from './authoredPlanCapture'

@@ -1,5 +1,5 @@
-import type { GitTextureDiff } from '@salpland/ide-runtime/protocol'
-import type { AgentEffort, AgentProviderId } from '@salpland/agent-host/protocol'
+import type { GitTextureDiff } from '@salplabs/ide-runtime/protocol'
+import type { AgentEffort, AgentProviderId } from '@salplabs/agent-host/protocol'
 import type { OutcomePart } from '../../app/workbench/agent/outcomes'
 
 export type AgentSettings = {

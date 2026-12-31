@@ -1,5 +1,5 @@
-import { plainText, type EditorDocument } from '@salpland/pegea'
-import { DiffView } from '@salpland/pegea/extensions/diff'
+import { plainText, type EditorDocument } from '@salplabs/pegea'
+import { DiffView } from '@salplabs/pegea/extensions/diff'
 import { languageFromPath } from './editorLanguage'
 import './editorTheme.css'
 import { followGpuPreference } from './gpu'

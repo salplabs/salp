@@ -4,7 +4,7 @@ import type {
   ParticlePreviewSettings,
   ParticleSpriteLayout,
   ParticleTemplateRecipe
-} from '@salpland/editor-particle'
+} from '@salplabs/editor-particle'
 
 // Vite resolves the maintained PNGs directly from the data source directory.
 const textureImports = import.meta.glob<string>(

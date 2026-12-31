@@ -1,6 +1,6 @@
 import { Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon, Spinner, ToolbarButton, useMorphSurface, classes } from '@salpland/ui'
+import { Icon, Spinner, ToolbarButton, useMorphSurface, classes } from '@salplabs/ui'
 
 type Props = {
   title: string

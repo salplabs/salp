@@ -1,7 +1,7 @@
 import { render } from '@solidjs/web'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Dialog } from '@salpland/ui'
+import { Dialog } from '@salplabs/ui'
 import { WorkflowDialogs } from './WorkflowDialogs'
 import type { WorkflowChoice, WorkflowRequest } from './contracts'
 

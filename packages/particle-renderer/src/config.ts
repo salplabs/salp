@@ -1,5 +1,5 @@
 import type { ParticleDiagnostic, ParticleDocument, Vec3 } from './types'
-import { normalizeMolangExpressions } from '@salpland/molang/json'
+import { normalizeMolangExpressions } from '@salplabs/molang/json'
 
 export type ParticleExpression = string | number
 export type ParticleExpressionVec2 = [ParticleExpression, ParticleExpression]

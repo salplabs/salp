@@ -1,7 +1,7 @@
-import type { FeatureViewPresentation } from '@salpland/protocol'
+import type { FeatureViewPresentation } from '@salplabs/protocol'
 import { detectRuntimeKind } from './runtimeKind'
 
-export type { FeatureViewPresentation } from '@salpland/protocol'
+export type { FeatureViewPresentation } from '@salplabs/protocol'
 
 export interface FeatureViewCatalog {
   fallback: FeatureViewPresentation

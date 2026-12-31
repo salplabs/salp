@@ -6,7 +6,7 @@ import {
 } from './browserServiceTransport'
 import { createBrowserServiceClientFromModule } from './browserWasmService'
 import { createServiceClient } from './serviceClient'
-import { decodeFrame, encodeFrame, type Request, type Response } from '@salpland/protocol'
+import { decodeFrame, encodeFrame, type Request, type Response } from '@salplabs/protocol'
 
 describe('service client transports', () => {
   afterEach(() => {

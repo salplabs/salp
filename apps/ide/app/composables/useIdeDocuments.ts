@@ -1,6 +1,6 @@
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { createIdeActivation } from '~/workbench/editor/ideActivation'
-import type { WorkspaceProjectIdentity } from '@salpland/ide-core/workspace'
+import type { WorkspaceProjectIdentity } from '@salplabs/ide-core/workspace'
 
 export type IdeDocuments = ReturnType<typeof useIdeWorkspace> & {
   /** Activation root that owns TabHost + editor resource registry. */

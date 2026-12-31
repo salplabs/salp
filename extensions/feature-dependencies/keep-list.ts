@@ -1,4 +1,4 @@
-import { Jsonc, appendJsoncArrayItem, jsoncNodeValue, setJsoncPath } from '@salpland/json-source'
+import { Jsonc, appendJsoncArrayItem, jsoncNodeValue, setJsoncPath } from '@salplabs/json-source'
 
 export const CONFIG_PATH = 'config.json'
 const KEEP = '/salp/check/usedElsewhere'

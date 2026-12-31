@@ -1,6 +1,6 @@
 export type { WorkerRequest, WorkerMessage } from './buildWorkerProtocol'
 /** Shared protocol types, handshake helpers, host errors, and IDE DTO aliases. */
-export * from '@salpland/protocol'
+export * from '@salplabs/protocol'
 
 export {
   assertProtocol,

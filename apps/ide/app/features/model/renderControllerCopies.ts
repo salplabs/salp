@@ -12,8 +12,8 @@ import {
   jsoncNodeValue,
   renameJsoncProperty,
   replaceJsoncValue
-} from '@salpland/json-source'
-import { duplicateRenderController, renderControllerFile } from '@salpland/editor-model'
+} from '@salplabs/json-source'
+import { duplicateRenderController, renderControllerFile } from '@salplabs/editor-model'
 import { descriptionPointer } from './entityDescriptionEdits'
 import { entityShortId, resourcePackPrefix, type TemplateFile } from './entityTemplates'
 

@@ -15,11 +15,11 @@ import type {
   RecentProject,
   NativeProjectLibrary,
   SessionIdRequest
-} from '@salpland/protocol'
-export type { NativeProjectLibrary } from '@salpland/protocol'
+} from '@salplabs/protocol'
+export type { NativeProjectLibrary } from '@salplabs/protocol'
 import { toStructureCreateRequest } from './structureRequests'
 import { toScaffoldRequest } from './scaffold'
-import type { GitRequest, ProjectRootRequest } from '@salpland/protocol'
+import type { GitRequest, ProjectRootRequest } from '@salplabs/protocol'
 import { ensureNativeProtocol } from './nativeProtocol'
 import { ownProjectSession } from './sessionLifecycle'
 import { nativeInvoke } from './nativeInvoke'

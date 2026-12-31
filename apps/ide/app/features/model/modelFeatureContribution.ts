@@ -13,7 +13,7 @@ const modelNativeEditors: NativeEditorContribution = {
   renderers: { model: nativeRenderer(ModelEditor) }
 }
 
-/** Full Model Studio contribution — pulls `@salpland/editor-model` via sessions/adapters. */
+/** Full Model Studio contribution — pulls `@salplabs/editor-model` via sessions/adapters. */
 export const modelFeatureContribution: IdeFeatureBody = {
   native: modelNativeEditors,
   editors: modelEditorDefinitions,

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { decodeFrame, type NativeProjectLibrary, type RecentProject } from '@salpland/protocol'
+import { decodeFrame, type NativeProjectLibrary, type RecentProject } from '@salplabs/protocol'
 
 type StartupSnapshot = {
   catalog: {

@@ -1,10 +1,10 @@
 import { expect, it, vi } from 'vitest'
 
-import type { BuildChange, OpenedProject } from '@salpland/ide-runtime/protocol'
-import { configuredWorldDirectories } from '@salpland/ide-runtime/browser/shell'
+import type { BuildChange, OpenedProject } from '@salplabs/ide-runtime/protocol'
+import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
 import { trackProjectWrites } from './projectWrites'
 
-vi.mock('@salpland/ide-runtime/browser/shell', () => ({
+vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
   configuredWorldDirectories: vi.fn(async () => ['maps', 'custom/worlds'])
 }))
 

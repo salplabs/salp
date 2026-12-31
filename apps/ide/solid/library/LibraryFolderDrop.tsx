@@ -1,4 +1,4 @@
-import { Button, Dialog } from '@salpland/ui'
+import { Button, Dialog } from '@salplabs/ui'
 
 /** Asks how a folder dropped onto the library should be added. */
 export function LibraryFolderDrop(props: {

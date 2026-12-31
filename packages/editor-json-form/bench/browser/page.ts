@@ -1,4 +1,4 @@
-import { EditorDocument, Text } from '@salpland/pegea/document'
+import { EditorDocument, Text } from '@salplabs/pegea/document'
 import {
   FormDocument,
   formSchemaFromEditorModel,

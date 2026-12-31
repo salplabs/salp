@@ -8,7 +8,7 @@ import {
   Menu,
   ToolbarButton,
   type MenuItem
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { modelLabel, providerLabel } from '../../app/workbench/agent/models'
 import { quoted } from '../../app/workbench/agent/references'
 import type { ToolActivity } from '../../app/workbench/agent/outcomes'

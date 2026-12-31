@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/model-viewer",
+  "name": "@salplabs/model-viewer",
   "version": "0.7.7",
   "private": true,
   "description": "Bedrock model compilation, editing and Pyrosome rendering",
@@ -27,10 +27,10 @@
     "test": "vp test --fsModuleCachePath=node_modules/.cache/vitest"
   },
   "dependencies": {
-    "@salpland/molang": "workspace:*",
-    "@salpland/particle-renderer": "workspace:*",
-    "@salpland/pyrosome": "workspace:*",
-    "@salpland/scene": "workspace:*"
+    "@salplabs/molang": "workspace:*",
+    "@salplabs/particle-renderer": "workspace:*",
+    "@salplabs/pyrosome": "workspace:*",
+    "@salplabs/scene": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

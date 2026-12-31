@@ -1,4 +1,4 @@
-import type { JigsawPlacedConnector, JigsawPlacedPiece } from '@salpland/ide-runtime/protocol'
+import type { JigsawPlacedConnector, JigsawPlacedPiece } from '@salplabs/ide-runtime/protocol'
 import type { StudioAnnotation } from '~/features/voxel-studio/engine/overlays'
 import type { Box } from '~/features/voxel-studio/engine/studioTypes'
 import type { Ray } from '~/features/voxel-studio/engine/voxelRaycast'

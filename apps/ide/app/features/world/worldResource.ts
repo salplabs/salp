@@ -9,7 +9,7 @@ import {
 import { createLifetime } from '~/runtime/owner'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
-import { MAX_WORLD_EDITS_PER_REQUEST } from '@salpland/protocol'
+import { MAX_WORLD_EDITS_PER_REQUEST } from '@salplabs/protocol'
 import type {
   WorldBlockEditInput,
   WorldBlockReadResult,
@@ -22,8 +22,8 @@ import type {
   WorldPreviewSession,
   WorldRegionOutcome,
   WorldRegionLoadOptions
-} from '@salpland/ide-runtime/protocol'
-import { openWorldSession } from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/protocol'
+import { openWorldSession } from '@salplabs/ide-runtime/browser'
 import type { EditorResourceBase } from '~/workbench/resources/editorResources'
 import { updateWorldChunkCache, type WorldLoadedChunk } from './model'
 import {

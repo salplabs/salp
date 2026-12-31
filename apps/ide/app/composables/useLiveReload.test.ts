@@ -1,6 +1,6 @@
 import { createSignal } from '@solidjs/signals'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { LiveReloadStatus, ReloadPolicy } from '@salpland/protocol'
+import type { LiveReloadStatus, ReloadPolicy } from '@salplabs/protocol'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { useLiveReload } from './useLiveReload'
@@ -16,7 +16,7 @@ const native = vi.hoisted(() => ({
   unlockMinecraft: vi.fn(),
   listenLiveReload: vi.fn()
 }))
-vi.mock('@salpland/ide-runtime/desktop', () => native)
+vi.mock('@salplabs/ide-runtime/desktop', () => native)
 
 /** The service: one server, and a policy per project. */
 let policies: Record<string, ReloadPolicy>

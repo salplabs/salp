@@ -36,4 +36,4 @@ export {
   SphereGeometry,
   Vector2,
   Vector3
-} from '@salpland/scene'
+} from '@salplabs/scene'

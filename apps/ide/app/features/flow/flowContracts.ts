@@ -1,4 +1,4 @@
-import type { FlowAlignment } from '@salpland/editor-flow'
+import type { FlowAlignment } from '@salplabs/editor-flow'
 import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
 
 export interface IdeFlowTab extends IdeTabBase {

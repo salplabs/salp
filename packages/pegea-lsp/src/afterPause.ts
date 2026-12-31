@@ -1,4 +1,4 @@
-import type { EditorView, Text, Update } from '@salpland/pegea'
+import type { EditorView, Text, Update } from '@salplabs/pegea'
 import type { OpenDocument } from './documents'
 
 interface Pending<T> {

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, createUniqueId, Show } from 'solid-js'
-import { readableName } from '@salpland/json-source'
-import { Alert, Button, Checkbox, Dialog, Field, Input, Spinner } from '@salpland/ui'
+import { readableName } from '@salplabs/json-source'
+import { Alert, Button, Checkbox, Dialog, Field, Input, Spinner } from '@salplabs/ui'
 import type { SidebarFeatureDuplicate } from '~/shared/sidebarHost'
 
 /** Copies one feature (an entity, item, block, particle, ...) and its linked files under an identifier the user picks. */

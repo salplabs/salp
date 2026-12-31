@@ -1,5 +1,5 @@
 import { createMemo, Show } from 'solid-js'
-import { Icon, TreeActionButton, TreeActionSpacer, TreeRow } from '@salpland/ui'
+import { Icon, TreeActionButton, TreeActionSpacer, TreeRow } from '@salplabs/ui'
 import { lookupGitDecoration, type GitDecoration } from '../../app/utils/fileTree'
 import type { ProblemPathSummary } from '../../app/utils/problems'
 import { shallowEqual } from '../../app/utils/shallowEqual'

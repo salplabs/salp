@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ProjectSearchMatch } from '@salpland/ide-runtime/protocol'
+import type { ProjectSearchMatch } from '@salplabs/ide-runtime/protocol'
 import { groupSearchMatches, parseGlobList, searchPreview } from './searchResults'
 
 function match(

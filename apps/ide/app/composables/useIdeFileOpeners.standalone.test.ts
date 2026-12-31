@@ -17,8 +17,8 @@ vi.mock('~/features/model/previewAssets', async original => ({
 const classifyBedrockFile = vi.hoisted(() =>
   vi.fn<(...args: [string, string?]) => Promise<string | null>>()
 )
-vi.mock('@salpland/ide-runtime/browser', async original => ({
-  ...(await original<typeof import('@salpland/ide-runtime/browser')>()),
+vi.mock('@salplabs/ide-runtime/browser', async original => ({
+  ...(await original<typeof import('@salplabs/ide-runtime/browser')>()),
   classifyBedrockFile,
   parseJsonc: async (source: string) => JSON.parse(source),
   parseTextureSet: async () => ({})

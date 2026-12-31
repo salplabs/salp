@@ -13,7 +13,7 @@ import {
   Textarea,
   Window,
   type WindowHandle
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { LibraryDependencies } from '../runtime/serviceContracts'
 import type { CreateProjectResult, LibraryCreateRequest } from '../../app/utils/libraryTypes'
 import {

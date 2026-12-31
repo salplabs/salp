@@ -1,6 +1,6 @@
-import { TooltipArea } from '@salpland/ui'
+import { TooltipArea } from '@salplabs/ui'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
-import type { TraceFrame } from '@salpland/model-viewer/core'
+import type { TraceFrame } from '@salplabs/model-viewer/core'
 import { frameAt, stateHue, traceLayout } from '../../../app/features/model/entityTrace'
 
 const WIDTH = 240

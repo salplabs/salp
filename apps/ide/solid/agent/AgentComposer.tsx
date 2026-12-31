@@ -13,7 +13,7 @@ import {
   ToolbarButton,
   ToolbarToggleButton,
   TooltipArea
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { createMentionFiles } from '../../app/workbench/agent/context'
 import { AgentModelSettings } from './AgentModelSettings'
 import { AgentModeMenu } from './AgentModeMenu'

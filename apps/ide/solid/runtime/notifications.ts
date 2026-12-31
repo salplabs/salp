@@ -1,4 +1,4 @@
-import type { ToastAction, ToastApi, ToastId, ToastPauseReason, ToastView } from '@salpland/ui'
+import type { ToastAction, ToastApi, ToastId, ToastPauseReason, ToastView } from '@salplabs/ui'
 import {
   createEffect,
   createMemo,

@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { CollapsibleCard, Textarea } from '@salpland/ui'
+import { CollapsibleCard, Textarea } from '@salplabs/ui'
 import type { DialogueText } from '../../../app/features/dialogue/model'
 import { useObservedValue } from '../../utils/useObservedValue'
 

@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { Alert, Button, Dialog, Input, LoadingState, Select } from '@salpland/ui'
+import { Alert, Button, Dialog, Input, LoadingState, Select } from '@salplabs/ui'
 import type { SourceControl } from '../runtime/panels/sourceControl'
 
 /** Review the remote, effective push URL, branch and commit before publishing. */

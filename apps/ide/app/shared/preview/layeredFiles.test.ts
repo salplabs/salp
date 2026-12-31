@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 
 vi.mock('~/shared/vanillaPacks', () => ({ vanillaPacks: { installedRelease: vi.fn() } }))
 vi.mock('~/shared/vanillaSource', () => ({ readVanillaFile: vi.fn() }))

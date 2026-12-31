@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { FileTab, TabAction, TabGroup, TabList, TabStrip, ToolbarButton } from '@salpland/ui'
+import { FileTab, TabAction, TabGroup, TabList, TabStrip, ToolbarButton } from '@salplabs/ui'
 import type { EditorGroup, EditorTab as Tab } from '../runtime/editor/group'
 import { EditorFeatureMenu } from './EditorFeatureMenu'
 

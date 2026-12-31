@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vite-plus/test'
 import { serviceWorker } from './test/serviceWorker'
 import { BEDROCK_DATA_MESSAGE } from './bedrockDataShare'
-import { decodeFrame, type Request } from '@salpland/protocol'
+import { decodeFrame, type Request } from '@salplabs/protocol'
 import { framedDispatch, frameCall, replyResponse } from './test/serviceFixtures'
 import type { ServiceWorkerRequest } from './workerServiceTransport'
 

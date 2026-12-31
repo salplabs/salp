@@ -3,11 +3,11 @@ import {
   joinProjectPath,
   normalizeProjectPath,
   parentProjectPath
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { Jsonc, appendJsoncObjectProperty } from '@salpland/json-source'
+import { Jsonc, appendJsoncObjectProperty } from '@salplabs/json-source'
 import { encodeImageBytes } from '~/shared/image/imageCodec'
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 
 export const TEXTURE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'tga'] as const
 export type TextureExtension = (typeof TEXTURE_EXTENSIONS)[number]

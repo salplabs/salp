@@ -19,7 +19,7 @@ import {
   ResizeHandle,
   Surface,
   TabsRoot
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { EditorGroup as Group, EditorWorkspace } from '../runtime/editor/group'
 import { CodeChrome } from './CodeChrome'
 import { NativeFeatureEditor } from './NativeFeatureEditor'

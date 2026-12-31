@@ -8,7 +8,7 @@ import {
   Select,
   Switch,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   entityQueries,
   entityVariables,
@@ -20,7 +20,7 @@ import {
 } from '../../../app/features/model/entityScenario'
 import { SavedScenarios } from '../studio/SavedScenarios'
 import { ScenarioRow, ScenarioValueField } from '../studio/ScenarioRow'
-import type { TraceFrame, TransitionInspection } from '@salpland/model-viewer/core'
+import type { TraceFrame, TransitionInspection } from '@salplabs/model-viewer/core'
 import type { ModelPreviewController } from './useModelRuntime'
 import { ModelPlayTrace } from './ModelPlayTrace'
 import { ModelBlockStates } from './ModelBlockStates'

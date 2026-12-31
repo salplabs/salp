@@ -1,4 +1,4 @@
-import type { ExportFormat } from '@salpland/ide-runtime/protocol'
+import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
 
 type WorldArchiveFormat = Extract<ExportFormat, 'mcworld' | 'mctemplate'>
 import type { IdeAction, IdeActionEntry } from './actions'

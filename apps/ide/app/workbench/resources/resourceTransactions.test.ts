@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { resourceHistory } from '@salpland/ide-core/workspace'
+import { resourceHistory } from '@salplabs/ide-core/workspace'
 import { createDocumentResource } from './documentResource'
 import { EditorResourceRegistry } from './editorResourceStore'
 import { commitDocumentTransaction } from './resourceCollection'

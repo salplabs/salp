@@ -1,4 +1,4 @@
-import type { SearchMatch, SearchMatchColumns } from '@salpland/protocol'
+import type { SearchMatch, SearchMatchColumns } from '@salplabs/protocol'
 
 /** Empty columnar payload used by tests and cold search replies. */
 export function emptySearchMatchColumns(): SearchMatchColumns {

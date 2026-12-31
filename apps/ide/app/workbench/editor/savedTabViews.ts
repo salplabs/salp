@@ -1,4 +1,4 @@
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { useIdeWorkspace } from './useIdeWorkspace'
 import { createTabId } from './ideTabs'
 import { isRecoveryPath, portableEditorTab, type PortableEditorTab } from './editorTabRecovery'

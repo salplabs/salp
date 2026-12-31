@@ -1,6 +1,6 @@
 import { Show } from 'solid-js'
 import { Portal, type JSX } from '@solidjs/web'
-import { SectionActions, type SidebarAction } from '@salpland/ui'
+import { SectionActions, type SidebarAction } from '@salplabs/ui'
 import { useOutput } from './OutputContext'
 
 export function OutputToolbar(props: { id: string; actions: readonly SidebarAction[] }) {

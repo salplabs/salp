@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { createSignal as createCell, createSignal as createShallowCell } from '@solidjs/signals'
 import { useModelResourceCapture } from './runtime/useModelResourceCapture'
-import type { GeometryDocument, AnimationDocument } from '@salpland/editor-model'
+import type { GeometryDocument, AnimationDocument } from '@salplabs/editor-model'
 import type { ModelResource, ModelSelectionSnapshot } from './modelEditorResource'
 
 function geometryDocument(): GeometryDocument {

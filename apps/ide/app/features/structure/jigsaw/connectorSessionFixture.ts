@@ -3,7 +3,7 @@ import type {
   McStructureEdit,
   McStructurePreview,
   McStructureSession
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 
 const preview = {
   size: { x: 1, y: 1, z: 1 },

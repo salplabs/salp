@@ -1,4 +1,4 @@
-import { Badge, ToolbarButton, ToolbarToggleButton, TreeRow, VirtualTree } from '@salpland/ui'
+import { Badge, ToolbarButton, ToolbarToggleButton, TreeRow, VirtualTree } from '@salplabs/ui'
 import { Show } from 'solid-js'
 import type { ParticlePart } from '../../../app/features/particle/runtime/particleParts'
 import { useParticle } from './ParticleContext'

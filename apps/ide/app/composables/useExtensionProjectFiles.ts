@@ -1,5 +1,5 @@
-import { AuthoredPlanConflict, sameAuthoredBytes } from '@salpland/ide-core/workspace'
-import type { ProjectFileHost, ProjectFileOpenOptions } from '@salpland/ide-extension-api'
+import { AuthoredPlanConflict, sameAuthoredBytes } from '@salplabs/ide-core/workspace'
+import type { ProjectFileHost, ProjectFileOpenOptions } from '@salplabs/ide-extension-api'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import { createAuthoredPlanCapture, unsavedDocumentPaths } from '~/utils/authoredPlanCapture'
 import { applyAuthoredFeaturePlan } from '~/utils/authoredFeaturePlan'

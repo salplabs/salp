@@ -1,4 +1,4 @@
-import { IconButton, Slider } from '@salpland/ui'
+import { IconButton, Slider } from '@salplabs/ui'
 import { createMemo, createSignal, For, Loading, onSettled, Show } from 'solid-js'
 import type { Side } from './compare'
 import type { Files } from './files'

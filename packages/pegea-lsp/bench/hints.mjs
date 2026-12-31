@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url'
-import { median, openBrowser, servePage } from '@salpland/pegea/bench'
+import { median, openBrowser, servePage } from '@salplabs/pegea/bench'
 
 await servePage(fileURLToPath(new URL('hints', import.meta.url)), async url => {
   const page = await openBrowser()

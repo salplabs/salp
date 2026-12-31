@@ -1,6 +1,6 @@
 import { eventSlots } from './slots'
-import { leftPin, NONE, rightPin } from '@salpland/catena/graph'
-import { EditorDocument, type Changes } from '@salpland/pegea/document'
+import { leftPin, NONE, rightPin } from '@salplabs/catena/graph'
+import { EditorDocument, type Changes } from '@salplabs/pegea/document'
 import { describe, expect, it } from 'vite-plus/test'
 import { type EventSlot, FlowActions, type Question } from './actions'
 import { FlowDocument } from './flowDocument'

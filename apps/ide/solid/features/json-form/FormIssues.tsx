@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js'
-import { Icon } from '@salpland/ui'
-import type { FormIssue } from '@salpland/editor-json-form'
+import { Icon } from '@salplabs/ui'
+import type { FormIssue } from '@salplabs/editor-json-form'
 
 const tone = { error: 'danger', warning: 'warning', info: 'info' } as const
 export function FormIssues(props: { issues: readonly FormIssue[] }) {

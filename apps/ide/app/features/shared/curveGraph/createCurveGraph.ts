@@ -11,7 +11,7 @@ import {
   sampleBezierSegment,
   type BezierVec3,
   type GraphKeyframe
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { studioGraphNudge } from '~/utils/studioInteractions'
 
 export type CurveGraphSamples = {

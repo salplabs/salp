@@ -1,6 +1,6 @@
-import { GraphView, neighbour } from '@salpland/catena'
-import { NONE, SELECTED } from '@salpland/catena/graph'
-import { readGraphTheme, watchGraphTheme } from '@salpland/ui/graph-theme'
+import { GraphView, neighbour } from '@salplabs/catena'
+import { NONE, SELECTED } from '@salplabs/catena/graph'
+import { readGraphTheme, watchGraphTheme } from '@salplabs/ui/graph-theme'
 import { watchGpuPreference } from '~/utils/idePreferences'
 import type {
   DialogueSource,

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { PROTOCOL_VERSION } from '@salpland/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/protocol'
 import {
   listProjectTrash,
   purgeProjectTrash,

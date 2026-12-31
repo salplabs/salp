@@ -1,6 +1,6 @@
 import { Show, untrack } from 'solid-js'
-import { Menu, ToolbarButton, ToolbarToggleButton } from '@salpland/ui'
-import type { InkId } from '@salpland/editor-texture/sprite'
+import { Menu, ToolbarButton, ToolbarToggleButton } from '@salplabs/ui'
+import type { InkId } from '@salplabs/editor-texture/sprite'
 import type { TextureStudio } from '../../../../app/features/texture/studio/createTextureStudio'
 
 const BRUSH_TOOLS = new Set(['pencil', 'eraser', 'line', 'rectangle', 'ellipse'])

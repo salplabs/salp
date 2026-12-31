@@ -1,4 +1,4 @@
-import { scrollGestures, type ScrollSample, type ScrollSource } from '@salpland/pyrosome/orbit'
+import { scrollGestures, type ScrollSample, type ScrollSource } from '@salplabs/pyrosome/orbit'
 
 /** What two-finger scrolling does on trackpads and the Magic Mouse. */
 type TouchScroll = 'orbit' | 'pan' | 'zoom'

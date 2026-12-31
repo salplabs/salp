@@ -1,4 +1,4 @@
-import type { GitFileStatus } from '@salpland/ide-runtime/protocol'
+import type { GitFileStatus } from '@salplabs/ide-runtime/protocol'
 import { buildPathTree, compactDirectoryChain, isPathEqualOrUnder } from './fileTree'
 
 export type ScmGroupId = 'merge' | 'staged' | 'changes'

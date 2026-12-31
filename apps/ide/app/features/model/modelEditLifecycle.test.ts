@@ -13,7 +13,7 @@ import {
   parseGeometryDocument,
   type AnimationDocument,
   type GeometryDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createDocumentResource } from '~/workbench/resources/editorResources'
 import { acquireModelResource, createModelResourceState } from './modelEditorResource'
@@ -865,7 +865,7 @@ it('preserves animation JSONC when a key moves or changes', async () => {
   const h = await setup({ animationSource: source })
   const doc = await parseAnimationDocument(source.split('\n')[1]!)
   await h.session.bindAnimationSource(doc, animationPath, source)
-  const { setBoneKeyframeChannelValue, moveKeyframe } = await import('@salpland/editor-model')
+  const { setBoneKeyframeChannelValue, moveKeyframe } = await import('@salplabs/editor-model')
   const walk = setBoneKeyframeChannelValue(doc.animations.walk!, 'root', 0, 'rotation', [6, 2, 3])
   h.session.applyAnimationEdit({ ...doc, animations: { walk } })
   await h.session.flush()
@@ -965,7 +965,7 @@ it('budgets model source edits', async () => {
     expect(h.resource.history.undoSize).toBe(24)
     h.store.clear()
   }
-  const { setBoneKeyframeChannelValue } = await import('@salpland/editor-model')
+  const { setBoneKeyframeChannelValue } = await import('@salplabs/editor-model')
   const source = JSON.stringify(
     {
       animations: {
@@ -1007,7 +1007,7 @@ it('stages baked keys and authored curves together without touching neighboring 
     restoreAnimationEditorData,
     animationEditorDataPath,
     serializeAnimationDocument
-  } = await import('@salpland/editor-model')
+  } = await import('@salplabs/editor-model')
   const source =
     '{"animations":{"walk":{"bones":{"arm":{"position":{"0":[0,0,0],"1":[1,1,1]}},"leg":{"position":{"0":[1,2,3],"1":[4,5,6]}},"opaque": 1.00}}}}'
   const h = await setup({ animationSource: source })

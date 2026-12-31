@@ -1,6 +1,6 @@
 import { createMemo } from 'solid-js'
 import { Portal, type JSX } from '@solidjs/web'
-import { ViewShown } from '@salpland/ui'
+import { ViewShown } from '@salplabs/ui'
 
 // A pane that waits keeps its layout, so showing it again costs about nothing. It waits below the
 // shown one instead of with `pointer-events: none`, which its whole content would inherit. Browsers

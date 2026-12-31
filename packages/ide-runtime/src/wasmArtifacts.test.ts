@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vite-plus/test'
-import { PROTOCOL_VERSION } from '@salpland/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/protocol'
 import {
   deleteDurableCache,
   matchDurableAsset,
@@ -17,19 +17,19 @@ const artifacts = vi.hoisted(() => ({
   data: vi.fn(),
   provideDeferred: vi.fn()
 }))
-vi.mock('@salpland/salp-wasm/workspace', () => ({
+vi.mock('@salplabs/salp-wasm/workspace', () => ({
   provideDeferredModule: artifacts.provideDeferred,
   default: artifacts.workspace,
   protocolInfo: artifacts.info,
   initializeBedrockDataAsync: artifacts.data
 }))
-vi.mock('@salpland/salp-wasm/world', () => ({
+vi.mock('@salplabs/salp-wasm/world', () => ({
   default: artifacts.world,
   protocolInfo: artifacts.info,
   initializeBedrockDataAsync: artifacts.data
 }))
-vi.mock('@salpland/salp-wasm/bedrock-data', () => ({ default: 'https://example.test/bedrock.bin' }))
-vi.mock('@salpland/salp-wasm/wasm-urls', () => ({
+vi.mock('@salplabs/salp-wasm/bedrock-data', () => ({ default: 'https://example.test/bedrock.bin' }))
+vi.mock('@salplabs/salp-wasm/wasm-urls', () => ({
   workspaceWasmUrl: 'https://example.test/assets/salp_wasm_workspace_bg.wasm',
   worldWasmUrl: 'https://example.test/assets/salp_wasm_world_bg.wasm',
   deferredWasmUrl: null

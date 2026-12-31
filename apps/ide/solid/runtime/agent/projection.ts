@@ -17,7 +17,7 @@ import type { AgentTranscriptMessage } from '../../../app/workbench/agent/thread
 import { toOutcomeParts } from '../../../app/workbench/agent/outcomes'
 import { toUiMessages } from '../../../app/workbench/agent/transcript'
 import type { AgentMessageView, AgentReview, AgentSettings } from '../../agent/contracts'
-import type { AgentProviderId, AgentEffort } from '@salpland/agent-host/protocol'
+import type { AgentProviderId, AgentEffort } from '@salplabs/agent-host/protocol'
 
 export function projectSettings(
   agent: AgentController,

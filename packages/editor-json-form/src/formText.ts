@@ -1,4 +1,4 @@
-import { ARRAY, LITERAL, OBJECT, STRING, type Tape } from '@salpland/json-source/tape'
+import { ARRAY, LITERAL, OBJECT, STRING, type Tape } from '@salplabs/json-source/tape'
 import { humanizeKey } from './formValues'
 import { titleOf } from './formSchema'
 import type { Shape } from './shapes'

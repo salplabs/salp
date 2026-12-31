@@ -2,7 +2,7 @@ import type {
   FileReferenceLink,
   FileReferences,
   FileReferenceSite
-} from '@salpland/ide-extension-api'
+} from '@salplabs/ide-extension-api'
 
 export type Direction = 'incoming' | 'outgoing'
 

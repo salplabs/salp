@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HostFailure } from '@salpland/ide-runtime/protocol'
+import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import { isFolderSelectionCancelled } from './folderSelection'
 
 describe('isFolderSelectionCancelled', () => {

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import { isJsonView, jsonTransfer } from '@salpland/protocol'
+import { isJsonView, jsonTransfer } from '@salplabs/protocol'
 import { jsonBufferFixtures } from '../../protocol/src/fixtures/jsonBufferFixtures'
 import { formatSource, parseJsonc } from './parseJsonc'
 

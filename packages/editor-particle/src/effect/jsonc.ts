@@ -8,8 +8,8 @@ import {
   parentPointerOf,
   pointerSegments,
   replaceJsoncValue
-} from '@salpland/json-source'
-import { isMolangExpressionObject, preserveMolangVersions } from '@salpland/molang/json'
+} from '@salplabs/json-source'
+import { isMolangExpressionObject, preserveMolangVersions } from '@salplabs/molang/json'
 
 /** Create missing parent objects along `pointer`. */
 function ensureObjectPath(source: Jsonc, pointer: string): Jsonc | null {

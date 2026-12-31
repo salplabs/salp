@@ -1,9 +1,9 @@
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import {
   animationEditorDataPath,
   restoreAnimationEditorData,
   type AnimationDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 export async function readAnimationEditorData(
   document: AnimationDocument,

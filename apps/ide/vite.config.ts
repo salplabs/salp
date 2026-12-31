@@ -253,7 +253,7 @@ export default defineConfig(({ mode, command }) => ({
     noDiscovery: true,
     exclude: ['@tauri-apps/plugin-opener', '@ui-sdk/core', ...workspacePackages],
     include: [
-      '@salpland/pegea-lsp > marked',
+      '@salplabs/pegea-lsp > marked',
       'vscode-languageserver-protocol',
       '@tauri-apps/api/core',
       '@tauri-apps/api/event',

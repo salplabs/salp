@@ -3,7 +3,7 @@ param([switch]$NoModifyPath)
 $ErrorActionPreference = 'Stop'
 $platform = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { throw 'Windows ARM64 is not published yet.' } else { 'windows-x86_64' }
 $asset = "salp-$platform.tar.gz"
-$base = if ($env:SALP_RELEASE_BASE_URL) { $env:SALP_RELEASE_BASE_URL } else { 'https://github.com/salpland/salp/releases/latest/download' }
+$base = if ($env:SALP_RELEASE_BASE_URL) { $env:SALP_RELEASE_BASE_URL } else { 'https://github.com/salplabs/salp/releases/latest/download' }
 $root = if ($env:SALP_INSTALL_DIR) { $env:SALP_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'salp' }
 $bin = Join-Path $root 'bin'
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("salp-install-" + [guid]::NewGuid())

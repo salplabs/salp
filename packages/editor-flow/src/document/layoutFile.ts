@@ -1,7 +1,7 @@
-import { Strings } from '@salpland/columns'
-import type { Changes, EditorDocument, Update } from '@salpland/pegea/document'
+import { Strings } from '@salplabs/columns'
+import type { Changes, EditorDocument, Update } from '@salplabs/pegea/document'
 import type { FlowPositions } from './flowDocument'
-import { ARRAY, Edits, NONE, OBJECT, Tape } from '@salpland/json-source/tape'
+import { ARRAY, Edits, NONE, OBJECT, Tape } from '@salplabs/json-source/tape'
 
 export const FLOW_LAYOUT_FILE = 'salp/flow-layouts.json'
 const VERSION = 3

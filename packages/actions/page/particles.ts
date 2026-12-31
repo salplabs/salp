@@ -2,11 +2,11 @@ import {
   ParticleRuntime,
   ParticleDrawList,
   expandBillboardBounds
-} from '@salpland/particle-renderer'
-import type { CiParticleLook } from '@salpland/protocol'
-import { Vector3 } from '@salpland/pyrosome/spatial'
-import { frameLoop, orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
-import { openBillboardSurface, type BillboardSurface } from '@salpland/pyrosome/billboards'
+} from '@salplabs/particle-renderer'
+import type { CiParticleLook } from '@salplabs/protocol'
+import { Vector3 } from '@salplabs/pyrosome/spatial'
+import { frameLoop, orbit, OrbitCamera } from '@salplabs/pyrosome/orbit'
+import { openBillboardSurface, type BillboardSurface } from '@salplabs/pyrosome/billboards'
 import type { Files } from './files'
 
 import type { Size, View } from './view'

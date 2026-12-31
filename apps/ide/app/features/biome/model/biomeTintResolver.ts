@@ -1,4 +1,4 @@
-import type { BiomeTintMethod, BiomeTints, BiomeTintUsage } from '@salpland/ide-runtime/protocol'
+import type { BiomeTintMethod, BiomeTints, BiomeTintUsage } from '@salplabs/ide-runtime/protocol'
 import { normalizeAssetPath } from './pathUtils'
 import type { BiomeTintCategory } from './biomeTint'
 

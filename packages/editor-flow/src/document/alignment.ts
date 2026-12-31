@@ -1,4 +1,4 @@
-import { FRAME, NONE } from '@salpland/catena/graph'
+import { FRAME, NONE } from '@salplabs/catena/graph'
 import type { FlowDocument } from './flowDocument'
 
 export type FlowAlignment =

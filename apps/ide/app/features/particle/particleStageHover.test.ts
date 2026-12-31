@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
-import { particleStageHandles, type ParticleStageGuides } from '@salpland/editor-particle'
+import { particleStageHandles, type ParticleStageGuides } from '@salplabs/editor-particle'
 import * as three from '~/shared/preview/scenePrimitives'
 import {
   createParticleGuides,

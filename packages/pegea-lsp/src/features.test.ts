@@ -10,8 +10,8 @@ import {
   plainText,
   singleSelection,
   typeText
-} from '@salpland/pegea'
-import { json } from '@salpland/pegea/languages'
+} from '@salplabs/pegea'
+import { json } from '@salplabs/pegea/languages'
 import type {
   CompletionItem,
   CompletionList,

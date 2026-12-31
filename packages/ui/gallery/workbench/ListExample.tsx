@@ -10,7 +10,7 @@ import {
   PageSection,
   ToolbarButton,
   ToolbarToggleButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 function Monogram(props: { label: string; hue: number }) {
   return (

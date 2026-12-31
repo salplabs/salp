@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { base64ToBytes } from '@salpland/ide-runtime/protocol'
+import { base64ToBytes } from '@salplabs/ide-runtime/protocol'
 import { syncActionLabel } from './worldSync'
 
 describe('base64ToBytes', () => {

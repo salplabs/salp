@@ -1,20 +1,20 @@
 import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
-import { IDE_TOOLS } from '@salpland/agent-host/tools'
+import { IDE_TOOLS } from '@salplabs/agent-host/tools'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import type {
   LanguageServerConnection,
   OpenedProject,
   ProjectFileSystem
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { createIdeAgentWorkspace } from './ideAgentWorkspace'
 import { createAgentDraft } from './drafts'
 import { memoryProjectDraft } from '../../../test/agentDrafts'
 import { executeIdeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools'
 
-vi.mock('@salpland/ide-runtime/browser', async importOriginal => ({
-  ...(await importOriginal<typeof import('@salpland/ide-runtime/browser')>()),
+vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
   // This host-integration test uses the local JSONC parser; native/WASM parser binaries are separate.
   parseJsonc: async (source: string) => (await import('./jsonc')).parseJsonc(source)
 }))

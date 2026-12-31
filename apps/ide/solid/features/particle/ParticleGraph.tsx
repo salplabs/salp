@@ -1,4 +1,4 @@
-import { Button, NumberScrubField, SegmentedControl, Select } from '@salpland/ui'
+import { Button, NumberScrubField, SegmentedControl, Select } from '@salplabs/ui'
 import { Show, untrack } from 'solid-js'
 import { createCurveGraph } from '../../../app/features/shared/curveGraph/createCurveGraph'
 import { CurveGraphView } from '../studio/CurveGraphView'

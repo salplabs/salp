@@ -1,5 +1,5 @@
-import type { GeometryDocument } from '@salpland/editor-model'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+import type { GeometryDocument } from '@salplabs/editor-model'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 
 type Fields = Record<string, unknown>
 type Node = { value: Fields; parent?: Node; key: string; view: Fields }

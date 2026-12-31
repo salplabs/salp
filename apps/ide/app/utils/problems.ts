@@ -1,5 +1,5 @@
 import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol'
-import type { LintDiagnostic } from '@salpland/ide-runtime/protocol'
+import type { LintDiagnostic } from '@salplabs/ide-runtime/protocol'
 
 export type ProblemProvider = 'language' | 'lint' | 'build' | 'minecraft'
 export const PROBLEM_SOURCES = [

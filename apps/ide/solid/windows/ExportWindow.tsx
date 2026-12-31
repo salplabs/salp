@@ -1,6 +1,6 @@
 import { createMemo, createEffect, createSignal, For, Show } from 'solid-js'
-import { Checkbox, Input, SegmentedControl, Select, Window } from '@salpland/ui'
-import type { ExportFormat } from '@salpland/ide-runtime/protocol'
+import { Checkbox, Input, SegmentedControl, Select, Window } from '@salplabs/ui'
+import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
 import { CreationActions } from './CreationActions'
 import type { ExportDependencies } from '../runtime/serviceContracts'
 import { packLabel } from '~/shared/packLabels'

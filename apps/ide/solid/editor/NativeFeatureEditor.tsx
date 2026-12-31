@@ -1,6 +1,6 @@
 import { Loading, Show } from 'solid-js'
 import { Dynamic, Portal } from '@solidjs/web'
-import { Empty, LoadingState } from '@salpland/ui'
+import { Empty, LoadingState } from '@salplabs/ui'
 import type { EditorGroup } from '../runtime/editor/group'
 import { afterFirstPaint } from '../utils/afterFirstPaint'
 import { NativeEditorBoundary } from './NativeEditorBoundary'

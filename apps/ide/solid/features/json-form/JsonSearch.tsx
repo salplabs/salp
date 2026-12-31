@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
-import { replaceText, StringMatches } from '@salpland/editor-json-form'
+import { replaceText, StringMatches } from '@salplabs/editor-json-form'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import { SearchToolbar } from '../../editor/SearchToolbar'
 

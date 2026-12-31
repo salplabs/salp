@@ -1,4 +1,4 @@
-import { Alert } from '@salpland/ui'
+import { Alert } from '@salplabs/ui'
 import { Show, createSignal } from 'solid-js'
 import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'
 import { EmbeddedCodeField } from '../../editor/EmbeddedCodeField'

@@ -1,5 +1,5 @@
-import { Strings } from '@salpland/columns'
-import { EditorDocument } from '@salpland/pegea/document'
+import { Strings } from '@salplabs/columns'
+import { EditorDocument } from '@salplabs/pegea/document'
 import { describe, expect, it } from 'vite-plus/test'
 import { FormDocument } from './formDocument'
 import { emptyFormSchema, type FormSchema } from './formSchema'

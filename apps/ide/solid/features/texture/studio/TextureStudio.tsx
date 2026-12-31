@@ -7,11 +7,11 @@ import {
   Show,
   untrack
 } from 'solid-js'
-import { Alert, Button, EditorPanelHost, LoadingState } from '@salpland/ui'
+import { Alert, Button, EditorPanelHost, LoadingState } from '@salplabs/ui'
 import { isOpenedFilePath } from '../../../../app/utils/openedFiles'
 import { createEditorPanelLayout } from '../../../../app/workbench/panels/createEditorPanelLayout'
 import { studioPanelDescriptors } from '../../../../app/features/texture/studio/studioPanels'
-import type { TextureAdjustmentKind, TgaViewMode } from '@salpland/editor-texture'
+import type { TextureAdjustmentKind, TgaViewMode } from '@salplabs/editor-texture'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
 import type {
   TextureResource,

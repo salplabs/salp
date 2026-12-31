@@ -9,7 +9,7 @@ import {
   setEditorPanelOpen,
   type EditorPanelDescriptor,
   type EditorPanelLayoutState
-} from '@salpland/ui/editor-panel-model'
+} from '@salplabs/ui/editor-panel-model'
 
 export type PanelLayoutOptions = {
   /** Explicit restored session state wins; otherwise use this file-scoped cache. */

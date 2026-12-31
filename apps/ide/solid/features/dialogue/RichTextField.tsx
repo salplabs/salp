@@ -1,5 +1,5 @@
 import type { RowChange } from '../../../app/features/dialogue/runtime/dialogueRows'
-import { Badge, Button, Input, Textarea, ToolbarButton } from '@salpland/ui'
+import { Badge, Button, Input, Textarea, ToolbarButton } from '@salplabs/ui'
 import { Show } from 'solid-js'
 import { isDialogueRawText, type DialogueText } from '../../../app/features/dialogue/model'
 import { RawTextBuilder } from './RawTextBuilder'

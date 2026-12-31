@@ -1,5 +1,5 @@
 import { clipContent } from './context'
-import type { AgentProviderId } from '@salpland/agent-host/protocol'
+import type { AgentProviderId } from '@salplabs/agent-host/protocol'
 import type { AgentWorkspace } from './workspace'
 
 /*

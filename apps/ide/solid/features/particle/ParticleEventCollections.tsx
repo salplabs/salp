@@ -1,4 +1,4 @@
-import { Button, Input, TagsInput, ToolbarButton } from '@salpland/ui'
+import { Button, Input, TagsInput, ToolbarButton } from '@salplabs/ui'
 import { For, Show, createSignal } from 'solid-js'
 import { ParticleExpression } from './ParticleExpression'
 import { object, type ValueProps } from './ParticleObjectValue'

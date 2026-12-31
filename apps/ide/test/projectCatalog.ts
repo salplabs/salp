@@ -1,4 +1,4 @@
-import type { ProjectCatalogEntry } from '@salpland/ide-runtime/protocol'
+import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
 
 export function opfsEntry(id: string): ProjectCatalogEntry {
   return {

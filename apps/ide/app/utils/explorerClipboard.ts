@@ -1,7 +1,7 @@
 import { Accessor, Signal, createMemo, createSignal } from '@solidjs/signals'
 
-import type { FsEntryKind } from '@salpland/ide-runtime/protocol'
-import { entryName, joinProjectPath, parentProjectPath } from '@salpland/ide-runtime/browser'
+import type { FsEntryKind } from '@salplabs/ide-runtime/protocol'
+import { entryName, joinProjectPath, parentProjectPath } from '@salplabs/ide-runtime/browser'
 
 type ExplorerClipboardOperation = 'copy' | 'cut'
 

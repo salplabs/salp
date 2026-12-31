@@ -6,7 +6,7 @@ import {
   MediaThumb,
   PanelHeading,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { variantAxes, variantCells } from '../../../app/features/model/variantAxes'
 import type { ModelPreviewController } from './useModelRuntime'
 

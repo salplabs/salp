@@ -1,12 +1,12 @@
 import { expect, it } from 'vitest'
-import { EditorDocument } from '@salpland/pegea/document'
+import { EditorDocument } from '@salplabs/pegea/document'
 import {
   parseGeometryDocument,
   promoteGeometryBones,
   promoteCubeField,
   serializeGeometryDocument,
   type GeometryDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { geometryDraft, replay } from './runtime/geometryDraft'
 import { geometryEdits, modelTape } from './modelSourceEdits'
 

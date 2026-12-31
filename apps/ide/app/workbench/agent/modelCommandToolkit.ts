@@ -2,7 +2,7 @@ import type {
   AnimationKeyCommand,
   ModelVectorCommand,
   ParticleCommand
-} from '@salpland/agent-host/modelCommands'
+} from '@salplabs/agent-host/modelCommands'
 export type ModelCommandToolkit = {
   id: 'model-commands'
   model(

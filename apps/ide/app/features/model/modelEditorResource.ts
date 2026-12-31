@@ -1,5 +1,5 @@
-import { cloneJson } from '@salpland/json-source'
-import type { Changes } from '@salpland/pegea/document'
+import { cloneJson } from '@salplabs/json-source'
+import type { Changes } from '@salplabs/pegea/document'
 import { replay, type FieldChange } from './runtime/geometryDraft'
 import { geometryEdits, animationEdits, curveEdits, modelTape } from './modelSourceEdits'
 import {
@@ -21,7 +21,7 @@ import {
   phaseAllows,
   SerialQueue,
   type GenerationGate
-} from '@salpland/task-queue'
+} from '@salplabs/task-queue'
 import {
   type AnimationDocument,
   animationEditorDataPath,
@@ -31,7 +31,7 @@ import {
   restoreAnimationEditorData,
   type FaceName,
   type GeometryDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import {
   createResourceCollection,

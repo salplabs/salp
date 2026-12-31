@@ -3,7 +3,7 @@ import { Skeleton } from './skeleton'
  * Rigid skinning: every vertex belongs to exactly one bone, so the shader
  * reads one bone index and one matrix per vertex. Three RGBA texels hold the affine transform, one byte the visibility.
  */
-import { packAffine, writeSkinMatrix, POSE_FLOATS } from '@salpland/pyrosome/pose'
+import { packAffine, writeSkinMatrix, POSE_FLOATS } from '@salplabs/pyrosome/pose'
 import type { ElementRayIndex } from './rayIndex'
 import {
   BackSide,
@@ -22,7 +22,7 @@ import {
   Triangle,
   Vector2,
   Vector3
-} from '@salpland/scene'
+} from '@salplabs/scene'
 
 /** Texels per row of the rig textures; matrix fetches may cross a row boundary. */
 const ROW = 4096

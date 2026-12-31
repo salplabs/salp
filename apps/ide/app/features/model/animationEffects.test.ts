@@ -4,7 +4,7 @@ import {
   resolveParticleOwnerPaths,
   resolveParticlePath
 } from './animationEffects'
-import { parseAnimationDocument } from '@salpland/editor-model'
+import { parseAnimationDocument } from '@salplabs/editor-model'
 
 describe('animationEffects', () => {
   it('collects particle effect short names from clip extras', async () => {

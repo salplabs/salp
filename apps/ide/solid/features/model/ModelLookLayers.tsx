@@ -9,7 +9,7 @@ import {
   ReorderList,
   Select,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { ModelExpressionField } from './ModelExpressionField'
 import {
   definedAs,

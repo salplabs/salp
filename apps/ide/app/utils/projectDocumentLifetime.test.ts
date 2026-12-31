@@ -1,14 +1,14 @@
 import { createEffect, createRoot } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 
-import { createProjectSelection } from '@salpland/ide-runtime/selection'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import { createProjectSelection } from '@salplabs/ide-runtime/selection'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { resolveBedrockFileType } from './bedrockFileTypes'
 import { captureProjectOperation } from './projectOperation'
 import { createProjectDocumentLifetime } from './projectDocumentLifetime'
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   classifyBedrockFile: async (_path: string, source: string) => {
     if (source.includes('minecraft:geometry')) return 'geometry'
     if (source.includes('particle_effect')) return 'particle'

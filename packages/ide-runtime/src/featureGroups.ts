@@ -7,7 +7,7 @@ import type {
   FeatureVisual,
   ModelAssets,
   VanillaVersion
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { runLanguageQuery, type LanguageQueryConnection } from './languageQueries'
 
 export type {
@@ -20,7 +20,7 @@ export type {
   ModelAssetOwner,
   ModelAssets,
   ModelGeometryBinding
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 export type { LspRequestConnection } from './lspRequests'
 
 /**
@@ -60,7 +60,7 @@ export async function requestFileReferences(
 /** Project files nothing is known to use, with why, from the language session's index. */
 export async function requestUnusedFiles(
   connection: LanguageQueryConnection
-): Promise<import('@salpland/protocol').UnusedFile[]> {
+): Promise<import('@salplabs/protocol').UnusedFile[]> {
   const result = await runLanguageQuery(connection, { type: 'unusedFiles' }, 'unusedFiles')
   return result.files
 }
@@ -128,7 +128,7 @@ export async function requestFeatureCatalog(
 /** Add authoritative saved-build imports to each group without merging shared members across groups. */
 export function includeBuildDependencies(
   groups: FeatureGroup[],
-  graph: import('@salpland/protocol').BuildDependencyGraph
+  graph: import('@salplabs/protocol').BuildDependencyGraph
 ): FeatureGroup[] {
   if (!graph.current) return groups
   const nodes = new Map(graph.nodes.map(node => [node.path, node]))

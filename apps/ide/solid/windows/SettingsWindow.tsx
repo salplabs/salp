@@ -8,7 +8,7 @@ import {
   Show,
   Switch
 } from 'solid-js'
-import type { SidebarWindowElement } from '@salpland/ui/window-model'
+import type { SidebarWindowElement } from '@salplabs/ui/window-model'
 import {
   Button,
   ConfirmationDialog,
@@ -19,7 +19,7 @@ import {
   SettingRow,
   SettingsPageHeader,
   SidebarWindow
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { Settings } from '../runtime/windows/settings'
 import type { EditorDefaultRow, SettingsField, SettingsSection } from './contracts'
 import { SettingFieldRow } from './SettingsFields'

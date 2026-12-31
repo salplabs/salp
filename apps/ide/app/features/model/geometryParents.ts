@@ -8,7 +8,7 @@ import {
   externalGeometryParents,
   geometryParentLookup,
   type GeometryParentLookup
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 type GeometryParentQuery = {
   readText(path: string): Promise<string>

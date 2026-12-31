@@ -1,14 +1,14 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { configuredWorldDirectories, trashProjectPath } from '@salpland/ide-runtime/browser/shell'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
-import { WorkspaceController } from '@salpland/ide-core/workspace'
+import { configuredWorldDirectories, trashProjectPath } from '@salplabs/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
+import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import { useIdeFileMutations } from './useIdeFileMutations'
 import type { useIdeDocuments } from './useIdeDocuments'
 
-vi.mock('@salpland/ide-runtime/browser/shell', async original => ({
-  ...(await original<typeof import('@salpland/ide-runtime/browser/shell')>()),
+vi.mock('@salplabs/ide-runtime/browser/shell', async original => ({
+  ...(await original<typeof import('@salplabs/ide-runtime/browser/shell')>()),
   configuredWorldDirectories: vi.fn(async () => ['worlds']),
   trashProjectPath: vi.fn(async (fs: { remove(path: string): Promise<void> }, path: string) =>
     fs.remove(path)

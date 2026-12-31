@@ -8,7 +8,7 @@ import {
   removeJsoncNode,
   renameJsoncProperty,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 import { setJsoncPath } from './jsonc'
 import {
   applyParticleSprite,

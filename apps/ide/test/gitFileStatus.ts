@@ -1,4 +1,4 @@
-import type { GitFileStatus } from '@salpland/ide-runtime/protocol'
+import type { GitFileStatus } from '@salplabs/ide-runtime/protocol'
 
 export function gitFileStatus(path: string, patch: Partial<GitFileStatus> = {}): GitFileStatus {
   return {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { AssetChangeListener } from '@salpland/asset-source'
-import { ParticleRuntime } from '@salpland/particle-renderer'
+import type { AssetChangeListener } from '@salplabs/asset-source'
+import { ParticleRuntime } from '@salplabs/particle-renderer'
 import type { AnimationSoundPlayer } from './animationSounds'
 import { createEntityEffectSet, type EntityEffectSetContext } from './entityEffectSet'
 

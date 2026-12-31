@@ -677,7 +677,7 @@ pub enum LanguageResponse {
         value: JsonDocument,
     },
     /// A parsed JSONC document as its `salp_json` arena buffer, without the
-    /// source the caller already holds. `@salpland/protocol`'s
+    /// source the caller already holds. `@salplabs/protocol`'s
     /// `openJsonBuffer(buffer, source)` reads it lazily.
     JsonBuffer {
         #[cfg_attr(feature = "typescript", ts(type = "Uint8Array"))]

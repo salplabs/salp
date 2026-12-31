@@ -1,5 +1,5 @@
-import { Strings } from '@salpland/columns'
-import { EditorDocument, Text } from '@salpland/pegea/document'
+import { Strings } from '@salplabs/columns'
+import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { SharedTape, TapeReader } from './sharedTape'
 import { valueOf } from './snapshot'

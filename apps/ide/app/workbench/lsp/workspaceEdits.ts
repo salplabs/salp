@@ -1,11 +1,11 @@
-import { Text, type Changes, type EditorDocument } from '@salpland/pegea/document'
+import { Text, type Changes, type EditorDocument } from '@salplabs/pegea/document'
 import {
   changesFrom,
   offsetOf,
   type OpenDocument,
   type Requests,
   type Snapshot
-} from '@salpland/pegea-lsp'
+} from '@salplabs/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { IdeLanguageClient } from './ideLanguageClient'
 

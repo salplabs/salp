@@ -1,4 +1,4 @@
-import type { ContributedFileOpenOptions } from '@salpland/ide-core'
+import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import { linkedFilesOf } from '~/workbench/editor/linkedFiles'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'

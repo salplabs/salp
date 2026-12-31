@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import type { WorldEntry } from '@salpland/protocol'
+import type { WorldEntry } from '@salplabs/protocol'
 import { playableWorlds } from './playableWorlds'
 
 const world = (name: string, displayName?: string, edition?: WorldEntry['edition']) => ({

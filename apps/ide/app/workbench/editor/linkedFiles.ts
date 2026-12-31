@@ -1,5 +1,5 @@
 import { createSignal } from '@solidjs/signals'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import {
   hasUnsavedResourceChanges,
   resourceHistory,
@@ -7,7 +7,7 @@ import {
   type HistoryDirection,
   type ResourceTransaction,
   type TransactionResource
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import type {
   EditorServices,
   EditorSession,

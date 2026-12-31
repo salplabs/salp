@@ -2,8 +2,8 @@
  * Pure helpers behind the sidebar file trees (explorer, source control,
  * search results). Kept framework-free so they are cheap to unit test.
  */
-import { windowsNameError } from '@salpland/ide-runtime/browser/shell'
-import type { GitFileStatus } from '@salpland/ide-runtime/protocol'
+import { windowsNameError } from '@salplabs/ide-runtime/browser/shell'
+import type { GitFileStatus } from '@salplabs/ide-runtime/protocol'
 
 export type FileTreeEntry = {
   path: string

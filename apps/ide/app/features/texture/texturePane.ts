@@ -1,4 +1,4 @@
-import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
 import type { FooterHintApi } from '~/workbench/panels/footerHints'
 import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'

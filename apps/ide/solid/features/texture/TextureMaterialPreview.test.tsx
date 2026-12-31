@@ -1,14 +1,14 @@
 import { render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 import { StudioDelta } from '../../../app/features/texture/model/texturePixels'
 import type { TextureMaterialSnapshot } from './contracts'
 import { TextureMaterialPreview } from './TextureMaterialPreview'
 import type { MaterialOrbit } from '../../../app/features/texture/model/textureSetRenderer'
 
 const pass = vi.hoisted(() => ({ draw: vi.fn(), upload: vi.fn(), dispose: vi.fn() }))
-vi.mock('@salpland/pyrosome/material', () => ({ openMaterial: async () => pass }))
+vi.mock('@salplabs/pyrosome/material', () => ({ openMaterial: async () => pass }))
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()

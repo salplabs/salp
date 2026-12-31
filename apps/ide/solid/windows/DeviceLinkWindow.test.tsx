@@ -1,12 +1,12 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
-import { writeClipboardText } from '@salpland/ui'
+import { writeClipboardText } from '@salplabs/ui'
 import { testModel } from '../testState'
 import type { DeviceDependencies } from '../runtime/serviceContracts'
 import { DeviceLinkWindow } from './DeviceLinkWindow'
 
-vi.mock('@salpland/ui', async original => ({
-  ...(await original<typeof import('@salpland/ui')>()),
+vi.mock('@salplabs/ui', async original => ({
+  ...(await original<typeof import('@salplabs/ui')>()),
   writeClipboardText: vi.fn(async () => {})
 }))
 

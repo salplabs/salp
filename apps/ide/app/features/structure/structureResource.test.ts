@@ -6,10 +6,10 @@ import type {
   McStructureEdit,
   McStructurePreview,
   McStructureSession
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { acquireJigsawPreviewResource, acquireStructureResource } from './structureResource'
-import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 
 function preview(index: number): McStructurePreview {
   return {

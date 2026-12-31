@@ -1,4 +1,4 @@
-import type { Changes, Text } from '@salpland/pegea/document'
+import type { Changes, Text } from '@salplabs/pegea/document'
 import { ARRAY, NONE, OBJECT, type Source, type Tape } from './tape'
 
 /** A text whose lines are known: the one of an editor, or a {@link Source} that finds them itself. */

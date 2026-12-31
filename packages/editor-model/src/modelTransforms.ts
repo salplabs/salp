@@ -1,5 +1,5 @@
 // The Bedrock/viewer axis flips are involutions, so the same helpers map preview deltas back.
-import { bedrockToViewerPosition, bedrockToViewerRotation } from '@salpland/model-viewer/core'
+import { bedrockToViewerPosition, bedrockToViewerRotation } from '@salplabs/model-viewer/core'
 
 const MODEL_TRANSFORM_EPSILON = 1e-5
 

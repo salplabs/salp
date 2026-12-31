@@ -1,6 +1,6 @@
 import { createMemo, createEffect, createSignal, onSettled, untrack } from 'solid-js'
-import { Button, Dialog, Input } from '@salpland/ui'
-import type { ProjectCatalogEntry } from '@salpland/ide-runtime/protocol'
+import { Button, Dialog, Input } from '@salplabs/ui'
+import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
 
 export function LibraryRename(props: {
   target: ProjectCatalogEntry | null

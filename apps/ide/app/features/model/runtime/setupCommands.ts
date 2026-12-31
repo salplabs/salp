@@ -1,6 +1,6 @@
-import { editJsonc, Jsonc } from '@salpland/json-source'
+import { editJsonc, Jsonc } from '@salplabs/json-source'
 import type { Signal } from '@solidjs/signals'
-import type { EntityState } from '@salpland/model-viewer/core'
+import type { EntityState } from '@salplabs/model-viewer/core'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { blockStates } from '../blockPreview'
 import {

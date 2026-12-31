@@ -1,9 +1,9 @@
-import { Jsonc, appendJsoncArrayItem } from '@salpland/json-source'
+import { Jsonc, appendJsoncArrayItem } from '@salplabs/json-source'
 import {
   appendFlipbookFileEntry,
   normalizeTexturePath,
   type FlipbookEntry
-} from '@salpland/editor-texture/flipbook-file'
+} from '@salplabs/editor-texture/flipbook-file'
 import type { NormalizedTextureCreateInput, ParseJsonc } from '~/shared/assets/textureCreation'
 
 function isRecord(value: unknown): value is Record<string, unknown> {

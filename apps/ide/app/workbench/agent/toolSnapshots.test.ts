@@ -8,7 +8,7 @@ import {
   readToolResult,
   resolveTextRevision
 } from './toolSnapshots'
-import { sanitizeToolResult } from '@salpland/agent-host/toolBroker'
+import { sanitizeToolResult } from '@salplabs/agent-host/toolBroker'
 
 afterEach(() => vi.useRealTimers())
 

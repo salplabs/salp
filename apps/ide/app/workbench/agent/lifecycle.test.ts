@@ -1,10 +1,10 @@
-import { emptyProjectCapabilities } from '@salpland/agent-host/capabilities'
+import { emptyProjectCapabilities } from '@salplabs/agent-host/capabilities'
 // @vitest-environment jsdom
 import { flushPromises, mountOwner } from '../../../test/owner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { useToast } from '~/composables/useToast'
 import type { SidebarHost } from '~/shared/sidebarHost'
-import type { AgentEvent } from '@salpland/agent-host/protocol'
+import type { AgentEvent } from '@salplabs/agent-host/protocol'
 import type { AgentWorkspace } from './tools'
 import { executeIdeTool, scopeAgentWorkspace } from './tools'
 import { createAgentController, type AgentController } from './useAgentSidebar'

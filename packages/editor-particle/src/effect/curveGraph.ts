@@ -4,8 +4,8 @@ import {
   readParticleCurveShape,
   sampleParticleCurve,
   type ParticleCurveShape
-} from '@salpland/particle-renderer/core'
-import { childPointer, valueAtPointer } from '@salpland/json-source'
+} from '@salplabs/particle-renderer/core'
+import { childPointer, valueAtPointer } from '@salplabs/json-source'
 import type { ParticleEffectEdit } from './effectEdits'
 import { particleField } from './fields'
 import { freeParticleCurveKey, particleCurveReaders, particleValueEdit } from './valueEdits'

@@ -16,8 +16,8 @@ import {
   normalizeProjectPath,
   parseJsonc,
   type OpenedProject
-} from '@salpland/ide-runtime/browser'
-import { editJsonc, appendJsoncObjectProperty } from '@salpland/json-source'
+} from '@salplabs/ide-runtime/browser'
+import { editJsonc, appendJsoncObjectProperty } from '@salplabs/json-source'
 import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
 import type { useIdeDocuments } from './useIdeDocuments'
 import { useDialogTask } from './useDialogTask'

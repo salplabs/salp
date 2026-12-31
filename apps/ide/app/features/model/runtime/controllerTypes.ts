@@ -1,4 +1,4 @@
-import type { ContributedFileOpenOptions } from '@salpland/ide-core'
+import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { ModelFocusPart } from '../modelContracts'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'

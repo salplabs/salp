@@ -6,11 +6,11 @@
  * as the game draws it at rest (Model Studio's game view): the parts,
  * materials, texture layers and passes its render controllers pick.
  */
-import { type EntityScenario, type IGeoSchema } from '@salpland/model-viewer/core'
-import type { Object3D } from '@salpland/scene'
-import { ModelSurface } from '@salpland/model-viewer/scene'
-import type { EntityPassRequest, GeometryPass } from '@salpland/model-viewer'
-import type { ModelAssetOwner } from '@salpland/ide-runtime/protocol'
+import { type EntityScenario, type IGeoSchema } from '@salplabs/model-viewer/core'
+import type { Object3D } from '@salplabs/scene'
+import { ModelSurface } from '@salplabs/model-viewer/scene'
+import type { EntityPassRequest, GeometryPass } from '@salplabs/model-viewer'
+import type { ModelAssetOwner } from '@salplabs/ide-runtime/protocol'
 import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
 import { readTexture } from '~/shared/featureVisuals/renderFeatureVisual'
 import type { ThumbnailContext } from '~/shared/preview/featureThumbnails'
@@ -19,7 +19,7 @@ import { entityQueries, type ScenarioQuery } from './entityScenario'
 import { ownerPreviewAssets } from './previewAssets'
 import { loadEntityState, restingTexturePath } from './entityStateSources'
 import { loadGeometryParents } from './geometryParents'
-import { geometryFormatVersion } from '@salpland/editor-model'
+import { geometryFormatVersion } from '@salplabs/editor-model'
 import { MAIN_TEXTURE, PreviewModel } from './previewModel'
 
 /** Model Studio's default perspective direction; Bedrock models face −Z. */

@@ -1,4 +1,4 @@
-import { FRAME, isRight, kindOf, leftPin, NONE, rightPin } from '@salpland/catena/graph'
+import { FRAME, isRight, kindOf, leftPin, NONE, rightPin } from '@salplabs/catena/graph'
 import {
   DEFAULTS,
   EVENT,
@@ -12,7 +12,7 @@ import {
   type EventSlot,
   type Point,
   type Question
-} from '@salpland/editor-flow'
+} from '@salplabs/editor-flow'
 import { shortKey } from './flowNames'
 import type { FlowPane } from './flowPane'
 import {

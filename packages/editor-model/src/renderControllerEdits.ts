@@ -18,8 +18,8 @@ import {
   renameJsoncProperty,
   replaceJsoncValue,
   moveJsoncItem as moveItem
-} from '@salpland/json-source'
-import { isMolangExpressionObject } from '@salpland/molang/json'
+} from '@salplabs/json-source'
+import { isMolangExpressionObject } from '@salplabs/molang/json'
 import {
   arrayBoneRules,
   fieldLiteral,

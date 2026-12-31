@@ -1,4 +1,4 @@
-import { BufferGeometry } from '@salpland/scene'
+import { BufferGeometry } from '@salplabs/scene'
 
 type Attribute = BufferGeometry['attributes'][string]
 

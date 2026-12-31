@@ -1,8 +1,8 @@
-import { editAnimationSource, editModelSource } from '@salpland/editor-model/sourceCommands'
-import { animationEditorDataPath } from '@salpland/editor-model'
+import { editAnimationSource, editModelSource } from '@salplabs/editor-model/sourceCommands'
+import { animationEditorDataPath } from '@salplabs/editor-model'
 import type { ModelCommandToolkit } from '~/workbench/agent/modelCommandToolkit'
 import type { IdeFeatureBody } from '~/workbench/editor/ideFeatureCatalog'
-import { parseJsonc } from '@salpland/ide-runtime/browser'
+import { parseJsonc } from '@salplabs/ide-runtime/browser'
 export const modelCommandToolkit: ModelCommandToolkit = {
   id: 'model-commands',
   async model(source, identifier, commands) {
@@ -18,7 +18,7 @@ export const modelCommandToolkit: ModelCommandToolkit = {
   async particle(source, commands) {
     // Rejects a file that does not parse before a command touches it.
     await parseJsonc(source)
-    const { editParticleSource } = await import('@salpland/editor-particle')
+    const { editParticleSource } = await import('@salplabs/editor-particle')
     return editParticleSource(source, commands)
   }
 }

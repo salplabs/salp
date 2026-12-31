@@ -8,7 +8,7 @@ import {
   useModelEditSession,
   type ModelEditSessionOptions
 } from './runtime/useModelEditSession'
-import type { GeometryDocument } from '@salpland/editor-model'
+import type { GeometryDocument } from '@salplabs/editor-model'
 import { resolvePreviewAssetsFromCache, resolveGroupedPreviewAssets } from './previewAssets'
 
 vi.mock('~/utils/bedrockFileTypes', () => ({

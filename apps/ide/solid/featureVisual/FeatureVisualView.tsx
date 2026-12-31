@@ -7,7 +7,7 @@
  * vanilla show in the game's order; `overrides` put draft files on top.
  */
 import { createEffect, createSignal, Show } from 'solid-js'
-import type { FeatureVisual } from '@salpland/ide-runtime/protocol'
+import type { FeatureVisual } from '@salplabs/ide-runtime/protocol'
 import {
   decodeImageBytes,
   imageBytesToPreviewUrl,
@@ -20,7 +20,7 @@ import {
   type ThumbnailDrawers
 } from '../../app/shared/preview/featureThumbnails'
 import { previewRelease } from '../../app/shared/preview/layeredFiles'
-import { classes } from '@salpland/ui'
+import { classes } from '@salplabs/ui'
 
 type FeatureVisualViewProps = {
   /** The layered preview context (Model Studio's). */

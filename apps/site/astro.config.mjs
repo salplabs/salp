@@ -24,7 +24,7 @@ export default defineConfig({
     format: 'file'
   },
   integrations: [
-    // No include filter: Astro islands and @salpland/ui ship raw Solid TSX and must
+    // No include filter: Astro islands and @salplabs/ui ship raw Solid TSX and must
     // all go through @solidjs/vite-plugin (path aliases break narrow include globs).
     solidAstro(),
     mdx(),

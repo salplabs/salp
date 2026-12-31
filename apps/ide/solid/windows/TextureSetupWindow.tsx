@@ -1,5 +1,5 @@
 import { createMemo, createEffect, createSignal, Show } from 'solid-js'
-import { NumberField, Window } from '@salpland/ui'
+import { NumberField, Window } from '@salplabs/ui'
 import type { CreationDependencies } from '../runtime/serviceContracts'
 import { CreationActions } from './CreationActions'
 import { defaultTextureMaps, TextureMapFields } from './TextureMapFields'

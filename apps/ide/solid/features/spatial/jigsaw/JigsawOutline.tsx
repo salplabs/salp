@@ -10,7 +10,7 @@ import {
   Select,
   Tree,
   TreeRow
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   cssColor,
   poolColor,

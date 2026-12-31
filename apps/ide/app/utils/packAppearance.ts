@@ -2,7 +2,7 @@ import {
   resolveFileIcon as catalogFileIcon,
   resolveDirectoryIcon as catalogDirectoryIcon,
   type FileIconAppearance
-} from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/ide-runtime/browser/shell'
 
 const accents: Record<string, string> = {
   behaviorPack: 'var(--salp-pack-behavior)',

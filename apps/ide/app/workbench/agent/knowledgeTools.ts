@@ -2,8 +2,8 @@ import type {
   JsonEditorDynamicProperty,
   JsonEditorModel,
   JsonEditorProperty
-} from '@salpland/ide-runtime/protocol'
-import type { KnowledgeRequest, KnowledgeResponse } from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/protocol'
+import type { KnowledgeRequest, KnowledgeResponse } from '@salplabs/ide-runtime/browser'
 
 /** Bedrock knowledge for the agent: schemas from the language server, docs and vanilla samples from the Rust service. */
 export type AgentKnowledgeHost = {

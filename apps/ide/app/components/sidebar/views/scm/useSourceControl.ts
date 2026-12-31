@@ -1,4 +1,4 @@
-import { isOperationRetired } from '@salpland/ide-core/workspace'
+import { isOperationRetired } from '@salplabs/ide-core/workspace'
 import {
   createEffect,
   createMemo,
@@ -7,7 +7,7 @@ import {
   onCleanup,
   runWithOwner
 } from '@solidjs/signals'
-import { assertPhase, createGenerationGate, type GenerationGate } from '@salpland/task-queue'
+import { assertPhase, createGenerationGate, type GenerationGate } from '@salplabs/task-queue'
 
 import type {
   GitBranch,
@@ -16,7 +16,7 @@ import type {
   GitOperationResult,
   GitPublishPlan,
   ProjectGit
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { browserStorage, readStored, removeStored, writeStored } from '~/utils/persistentStorage'
 import type { NotificationSink } from '~/utils/notifications'
 import { sortScmEntries, type ScmGroupId } from '~/utils/scmRows'

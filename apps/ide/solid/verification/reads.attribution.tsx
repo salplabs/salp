@@ -1,12 +1,12 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush, For, OBSERVE, Show } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import { WorkspaceController } from '@salpland/ide-core/workspace'
+import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import type {
   GitHistoryEntry,
   OpenedProject,
   ProjectSearchMatch
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import { createProjectSearchRead } from '~/composables/createProjectSearchRead'

@@ -1,4 +1,4 @@
-import type { Text } from '@salpland/pegea/document'
+import type { Text } from '@salplabs/pegea/document'
 import { matchScore } from './matching'
 
 /** Members, and the paths of imports. */

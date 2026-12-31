@@ -1,4 +1,4 @@
-import type { DraftFileChange } from '@salpland/protocol'
+import type { DraftFileChange } from '@salplabs/protocol'
 import { groupByConcept, type ConceptGroup } from './concepts'
 
 /** The changes of one thread's draft, as the review shows them. */

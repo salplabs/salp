@@ -1,7 +1,7 @@
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from '@solidjs/signals'
-import type { BuildStats, DeviceBuild, DeviceLinkStatus, DeviceProject } from '@salpland/protocol'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { BuildStats, DeviceBuild, DeviceLinkStatus, DeviceProject } from '@salplabs/protocol'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { BuildTrigger } from './useBuildSession'
 
 const STATUS_POLL_MS = 2_000
@@ -62,7 +62,7 @@ export function useDeviceLink(options: {
   const open = createSignal(false)
   const busy = createSignal(false)
   const error = createSignal<string | null>(null)
-  const runtime = () => import('@salpland/ide-runtime/desktop')
+  const runtime = () => import('@salplabs/ide-runtime/desktop')
 
   /** The last build that changed something; exports name the build they package. */
   let changedBuild = 0

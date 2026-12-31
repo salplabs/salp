@@ -1,4 +1,4 @@
-import { decodeFrame, encodeFrame, type Request, type Response } from '@salpland/protocol'
+import { decodeFrame, encodeFrame, type Request, type Response } from '@salplabs/protocol'
 import { decodeResponseFrame, ownedBuffer, serviceFrameCall } from '../serviceFrames'
 export function protocolInfoEnvelope(info: {
   protocolVersion: number

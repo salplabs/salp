@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import { Input, NumberField, Select, Window } from '@salpland/ui'
+import { Input, NumberField, Select, Window } from '@salplabs/ui'
 import type { CreationDependencies } from '../runtime/serviceContracts'
 import { CreationActions } from './CreationActions'
 import { JIGSAW_NAME } from '../../app/utils/structurePaths'

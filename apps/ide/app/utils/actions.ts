@@ -1,6 +1,6 @@
 import { createContext, createMemo, createSignal, runWithOwner } from '@solidjs/signals'
 
-import { CHORD_SEPARATOR, keyboardCombo, keyboardKey } from '@salpland/ui'
+import { CHORD_SEPARATOR, keyboardCombo, keyboardKey } from '@salplabs/ui'
 import { isMacPlatform, normalizeKeyboardShortcut } from './keyboard'
 import { browserStorage, readStored, removeStored, writeStored } from './persistentStorage'
 

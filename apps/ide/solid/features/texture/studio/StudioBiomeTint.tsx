@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
-import { Alert, Checkbox, Combobox, Select, Switch, TooltipArea } from '@salpland/ui'
+import { Alert, Checkbox, Combobox, Select, Switch, TooltipArea } from '@salplabs/ui'
 import { tintCategoryLabel } from '../../biome'
 import type { TextureStudio } from '../../../../app/features/texture/studio/createTextureStudio'
 

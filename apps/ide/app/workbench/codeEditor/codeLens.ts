@@ -1,5 +1,5 @@
-import { codeLens } from '@salpland/pegea/extensions/codeLens'
-import { offsetOf } from '@salpland/pegea-lsp'
+import { codeLens } from '@salplabs/pegea/extensions/codeLens'
+import { offsetOf } from '@salplabs/pegea-lsp'
 import { fileRow } from './fileRow'
 import type { CodeEditor } from './codeEditor'
 

@@ -1,7 +1,7 @@
 import { whenSettled } from '~/runtime/settled'
 import { createEffect, createSignal } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import type { FeatureGroup, OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { FeatureGroup, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createLifetime } from '~/runtime/owner'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'

@@ -1,12 +1,12 @@
-# @salpland/particle-renderer
+# @salplabs/particle-renderer
 
 Bedrock particle simulation and packed billboard streams for Pyrosome.
 
 ## API
 
-- `@salpland/particle-renderer/core` parses particle documents and exports the
+- `@salplabs/particle-renderer/core` parses particle documents and exports the
   renderer-independent schemas and diagnostics.
-- `@salpland/particle-renderer` exports `ParticleRuntime`, attachments,
+- `@salplabs/particle-renderer` exports `ParticleRuntime`, attachments,
   texture contracts, `ParticleDrawList`, and the shared unit-scale constant.
   Each effect exposes a borrowed `billboardBatch` with 17 floats per live
   particle. The texture is a decoded image or RGBA sprite. The caller must keep

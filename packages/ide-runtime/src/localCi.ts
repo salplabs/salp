@@ -1,7 +1,7 @@
-import type { CiReport } from '@salpland/protocol'
+import type { CiReport } from '@salplabs/protocol'
 import { servicePayload } from './serviceClient'
 
-export type { CiReport } from '@salpland/protocol'
+export type { CiReport } from '@salplabs/protocol'
 
 /** Run `salp ci` on the saved files of a project on this computer. */
 export async function runLocalCi(rootPath: string): Promise<CiReport> {

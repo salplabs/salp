@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   requestWorldBlocks as requestReleaseWorldBlocks,
   vanillaQueries
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import { loadVanillaCatalog } from '~/shared/vanillaSource'
 import {
   blockFaceTexture,
@@ -129,7 +129,7 @@ const release: WorldBlocks = {
   files: { blocks: {}, terrain: {}, geometries: {} }
 }
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   vanillaQueries: { ready: Promise.resolve(), query: vi.fn() },
   requestWorldBlocks: vi.fn()
 }))

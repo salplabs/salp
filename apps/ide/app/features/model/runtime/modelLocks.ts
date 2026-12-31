@@ -1,5 +1,5 @@
 import { createMemo, type Accessor, type Signal } from '@solidjs/signals'
-import { type EditableBone, bonesUnderLocks, toggleLockState } from '@salpland/editor-model'
+import { type EditableBone, bonesUnderLocks, toggleLockState } from '@salplabs/editor-model'
 
 type Context = {
   bones: Accessor<EditableBone[]>

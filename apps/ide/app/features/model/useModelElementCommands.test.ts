@@ -11,7 +11,7 @@ import {
   serializeGeometryDocument,
   type GeometryDocument,
   type AnimationDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import {
   cubeCenter,
   useModelElementCommands,

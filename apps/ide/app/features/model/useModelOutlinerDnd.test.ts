@@ -5,7 +5,7 @@ import { createSignal as createCell } from '@solidjs/signals'
 import { createGeometryCommands } from './runtime/geometryCommands'
 import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { useModelOutlinerDnd } from './runtime/useModelOutlinerDnd'
-import { parseGeometryDocument, serializeGeometryDocument } from '@salpland/editor-model'
+import { parseGeometryDocument, serializeGeometryDocument } from '@salplabs/editor-model'
 import type {
   AnimationDocument,
   AnimationTransformChannel,
@@ -14,7 +14,7 @@ import type {
   EditableGeometry,
   GeometryDocument,
   OutlinerPoint
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { makeBone } from '../../../test/modelBone'
 
 function createHarness(boneList: EditableBone[] = [makeBone('body')]) {

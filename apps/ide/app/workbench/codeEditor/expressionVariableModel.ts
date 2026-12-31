@@ -1,5 +1,5 @@
 import type * as lsp from 'vscode-languageserver-protocol'
-import type { Text } from '@salpland/pegea'
+import type { Text } from '@salplabs/pegea'
 import type { EditorFeature } from './types'
 
 /** A `variable.*` name an embedded Molang expression can reference. */
