@@ -141,5 +141,5 @@ A step that finds nothing drops the value.
 ## Add a rule
 
 1. Add it to the JSON file, and make sure the file type links to that file.
-2. [Try it](https://github.com/salplabs/data/blob/main/CONTRIBUTING.md) with `salp data dev`, which checks all rules when you save.
+2. Try it with [`salp data dev`](https://github.com/salplabs/data/blob/main/CONTRIBUTING.md#trying-a-change). It also checks the rules when you save.
 3. Add a test to `crates/bedrock` that reads a small example file.

@@ -82,4 +82,4 @@ One file shows its `label`. Several files go into a folder with the `folderLabel
 1. Make sure the [lightning cache](lightning-cache.md) collects the value, and the name it refers to.
 2. Add the `x-salp-reference` to the schema.
 3. Add the file type to `parts`, `partOf` or `sameAs`.
-4. [Try it](https://github.com/salplabs/data/blob/main/CONTRIBUTING.md) with `salp data dev`, and add a test to `crates/bedrock`.
+4. Try it with [`salp data dev`](https://github.com/salplabs/data/blob/main/CONTRIBUTING.md#trying-a-change), and add a test to `crates/bedrock`.

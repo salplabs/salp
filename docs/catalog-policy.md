@@ -61,7 +61,7 @@ Work in a [checkout of the data](../CONTRIBUTING.md#data) that `data.local.json`
 
 7. Merge the data first, then [move the pin](../CONTRIBUTING.md#data).
 
-Keep names that older versions still use. The [schema docs](https://github.com/salplabs/data/blob/main/docs/writing-schemas.md#add-a-member) explain what counts as proof for a member or a version.
+Keep names that older versions still use. The [schema docs](https://github.com/salplabs/data/blob/main/docs/writing-schemas.md#adding-a-member) explain what counts as proof for a member or a version.
 
 ## Fields without a reference
 

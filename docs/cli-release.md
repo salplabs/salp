@@ -40,11 +40,11 @@ node .github/scripts/smoke-cli.mjs --archive dist/salp-darwin-aarch64.tar.gz
 
 ## Data
 
-A release contains the newest commit of [`salplabs/data`](https://github.com/salplabs/data), whatever `data.json` pins. The workflow looks it up once and uses it in every job. After all builds and tests passed, it gives that commit the tag of the release, so the data of `v0.2.0` is `v0.2.0` too.
+A release uses the newest commit of [`salplabs/data`](https://github.com/salplabs/data), not the one in `data.json`. The workflow looks it up at the start and uses it in every job. Once all builds and tests have passed, it tags the commit with the version of the release.
 
-If the data already has the tag, the release uses that commit and leaves the tag alone. So a rerun gives the same result, and a patch can use older data: tag that commit in `salplabs/data` before you push the tag of Salp.
+If the data already has that tag, the release uses the tagged commit. This keeps the data the same when you rerun a release. To release a patch with older data, tag the commit in `salplabs/data` before you push the Salp tag.
 
-Nightlies use the newest data too, but don't tag it.
+Nightlies also use the newest data, but don't tag it.
 
 ## What a release updates
 

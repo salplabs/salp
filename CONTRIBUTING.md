@@ -76,7 +76,7 @@ cargo bedrock-data --pin <branch or commit>   # to test an open pull request
 pnpm -C packages/ide-runtime generate         # if the icon of a file type changed
 ```
 
-An open pull request may pin data that isn't merged yet, but it can't be merged like that.
+A pull request can pin data that isn't merged yet, for example to run the tests. Pin a commit on `main` before you merge it.
 
 To use a different compiled file, set `SALP_BEDROCK_DATA` to its path. An installed `salp` looks for the file beside its binary:
 
