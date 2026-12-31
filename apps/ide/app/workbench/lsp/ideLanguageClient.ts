@@ -32,6 +32,8 @@ export interface LanguageClientOptions extends WorkspaceFiles {
   onServerLog?(level: 'info' | 'warning' | 'error', message: string): void
   /** Gets the problems of every file, also of those that are not open. */
   onDiagnostics?(uri: string, diagnostics: readonly lsp.Diagnostic[]): void
+  /** What it got last for a file. Data that only fixes and help need may be missing. */
+  knownProblems?(uri: string): readonly lsp.Diagnostic[] | undefined
   onProgress?(token: string | number, value: LspWorkDoneProgress): void
   /** The index took in a finished build, which can change what is unused. */
   onBuilt?(): void
@@ -74,7 +76,6 @@ export class IdeLanguageClient extends LanguageClient {
   private readonly unstored = new Set<string>()
   private languages: readonly ContributedLanguage[] = bundledLanguages
   private readonly languageListeners = new Set<() => void>()
-  private readonly published = new Map<string, readonly lsp.Diagnostic[]>()
 
   constructor(readonly project: LanguageClientOptions) {
     super(
@@ -99,10 +100,7 @@ export class IdeLanguageClient extends LanguageClient {
     const scratchRoot = `${project.toFileUri(SCRATCH_DOCUMENT)}/`
     this.diagnostics.subscribe((uri, items) => {
       // Schema questions examine texts that belong to no one.
-      if (uri.startsWith(scratchRoot)) return
-      if (items.length) this.published.set(uri, items)
-      else this.published.delete(uri)
-      project.onDiagnostics?.(uri, items)
+      if (!uri.startsWith(scratchRoot)) project.onDiagnostics?.(uri, items)
     })
   }
 
@@ -136,9 +134,14 @@ export class IdeLanguageClient extends LanguageClient {
     return lspLanguageIdFromPath(path, undefined, this.languages)
   }
 
-  /** The last problems of a file, as the server sent them. */
+  /**
+   * The problems of a file. The server examines a file again when it opens. What the project knew
+   * before stands in for that, so nothing in a form moves when the answer comes.
+   */
   problemsOf(uri: string): readonly lsp.Diagnostic[] {
-    return this.published.get(uri) ?? NONE
+    const file = this.documents.get(uri)
+    const all = file && this.diagnostics.of(file).all
+    return all ?? this.project.knownProblems?.(uri) ?? NONE
   }
 
   /** Keeps a file open also without a view, so the server has no work when the user returns. */

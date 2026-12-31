@@ -572,6 +572,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           if (connectGate.isCurrent(generation) && !isLspScratchUri(uri))
             recordProblems(lsp.toProjectPath(uri) ?? uri, diagnostics)
         },
+        knownProblems: uri =>
+          connectGate.isCurrent(generation)
+            ? problemTable.languageProblems(lsp.toProjectPath(uri) ?? uri)
+            : undefined,
         onProgress: (token, value) => {
           if (!connectGate.isCurrent(generation)) return
           if (token === INDEXING_PROGRESS_TOKEN) recordProgress(value)

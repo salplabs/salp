@@ -118,6 +118,12 @@ export class ProblemTable {
     return row === NONE ? undefined : this.merged[row]
   }
 
+  /** What the language server has found in a file. */
+  languageProblems(path: string): readonly Diagnostic[] | undefined {
+    const row = this.paths.find(path)
+    return row === NONE ? undefined : (this.lists[0]![row] as readonly Diagnostic[] | undefined)
+  }
+
   *entries(): Generator<[string, Problems]> {
     const { merged, paths } = this
     for (let row = 0; row < merged.length; row++)

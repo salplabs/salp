@@ -30,11 +30,17 @@ export class FileDiagnostics {
   readonly marks = new MarkSet()
   /** The data of a mark is an index here. */
   private items: readonly lsp.Diagnostic[] = []
+  #isExamined = false
   readonly #found = new MarkBuffer()
   readonly #untrack: () => void
 
   constructor(readonly file: OpenDocument) {
     this.#untrack = file.document.track(this.marks)
+  }
+
+  /** All as the server sent them, or null if it has not said anything yet. */
+  get all(): readonly lsp.Diagnostic[] | null {
+    return this.#isExamined ? this.items : null
   }
 
   /** The problems that touch a part of the text, each at its current place. */
@@ -70,7 +76,9 @@ export class FileDiagnostics {
 
   /** @internal */
   set(text: Text, version: number, items: readonly lsp.Diagnostic[]): void {
-    if (!items.length) return this.clear()
+    if (!items.length) this.clear()
+    this.#isExamined = true
+    if (!items.length) return
     this.items = items
     const count = items.length
     const from = new Int32Array(count)
@@ -107,6 +115,7 @@ export class FileDiagnostics {
     // Mark listeners may read the previous diagnostics synchronously.
     this.marks.clear()
     if (this.items.length) this.items = []
+    this.#isExamined = false
   }
 
   /** @internal */

@@ -95,6 +95,7 @@ export async function connectProject(
     }),
     openLocation: vi.fn(),
     onDiagnostics: vi.fn(),
+    knownProblems: vi.fn((): readonly lsp.Diagnostic[] => []),
     onServerLog: vi.fn(),
     storeText: vi.fn(),
     renameFile: vi.fn(async () => true),

@@ -229,6 +229,29 @@ describe('FormSchemas', () => {
     expect(form.tape.pointer(form.problemEntry(0))).toBe('/b/c')
   })
 
+  it('moves no row when the answer of the server adds fixes to known problems', () => {
+    const { form, schemas } = open('{\n  "a": 1,\n  "b": 2\n}')
+    const range = { start: { line: 1, character: 7 }, end: { line: 1, character: 8 } }
+    const fixes = [{ title: 'Remove', pointer: '/a' }]
+    let problems: object[] = [{ message: 'Odd', range }]
+    let publish!: (uri: string) => void
+    const client = {
+      open: () => () => {},
+      languageIdForPath: () => 'json',
+      diagnostics: { subscribe: (listener: typeof publish) => ((publish = listener), () => {}) },
+      problemsOf: () => problems
+    } as unknown as IdeLanguageClient
+    const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
+    schemas.connect({ connection, client, uri: 'file:///known.json' })
+    const rows = () => [...form.rows.kind.subarray(0, form.rows.count)]
+    const before = rows()
+    expect(form.tape.pointer(form.problemEntry(0))).toBe('/a')
+    problems = [{ message: 'Odd', range, data: { pointer: '/a', fixes } }]
+    publish('file:///known.json')
+    expect(form.problems[0]!.fixes).toHaveLength(1)
+    expect(rows()).toEqual(before)
+  })
+
   it('shows an unknown member as a problem of its own row', () => {
     const { form, schemas } = open('{\n  "a": 1,\n  "wrong": 2\n}')
     const problems = [
