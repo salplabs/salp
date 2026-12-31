@@ -100,13 +100,34 @@ describe('files to combine', () => {
   })
 })
 
-it('changes the events with debug messages, also the one in an option', () => {
-  const body = '@debug<id=a>(b)'
-  const statements = statementsOf(body)
-  expect(debugEvents(statements[0]!)).toEqual(['b', 'a'])
-  expect(after(body, changeDebugEvents(statements, 0, ['b', 'a', 'c']))).toBe('@debug<id=a>(b, c)')
-  expect(after(body, changeDebugEvents(statements, 0, ['b']))).toBe('@debug(b)')
-  expect(after(body, changeDebugEvents(statements, 0, []))).toBe('@debug')
+describe('the events with debug messages', () => {
+  const eventsOf = (body: string) => debugEvents(statementsOf(body))
+  const change = (body: string, events: string[]) =>
+    changeDebugEvents(statementsOf(body), events).reduce(after, body)
+
+  it('can be in an option', () => {
+    const body = '@debug<id=a>(b)'
+    expect(eventsOf(body)).toEqual(['b', 'a'])
+    expect(change(body, ['b', 'a', 'c'])).toBe('@debug<id=a>(b, c)')
+    expect(change(body, ['b'])).toBe('@debug(b)')
+    expect(change(body, [])).toBe('@debug')
+  })
+
+  it('come from every statement', () => {
+    expect(eventsOf('@debug(a) @omit @debug(b, a)')).toEqual(['a', 'b'])
+    expect(eventsOf('@debug(a) @debug')).toEqual([])
+  })
+
+  it.each([
+    ['adds one', '@debug(a) @debug(b)', ['a', 'b', 'c'], '@debug(a, c) @debug(b)'],
+    ['removes one', '@debug(a) @debug(b, c)', ['a', 'c'], '@debug(a) @debug(c)'],
+    ['removes one that is there twice', '@debug(a, b) @debug(b)', ['a'], '@debug(a)'],
+    ['removes the only one of a statement', '@debug(a) @omit @debug(b)', ['b'], '@omit @debug(b)'],
+    ['removes the last one', '@debug(a) @omit @debug(a)', [], '@debug @omit'],
+    ['chooses one instead of all', '@debug @debug(a)', ['b'], '@debug(b)']
+  ])('%s', (_, body, events, expected) => {
+    expect(change(body, events)).toBe(expected)
+  })
 })
 
 it('puts a problem at the file that it is about', () => {

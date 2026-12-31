@@ -70,15 +70,14 @@ export function LeaveOut(props: { pane: JsonPane }) {
 
 export function DebugMessages(props: { pane: JsonPane }) {
   const { pane } = props
-  const index = () => pane.transformers.statements.findIndex(({ name }) => name === 'debug')
-  const events = createMemo(() => {
-    const statement = pane.transformers.statements[index()]
-    return statement ? debugEvents(statement) : []
-  })
+  const isOn = () => pane.transformers.statements.some(({ name }) => name === 'debug')
+  const events = createMemo(() => debugEvents(pane.transformers.statements))
   const [isPicking, setPicking] = createSignal(false)
   const names = () => eventNames(pane.json.form.tape)
-  const change = (next: readonly string[]) =>
-    pane.transformers.edit(changeDebugEvents(pane.transformers.statements, index(), next))
+  const change = (next: readonly string[]) => {
+    for (const edit of changeDebugEvents(pane.transformers.statements, next))
+      pane.transformers.edit(edit)
+  }
   const search = () => {
     const chosen = new Set(events())
     const known = (names() ?? []).filter(name => !chosen.has(name))
@@ -101,7 +100,7 @@ export function DebugMessages(props: { pane: JsonPane }) {
     <div class="flex flex-col gap-1.5">
       <StatementSwitch pane={pane} name="debug" label="Show debug messages in the game" />
       {/* An animation has no events to choose from. */}
-      <Show when={index() >= 0 && (events().length || names())}>
+      <Show when={isOn() && (events().length || names())}>
         <div class="flex flex-wrap items-center gap-1 ps-10">
           <Show
             when={events().length}

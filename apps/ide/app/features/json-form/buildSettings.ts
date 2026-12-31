@@ -115,31 +115,48 @@ export const addCombinedFile = (path: string): TransformerEdit => ({
   statement: { name: 'extend', arguments: [path], options: {} }
 })
 
-/** The events with debug messages. None means all of them. */
-export function debugEvents({ arguments: names, options }: TransformerStatementInfo): string[] {
-  const { id } = options
-  return id && !names.includes(id) ? [...names, id] : names
+const eventsOf = ({ arguments: names, options: { id } }: TransformerStatementInfo) =>
+  id && !names.includes(id) ? [...names, id] : names
+
+const debugStatements = (statements: Statements) =>
+  statements.flatMap((statement, index) =>
+    statement.name === 'debug' ? { statement, index, events: eventsOf(statement) } : []
+  )
+
+/** The events with debug messages, whichever statement names them. None means every event. */
+export function debugEvents(statements: Statements): string[] {
+  const all = debugStatements(statements).map(({ events }) => events)
+  return all.some(events => !events.length) ? [] : [...new Set(all.flat())]
 }
 
+/** The edits that leave messages for these events only, or for every event if there are none. */
 export function changeDebugEvents(
   statements: Statements,
-  index: number,
   events: readonly string[]
-): TransformerEdit {
-  const { name, options } = draftOf(statements[index]!)
-  // The option names one more event, so it goes when that event does.
-  const { id } = options
-  const keepsId = !!id && events.includes(id)
-  const names = keepsId ? events.filter(event => event !== id) : [...events]
-  return {
-    kind: 'set',
-    index,
-    statement: {
-      name,
-      arguments: names,
-      options: keepsId ? options : withOption(options, 'id', null)
+): TransformerEdit[] {
+  const debug = debugStatements(statements)
+  const added = events.filter(event => !debug.some(({ events: own }) => own.includes(event)))
+  const edits = debug.map(({ statement, index, events: own }, at): TransformerEdit => {
+    const next = own.filter(event => events.includes(event))
+    if (at === 0) next.push(...added)
+    // Without a name it would be for every event.
+    if (!next.length && (events.length || at > 0)) return { kind: 'remove', index }
+    const { name, options } = draftOf(statement)
+    // The option names one more event, so it goes when that event does.
+    const { id } = options
+    const keepsId = !!id && next.includes(id)
+    return {
+      kind: 'set',
+      index,
+      statement: {
+        name,
+        arguments: keepsId ? next.filter(event => event !== id) : next,
+        options: keepsId ? options : withOption(options, 'id', null)
+      }
     }
-  }
+  })
+  // From the last to the first, so that no edit moves a statement that is still to be changed.
+  return edits.reverse()
 }
 
 /** The names of the events in an entity, an item or a block, or null for any other file. */

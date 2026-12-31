@@ -174,6 +174,12 @@ it('offers the events of the file for debug messages', async () => {
   expect(text()).toBe('/* @debug */\n')
 })
 
+it('shows and changes the events of all debug statements', async () => {
+  const { press, text } = await open('/* @debug(bee:sting) @omit @debug(bee:sleep) */\n')
+  press('button', 'Remove bee:sleep')
+  expect(text()).toBe('/* @debug(bee:sting) @omit */\n')
+})
+
 it('keeps what no extension knows until somebody removes it', async () => {
   const { press, text } = await open('/* @mine:step(x) */\n')
   press('switch', /Leave this file out/)
