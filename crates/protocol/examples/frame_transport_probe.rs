@@ -87,7 +87,7 @@ fn main() {
         }),
         median_ms(50, || {
             let response = Response::Fs(FsResponse::Bytes {
-                contents: Blob(texture.clone()),
+                contents: Blob::from(texture.clone()),
             });
             black_box(frame::encode(&response).unwrap());
         }),
@@ -109,7 +109,7 @@ fn main() {
             session_id: "s".into(),
             messages: messages
                 .iter()
-                .map(|message| Blob(message.clone().into_bytes()))
+                .map(|message| Blob::from(message.clone().into_bytes()))
                 .collect(),
         },
     )))
@@ -159,7 +159,7 @@ fn main() {
         }),
         median_ms(100, || {
             let response = Response::Language(LanguageResponse::Messages(LspMessageBatch {
-                messages: vec![Blob(serde_json::to_vec(&diagnostics).unwrap())],
+                messages: vec![Blob::from(serde_json::to_vec(&diagnostics).unwrap())],
                 pending: false,
             }));
             black_box(frame::encode(&response).unwrap());

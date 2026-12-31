@@ -17,6 +17,7 @@
 
 use std::cell::RefCell;
 use std::fmt;
+use std::sync::Arc;
 
 use serde::de::{self, DeserializeOwned, MapAccess, Visitor};
 use serde::ser::SerializeMap;
@@ -32,13 +33,14 @@ fn aligned(offset: usize) -> usize {
     offset.div_ceil(BLOB_ALIGN) * BLOB_ALIGN
 }
 
-/// Raw bytes in a protocol message.
+/// Raw bytes in a protocol message. They are shared with the frame while it is
+/// encoded, so the only copy is the one into the frame.
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
-pub struct Blob(pub Vec<u8>);
+pub struct Blob(Arc<Vec<u8>>);
 
 impl Blob {
     pub fn into_vec(self) -> Vec<u8> {
-        self.0
+        Arc::unwrap_or_clone(self.0)
     }
 }
 
@@ -57,19 +59,19 @@ impl std::ops::Deref for Blob {
 
 impl From<Vec<u8>> for Blob {
     fn from(bytes: Vec<u8>) -> Self {
-        Self(bytes)
+        Self(Arc::new(bytes))
     }
 }
 
 impl From<Blob> for Vec<u8> {
     fn from(blob: Blob) -> Self {
-        blob.0
+        blob.into_vec()
     }
 }
 
 thread_local! {
     /// Blob payloads of the frame being encoded on this thread.
-    static OUTGOING: RefCell<Option<Vec<Vec<u8>>>> = const { RefCell::new(None) };
+    static OUTGOING: RefCell<Option<Vec<Blob>>> = const { RefCell::new(None) };
     /// Blob payloads of the frame being decoded on this thread.
     static INCOMING: RefCell<Option<Vec<Option<Vec<u8>>>>> = const { RefCell::new(None) };
 }
@@ -78,7 +80,7 @@ impl Serialize for Blob {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let index = OUTGOING.with(|outgoing| {
             outgoing.borrow_mut().as_mut().map(|blobs| {
-                blobs.push(self.0.clone());
+                blobs.push(self.clone());
                 blobs.len() - 1
             })
         });
@@ -90,7 +92,7 @@ impl Serialize for Blob {
             }
             None => {
                 use base64::Engine;
-                serializer.serialize_str(&base64::engine::general_purpose::STANDARD.encode(&self.0))
+                serializer.serialize_str(&base64::engine::general_purpose::STANDARD.encode(&**self))
             }
         }
     }
@@ -110,7 +112,7 @@ impl<'de> Deserialize<'de> for Blob {
                 use base64::Engine;
                 base64::engine::general_purpose::STANDARD
                     .decode(value)
-                    .map(Blob)
+                    .map(Blob::from)
                     .map_err(|error| E::custom(format!("invalid base64 blob: {error}")))
             }
 
@@ -132,7 +134,7 @@ impl<'de> Deserialize<'de> for Blob {
                             .and_then(|blobs| blobs.get_mut(index))
                             .and_then(Option::take)
                     })
-                    .map(Blob)
+                    .map(Blob::from)
                     .ok_or_else(|| de::Error::custom(format!("frame has no blob {index}")))
             }
         }
@@ -264,8 +266,8 @@ mod tests {
     #[test]
     fn blobs_travel_beside_the_json_envelope() {
         let message = Message::Pair {
-            first: Blob(vec![0, 1, 2]),
-            second: Blob(vec![0xff; 5]),
+            first: Blob::from(vec![0, 1, 2]),
+            second: Blob::from(vec![0xff; 5]),
         };
         let frame = encode(&message).unwrap();
         let json_len = u32::from_le_bytes(frame[..4].try_into().unwrap()) as usize;
@@ -285,7 +287,7 @@ mod tests {
     fn plain_json_keeps_base64_blobs() {
         let message = Message::Write {
             path: "a.png".into(),
-            contents: Blob(vec![0]),
+            contents: Blob::from(vec![0]),
         };
         let json = serde_json::to_string(&message).unwrap();
         assert_eq!(json, r#"{"type":"write","path":"a.png","contents":"AA=="}"#);
@@ -302,7 +304,7 @@ mod tests {
         assert!(decode::<Message>(&[1, 0]).is_err());
         let mut frame = encode(&Message::Write {
             path: String::new(),
-            contents: Blob(vec![1, 2, 3]),
+            contents: Blob::from(vec![1, 2, 3]),
         })
         .unwrap();
         frame.pop();

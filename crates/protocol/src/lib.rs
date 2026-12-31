@@ -1269,7 +1269,7 @@ mod tests {
         let wire = serde_json::to_value(&response).unwrap();
         assert_eq!(wire["response"]["paths"][0], "BP/a.json");
         let bytes = serde_json::to_value(Response::Fs(FsResponse::Bytes {
-            contents: Blob(vec![0]),
+            contents: Blob::from(vec![0]),
         }))
         .unwrap();
         assert_eq!(bytes["response"]["contents"], "AA==");
@@ -1312,13 +1312,13 @@ mod tests {
         let request = Request::Fs(FsRequest::WriteBytes(ProjectBytesWriteRequest {
             root_path: "/p".into(),
             path: "a.png".into(),
-            contents: Blob(vec![1, 2, 3]),
+            contents: Blob::from(vec![1, 2, 3]),
         }));
         let decoded = Request::decode_served::<FsOnly>(&frame::encode(&request).unwrap());
         let Request::Fs(FsRequest::WriteBytes(body)) = decoded.unwrap().unwrap() else {
             panic!("expected a byte write");
         };
-        assert_eq!(body.contents, Blob(vec![1, 2, 3]));
+        assert_eq!(body.contents, Blob::from(vec![1, 2, 3]));
 
         // The tag may follow its body, and unknown keys are ignored.
         let body = r#""request":{"type":"readText","rootPath":"/p","path":"a"}"#;
@@ -1369,7 +1369,7 @@ mod tests {
     #[test]
     fn served_responses_encode_as_the_derived_envelope_does() {
         let response = Response::Fs(FsResponse::Bytes {
-            contents: Blob(vec![4, 5]),
+            contents: Blob::from(vec![4, 5]),
         });
         assert_eq!(
             response.encode_served::<FsOnly>().unwrap(),
