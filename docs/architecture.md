@@ -25,9 +25,9 @@ One thread owns the analysis of a project. It applies edits and hands out work. 
 
 1. **The app sends the edit,** never the whole file. `packages/pegea-lsp` turns it into a [small message](lsp.md#binary-messages) for `crates/lsp`. Other editors send ordinary JSON.
 2. **The text changes.** The edit goes into the source database (`salp_source`), which stamps the file. The text is a `Revision` from `salp_revision`: a list of shared pieces, so a letter in a large file does not copy the file.
-3. **Outdated jobs stop.** Every job got a flag together with its snapshot. A write sets that flag, and jobs check it between steps. That includes the first index of a project: it stops between two files, and the next one goes on from there.
+3. **Outdated jobs stop.** A write tells jobs that read the project, such as diagnostics and indexing, to stop at their next check. Indexing stops between files and the next job picks up there. Semantic tokens depend on one document and its configuration. Editing B leaves the token request for A alone. The language server cancels requests for A when A changes or closes. A configuration change stops both kinds of job.
 4. **The next question derives what it needs.**
-   - **The file:** the parser continues from the last parse and reads only what the edit touched. `DocumentChange` in `salp_json` says which values differ, and the index and the checks both use that.
+   - **The file:** the parser reuses the last parse where it can. An edit that changes the structure can require a full parse. `DocumentChange` in `salp_json` says which values differ, and the index and the checks both use that.
    - **The project:** `Facts::apply` in `salp_bedrock` takes the changed files into the index, one table after the other. It drops only what these changes make stale.
    - **While the JSON is broken,** the names in the file stay those of its last valid version.
 5. **An outdated answer is dropped** before it reaches the editor.
