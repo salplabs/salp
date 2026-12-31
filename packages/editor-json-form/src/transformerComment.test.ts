@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 import {
   formatTransformerStatement,
+  notesIn,
   planTransformerEdit,
   type TransformerCommentSource,
   type TransformerEdit
@@ -262,5 +263,39 @@ describe('transformer comment edits', () => {
     const source = '/* @omit */\n{}'
     const stale = comment(source, ['omit'])
     expect(applyTransformerEdit(`  ${source}`, stale, { kind: 'remove', index: 0 })).toBeNull()
+  })
+})
+
+describe('notes beside the statements', () => {
+  it.each([
+    ['only statements', '/* @omit */', []],
+    ['several on one line', '/* @extend(./a.json, "b (1).json") @omit @debug */', []],
+    ['one on each line', '/**\n * @import<array=replace>(./a.json)\n *\n * @omit\n */', []],
+    ['windows line ends', '/**\r\n * @omit\r\n */', []],
+    ['a list on several lines', '/* @import(\n  ./a.json,\n  ./b.json\n) */', []],
+    ['a note on the same line', '/* A bee. @omit */', ['/* A bee. */']],
+    ['a note behind one', '/* @extend(./a.json) for its wings */', ['/* for its wings */']],
+    [
+      'notes above',
+      '/**\n * A bee.\n *\n * It stings.\n *\n * @omit\n */',
+      ['/**', '* A bee.', '*', '* It stings.', '*/']
+    ],
+    ['notes below', '/* @omit\n\n * A bee.\n */', ['/*', '* A bee.', '*/']],
+    ['an ignore', '/* salp-ignore a/b: hits @s\n @omit */', ['/* salp-ignore a/b: hits @s', '*/']]
+  ])('leaves out %s', (_, source, notes) => {
+    expect(notesIn(source)).toEqual(notes)
+  })
+
+  it.each([
+    '/* A bee. */',
+    '/**\n * A bee.\n *\n */',
+    '/* */',
+    '/* Ask me@bees.example why */',
+    '/* salp-ignore a/b: hits @s */',
+    // The user has to see what is wrong with these.
+    '/* @import(./a.json */',
+    '/* @omit this one */'
+  ])('leaves %j as it is', source => {
+    expect(notesIn(source)).toBeNull()
   })
 })

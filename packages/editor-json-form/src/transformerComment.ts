@@ -300,3 +300,41 @@ export function planTransformerEdit(
     comment: end < comment.start + 4 ? null : { start: comment.start, end, statements }
   }
 }
+
+const QUOTED = String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`
+/** A whole statement. A broken one isn't, and neither is an `@` within a word. */
+const STATEMENT = new RegExp(
+  String.raw`(?<![^\s*)>])@[^\s@<>(),*]+` +
+    String.raw`(?:[^\S\n]*<(?:${QUOTED}|[^>"'])*>)?` +
+    // Without a list behind it, a name is alone until the next statement or the end of the line.
+    String.raw`(?:[^\S\n]*\((?:${QUOTED}|[^)"'])*\)|(?<=>)|(?=[^\S\n]*(?:\n|@|\*/)))`,
+  'g'
+)
+const hasWords = (line: string) => /[^\s/*]/.test(line)
+
+/**
+ * The lines of a comment without its statements, or null if it has none. No lines are left when
+ * nobody wrote anything else into it.
+ */
+export function notesIn(comment: string): string[] | null {
+  // What follows a `salp-ignore` is its reason, whatever that mentions, up to a line with an `@`.
+  const isIgnore = comment.includes('salp-ignore')
+  // Marks where one was, to tell its lines from those that were empty before.
+  const GONE = '\0'
+  const rest = comment.replace(STATEMENT, (statement, at: number) => {
+    const line = comment.slice(comment.lastIndexOf('\n', at) + 1, at)
+    return isIgnore && hasWords(line) ? statement : GONE
+  })
+  if (!rest.includes(GONE)) return null
+  if (!hasWords(rest.replaceAll(GONE, ''))) return []
+  const lines = rest.split('\n')
+  const last = lines.length - 1
+  const kept = lines.filter(
+    (line, at) =>
+      at === 0 || at === last || !line.includes(GONE) || hasWords(line.replaceAll(GONE, ''))
+  )
+  // An empty line between the notes and the statements has nothing to separate any more.
+  while (kept.length > 2 && !hasWords(kept.at(-2)!)) kept.splice(-2, 1)
+  while (kept.length > 2 && !hasWords(kept[1]!)) kept.splice(1, 1)
+  return kept.map(line => line.replaceAll(new RegExp(` ?${GONE}`, 'g'), '').trim())
+}

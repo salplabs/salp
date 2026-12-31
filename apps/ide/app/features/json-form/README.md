@@ -27,7 +27,7 @@ The Solid components in `solid/features/json-form` are the bars around a form. `
 - **Phones** show one group per page, with everything important at the bottom. Swipe a setting to the left to remove it, swipe to the right to go back, and hold it for its menu. JSON files open here by default on phones; the setting for default editors changes that.
 - **Going to the text editor** ends up at the active setting, or at the syntax error if there is one.
 
-- **Build settings** in the bar of the tab hold what a build does with the file: files to combine, leaving it out, debug messages and the steps of extensions. They are the transformers at the top of the file.
+- **Build settings** in the bar of the tab hold what a build does with the file: files to combine, leaving it out, debug messages and the steps of extensions. They are the transformers at the top of the file, so the form shows only the other notes in that comment.
 
 ## Schemas and problems
 

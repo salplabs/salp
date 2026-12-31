@@ -890,3 +890,66 @@ it('lists numbers in one row again although something is wrong with them', () =>
   expect(write('true', '3')).toBe(3)
   expect(write('3', 'true')).toBe(6)
 })
+
+describe('the comment with the statements for a build', () => {
+  const BODY = '{\n  "a": 1,\n  // why\n  "b": 2\n}'
+  const FIELDS = ['A', '// why', 'B']
+  const commented = (head: string) => form(head + BODY, { comments: true })
+  const shown = (view: FormDocument) =>
+    lines(view).map((label, row) => (label.trim() === 'Comment' ? view.commentLine(row) : label))
+
+  it.each([
+    ['only statements', '/* @extend(./a.json) @omit */\n', []],
+    ['only statements on several lines', '/**\n * @extend(./a.json)\n * @omit\n */\n', []],
+    ['notes and statements', '/**\n * Mine.\n * @omit\n */\n', ['/**', '* Mine.', '*/']],
+    ['only notes', '/**\n * Mine.\n * Yours.\n */\n', ['/**', '* Mine.', '* Yours.', '*/']],
+    ['an ignore above', '/* salp-ignore a/b */\n/* @omit */\n', ['/* salp-ignore a/b */']],
+    // A build only reads the first one.
+    ['another one below', '/* Mine. */\n/* @omit */\n', ['/* Mine. */', '/* @omit */']]
+  ])('shows what else is in it: %s', (_, head, rows) => {
+    expect(shown(commented(head).form)).toEqual([...rows, ...FIELDS])
+  })
+
+  it('follows edits of it, and undo', () => {
+    const { form: view, document } = commented('/* @omit */\n')
+    const insert = (from: number, text: string) =>
+      document.edit({ changes: [{ from, to: from, insert: document.text.create(text) }] })
+    insert(3, 'Mine. ')
+    expect(shown(view)).toEqual(['/* Mine. */', ...FIELDS])
+    view.activate(0)
+    undo(document)
+    expect(shown(view)).toEqual(FIELDS)
+    expect(view.active).not.toBe(0)
+    insert(0, '// first\n')
+    expect(shown(view)).toEqual(['// first', '/* @omit */', ...FIELDS])
+  })
+
+  it.each(['/* @omit */\n', '/**\n * Mine.\n * @omit\n */\n'])(
+    'stays in the file while the settings below %j change',
+    head => {
+      const { form: view, document } = commented(head)
+      const before = shown(view)
+      const { length } = before
+      activate(view, '/a')
+      expect(view.duplicate()).toBe(true)
+      expect(document.text.toString().startsWith(head)).toBe(true)
+      expect(view.rows.count).toBe(length + 1)
+      undo(document)
+      activate(view, '/a')
+      expect(view.move(1)).toBe(true)
+      expect(document.text.toString().startsWith(head)).toBe(true)
+      undo(document)
+      activate(view, '/a')
+      expect(view.remove()).toBe(true)
+      expect(document.text.toString().startsWith(head)).toBe(true)
+      undo(document)
+      expect(document.text.toString()).toBe(head + BODY)
+      expect(shown(view)).toEqual(before)
+      // The place of a comment further down is still its own.
+      const why = before.indexOf('// why')
+      view.activate(why)
+      view.edit({ kind: 'set', pointer: '/a', value: [1, 2, 3] } as never)
+      expect(view.commentLine(view.active)).toBe('// why')
+    }
+  )
+})

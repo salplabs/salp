@@ -19,6 +19,7 @@ import { lineOf, typeOf, type ValueType } from './formText'
 import { humanizeKey, jsonValueType, schemaValueTypes, starterValue } from './formValues'
 import { validateDynamicKey, type FormFix, type FormIssue } from './formValidation'
 import { ABSENT, COMMENT, FIELD, PROBLEM, Rows } from './rows'
+import { notesIn } from './transformerComment'
 import { Kinds, type Kind, type Shape } from './shapes'
 import { entryBehind, literalPattern, scanText } from './textSearch'
 
@@ -937,6 +938,7 @@ export class FormDocument {
     const isGroup = tape.kind(this.root) <= ARRAY
     const declared = this.declaredAt(this.root)
     this.comment = this.root ? (this.comments?.lowerBound(tape.start(this.root)) ?? 0) : 0
+    this.readHead()
     if (!query && !this.root) this.commentsBefore(tape.start(0), 0, 0, NONE)
     if (this.hasRootRow) this.listRoot(declared)
     else if (!isGroup) this.add(this.root, 0, NONE, 0, declared)
@@ -982,6 +984,23 @@ export class FormDocument {
   /** A single forward merge with the tape. Jump past folded subtrees without walking their comments. */
   private comment = 0
 
+  /** The comment with the statements for a build, and its lines that say something else. */
+  private head: { readonly index: number; readonly notes: readonly string[] } | null = null
+
+  private readHead(): void {
+    this.head = null
+    const { comments, tape } = this
+    if (!comments) return
+    const { text } = tape
+    for (let index = 0; index < comments.count && comments.start(index) < tape.start(0); index++) {
+      const comment = text.slice(comments.start(index), comments.end(index))
+      const notes = comment.startsWith('/*') ? notesIn(comment) : null
+      if (notes) this.head = { index, notes }
+      // Only comments for the linter can be above it.
+      if (notes || !comment.includes('salp-ignore')) return
+    }
+  }
+
   private commentsBefore(until: number, owner: number, depth: number, parent: number): void {
     const { tape, target } = this
     const ranges = this.comments
@@ -989,9 +1008,12 @@ export class FormDocument {
     const { text } = tape
     while (this.comment < ranges.count && ranges.start(this.comment) < until) {
       const i = this.comment++
-      const lines = ranges.multiline(i)
+      const notes = this.head?.index === i ? this.head.notes : null
+      if (notes?.length === 0) continue
+      const breaks = ranges.multiline(i)
         ? text.lineAt(ranges.end(i)) - text.lineAt(ranges.start(i))
         : 0
+      const lines = notes ? notes.length - 1 : breaks
       target.add(COMMENT, owner, depth, parent, i, null)
       // Continuations point back to the first row. No line strings are allocated here.
       for (let n = 1; n <= lines; n++) target.add(COMMENT, owner, depth, parent, -n, null)
@@ -1010,8 +1032,9 @@ export class FormDocument {
     const i = this.commentIndex(row)
     const { text } = this.document
     const from = ranges.start(i)
-    if (!ranges.multiline(i)) return text.slice(from, Math.min(from + 512, ranges.end(i))).trimEnd()
     const part = this.rows.kind[row] === COMMENT ? Math.max(0, -this.rows.detail[row]!) : 0
+    if (this.head?.index === i) return this.head.notes[part]!.slice(0, 512)
+    if (!ranges.multiline(i)) return text.slice(from, Math.min(from + 512, ranges.end(i))).trimEnd()
     const line = text.lineAt(from) + part
     const start = part ? text.lineStart(line) : from
     return text.slice(start, Math.min(start + 512, text.lineEnd(line), ranges.end(i))).trim()
