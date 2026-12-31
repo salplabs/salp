@@ -6,7 +6,8 @@ import {
 import type { CiParticleLook } from '@salplabs/protocol'
 import { Vector3 } from '@salplabs/pyrosome/spatial'
 import { frameLoop, orbit, OrbitCamera } from '@salplabs/pyrosome/orbit'
-import { openBillboardSurface, type BillboardSurface } from '@salplabs/pyrosome/billboards'
+import type { BillboardSurface } from '@salplabs/pyrosome/billboards'
+import { openBillboardSurface } from '@salplabs/pyrosome/billboardSurface'
 import type { Files } from './files'
 
 import type { Size, View } from './view'
