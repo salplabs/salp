@@ -90,7 +90,9 @@ export const shellStyles = {
   pendingChord: 'inline-flex flex-none items-center gap-1 whitespace-nowrap empty:hidden',
   statusLabel: 'inline-flex items-center gap-1 [&>.salp-icon]:size-3',
   git: 'salp-shell-git max-md:hidden',
-  cursor: 'salp-shell-cursor max-md:hidden',
+  // Its size does not follow the text, so that a key lays out nothing else.
+  cursor:
+    'salp-shell-cursor h-lh w-[calc(4.5em+var(--salp-digits)*1ch)] text-right whitespace-nowrap tabular-nums contain-strict max-md:hidden',
   serverStatus: 'salp-shell-server-status',
   connectMinecraft: 'salp-shell-connect-minecraft max-md:hidden',
   leaveWorld: 'salp-shell-leave-world max-md:hidden',

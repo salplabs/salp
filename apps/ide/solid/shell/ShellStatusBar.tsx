@@ -28,6 +28,12 @@ function languageLabel(snapshot: WorkbenchState): string {
   }[snapshot.status.languageStatus]
 }
 
+/** Room for the digits of a position. It only changes in long files and lines. */
+function digitsOf(cursor: { line: number; column: number } | null | undefined): number {
+  if (!cursor) return 0
+  return Math.max(4, `${cursor.line}`.length) + Math.max(2, `${cursor.column}`.length)
+}
+
 /** `agentDock` receives the slot the agent activity pill morphs out of. */
 export function ShellStatusBar(props: {
   state: WorkbenchState
@@ -309,7 +315,7 @@ export function ShellStatusBar(props: {
           />
         </Show>
         <Show when={snapshot().status.cursor}>
-          <span class={s.cursor}>
+          <span class={s.cursor} style={{ '--salp-digits': digitsOf(snapshot().status.cursor) }}>
             {`Ln ${snapshot().status.cursor?.line}, Col ${snapshot().status.cursor?.column}`}
           </span>
         </Show>
