@@ -106,7 +106,7 @@ export function codeLens(view: EditorView, source: LensSource) {
     lastLayout = -1
   const draw = () => {
     const { vertical, horizontal } = view
-    if (!pool.length && !marks.length) return
+    if (!pool.length && !marks.length) return void (lastLayout = layout.version)
     // DOM rows move with native scrolling. A sticky GPU canvas advances only
     // when it draws, so move the entire lens layer on that same frame.
     layer.style.transform = view.renderer ? 'translateY(' + -vertical.position + 'px)' : ''
@@ -167,7 +167,6 @@ export function codeLens(view: EditorView, source: LensSource) {
     dirty = !result
     if (!result) return
     const { lines, positions } = result
-    if (!lines.length && !marks.length) return
     // Only the first dense result needs speculative space to anchor jumps.
     const isFirst = !marks.length && lines.length > 1
     layout.fixedBlocks(0, layout.lineCount, lines, isFirst ? height() : undefined)
@@ -179,10 +178,8 @@ export function codeLens(view: EditorView, source: LensSource) {
       while (lines[j]! < found.to[i]!) j++
       if (lines[j] === found.to[i]) next[j] = bare[found.value[i]!]!
     }
-    const isSame =
-      lastLayout === layout.version &&
-      found.length === lines.length &&
-      positions.every((position, i) => position === found.from[i])
+    // Lines that stay where they were in the last frame need no other one for their lenses.
+    const isPlaced = lastLayout === layout.version
     // Without a frame since the last edit, the places of the buttons are outdated.
     for (const slot of pool)
       slot.mark = lastLayout < 0 ? -1 : lines.indexOf(model.text.lineAt(slot.position))
@@ -191,9 +188,9 @@ export function codeLens(view: EditorView, source: LensSource) {
     // A single file-level lens at offset zero stays above the document.
     pinned = positions.length === 1 && positions[0] === 0
     marks.set(positions, positions)
-    if (isSame) return refresh()
     lastLayout = -1
-    view.requestRender()
+    if (isPlaced) draw()
+    else view.requestRender()
   })
   const render = view.onRendered(draw)
   const changed = model.subscribe(({ before, after, changes }) => {
@@ -218,7 +215,11 @@ export function codeLens(view: EditorView, source: LensSource) {
   })
   observer.observe(view.dom)
   const cancel = afterPaint(() => {
-    if (!dirty) load(0)
+    if (!dirty) {
+      // The view was drawn before anyone asked for lenses.
+      lastLayout = layout.version
+      load(0)
+    }
     return load
   })
   function current() {

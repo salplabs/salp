@@ -67,6 +67,49 @@ it('reserves fixed rows, resolves just a window, preserves the anchor and reuses
   }
 })
 
+it.each([[[]], [[3]]])('needs no frame for the first lenses without a label: %j', async found => {
+  stubPage()
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  const { model, view } = createEditor('word\n'.repeat(100))
+  await vi.advanceTimersByTimeAsync(100)
+  let frames = 0
+  view.onRendered(() => frames++)
+  const lines = Int32Array.from(found)
+  const places = vi.fn(async () => ({ lines, positions: lines.map(line => line * 5), ids: lines }))
+  let count = 0
+  const lens = codeLens(view, {
+    places,
+    counts: async ids => ids.map(() => count),
+    label: String,
+    open: vi.fn()
+  })
+  const buttons = () => view.blockLayer.querySelectorAll('button:not(:empty)').length
+  try {
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(places).toHaveBeenCalledOnce()
+    expect(frames).toBe(0)
+    expect(buttons()).toBe(0)
+    // A label needs room, and so a frame.
+    count = 2
+    lens.refresh()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(buttons()).toBe(lines.length)
+    expect(frames > 0).toBe(lines.length > 0)
+  } finally {
+    lens.dispose()
+    view.dispose()
+    model.dispose()
+    vi.useRealTimers()
+  }
+})
+
 it('draws again after an edit only if the lenses are elsewhere', async () => {
   stubPage()
   vi.useFakeTimers()
