@@ -7,7 +7,8 @@ import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import {
   createAudioSession,
   createDiffSession,
-  createFileSession
+  createFileSession,
+  createSessionTools
 } from '~/workbench/editor/editorSessionFactories'
 import { createServerPreviewSession } from '~/features/serverPreview/serverPreviewSession'
 import { createTextureSession } from '~/features/texture/textureSession'
@@ -530,6 +531,21 @@ describe('editor session factories', () => {
 
     expect(writes).toContain('RP/animations/cow.animation.json')
     animationDocument.release()
+    resources.clear()
+  })
+
+  it('lets a JSON file that may be empty be emptied again', async () => {
+    const resources = new EditorResourceRegistry()
+    const { sourceResource } = createSessionTools({
+      tab: createFileTab({ path: 'curves.json', documentId: 'curves' }),
+      resources,
+      services: { readExternalText: async () => '' }
+    })
+    const { resource } = sourceResource('curves.json', 'json', { allowEmpty: true })
+    await resource.flush()
+    expect(await resource.commit('{}')).toBe(true)
+    expect(await resource.commit('')).toBe(true)
+    expect(resource.snapshot()).toMatchObject({ source: '', error: null, parsed: null })
     resources.clear()
   })
 })

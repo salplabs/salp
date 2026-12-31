@@ -61,6 +61,7 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
           load: () => (load ?? readExternalText)(currentPath),
           revert: () => (revert ?? readExternalText)(currentPath),
           optional,
+          allowEmpty,
           services: {
             previewEdit: services.previewEdit,
             publishOverlay: (path, source, dirty) => services.publishOverlay?.(path, source, dirty),
