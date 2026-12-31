@@ -11,7 +11,7 @@
 
 use std::ops::Range;
 
-use crate::Trivia;
+use crate::{CommentKind, Trivia};
 
 /// What every ignore comment contains.
 const IGNORE_MARKER: &str = "salp-ignore";
@@ -307,9 +307,15 @@ impl<'a> Ignores<'a> {
                         .clone()
                 });
                 let list = listed.trim_end_matches(is_ecmascript_line_break);
+                let mut list_end = keyword.end + list.len();
+                // Some parsers leave out the white space that ends a comment.
+                if comment.kind == CommentKind::Line && list_end == comment.span.end as usize {
+                    let rest = &source[list_end..];
+                    list_end += rest.len() - rest.trim_start_matches([' ', '\t']).len();
+                }
                 ignores.keywords.push(Keyword {
                     range: keyword.clone(),
-                    list: keyword.end..keyword.end + list.len(),
+                    list: keyword.end..list_end,
                     line: covers.clone(),
                 });
                 let mut push = |rule, range| {

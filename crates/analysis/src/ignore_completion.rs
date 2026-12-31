@@ -90,10 +90,12 @@ pub(crate) fn ignore_completion(
                 .filter(|rule| !slot.others.contains(&rule.as_str()));
             let items = rules.map(|rule| {
                 let description = languages.rule_description(&rule).unwrap_or_default();
-                // A group can hide more than intended, so it comes last.
+                // What rules of extensions report is not known here, but they
+                // are few. A group can hide more than intended, so it is last.
                 let order = match () {
                     () if reported.contains(&rule) => 0,
-                    () if !rule.ends_with('*') => 1,
+                    () if rule.ends_with('*') => 3,
+                    () if !rule.starts_with("std/") => 1,
                     () => 2,
                 };
                 CompletionItem {
@@ -219,6 +221,14 @@ mod tests {
             assert!(items.contains(&(rule.into(), line)), "{path}: {items:?}");
             let named = |(label, _): &(String, String)| label == "std/schema/deprecated";
             assert!(!items.iter().any(named), "{path}");
+            for before in ["salp-ignore ", "salp-ignore-file std/lang/bom, "] {
+                for end in ["\n", "\r\n"] {
+                    let source = format!("{marker} {before}|{end}{rest}");
+                    let items = complete(path, language, &source);
+                    let line = format!("{marker} {before}{rule}");
+                    assert!(items.contains(&(rule.into(), line)), "{source}");
+                }
+            }
         }
     }
 
@@ -302,10 +312,11 @@ mod tests {
         for rule in ["todo/no-todo", "todo/*"] {
             assert!(items.iter().any(|(label, _)| label == rule), "{items:?}");
         }
+        assert_eq!(items[0].0, "todo/no-todo");
         // The comment's own problems are no reason to ignore them.
         let source = "// salp-ignore-file missing/rule, |\n{}";
         let items = complete_in(&mut analysis, "b.json", "jsonc", source);
-        assert_eq!(items[0].0, "std/asset/unreferenced");
+        assert_eq!(items[0].0, "todo/no-todo");
         let description = analysis.languages.rule_description("todo/no-todo");
         assert_eq!(description.as_deref(), Some("No TODO."));
     }
