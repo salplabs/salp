@@ -3997,6 +3997,34 @@ mod startup_snapshots {
         assert_eq!(host.saves(), 2, "the changed file needs fresh diagnostics");
     }
 
+    /// The smallest guest that loads. Those of other `builds` do the same.
+    fn language_guest(build: u8) -> Vec<u8> {
+        let mut guest = b"\0asm\x01\0\0\0".to_vec();
+        let mut section = |id: u8, content: &[u8]| {
+            guest.extend([id, content.len() as u8]);
+            guest.extend(content);
+        };
+        // `() -> i32`, `(i32) -> i32` and `(i32, i32, i32) -> i32`.
+        section(
+            1,
+            b"\x03\x60\0\x01\x7f\x60\x01\x7f\x01\x7f\x60\x03\x7f\x7f\x7f\x01\x7f",
+        );
+        section(3, b"\x03\0\x01\x02");
+        section(5, b"\x01\0\x01");
+        section(
+            7,
+            b"\x04\x06memory\x02\0\x10salp_abi_version\0\0\x0asalp_alloc\0\x01\x09salp_call\0\x02",
+        );
+        // Each returns a number: the first the ABI version.
+        section(
+            10,
+            b"\x03\x04\0\x41\x06\x0b\x04\0\x41\0\x0b\x04\0\x41\0\x0b",
+        );
+        // A custom section, which nothing reads.
+        section(0, &[1, b'n', build]);
+        guest
+    }
+
     /// A manifest names its guest, but does not change when that is rebuilt.
     #[tokio::test]
     async fn the_next_start_checks_the_project_again_after_a_language_guest_changed() {
@@ -4006,14 +4034,14 @@ mod startup_snapshots {
         fs::write(extension.join("manifest.json"), language_manifest("demo")).unwrap();
         // `language_manifest` calls its guest this.
         let guest = extension.join("missing.wasm");
-        fs::write(&guest, "old").unwrap();
+        fs::write(&guest, language_guest(b'a')).unwrap();
         start(&host).await;
         assert_next_start_checks_nothing(&host, dir.path()).await;
-        // Of the same size, so that only its time tells them apart.
-        fs::write(&guest, "new").unwrap();
-        let rebuilt = std::time::SystemTime::now() + Duration::from_secs(60);
+        // Of the same size and time, so that only its bytes tell them apart.
+        let built = guest.metadata().unwrap().modified().unwrap();
+        fs::write(&guest, language_guest(b'b')).unwrap();
         let file = fs::File::options().write(true).open(&guest).unwrap();
-        file.set_modified(rebuilt).unwrap();
+        file.set_modified(built).unwrap();
         start(&host).await;
         assert_eq!(host.saves(), 2, "the project is checked again");
     }

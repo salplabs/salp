@@ -3,6 +3,7 @@
 //! Open is config-only; pack indexing runs on a background host worker and
 //! installs through the mutation Actor so initialize/completions stay responsive.
 
+use std::fmt::Write;
 use std::sync::Arc;
 #[cfg(feature = "build")]
 use std::sync::Mutex;
@@ -63,28 +64,6 @@ pub(super) async fn seed_stamps(
         stamps.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     }
     (stamps.len() == files.len()).then_some(stamps)
-}
-
-/// The part of the startup snapshot's key for the project's extensions: their
-/// manifests, and the size and time of the language guests, which can be
-/// rebuilt without a new manifest. Take it before the guests are loaded, so
-/// that one replaced in between gives the next start another key.
-pub(super) async fn extensions_key(
-    fs: &dyn salp_fs::ProjectFs,
-    manifests: &ExtensionManifests,
-) -> String {
-    use std::fmt::Write;
-
-    let mut key = manifests.fingerprint();
-    let guests = (manifests.entries.iter())
-        .flat_map(|manifest| manifest.languages())
-        .map(|(_, path)| path)
-        .collect::<Vec<_>>();
-    if !guests.is_empty() {
-        let stamps = WorkspaceStartupSnapshot::collect_stamps(fs, &guests).await;
-        let _ = write!(key, "{stamps:?}");
-    }
-    key
 }
 
 pub(super) struct SessionHandles {
@@ -424,13 +403,12 @@ impl LanguageSessions {
                             .ok()
                             .and_then(|data| data.bundle_digest_hex())
                             .unwrap_or_default();
-                        let extensions_key = extensions_key(seed_fs.as_ref(), &manifests).await;
                         let snapshot_key = WorkspaceStartupSnapshot::key_for_workspace(
                             env!("CARGO_PKG_VERSION"),
                             &bedrock_digest,
                             &seed_uri,
                             &config_source,
-                            &extensions_key,
+                            &manifests.fingerprint(),
                         );
                         let mut cached_inputs = None;
                         if let Some(cached) = WorkspaceStartupSnapshot::load_from(
@@ -484,7 +462,7 @@ impl LanguageSessions {
                         )
                         .await
                         .map_err(crate::error::workspace)?;
-                        let inputs = WorkspaceStartupSnapshot::fingerprint_inputs(
+                        let mut inputs = WorkspaceStartupSnapshot::fingerprint_inputs(
                             snapshot.files.iter().map(|file| {
                                 (
                                     file.path.as_str(),
@@ -507,6 +485,8 @@ impl LanguageSessions {
                             &mut |extension| seed_progress.compiling(extension),
                         )
                         .await;
+                        // A guest can be rebuilt without a new manifest.
+                        let _ = write!(inputs, ":{:016x}", languages.fingerprint());
                         seed_actor
                             .call(move |state| {
                                 Box::pin(async move {
