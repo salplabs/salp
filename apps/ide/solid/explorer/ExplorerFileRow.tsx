@@ -39,14 +39,17 @@ type Look = {
 
 type Decorations = ReturnType<Explorer['decorations']>
 
-function readLook({ path, kind }: ExplorerEntryRow, decorations: Decorations): Look {
-  const { problems, git, agentChanged, unused, dirty, cut } = decorations
+function readLook(
+  { path, kind }: ExplorerEntryRow,
+  { problems, git, unused, cut }: Decorations,
+  { agentPaths, dirtyPaths }: Explorer
+): Look {
   return {
     problem: problems.get(path),
     git: lookupGitDecoration(git, path, kind),
-    agentChanged: agentChanged.has(path),
+    agentChanged: !!agentPaths[path],
     unused: kind === 'file' ? unused?.get(path) : undefined,
-    dirty: dirty.has(path),
+    dirty: !!dirtyPaths[path],
     cut: !!cut?.has(path)
   }
 }
@@ -89,7 +92,9 @@ export function ExplorerFileRow(props: {
   )
   // One memo for everything around the name: publishing decorations changes few rows, and the
   // others end here.
-  const look = createMemo(() => readLook(props.row, props.decorations), { equals: sameLook })
+  const look = createMemo(() => readLook(props.row, props.decorations, props.explorer), {
+    equals: sameLook
+  })
   const marks = createMemo(() => {
     const { agentChanged, unused, problem, git, dirty } = look()
     return agentChanged || unused !== undefined || !!problem || !!git || dirty

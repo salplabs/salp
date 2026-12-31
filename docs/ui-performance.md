@@ -179,7 +179,7 @@ Moving the caret updates only the caret position, and a build tick only the elap
 - Timelines and curves of the model studio read the playhead from a getter of its own. Before, each step of it built all rows again and compared them.
 - Playheads and clocks move ten times per second. A change of the page costs more than a millisecond per frame, wherever it is, so moving them with every frame would double the cost of playing. A transform on a layer of its own did not make it cheaper.
 
-Switching the sidebar view moves the two views and updates nothing in the hidden ones. Typing and opening files changes nothing in a hidden explorer but the number next to Open Editors.
+Switching the sidebar view moves the two views and updates nothing in the hidden ones. Typing and opening files changes nothing in a hidden explorer but the number next to Open Editors and the marks of the file itself.
 
 ### 7. Quiet when idle — done, except for WebKit
 

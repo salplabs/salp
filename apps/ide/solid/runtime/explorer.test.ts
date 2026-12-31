@@ -14,6 +14,7 @@ import { createExplorerClipboardStore } from '../../app/utils/explorerClipboard'
 import type { SavedTabGroups } from '../../app/workbench/editor/useSavedTabGroups'
 import type { SavedTabGroup } from '../../app/workbench/editor/savedTabGroups'
 import type { MenuItem } from '@salpland/ui'
+import { followChanges } from '../testState'
 import { createExplorer } from './explorer'
 
 // The app installs contributions and a worker during bootstrap; this controller test needs neither.
@@ -297,6 +298,7 @@ function fixture() {
     activePath,
     shown,
     editors,
+    touched,
     problems,
     closeEditors,
     setClipboardTarget,
@@ -410,9 +412,8 @@ describe('the Explorer', () => {
     })
     const decorations = test.explorer.decorations()
     expect(decorations.problems.get('BP/one.json')).toEqual({ count: 2, severity: 1 })
-    expect(decorations.agentChanged.has('BP/one.json')).toBe(true)
-    expect(decorations.agentChanged.has('BP')).toBe(true)
-    expect(decorations.dirty.has('BP/one.json')).toBe(true)
+    expect({ ...test.explorer.agentPaths }).toEqual({ 'BP/one.json': true, BP: true })
+    expect({ ...test.explorer.dirtyPaths }).toEqual({ 'BP/one.json': true })
     expect(decorations.unused!.get('BP/two.json')).toBe('No file in the project references it.')
     const rows = test.explorer.rows()
     test.problems[1](() => new Map([['BP/one.json', { severity: 2, count: 5 }]]))
@@ -443,6 +444,34 @@ describe('the Explorer', () => {
       side: true,
       preserveFocus: false
     })
+  })
+
+  it('reaches only the rows of the files that got unsaved or that the agent changed', async () => {
+    const test = fixture()
+    await loaded(test)
+    const { dirtyPaths, agentPaths, decorations } = test.explorer
+    const row = (path: string) => ({
+      get dirty() {
+        return dirtyPaths[path]
+      },
+      get agent() {
+        return agentPaths[path]
+      }
+    })
+    const changed = await followChanges({
+      one: row('BP/one.json'),
+      two: row('BP/two.json'),
+      folder: row('BP'),
+      decorations
+    })
+    expect(
+      await changed(() =>
+        test.editors[1](editors => editors.map(editor => ({ ...editor, dirty: true })))
+      )
+    ).toEqual(['two.dirty'])
+    expect(await changed(() => test.touched[1](['BP/one.json', 'BP/two.json']))).toEqual([
+      'two.agent'
+    ])
   })
 
   it('follows the active tab only while it shows, and catches up when it does', async () => {

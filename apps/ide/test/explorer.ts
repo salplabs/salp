@@ -44,12 +44,12 @@ export function testExplorer(values: () => ExplorerValues, actions: Actions = {}
       pending: false,
       error: null,
       activePaths: {},
+      dirtyPaths: {},
+      agentPaths: {},
       decorations: {
-        dirty: new Set(),
         cut: null,
         problems: new Map(),
         git: { files: new Map(), directories: new Map(), untrackedRoots: [] },
-        agentChanged: new Set(),
         unused: new Map()
       },
       revealRequest: null,
@@ -86,6 +86,13 @@ export function testExplorer(values: () => ExplorerValues, actions: Actions = {}
         selection: []
       })
     },
-    ['activePaths', 'featureGroups', 'vanillaImport', 'duplicateFeature']
+    [
+      'activePaths',
+      'dirtyPaths',
+      'agentPaths',
+      'featureGroups',
+      'vanillaImport',
+      'duplicateFeature'
+    ]
   )
 }

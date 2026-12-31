@@ -48,6 +48,15 @@ const sameValues = (left: readonly unknown[], right: readonly unknown[]) =>
 const editorKey = (editor: SidebarOpenEditor) => `${editor.groupId}:${editor.tabId}`
 export type Explorer = ReturnType<typeof createExplorer>
 
+/** Looks paths up one by one, so that a change only reaches the rows of those that come or go. */
+function byPath(read: () => Iterable<string>) {
+  return createProjection<Record<string, true>>(draft => {
+    const paths = new Set(read())
+    for (const path in draft) if (!paths.has(path)) delete draft[path]
+    for (const path of paths) draft[path] = true
+  }, {})
+}
+
 /** What the Explorer reads and does. The tree, its commands and the documents keep owning their state. */
 export function createExplorer(options: {
   host: SidebarHost
@@ -168,14 +177,14 @@ export function createExplorer(options: {
   /** The tab changed, or did while the Explorer was hidden, and the tree has yet to go there. */
   const isBehind = () => !!host.activePath && active().path !== host.activePath
   let focusOnArrival = false
-  /** By path, so that another tab only reaches the row that it leaves and the one that it enters. */
-  const activePaths = createProjection<Record<string, boolean>>(draft => {
+  const activePaths = byPath(() => {
     const { path } = active()
-    for (const other in draft) if (other !== path) delete draft[other]
-    if (path) draft[path] = true
-  }, {})
-  const gitIndex = createMemo(() => indexGitDecorations(host.gitStatus?.entries ?? []))
-  const agentTouched = createMemo(() => {
+    return path ? [path] : []
+  })
+  const dirtyPaths = byPath(() =>
+    host.openEditors.filter(editor => editor.dirty).map(editor => editor.path)
+  )
+  const agentPaths = byPath(() => {
     const paths = new Set<string>()
     for (const path of options.touchedPaths?.() ?? []) {
       paths.add(path)
@@ -185,20 +194,12 @@ export function createExplorer(options: {
     }
     return paths
   })
-  // The open editors also change with the active tab, which must not reach every row.
-  const dirtyPaths = createMemo(
-    () => new Set(host.openEditors.filter(editor => editor.dirty).map(editor => editor.path)),
-    {
-      equals: (left, right) => left.size === right.size && [...left].every(path => right.has(path))
-    }
-  )
-  // Every row on screen reads all of it, so one value is cheaper to follow than six.
+  const gitIndex = createMemo(() => indexGitDecorations(host.gitStatus?.entries ?? []))
+  // These change as a whole, and every row on screen reads all of them, so they are one value.
   const decorations = createMemo(() => ({
-    dirty: dirtyPaths(),
     cut: actions.cutPaths(),
     problems: host.problems,
     git: gitIndex(),
-    agentChanged: agentTouched(),
     unused: host.unusedFiles
   }))
 
@@ -397,6 +398,8 @@ export function createExplorer(options: {
     dismissError: () => void setError(null),
     resolveIcon,
     activePaths,
+    dirtyPaths,
+    agentPaths,
     decorations,
     focused,
     setFocused,
