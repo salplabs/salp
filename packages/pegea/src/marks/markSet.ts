@@ -155,20 +155,17 @@ export class MarkSet {
   /**
    * Replaces the marks that start in part of the text, for answers about that part only. The new
    * ones have to be sorted and start in it as well. As long as they fit, only the chunks there are
-   * written again.
+   * written again. The same marks as before change nothing, so that nobody draws again.
    */
   replace(from: number, to: number, marks: MarkBuffer): void {
-    if (!this.#chunks)
-      return this.#fill(
-        marks.from,
-        marks.to,
-        marks.value,
-        marks.length,
-        marks.length <= CHUNK ? CHUNK : ROOMY
-      )
+    if (!this.#chunks) {
+      const perChunk = marks.length <= CHUNK ? CHUNK : ROOMY
+      if (marks.length) this.#fill(marks.from, marks.to, marks.value, marks.length, perChunk)
+      return
+    }
     const first = Math.max(0, this.chunkFrom(from) - 1)
     const end = Math.max(first + 1, this.chunkFrom(to))
-    this.#merge(first, end, from, to, marks)
+    if (this.#merge(first, end, from, to, marks)) return
     const { length } = merged
     if (length > (end - first) * CHUNK) {
       this.#merge(0, this.#chunks, from, to, marks)
@@ -192,9 +189,14 @@ export class MarkSet {
     }
   }
 
-  /** Collects the marks of some chunks, with those in part of the text replaced by others. */
-  #merge(first: number, end: number, from: number, to: number, marks: MarkBuffer): void {
+  /**
+   * Collects the marks of some chunks, with those in part of the text replaced by others. Returns
+   * whether the others are the same.
+   */
+  #merge(first: number, end: number, from: number, to: number, marks: MarkBuffer): boolean {
     merged.clear()
+    /** How many are the same so far, or -1. */
+    let same = 0
     let isInserted = false
     const insert = () => {
       isInserted = true
@@ -206,12 +208,23 @@ export class MarkSet {
       let at = chunk * CHUNK * FIELDS
       for (const last = at + this.counts[chunk]! * FIELDS; at < last; at += FIELDS) {
         const start = base + this.marks[at]!
-        if (start >= from && start < to) continue
+        if (start >= from && start < to) {
+          if (same >= 0)
+            same =
+              same < marks.length &&
+              marks.from[same] === start &&
+              marks.to[same] === base + this.marks[at + 1]! &&
+              marks.value[same] === this.marks[at + 2]
+                ? same + 1
+                : -1
+          continue
+        }
         if (start >= to && !isInserted) insert()
         merged.push(start, base + this.marks[at + 1]!, this.marks[at + 2]!)
       }
     }
     if (!isInserted) insert()
+    return same === marks.length
   }
 
   /** Moves the marks along with the text. Marks whose text was deleted disappear. */
