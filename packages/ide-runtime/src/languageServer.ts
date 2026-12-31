@@ -31,7 +31,17 @@ export type LanguageServerConnection = LspRequestConnection &
     dispose: () => Promise<void>
   }
 
+/** Opening failed, and so did ending what it had started: a worker may still run. */
+export class LanguageServerReleaseError extends AggregateError {
+  override name = 'LanguageServerReleaseError'
+}
+
 export type OpenLanguageServerOptions = {
+  /**
+   * Nobody wants this server any more. The opening then ends what it started and settles without
+   * waiting for the host. Once the connection is there, `dispose` ends it.
+   */
+  signal?: AbortSignal
   /** Stable workspace root URI. Generated when omitted. */
   rootUri?: string
   /** Native absolute path (Tauri) or directory handle (web). */

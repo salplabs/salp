@@ -15,11 +15,12 @@ import type { EditorDocument } from '@salplabs/pegea/document'
 import type { IdeLanguageClient, LspWorkDoneProgress } from '~/workbench/lsp/ideLanguageClient'
 import { isLspScratchUri } from '~/workbench/lsp/lspScratch'
 import {
+  LanguageServerReleaseError,
   openLanguageServer,
   type LanguageServerConnection,
   type OpenedProject
 } from '@salplabs/ide-runtime/browser'
-import { assertPhase, createGenerationGate, phaseAllows } from '@salplabs/task-queue'
+import { assertPhase, createGenerationGate, phaseAllows, untilAborted } from '@salplabs/task-queue'
 import { ProblemTable } from '~/utils/problemTable'
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
 import { isProjectTypesPath } from '@salplabs/ide-runtime/protocol'
@@ -222,8 +223,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   let pendingReady: ReturnType<typeof Promise.withResolvers<ReadyConnection>> | null = null
   let logSnapshot: readonly LanguageServiceLogEntry[] = []
   let indexingSnapshot: LanguageServiceIndexing | null = null
+  /** What is still ending. Rejects if something could not be released. */
   const releases = new Set<Promise<void>>()
-  const openings = new Set<Promise<LanguageServerConnection | null>>()
+  /** Ends the server that is opening. A new one only opens once this one is gone. */
+  let opening: AbortController | null = null
 
   function setPhase(next: LanguageConnectionPhase, event: string) {
     const phase = transitionConnection(status[0](), next, event)
@@ -311,7 +314,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     if (resetAttempts) recoveryAttempt = 0
   }
 
+  /** Ends the server, also one that is still opening, and fails only if that failed. */
   async function disposeCurrent() {
+    opening?.abort()
+    opening = null
     const previousClient = ownedClient
     const previousConnection = ownedConnection
     ownedClient = null
@@ -340,10 +346,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       releases.add(release)
     }
     const current = [...releases]
-    const currentOpenings = [...openings]
-    const results = await Promise.allSettled([...current, ...currentOpenings])
+    const results = await Promise.allSettled(current)
     for (const release of current) releases.delete(release)
-    for (const opening of currentOpenings) openings.delete(opening)
     const failures = results.flatMap(result =>
       result.status === 'rejected' ? [result.reason] : []
     )
@@ -389,7 +393,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     error[1](() => `Language server stopped responding (${detail}). Reconnecting…`)
     // Detach the failed client immediately. Leaving it attached during the
     // reconnect backoff lets viewport features keep issuing requests to an
-    // already-evicted native session and produces a cascade of timeouts.
+    // already-evicted native session and produces a cascade of failures.
     void disposeCurrent().catch(cause => {
       if (!connectGate.isCurrent(recoveryGeneration)) return
       clearRecovery(false)
@@ -430,6 +434,64 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     }
   }
 
+  /**
+   * Opens a server and makes it `ownedConnection`. Until then `disposeCurrent()` ends it, and
+   * doesn't wait for a host that never answers.
+   */
+  async function openServer(
+    project: OpenedProject,
+    generation: number,
+    clientModule: Promise<unknown>
+  ): Promise<LanguageServerConnection> {
+    const current = new AbortController()
+    opening = current
+    const { signal } = current
+    const opened = (async () => {
+      const lsp = await openLanguageServer({
+        projectId: project.id,
+        projectPath: project.origin === 'native' ? project.locationKey : undefined,
+        directoryHandle: project.directoryHandle,
+        signal,
+        onConnectionError: cause => scheduleRecovery(project, generation, cause),
+        onBusy: isBusy => {
+          if (connectGate.isCurrent(generation)) busy[1](isBusy)
+        }
+      })
+      try {
+        await untilAborted(clientModule, signal)
+        signal.throwIfAborted()
+      } catch (cause) {
+        try {
+          await lsp.dispose()
+        } catch (releaseCause) {
+          throw new LanguageServerReleaseError(
+            [cause, releaseCause],
+            'Language service connection and disposal failed',
+            { cause }
+          )
+        }
+        throw cause
+      }
+      ownedConnection = lsp
+      return lsp
+    })()
+    // An opening that fails otherwise is no concern of the server that replaces it.
+    const released = opened.then(
+      () => {},
+      cause => {
+        if (cause instanceof LanguageServerReleaseError) throw cause
+      }
+    )
+    void released.catch(() => undefined)
+    releases.add(released)
+    try {
+      return await opened
+    } finally {
+      releases.delete(released)
+      if (opening === current) opening = null
+    }
+  }
+
   /** Internal connect path; bindProject and reconnect choose the mode. */
   async function openConnection(project: OpenedProject, mode: 'connect' | 'recover') {
     const recovering = mode === 'recover'
@@ -449,48 +511,14 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       recovering ? 'Reconnecting to the language server…' : 'Connecting to the language server…'
     )
     try {
-      // Load the client module in parallel with the handshake. The opening owns
-      // the connection until both settle, so a stale generation or a failed
-      // import disposes it here and disposeCurrent() can wait on it.
+      // Load the client module in parallel with the handshake.
       const clientModule = import('~/workbench/lsp/ideLanguageClient')
       void clientModule.catch(() => undefined)
       await disposeCurrent()
       if (!connectGate.isCurrent(generation)) return
-      const opening = openLanguageServer({
-        projectId: project.id,
-        projectPath: project.origin === 'native' ? project.locationKey : undefined,
-        directoryHandle: project.directoryHandle,
-        onConnectionError: cause => scheduleRecovery(project, generation, cause),
-        onBusy: isBusy => {
-          if (connectGate.isCurrent(generation)) busy[1](isBusy)
-        }
-      }).then(async lsp => {
-        try {
-          await clientModule
-        } catch (cause) {
-          await lsp.dispose()
-          throw cause
-        }
-        if (!connectGate.isCurrent(generation)) {
-          await lsp.dispose()
-          return null
-        }
-        return lsp
-      })
-      openings.add(opening)
-      let lsp: LanguageServerConnection | null
-      try {
-        lsp = await opening
-      } finally {
-        openings.delete(opening)
-      }
-      if (!lsp) return
+      const lsp = await openServer(project, generation, clientModule)
       const { IdeLanguageClient } = await clientModule
-      if (!connectGate.isCurrent(generation)) {
-        await lsp.dispose()
-        return
-      }
-      ownedConnection = lsp
+      if (!connectGate.isCurrent(generation)) return
 
       // Do not wait for the workspace seed here: the editor connects as soon
       // as the protocol handshake completes so bundled-schema completions and

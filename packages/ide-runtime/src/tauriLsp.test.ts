@@ -68,6 +68,31 @@ describe('desktop language session', () => {
     expect(calls(invoke, 'disposeSession')).toHaveLength(1)
   })
 
+  it('does not wait for a superseded session, and ends it when it arrives', async () => {
+    const arrival = Promise.withResolvers<void>()
+    const invoke = service({
+      openSession: async () => {
+        await arrival.promise
+        return {
+          domain: 'language',
+          response: { type: 'sessionOpened', sessionId: 'late', rootUri: 'file:///workspace' }
+        }
+      }
+    })
+    const superseded = new AbortController()
+    const opening = openTauriLanguageServer(
+      { projectPath: '/workspace', signal: superseded.signal },
+      client(invoke)
+    )
+    await vi.waitFor(() => expect(calls(invoke, 'openSession')).toHaveLength(1))
+    superseded.abort()
+    await expect(opening).rejects.toMatchObject({ name: 'AbortError' })
+    expect(calls(invoke, 'disposeSession')).toHaveLength(0)
+    arrival.resolve()
+    await vi.waitFor(() => expect(calls(invoke, 'disposeSession')).toHaveLength(1))
+    expect(calls(invoke, 'disposeSession')[0]![0].request).toMatchObject({ sessionId: 'late' })
+  })
+
   it('becomes ready after the workspace seed and then awaits background messages', async () => {
     let finishSeed!: () => void
     const seed = new Promise<void>(resolve => {

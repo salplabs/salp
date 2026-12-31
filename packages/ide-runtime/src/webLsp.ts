@@ -2,9 +2,10 @@ import { deliverBedrockDataToWorker } from './bedrockDataShare'
 import { shareWorkspaceWasmWithWorker } from './wasmModuleShare'
 import { registerActiveLanguageWorkerClient } from './languageOps'
 import { STORAGE_AREAS, type Request } from '@salplabs/protocol'
+import { untilAborted } from '@salplabs/task-queue'
 import type { LanguageServerConnection, OpenLanguageServerOptions } from './languageServer'
 import { initializeParams } from '@salplabs/pegea-lsp/protocol'
-import { LANGUAGE_INITIALIZATION } from './languageServer'
+import { LANGUAGE_INITIALIZATION, LanguageServerReleaseError } from './languageServer'
 import { closed, openLanguageSession, type LanguageSession } from './languageSession'
 import { decodeBatch } from './lspBinary'
 import { portLink } from './lspPort'
@@ -183,6 +184,8 @@ type PrebootEntry = {
   setHandlers: (handlers: Pick<OpenLanguageServerOptions, 'onConnectionError' | 'onBusy'>) => void
   activateSharedClient: () => void
   cancelExpiry: () => void
+  /** Ends the worker, whether it has answered or not. */
+  discard: () => void
 }
 
 let prebooted: PrebootEntry | null = null
@@ -191,7 +194,7 @@ let prebooted: PrebootEntry | null = null
  * Start a web LSP worker early (at `t = 0`, before the Solid shell finishes
  * downloading/mounting). The subsequent `openWebLanguageServer` call claims
  * this live session in 0 ms if the restored project matches. Unclaimed workers
- * are disposed automatically after `PREBOOT_UNCLAIMED_TTL_MS`.
+ * end after `PREBOOT_UNCLAIMED_TTL_MS`, even if they never answered.
  */
 export function startPrebootWebLanguageServer(
   projectId: string,
@@ -203,10 +206,12 @@ export function startPrebootWebLanguageServer(
   let deferredError: Error | null = null
   let registerShared: (() => void) | undefined
   let sharedRequested = false
+  const unwanted = new AbortController()
   const promise = openWebLanguageServerInternal(
     {
       projectId,
       directoryHandle,
+      signal: unwanted.signal,
       onConnectionError: error => {
         if (errorHandler) errorHandler(error)
         else deferredError = error
@@ -220,10 +225,14 @@ export function startPrebootWebLanguageServer(
       }
     }
   )
+  const discard = () => {
+    unwanted.abort()
+    void promise.then(conn => conn.dispose()).catch(() => {})
+  }
   const expiryTimer = setTimeout(() => {
     if (prebooted?.promise !== promise) return
     prebooted = null
-    void promise.then(conn => conn.dispose()).catch(() => {})
+    discard()
   }, PREBOOT_UNCLAIMED_TTL_MS)
   promise.catch(() => {
     clearTimeout(expiryTimer)
@@ -247,7 +256,8 @@ export function startPrebootWebLanguageServer(
     },
     cancelExpiry() {
       clearTimeout(expiryTimer)
-    }
+    },
+    discard
   }
 }
 
@@ -259,6 +269,8 @@ export function startPrebootWebLanguageServer(
 export async function openWebLanguageServer(
   options: OpenLanguageServerOptions & { projectId: string }
 ): Promise<LanguageServerConnection> {
+  const { signal } = options
+  signal?.throwIfAborted()
   if (prebooted) {
     const entry = prebooted
     prebooted = null
@@ -266,13 +278,17 @@ export async function openWebLanguageServer(
     if (entry.projectId === options.projectId) {
       entry.setHandlers(options)
       entry.activateSharedClient()
+      signal?.addEventListener('abort', entry.discard, { once: true })
       try {
         return await entry.promise
-      } catch {
+      } catch (cause) {
+        if (signal?.aborted) throw cause
         // Fall through to a fresh connection if preboot failed.
+      } finally {
+        signal?.removeEventListener('abort', entry.discard)
       }
     } else {
-      void entry.promise.then(conn => conn.dispose()).catch(() => {})
+      entry.discard()
     }
   }
   return openWebLanguageServerInternal(options)
@@ -305,8 +321,7 @@ async function openWebLanguageServerInternal(
   let installing: AbortController | null = null
   const client = createServiceClient({
     invoke: async (request, signal) => {
-      // Wait before starting a read's transport deadline. An aborted query
-      // leaves immediately and never sends its frame after the install.
+      // An aborted query leaves immediately and never sends its frame after the install.
       while (installing && needsVanillaPack(request)) {
         signal?.throwIfAborted()
         // All waiters listen directly so a cancellable read keeps its
@@ -353,8 +368,12 @@ async function openWebLanguageServerInternal(
     registerShared()
   }
 
+  // Ending the worker rejects what it still owes.
+  const { signal } = options
+  const end = () => void channel.terminate()
+  signal?.addEventListener('abort', end, { once: true })
   try {
-    const handle = await options.directoryHandle
+    const handle = await untilAborted(Promise.resolve(options.directoryHandle), signal)
     if (!handle) throw new Error(NO_DIRECTORY)
     const rootUri = options.rootUri ?? createVirtualWorkspaceRootUri(options.projectId)
     const initialize = new TextEncoder().encode(
@@ -369,7 +388,7 @@ async function openWebLanguageServerInternal(
     // The worker checks the protocol of its engine, so the first round trip is the last.
     const opened = (await channel.call(
       { kind: 'open', rootPath: WORKER_ROOT_PATH, rootUri, initialize, port: port2 },
-      await toWorkerRoot(handle)
+      await untilAborted(Promise.resolve(toWorkerRoot(handle)), signal)
     )) as OpenedLspWorker
     const existingSession = openedSession(opened)
     session = await new Promise<LanguageSession>((resolve, reject) => {
@@ -397,11 +416,15 @@ async function openWebLanguageServerInternal(
         )
       : error
     if (releaseError) {
-      throw new AggregateError([failure, releaseError], 'LSP open and worker termination failed', {
-        cause: failure
-      })
+      throw new LanguageServerReleaseError(
+        [failure, releaseError],
+        'LSP open and worker termination failed',
+        { cause: failure }
+      )
     }
     throw failure
+  } finally {
+    signal?.removeEventListener('abort', end)
   }
 }
 

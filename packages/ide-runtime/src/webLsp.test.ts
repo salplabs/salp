@@ -12,6 +12,7 @@ import {
 } from './vanilla'
 import { serveEditorPort } from './lspPort'
 import { TestMessageChannel } from './test/messageChannel'
+import { LanguageServerReleaseError } from './languageServer'
 import { openWebLanguageServer, startPrebootWebLanguageServer } from './webLsp'
 
 // Fake workers answer every message; the share has its own tests.
@@ -238,6 +239,83 @@ describe('web language server', () => {
     startPrebootWebLanguageServer('gone', Promise.resolve(null))
     await vi.waitFor(() => expect(ServiceWorker.instances[1]?.terminated).toBe(true))
     expect(ServiceWorker.instances[1]!.requests).toEqual([])
+  })
+
+  describe('a worker that never answers', () => {
+    const directoryHandle = {} as FileSystemDirectoryHandle
+    const openUntil = (projectId: string, signal: AbortSignal) =>
+      openWebLanguageServer({ projectId, directoryHandle, signal })
+
+    beforeEach(() => {
+      ServiceWorker.silent = new Set(['open'])
+    })
+
+    it('ends with its opening, so that the next one can start', async () => {
+      const superseded = new AbortController()
+      const opening = openUntil('silent', superseded.signal)
+      const worker = ServiceWorker.instances[0]!
+      await vi.waitFor(() => expect(worker.requests).toEqual(['open']))
+      const settled = expect(opening).rejects.toMatchObject({ code: 'closed' })
+      superseded.abort()
+      expect(worker.terminated).toBe(true)
+      await settled
+
+      ServiceWorker.silent.clear()
+      const later = new AbortController()
+      const next = await openUntil('silent', later.signal)
+      // From here on, `dispose` ends it.
+      later.abort()
+      expect(ServiceWorker.instances[1]!.terminated).toBe(false)
+      await next.dispose()
+    })
+
+    it('says so if it can not be ended', async () => {
+      const superseded = new AbortController()
+      const opening = openUntil('immortal', superseded.signal)
+      const worker = ServiceWorker.instances[0]!
+      await vi.waitFor(() => expect(worker.requests).toEqual(['open']))
+      vi.spyOn(worker, 'terminate').mockImplementation(() => {
+        throw new Error('termination failed')
+      })
+      superseded.abort()
+      await expect(opening).rejects.toBeInstanceOf(LanguageServerReleaseError)
+    })
+
+    it('ends with the opening that claimed it', async () => {
+      startPrebootWebLanguageServer('claimed', Promise.resolve(directoryHandle))
+      const superseded = new AbortController()
+      const opening = openUntil('claimed', superseded.signal)
+      const settled = expect(opening).rejects.toMatchObject({ code: 'closed' })
+      const worker = ServiceWorker.instances[0]!
+      await vi.waitFor(() => expect(worker.requests).toEqual(['open']))
+      superseded.abort()
+      await settled
+      expect(worker.terminated).toBe(true)
+      expect(ServiceWorker.instances).toHaveLength(1)
+    })
+
+    it('ends when another project opens instead', async () => {
+      startPrebootWebLanguageServer('remembered', Promise.resolve(directoryHandle))
+      const worker = ServiceWorker.instances[0]!
+      await vi.waitFor(() => expect(worker.requests).toEqual(['open']))
+      ServiceWorker.silent.clear()
+      const connection = await open('other')
+      expect(worker.terminated).toBe(true)
+      await connection.dispose()
+    })
+
+    it('ends when nobody claims it, also while the folder is unknown', async () => {
+      vi.useFakeTimers()
+      try {
+        startPrebootWebLanguageServer('unclaimed', new Promise(() => {}))
+        await vi.advanceTimersByTimeAsync(14_999)
+        expect(ServiceWorker.instances[0]!.terminated).toBe(false)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(ServiceWorker.instances[0]!.terminated).toBe(true)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 
   it('rejects when the worker cannot clone a directory handle instead of loading main-thread WASM', async () => {

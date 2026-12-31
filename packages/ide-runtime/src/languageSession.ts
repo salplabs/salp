@@ -142,8 +142,8 @@ export async function openLanguageSession(
     if (failure) throw failure
   }
 
-  // Indexing may outlast any request deadline; the editor can use the
-  // session before it finishes. Background diagnostics start once it does.
+  // Indexing may take minutes. The editor can use the session before it
+  // finishes. Background diagnostics start once it does.
   const ready = language({ type: 'awaitWorkspaceSeed', sessionId }).then(() => {
     void link.listen()
   })

@@ -9,6 +9,11 @@ import {
   LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS,
   useLanguageService as createService
 } from './useLanguageService'
+import {
+  LanguageServerReleaseError,
+  openLanguageServer,
+  type OpenedProject
+} from '@salplabs/ide-runtime/browser'
 
 const newLifetime = trackLifetimes()
 const useLanguageService: typeof createService = (...args) => {
@@ -16,6 +21,7 @@ const useLanguageService: typeof createService = (...args) => {
 }
 
 type ConnectionEvents = {
+  signal?: AbortSignal
   onConnectionError?: (error: Error) => void
   onBusy?: (isBusy: boolean) => void
 }
@@ -39,6 +45,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@salplabs/ide-runtime/browser', () => ({
+  LanguageServerReleaseError: class extends AggregateError {},
   openLanguageServer: vi.fn(async (options: ConnectionEvents) => {
     const gate = mocks.nextOpenGate
     mocks.nextOpenGate = null
@@ -86,6 +93,7 @@ vi.mock('~/workbench/lsp/ideLanguageClient', () => ({
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.mocked(openLanguageServer).mockClear()
   mocks.connections.length = 0
   mocks.clients.length = 0
   mocks.clientOptions.length = 0
@@ -305,6 +313,67 @@ describe('useLanguageService recovery', () => {
     expect(mocks.connections[0]!.dispose).toHaveBeenCalledOnce()
     expect(mocks.clients).toHaveLength(0)
     expect(service.status[0]()).toBe('idle')
+  })
+
+  describe('while a server opens', () => {
+    const project = (id: string) =>
+      ({ id, origin: 'native', locationKey: `/tmp/${id}` }) as unknown as OpenedProject
+    /** The next server never answers. Its opening ends with the signal, as the runtime promises. */
+    function silentServer(end = (signal: AbortSignal): unknown => signal.reason) {
+      vi.mocked(openLanguageServer).mockImplementationOnce(
+        ({ signal }) =>
+          new Promise((_, reject) => {
+            signal!.addEventListener('abort', () => reject(end(signal!)))
+          })
+      )
+    }
+    const opened = () => vi.mocked(openLanguageServer).mock.calls.map(([options]) => options)
+
+    it('restarts a server that never answers', async () => {
+      silentServer()
+      const service = nativeService('silent')
+      await vi.waitFor(() => expect(opened()).toHaveLength(1))
+      expect(service.status[0]()).toBe('connecting')
+      await service.restart()
+      expect(opened()[0]!.signal!.aborted).toBe(true)
+      expect(opened()[1]!.signal!.aborted).toBe(false)
+      expect(service.status[0]()).toBe('ready')
+      await service.disconnect()
+    })
+
+    it('switches to another project while a server never answers', async () => {
+      silentServer()
+      const service = nativeService('silent')
+      await vi.waitFor(() => expect(opened()).toHaveLength(1))
+      await service.bindProject(project('next'))
+      expect(opened().map(({ projectId }) => projectId)).toEqual(['silent', 'next'])
+      expect(opened()[0]!.signal!.aborted).toBe(true)
+      expect(service.status[0]()).toBe('ready')
+      await service.disconnect()
+    })
+
+    it('does not blame the next project for an opening that failed', async () => {
+      silentServer(() => new Error('The first project is broken'))
+      const service = nativeService('broken')
+      await vi.waitFor(() => expect(opened()).toHaveLength(1))
+      await service.bindProject(project('next'))
+      expect(service.status[0]()).toBe('ready')
+      expect(service.error[0]()).toBeNull()
+      await service.disconnect()
+    })
+
+    it('reports a server that could not be ended', async () => {
+      silentServer(
+        () => new LanguageServerReleaseError([], 'LSP open and worker termination failed')
+      )
+      const service = nativeService('immortal')
+      await vi.waitFor(() => expect(opened()).toHaveLength(1))
+      await service.bindProject(project('next'))
+      expect(opened()).toHaveLength(1)
+      expect(service.status[0]()).toBe('error')
+      expect(service.error[0]()).toContain('worker termination failed')
+      await service.disconnect()
+    })
   })
 
   it('reopens a failed transport and reattaches the editor client automatically', async () => {

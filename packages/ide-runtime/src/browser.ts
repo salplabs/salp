@@ -30,7 +30,7 @@ export { packModelInstances } from './modelInstances'
 export { createWorld } from './worldCreation'
 export { createProjectSearch } from './projectSearch'
 export { discoverProjectFiles } from './projectDiscovery'
-export { openLanguageServer } from './lsp'
+export { LanguageServerReleaseError, openLanguageServer } from './lsp'
 export {
   requestFeatureCatalog,
   requestFeatureGroup,
