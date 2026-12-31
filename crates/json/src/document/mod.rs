@@ -28,7 +28,7 @@ mod write;
 
 pub use change::{ChangedValue, DocumentChange, Within};
 pub use edited::{write_quoted, DocRef, EditSource, EditedValue, Member, Members, PatchedObject};
-pub use path::{JsonPath, JsonPathPart};
+pub use path::{JsonPath, JsonPathPart, ValueWalk};
 pub use projection::{DocumentBuilder, ProjectionError};
 pub use salp_syntax::{TextChange, TextChanges};
 

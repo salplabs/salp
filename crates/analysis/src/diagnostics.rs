@@ -6,8 +6,8 @@ use lsp_types::{
 use salp_bedrock::BedrockProjectIndex;
 use salp_bedrock_catalog::{BedrockCatalog, BedrockValidationContext};
 use salp_json::{
-    JsonDiagnosticSeverity, JsonDocument, JsonParseError, JsonPathSegment, JsonSource,
-    JsonSourceIndex, JsonSourceTokenKind,
+    JsonDiagnosticSeverity, JsonDocument, JsonParseError, JsonSource, JsonSourceIndex,
+    JsonSourceTokenKind,
 };
 use salp_mcfunction::{McfunctionLanguageService, ParsedEmbeddedMcfunction, SchemaValueProvider};
 use salp_molang::{MolangLanguageService, MolangSource, ParsedEmbeddedMolang};
@@ -51,20 +51,14 @@ fn schema_fixes_native(
 /// findings sit inside a string value. Transformer findings belong to the
 /// top-level comment and get no pointer.
 pub(crate) fn attach_json_pointers(findings: &mut [Finding], document: &JsonDocument) {
+    // Findings arrive in source order, so one walk serves them all.
+    let mut values = document.value_walk();
     for finding in findings {
         if finding.context.pointer.is_some() || finding.context.transformer.is_some() {
             continue;
         }
-        finding.context.pointer = document.value_path_at(finding.range.start).map(|path| {
-            path.iter()
-                .map(|segment| match segment {
-                    JsonPathSegment::Property(key) => {
-                        format!("/{}", key.replace('~', "~0").replace('/', "~1"))
-                    }
-                    JsonPathSegment::ArrayIndex(index) => format!("/{index}"),
-                })
-                .collect::<String>()
-        });
+        let value = values.locate(finding.range.start);
+        finding.context.pointer = value.map(|path| path.pointer());
     }
 }
 
@@ -379,7 +373,6 @@ fn json_findings(
                         path,
                         root,
                         built.and_then(JsonDocument::root),
-                        pointers,
                         index,
                     ));
                 }

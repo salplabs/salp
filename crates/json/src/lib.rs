@@ -24,8 +24,8 @@ pub use document::{
     DocumentBuilder, DocumentChange, EditSource, EditedValue, JsRewrites, JsonArray, JsonDeError,
     JsonDocument, JsonElements, JsonEntries, JsonIndex, JsonIssue, JsonIssueKind, JsonKey,
     JsonKind, JsonMember, JsonMembers, JsonNode, JsonObject, JsonPath, JsonPathPart, JsonReadError,
-    JsonWriteOptions, NodeId, ProjectionError, StringWriter, TextChange, TextChanges, Within,
-    MAX_NESTING,
+    JsonWriteOptions, NodeId, ProjectionError, StringWriter, TextChange, TextChanges, ValueWalk,
+    Within, MAX_NESTING,
 };
 /// Said by both decoders, so it reads the same for a config and a request.
 pub(crate) const ARRAY_FOR_OBJECT: &str =

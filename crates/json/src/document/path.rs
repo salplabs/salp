@@ -54,6 +54,20 @@ impl<'d> JsonPath<'d> {
         self.parts().map(Into::into).collect()
     }
 
+    /// The place as a JSON Pointer.
+    pub fn pointer(&self) -> String {
+        use std::fmt::Write;
+        let mut pointer = String::new();
+        for part in self.parts() {
+            pointer.push('/');
+            match part {
+                JsonPathPart::Property(key) => crate::push_pointer_segment(&mut pointer, key),
+                JsonPathPart::ArrayIndex(index) => write!(pointer, "{index}").unwrap(),
+            }
+        }
+        pointer
+    }
+
     /// The innermost object around the place.
     pub fn object(&self) -> Option<JsonObject<'d>> {
         self.node(self.object)?.as_object()
@@ -81,6 +95,47 @@ impl<'d> JsonPath<'d> {
             _ => self.doc.completion_objects(&self.to_segments()),
         };
         completion_names(objects, winning, offset, partial)
+    }
+}
+
+/// Finds the values at many offsets. While they come in source order, each
+/// search goes on where the last one ended, so all of them together pass every
+/// value once at most.
+pub struct ValueWalk<'d> {
+    doc: &'d JsonDocument,
+    offset: usize,
+    /// How far the walk is in the containers around `offset`, from the root in.
+    reached: Vec<Reached>,
+}
+
+/// The first child of `parent` that does not end before the offset, and its
+/// position. Keys are children too.
+#[derive(Clone, Copy)]
+struct Reached {
+    parent: u32,
+    child: u32,
+    position: u32,
+}
+
+impl Reached {
+    fn start(parent: u32) -> Self {
+        Self {
+            parent,
+            child: parent + 1,
+            position: 0,
+        }
+    }
+}
+
+impl<'d> ValueWalk<'d> {
+    /// [`JsonDocument::locate_value`], starting over for an offset before the
+    /// last one.
+    pub fn locate(&mut self, offset: usize) -> Option<JsonPath<'d>> {
+        if offset < self.offset {
+            self.reached.clear();
+        }
+        self.offset = offset;
+        self.doc.locate(offset, true, Some(&mut self.reached))
     }
 }
 
@@ -121,7 +176,7 @@ impl JsonDocument {
     /// answer from the same structure their values have, so a path always
     /// walks their instance.
     pub fn locate_object(&self, offset: usize) -> Option<JsonPath<'_>> {
-        self.locate(offset, false)
+        self.locate(offset, false, None)
     }
 
     /// The value at `offset`, as
@@ -130,10 +185,25 @@ impl JsonDocument {
     /// object member's name), or, between an array's items, that array and
     /// the index the next item takes. `None` elsewhere in an object.
     pub fn locate_value(&self, offset: usize) -> Option<JsonPath<'_>> {
-        self.locate(offset, true)
+        self.locate(offset, true, None)
     }
 
-    fn locate(&self, offset: usize, scalars: bool) -> Option<JsonPath<'_>> {
+    /// [`Self::locate_value`] for many offsets.
+    pub fn value_walk(&self) -> ValueWalk<'_> {
+        ValueWalk {
+            doc: self,
+            offset: 0,
+            reached: Vec::new(),
+        }
+    }
+
+    /// `reached` is where an earlier search ended, and then where this one does.
+    fn locate(
+        &self,
+        offset: usize,
+        scalars: bool,
+        mut reached: Option<&mut Vec<Reached>>,
+    ) -> Option<JsonPath<'_>> {
         let holds = |node: Node| {
             if node.is_container() {
                 encloses(node, offset)
@@ -164,7 +234,19 @@ impl JsonDocument {
                 path.object = Some(id);
                 object_depth = path.steps.len();
             }
-            let (child, position) = self.child_at(id.0, offset, holds);
+            let depth = path.steps.len();
+            let mut from = reached
+                .as_ref()
+                .and_then(|reached| reached.get(depth).copied())
+                .filter(|from| from.parent == id.0)
+                .unwrap_or(Reached::start(id.0));
+            let (child, position) = self.child_at(&mut from, offset, holds);
+            if let Some(reached) = &mut reached {
+                match reached.get_mut(depth) {
+                    Some(last) => *last = from,
+                    None => reached.push(from),
+                }
+            }
             let Some(child) = child else {
                 if scalars {
                     if object {
@@ -195,14 +277,16 @@ impl JsonDocument {
         Some(path)
     }
 
-    /// The first child of `parent` (keys are children too) that `holds`, with
-    /// its position; without one, how many children start before `offset`.
+    /// The first child that `holds`, with its position; without one, how many
+    /// children start before `offset`. It looks from `from` on and moves that
+    /// past what ends before `offset`.
     fn child_at(
         &self,
-        parent: u32,
+        from: &mut Reached,
         offset: usize,
         holds: impl Fn(Node) -> bool,
     ) -> (Option<u32>, u32) {
+        let parent = from.parent;
         let (first, end) = (parent + 1, self.arena.nodes[parent as usize].data);
         // Only a language adapter may place nodes out of source order.
         let ordered = !self.projected;
@@ -221,8 +305,15 @@ impl JsonDocument {
                 }
             };
         }
-        let (mut child, mut position, mut before) = (first, 0, 0);
+        let Reached {
+            mut child,
+            mut position,
+            ..
+        } = *from;
+        let mut before = position;
         while child < end {
+            #[cfg(test)]
+            tests::VISITED.with(|visited| visited.set(visited.get() + 1));
             let node = self.raw(NodeId(child));
             if ordered && node.start as usize > offset {
                 break;
@@ -235,6 +326,9 @@ impl JsonDocument {
                 before = position;
             }
             child = self.subtree_end(child);
+            if ordered && (node.end as usize) < offset {
+                (from.child, from.position) = (child, position);
+            }
         }
         (None, before)
     }
@@ -354,24 +448,36 @@ impl JsonDocument {
         if !value.is_string() || offset >= value.span().end as usize {
             return None;
         }
-        let mut pointer = String::new();
-        for part in path.parts() {
-            pointer.push('/');
-            match part {
-                JsonPathPart::Property(key) => crate::push_pointer_segment(&mut pointer, key),
-                JsonPathPart::ArrayIndex(index) => {
-                    use std::fmt::Write;
-                    write!(pointer, "{index}").unwrap();
-                }
-            }
-        }
-        Some(pointer)
+        Some(path.pointer())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Children that searches on this thread looked at.
+        pub(super) static VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn a_walk_passes_each_value_once() {
+        let visits = |members: usize| {
+            let source: String = (0..members)
+                .map(|at| format!("\"group_{at}\": {{\"list\": [[{at}], [\"x\"]]}},"))
+                .collect();
+            let document = JsonDocument::parse(format!("{{{source} \"last\": 1}}"));
+            let mut walk = document.value_walk();
+            VISITED.set(0);
+            for (at, _) in document.source().match_indices("\"x\"") {
+                assert!(walk.locate(at).unwrap().pointer().ends_with("/list/1/0"));
+            }
+            VISITED.get()
+        };
+        let (few, many) = (visits(400), visits(4000));
+        assert!(many <= 11 * few, "{few} for 400 members, {many} for 4000");
+    }
 
     /// The same answers by visiting every member, without order or strides.
     fn walk(
@@ -441,6 +547,7 @@ mod tests {
             String::new(),
         ] {
             let document = JsonDocument::parse(source.as_str());
+            let mut walk_on = document.value_walk();
             for offset in 0..=source.len() + 1 {
                 let at = || format!("{source} at {offset}");
                 let object = document.locate_object(offset);
@@ -458,6 +565,14 @@ mod tests {
                     "{}",
                     at()
                 );
+                for start in [offset, offset / 2, offset] {
+                    assert_eq!(
+                        walk_on.locate(start).map(|path| path.to_segments()),
+                        document.value_path_at(start),
+                        "{}",
+                        at()
+                    );
+                }
                 let path = document.object_path_at(offset);
                 for partial in [false, true] {
                     // Search every member on the way, as for repeated names.

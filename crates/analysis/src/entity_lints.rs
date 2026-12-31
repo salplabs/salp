@@ -22,10 +22,8 @@
 
 use crate::{Finding, Severity};
 use salp_bedrock::BedrockProjectIndex;
-use salp_json::JsonNode;
+use salp_json::{JsonKey, JsonNode, JsonObject};
 use salp_project_config::keep::KeepList;
-
-use super::diagnostics::SourcePointers;
 
 /// Events the game runs on its own.
 const BUILT_IN_EVENTS: &[&str] = &[
@@ -48,7 +46,6 @@ pub(crate) fn entity_findings(
     file_path: &str,
     root: JsonNode<'_>,
     built: Option<JsonNode<'_>>,
-    pointers: &SourcePointers<'_>,
     index: &BedrockProjectIndex,
 ) -> Vec<Finding> {
     let Some(entity) = root.get("minecraft:entity") else {
@@ -87,7 +84,8 @@ pub(crate) fn entity_findings(
     local_groups.sort_unstable();
     let scripts = index.has_scripts();
 
-    for name in events.into_iter().flat_map(|events| events.keys()) {
+    for event in events.into_iter().flat_map(JsonObject::members) {
+        let name = event.key.as_str();
         if BUILT_IN_EVENTS.contains(&name)
             || local_events.binary_search(&name).is_ok()
             || !index.entity_event_use(name).is_missing()
@@ -100,11 +98,7 @@ pub(crate) fn entity_findings(
             message.push_str(" Scripts in this project may still trigger it at runtime.");
         }
         findings.push(finding(
-            pointers,
-            format!(
-                "/minecraft:entity/events/{}",
-                salp_json::escape_pointer_segment_cow(name)
-            ),
+            event.key,
             "unreferenced-event",
             message,
             keep_help(name),
@@ -115,7 +109,8 @@ pub(crate) fn entity_findings(
         .and_then(|description| description.get("identifier"))
         .and_then(JsonNode::as_str)
         .unwrap_or_default();
-    for name in groups.into_iter().flat_map(|groups| groups.keys()) {
+    for group in groups.into_iter().flat_map(JsonObject::members) {
+        let name = group.key.as_str();
         if local_groups.binary_search(&name).is_ok()
             || !index
                 .transformation_adds_group(identifier, name)
@@ -125,8 +120,7 @@ pub(crate) fn entity_findings(
             continue;
         }
         findings.push(finding(
-            pointers,
-            format!("/minecraft:entity/component_groups/{}", salp_json::escape_pointer_segment_cow(name)),
+            group.key,
             "unreferenced-component-group",
             format!(
                 "No event of this entity adds or removes component group \"{name}\", and no transformation into it adds it."
@@ -202,15 +196,9 @@ fn foreign_property_findings(
     }
 }
 
-fn finding(
-    pointers: &SourcePointers<'_>,
-    pointer: String,
-    name: &str,
-    message: String,
-    help: String,
-) -> Finding {
+fn finding(at: JsonKey<'_>, name: &str, message: String, help: String) -> Finding {
     Finding {
-        range: pointers.range(&pointer),
+        range: at.span().range(),
         severity: Severity::Hint,
         code: Some(format!("salp.entity.{name}").into()),
         source: Some("salp".into()),
