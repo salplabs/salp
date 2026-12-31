@@ -485,6 +485,7 @@ mod native {
                 .into_iter()
                 .map(|input| (input.path.clone(), input))
                 .collect::<BTreeMap<_, _>>();
+            let checked_ns = plan.recorded.checked_ns;
             let files = plan
                 .recorded
                 .files
@@ -495,6 +496,7 @@ mod native {
                 files,
                 outside,
                 rules: plan.recorded.rules,
+                checked_ns,
             }
         });
         let Some(sources) = merged else {

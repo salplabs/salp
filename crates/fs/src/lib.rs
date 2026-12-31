@@ -440,7 +440,7 @@ pub trait ProjectFs: Send + Sync {
             Ok(FsMetadata {
                 is_dir,
                 len,
-                modified_ns: None,
+                ..FsMetadata::default()
             })
         })
     }
@@ -564,6 +564,17 @@ pub struct FsMetadata {
     pub is_dir: bool,
     pub len: u64,
     pub modified_ns: Option<u128>,
+    /// When anything about the file last changed, where the system tells. No
+    /// program can set it, so a copy that keeps its modification time shows here.
+    pub changed_ns: Option<u128>,
+}
+
+impl FsMetadata {
+    /// Whether both could describe the same contents. Holders that keep only
+    /// this much per file don't know `changed_ns`.
+    pub fn same_contents(&self, other: &Self) -> bool {
+        (self.is_dir, self.len, self.modified_ns) == (other.is_dir, other.len, other.modified_ns)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

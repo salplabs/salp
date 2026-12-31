@@ -1538,6 +1538,14 @@ fn fs_metadata(metadata: &std::fs::Metadata) -> FsMetadata {
             .ok()
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duration| duration.as_nanos()),
+        #[cfg(unix)]
+        changed_ns: {
+            use std::os::unix::fs::MetadataExt;
+            let seconds = u128::try_from(metadata.ctime()).ok();
+            seconds.map(|seconds| seconds * 1_000_000_000 + metadata.ctime_nsec() as u128)
+        },
+        #[cfg(not(unix))]
+        changed_ns: None,
     }
 }
 

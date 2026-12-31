@@ -448,7 +448,9 @@ impl WorkspaceSources {
         let result: Result<_, FsError> = async {
             if let Some((source, Some(previous))) = &previous {
                 let metadata = fs.metadata(path).await?;
-                if *previous == metadata && self.lock().reads.get_path(path) == Some(&ticket) {
+                if previous.same_contents(&metadata)
+                    && self.lock().reads.get_path(path) == Some(&ticket)
+                {
                     return Ok((source.clone(), metadata));
                 }
                 return Ok((reuse_source(held, fs.read(path).await?), metadata));
@@ -536,7 +538,7 @@ impl WorkspaceSources {
                     continue;
                 };
                 if let Some(metadata) = metadata.filter(|metadata| {
-                    metadata == held
+                    metadata.same_contents(held)
                         && state.reads.get_path(&paths[index]) == Some(&(first + index as u64))
                 }) {
                     refresh_config |= state.config_path.as_ref() == Some(&paths[index]);

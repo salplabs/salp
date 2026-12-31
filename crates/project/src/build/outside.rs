@@ -11,7 +11,7 @@ use salp_fs::ProjectFs;
 use serde::{Deserialize, Serialize};
 
 use super::session::BuildHost;
-use super::stamp::{RACY_MARGIN_NS, UNVERIFIED};
+use super::stamp::{proven, RACY_MARGIN_NS, UNVERIFIED};
 
 /// A path with what a bundle found there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,7 +192,11 @@ async fn record(
 }
 
 /// Whether bundles would find the same at every one of `inputs`.
-pub(crate) async fn unchanged(fs: &dyn ProjectFs, inputs: &[OutsideInput]) -> bool {
+pub(crate) async fn unchanged(
+    fs: &dyn ProjectFs,
+    inputs: &[OutsideInput],
+    checked_ns: u128,
+) -> bool {
     let paths = inputs
         .iter()
         .map(|input| Utf8PathBuf::from(&input.path))
@@ -217,7 +221,7 @@ pub(crate) async fn unchanged(fs: &dyn ProjectFs, inputs: &[OutsideInput]) -> bo
         };
         let proven = metadata
             .as_ref()
-            .is_some_and(|found| found.len == *length && found.modified_ns == Some(*modified_ns));
+            .is_some_and(|found| proven(found, *length, *modified_ns, checked_ns));
         let same = || async {
             let bytes = fs.read(path).await;
             bytes.is_ok_and(|bytes| salp_cache::hash(&bytes) == *fingerprint)

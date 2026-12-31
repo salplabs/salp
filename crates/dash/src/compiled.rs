@@ -43,10 +43,9 @@ pub(crate) struct CompiledFs {
 
 fn metadata_of(content: &SourceContent) -> FsMetadata {
     FsMetadata {
-        is_dir: false,
-        len: content.bytes().len() as u64,
         // Consumers compare contents where there is no time.
-        modified_ns: None,
+        len: content.bytes().len() as u64,
+        ..FsMetadata::default()
     }
 }
 
@@ -152,6 +151,7 @@ fn merge<T>(
 fn untimed(metadata: FsMetadata) -> FsMetadata {
     FsMetadata {
         modified_ns: None,
+        changed_ns: None,
         ..metadata
     }
 }

@@ -167,6 +167,31 @@ async fn a_stamp_from_before_graph_keying_cannot_skip_a_rebuild() {
     assert!(read.iter().any(|path| path == "BP/entities/a.json"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_replaced_file_that_kept_its_size_and_time_is_built() {
+    let dir = project(OLD);
+    let source = dir.path().join("BP/entities/a.json");
+    build(dir.path()).await;
+    // As `cp -p` or an unpacked archive leaves it.
+    let modified = std::fs::metadata(&source).unwrap().modified().unwrap();
+    let text = std::fs::read_to_string(&source).unwrap();
+    let other = text.replace("\"a\"", "\"b\"");
+    assert_ne!(other, text);
+    std::fs::write(&source, &other).unwrap();
+    let file = std::fs::File::options().write(true).open(&source).unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
+
+    assert_eq!(build(dir.path()).await.0.files_written, 1);
+    // Recorded again, so it is trusted without a read.
+    let (stats, read) = build(dir.path()).await;
+    assert_eq!(
+        (stats.files_written, read),
+        (0, vec!["BP/manifest.json".to_owned()])
+    );
+}
+
 /// Folders listed by a fresh session's build.
 async fn listings(root: &Path) -> usize {
     let (_, source) = build_logged(root, false).await;

@@ -260,6 +260,7 @@ impl Stamp {
             len: u64::from_ne_bytes(self.len),
             modified_ns: self.modified_ns.map(u128::from_ne_bytes),
             is_dir: self.flags & Self::IS_DIR != 0,
+            changed_ns: None,
         })
     }
 
@@ -733,6 +734,7 @@ mod tests {
                 is_dir: true,
                 len: u64::MAX,
                 modified_ns,
+                changed_ns: None,
             };
             let mut stamp = Stamp::new(Some(metadata.clone()));
             stamp.flags |= Stamp::SEARCHED;
