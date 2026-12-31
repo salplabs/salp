@@ -24,8 +24,8 @@ const KIND_NAMES: Record<ChangeKind, string> = {
   modified: 'Modified',
   deleted: 'Removed'
 }
-/** The marks are thin, and as wide as this below the pointer. */
-const POINTED_WIDTH = 6
+/** The marks are thin, and as thick as this below the pointer. */
+const POINTED_SIZE = 6
 const MOST_REMOVED_LINES = 200
 /** The words are compared again with every key, so not in longer changes. */
 const LONGEST_COMPARED = 5000
@@ -171,14 +171,11 @@ export class ChangeMarkers {
     if (index < 0 || index >= changes.length) return
     const { from, to, kind } = changes.at(index)
     const { layout, icons, vertical } = view
-    const top = layout.topOf(from)
-    icons.place(
-      markStyle(STRIPES[kind]).paint,
-      0,
-      top - vertical.base,
-      POINTED_WIDTH,
-      layout.topOf(to) - top
-    )
+    const { paint } = markStyle(STRIPES[kind])
+    const top = layout.topOf(from) - vertical.base
+    if (kind === 'deleted')
+      return icons.place(paint, 0, top - POINTED_SIZE / 2, POINTED_SIZE, POINTED_SIZE)
+    icons.place(paint, 0, top, POINTED_SIZE, layout.topOf(to) - layout.topOf(from))
   }
 
   #handleKey(event: KeyboardEvent): boolean {

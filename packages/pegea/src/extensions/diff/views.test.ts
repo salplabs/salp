@@ -106,6 +106,15 @@ it('has marks that are easy to hit, and say so', () => {
   expect(at('pointerleave', 1, 30)).toBe('')
   view.flush()
   expect(widths()).toEqual(['3px'])
+  // That of removed lines is wide already, and gets higher.
+  const heights = () =>
+    [...view.dom.querySelectorAll<HTMLElement>('.salp-code-gutter .salp-code-box')]
+      .filter(box => box.style.cssText.includes('deleted'))
+      .map(box => box.style.height)
+  expect(heights()).toEqual(['3px'])
+  at('pointermove', 1, 60)
+  view.flush()
+  expect(heights()).toEqual(['3px', '6px'])
   const click = (y: number) =>
     view.gutterHandlers.at(-1)!(0, 'icon', new MouseEvent('mousedown', { clientX: 14, clientY: y }))
   expect(click(55)).toBe(true)

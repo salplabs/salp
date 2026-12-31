@@ -253,7 +253,8 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
       soundTodo.length
         ? resolveSoundEffects(context, soundTodo, paths, seed).catch(() => null)
         : Promise.resolve(null),
-      neededParticles.size ? import('./particleEffectRuntime') : undefined
+      // Without it only the particles are missing, and the next pass tries again.
+      neededParticles.size ? import('./particleEffectRuntime').catch(() => undefined) : undefined
     ])
     if (!lifetime.isCurrent()) return false
     if (simulation && !particleRuntime) {
