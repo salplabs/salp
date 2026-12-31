@@ -1,4 +1,4 @@
-import { LabelSet, type EditorView, type Label } from '@salpland/pegea'
+import { MarkBuffer, type EditorView, type Label, type LabelSet } from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { AfterPause } from './afterPause'
 import type { LspConnection } from './connection'
@@ -7,24 +7,27 @@ import { offsetOf, rangeOf } from './positions'
 
 const DELAY = 400
 
-/** Shows hints and the colors of values between the characters. */
+interface ServerLabel extends Label {
+  /** How much text a color takes up, or 0 if that is more than a line. */
+  readonly length?: number
+}
+
+interface PlacedLabel {
+  readonly position: number
+  readonly label: ServerLabel
+}
+
+/** Asks for the hints and the colors of values that a file shows between the characters. */
 export class ServerLabels {
-  readonly #hints = new LabelSet()
-  readonly #swatches = new LabelSet()
-  #colors: readonly lsp.ColorInformation[] = []
   readonly #cleanups: (() => void)[] = []
 
-  constructor(
-    private readonly view: EditorView,
-    private readonly file: OpenDocument,
-    private readonly connection: LspConnection
-  ) {
+  constructor(view: EditorView, file: OpenDocument, hints: LabelSet, connection: LspConnection) {
     const textDocument = { uri: file.uri }
     if (connection.capabilities?.inlayHintProvider) {
-      const labels: { position: number; label: Label }[] = []
+      const labels: PlacedLabel[] = []
       let left = 0
       let isCut = false
-      const hints = new AfterPause<lsp.InlayHint[] | null>(
+      const request = new AfterPause<lsp.InlayHint[] | null>(
         file,
         DELAY,
         (text, from, to) =>
@@ -70,8 +73,8 @@ export class ServerLabels {
               left -= title?.length ?? 0
               labels.push({ position, label: { text: value, title } })
             }
-          if (last && (labels.length || this.#hints.length)) {
-            setLabels(this.#hints, labels)
+          if (last) {
+            setLabels(hints, labels)
             labels.length = 0
           }
           return last && isCut
@@ -79,97 +82,122 @@ export class ServerLabels {
         view,
         LONGEST_EXAMINED
       )
-      this.#cleanups.push(view.showLabels(this.#hints), () => hints.dispose())
+      this.#cleanups.push(() => request.dispose())
     }
     if (connection.capabilities?.colorProvider) {
-      const colors = new AfterPause<lsp.ColorInformation[] | null>(
+      const request = new AfterPause<lsp.ColorInformation[] | null>(
         file,
         DELAY,
         () => connection.request('textDocument/documentColor', { textDocument }),
-        (text, colors) => {
-          if (!colors?.length && !this.#swatches.length) return
-          this.#colors = colors ?? []
+        (text, colors) =>
           setLabels(
-            this.#swatches,
-            this.#colors.map((information, index) => ({
-              position: offsetOf(text, information.range.start),
-              label: {
-                text: '  ',
-                swatch: `#${hexOf(information.color)}`,
-                title: 'Pick a color',
-                onClick: position => this.#pick(index, position)
+            file.swatches,
+            (colors ?? []).map(({ color, range: { start, end } }) => {
+              const length = start.line === end.line ? end.character - start.character : 0
+              return {
+                position: offsetOf(text, start),
+                label: {
+                  text: '  ',
+                  swatch: `#${hexOf(color)}`,
+                  title: 'Pick a color',
+                  length,
+                  // The file keeps it, so it must not hold on to a view.
+                  onClick: position => pickColor(file, connection, color, position, length)
+                }
               }
-            }))
-          )
-        },
+            })
+          ),
         undefined,
         LONGEST_EXAMINED
       )
-      this.#cleanups.push(view.showLabels(this.#swatches), () => colors.dispose())
+      this.#cleanups.push(() => request.dispose())
     }
   }
 
   dispose(): void {
     for (const cleanup of this.#cleanups) cleanup()
   }
-
-  #pick(index: number, position: number): void {
-    const { color, range } = this.#colors[index]!
-    const input = document.createElement('input')
-    input.type = 'color'
-    input.value = `#${hexOf(color).slice(0, 6)}`
-    input.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
-    document.body.append(input)
-    // Its length stays the same while it moves, because an edit inside it asks for new colors.
-    const { version } = this.file.document
-    const length = range.end.character - range.start.character
-    const done = () => input.remove()
-    input.addEventListener('blur', done, { once: true })
-    input.addEventListener(
-      'change',
-      () => {
-        const picked = parseInt(input.value.slice(1), 16)
-        const part = (shift: number) => ((picked >> shift) & 255) / 255
-        done()
-        if (this.file.document.version === version && range.start.line === range.end.line)
-          void this.#replace(position, position + length, {
-            red: part(16),
-            green: part(8),
-            blue: part(0),
-            alpha: color.alpha
-          })
-      },
-      { once: true }
-    )
-    input.click()
-  }
-
-  /** Writes a color the way that the value there is written. */
-  async #replace(from: number, to: number, color: lsp.Color): Promise<void> {
-    const { file } = this
-    const { model } = this.view
-    const { text } = file.document
-    const answer = await this.connection
-      .request('textDocument/colorPresentation', {
-        textDocument: { uri: file.uri },
-        color,
-        range: rangeOf(text, from, to)
-      })
-      .orUndefined()
-    const [presentation] = answer ?? []
-    if (!presentation || file.document.text !== text) return
-    const insert = text.create(presentation.textEdit?.newText ?? presentation.label)
-    model.edit({ changes: [{ from, to, insert }] })
-  }
 }
 
-function setLabels(set: LabelSet, labels: { position: number; label: Label }[]): void {
-  labels.sort((a, b) => a.position - b.position)
-  set.setLabels(
-    labels.map(({ position }) => position),
-    labels.map(({ label }) => label)
+/** Lets the user choose another color for a value. */
+function pickColor(
+  file: OpenDocument,
+  connection: LspConnection,
+  color: lsp.Color,
+  position: number,
+  length: number
+): void {
+  const input = document.createElement('input')
+  input.type = 'color'
+  input.value = `#${hexOf(color).slice(0, 6)}`
+  input.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
+  document.body.append(input)
+  // Its length stays the same while it moves, because an edit inside it asks for new colors.
+  const { version } = file.document
+  const done = () => input.remove()
+  input.addEventListener('blur', done, { once: true })
+  input.addEventListener(
+    'change',
+    () => {
+      const picked = parseInt(input.value.slice(1), 16)
+      const part = (shift: number) => ((picked >> shift) & 255) / 255
+      done()
+      if (file.document.version === version && length)
+        void replaceColor(file, connection, position, position + length, {
+          red: part(16),
+          green: part(8),
+          blue: part(0),
+          alpha: color.alpha
+        })
+    },
+    { once: true }
   )
+  input.click()
 }
+
+/** Writes a color the way that the value there is written. */
+async function replaceColor(
+  file: OpenDocument,
+  connection: LspConnection,
+  from: number,
+  to: number,
+  color: lsp.Color
+): Promise<void> {
+  const { text } = file.document
+  const answer = await connection
+    .request('textDocument/colorPresentation', {
+      textDocument: { uri: file.uri },
+      color,
+      range: rangeOf(text, from, to)
+    })
+    .orUndefined()
+  const [presentation] = answer ?? []
+  if (!presentation || file.document.text !== text) return
+  const insert = text.create(presentation.textEdit?.newText ?? presentation.label)
+  file.document.edit({ changes: [{ from, to, insert }] })
+}
+
+const places = new MarkBuffer()
+
+/** The same labels as before change nothing, so that nobody draws again. */
+function setLabels(set: LabelSet, labels: PlacedLabel[]): void {
+  labels.sort((a, b) => a.position - b.position)
+  const isKnown =
+    labels.length === set.labels.length &&
+    labels.every(({ label }, index) => isSame(label, set.labels[index]!))
+  if (isKnown) {
+    places.clear()
+    for (const [index, { position }] of labels.entries()) places.push(position, position, index)
+    set.replace(0, Infinity, places)
+  } else
+    set.setLabels(
+      labels.map(({ position }) => position),
+      labels.map(({ label }) => label)
+    )
+}
+
+const isSame = (a: ServerLabel, b: ServerLabel): boolean =>
+  a.text === b.text && a.title === b.title && a.swatch === b.swatch && a.length === b.length
 
 const hexOf = ({ red, green, blue, alpha }: lsp.Color): string =>
   [red, green, blue, alpha]

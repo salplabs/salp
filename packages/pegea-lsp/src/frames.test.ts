@@ -10,6 +10,8 @@ import { TestServer } from './testServer'
 const URI = 'file:///a.txt'
 const FOLDS = 'textDocument/foldingRange'
 const COLORS = 'textDocument/semanticTokens/range'
+const HINTS = 'textDocument/inlayHint'
+const BOXES = 'textDocument/documentColor'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -130,6 +132,136 @@ it('shows a file again with its colors in the first frame', async () => {
   view.flush()
   expect(colored()).toEqual([])
   last.dispose()
+})
+
+/** Rows with their labels in between, as they are on the screen. */
+const rowsOf = (view: EditorView) =>
+  Array.from({ length: view.model.text.lines }, (_, line) => {
+    const row = view.rows.all.find(row => row.line === line)!
+    let shown = row.text
+    for (let index = row.labels.length - 1; index >= 0; index--) {
+      const at = row.labelOffsets[index]!
+      shown = `${shown.slice(0, at)}[${row.labels[index]!.text}]${shown.slice(at)}`
+    }
+    return shown
+  })
+
+const hint = (line: number, character: number, label: string) => ({
+  position: { line, character },
+  label
+})
+const box = (line: number, start: number, end: number, red = 1) => ({
+  range: { start: { line, character: start }, end: { line, character: end } },
+  color: { red, green: 0, blue: 0, alpha: 1 }
+})
+
+it('shows a file again with its labels in the first frame', async () => {
+  const { client, server, model, view, features } = await open('one #f00\ntwo', {
+    inlayHintProvider: true,
+    colorProvider: true
+  })
+  const { document } = model
+  const other = new EditorDocument('other', plainText)
+  const show = (shown: EditorDocument, uri = URI) => {
+    view.open(new EditorModel(shown))
+    return client.attach(view, uri, 'plaintext', { openLocations: vi.fn() })
+  }
+  let frames = 0
+  view.onRendered(() => frames++)
+  server.answer(HINTS, [hint(0, 3, 'uno'), hint(1, 3, 'dos')])
+  server.answer(BOXES, [box(0, 4, 8)])
+  await vi.advanceTimersByTimeAsync(100)
+  expect(rowsOf(view)).toEqual(['one[ uno] [  ]#f00', 'two[ dos]'])
+  // The project keeps a file open while it has a tab.
+  const close = client.open(URI, 'plaintext', document)
+  features.dispose()
+  const between = show(other, 'file:///b.txt')
+  view.flush()
+  expect(rowsOf(view)).toEqual(['other'])
+  // Nobody shows it while it is edited: in front of labels, and where one of them is.
+  const edit = (from: number, to: number, insert: string) =>
+    document.edit({ changes: [{ from, to, insert: document.text.create(insert) }] })
+  edit(0, 0, 'a\nb ')
+  edit(document.text.length - 2, document.text.length, '')
+  between.dispose()
+  const again = show(document)
+  view.flush()
+  const shown = ['a', 'b one[ uno] [  ]#f00', 't[ dos]']
+  expect(rowsOf(view)).toEqual(shown)
+  await vi.advanceTimersByTimeAsync(1000)
+  frames = 0
+  // The server says the same, which moves nothing and takes no other frame.
+  server.answer(HINTS, [hint(1, 5, 'uno'), hint(2, 1, 'dos')])
+  server.answer(BOXES, [box(1, 6, 10)])
+  await vi.advanceTimersByTimeAsync(100)
+  expect(frames).toBe(0)
+  expect(rowsOf(view)).toEqual(shown)
+  // They are gone with the last one who has the file open.
+  again.dispose()
+  close()
+  const last = show(document)
+  view.flush()
+  expect(rowsOf(view)).toEqual(['a', 'b one #f00', 't'])
+  last.dispose()
+})
+
+it('draws labels again if only their places are different', async () => {
+  const { view, framesOf } = await open('one two', { inlayHintProvider: true })
+  expect(await framesOf(HINTS, [hint(0, 3, 'a')])).toBe(1)
+  expect(await framesOf(HINTS, [hint(0, 3, 'a')])).toBe(0)
+  expect(await framesOf(HINTS, [hint(0, 7, 'a')])).toBe(1)
+  expect(rowsOf(view)).toEqual(['one two[ a]xxx'])
+  expect(await framesOf(HINTS, null)).toBe(1)
+  expect(await framesOf(HINTS, [])).toBe(0)
+})
+
+it('gives each view of a file its own hints, and the same colors', async () => {
+  const { client, server, model, view } = await open('one #f00', {
+    inlayHintProvider: true,
+    colorProvider: true
+  })
+  server.answer(HINTS, [hint(0, 3, 'uno')])
+  server.answer(BOXES, [box(0, 4, 8)])
+  await vi.advanceTimersByTimeAsync(100)
+  const other = new EditorView(document.body, new EditorModel(model.document))
+  const features = client.attach(other, URI, 'plaintext', { openLocations: vi.fn() })
+  other.flush()
+  expect(rowsOf(other)).toEqual(['one [  ]#f00'])
+  await vi.advanceTimersByTimeAsync(1000)
+  server.answer(HINTS, null)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(rowsOf(view)).toEqual(['one[ uno] [  ]#f00'])
+  features.dispose()
+  other.dispose()
+})
+
+it('writes a picked color after the view that asked for the boxes is gone', async () => {
+  const { client, server, model, view, features } = await open('one #f00 two', {
+    colorProvider: true
+  })
+  server.answer(BOXES, [box(0, 4, 8)])
+  await vi.advanceTimersByTimeAsync(100)
+  const close = client.open(URI, 'plaintext', model.document)
+  features.dispose()
+  const other = new EditorView(document.body, new EditorModel(model.document))
+  const again = client.attach(other, URI, 'plaintext', { openLocations: vi.fn() })
+  other.flush()
+  const [label] = other.rows.all[0]!.labels
+  label!.onClick!(4)
+  const input = document.querySelector<HTMLInputElement>('input[type=color]')!
+  expect(input.value).toBe('#ff0000')
+  input.value = '#00ff00'
+  input.dispatchEvent(new Event('change'))
+  await vi.advanceTimersByTimeAsync(10)
+  const method = 'textDocument/colorPresentation'
+  expect(server.last(method).range).toEqual(box(0, 4, 8).range)
+  server.answer(method, [{ label: '#0f0' }])
+  await vi.advanceTimersByTimeAsync(10)
+  expect(model.text.toString()).toBe('one #0f0 two')
+  expect(view.model.text.toString()).toBe('one #0f0 two')
+  again.dispose()
+  other.dispose()
+  close()
 })
 
 it('keeps the colors of one view when another one has too many', async () => {

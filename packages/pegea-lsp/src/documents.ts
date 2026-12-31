@@ -1,3 +1,4 @@
+import { LabelSet } from '@salpland/pegea'
 import {
   mapPosition,
   type ChangeRange,
@@ -57,6 +58,13 @@ export class OpenDocument {
   #sent: Snapshot[] = []
   /** What the server says about names. It moves with the text, also while no view shows it. */
   readonly colors: MarkSet = new NameColors()
+  /** The boxes of its colors. They are there for every view, like the colors of names. */
+  readonly swatches = new LabelSet()
+  /**
+   * Hints between the characters, for one view at a time: they are only about what that one has
+   * on the screen. Another view of the same file has its own.
+   */
+  readonly hints = new LabelSet()
   readonly #cleanups: (() => void)[]
 
   constructor(
@@ -65,7 +73,10 @@ export class OpenDocument {
     readonly languageId: string,
     readonly document: EditorDocument
   ) {
-    this.#cleanups = [document.track(this.colors), document.subscribe(this.#updated)]
+    this.#cleanups = [
+      ...[this.colors, this.swatches, this.hints].map(marks => document.track(marks)),
+      document.subscribe(this.#updated)
+    ]
   }
 
   /** What a request is about. Take it at the same time as the request is made. */

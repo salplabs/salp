@@ -39,7 +39,7 @@ export class Local {
     const caps = connection.capabilities!
     const textDocument = { uri: file.uri }
     if (options.onStarted) this.#cleanups.push(options.onStarted())
-    const labels = new ServerLabels(view, file, connection)
+    const labels = new ServerLabels(view, file, editor.hints, connection)
     this.#cleanups.push(() => labels.dispose())
     if (caps.definitionProvider) this.#cleanups.push(showDefinitions(editor, client))
     if (caps.foldingRangeProvider && view.options.folding !== false)

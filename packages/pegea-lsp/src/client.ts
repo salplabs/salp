@@ -1,4 +1,4 @@
-import type { EditorDocument, EditorView } from '@salpland/pegea'
+import { LabelSet, type EditorDocument, type EditorView } from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { Completion, type CompletionOptions } from './completion'
 import { LspConnection, type ConnectionOptions, type Transport } from './connection'
@@ -135,6 +135,9 @@ export class LanguageFeatures {
   /** Only there while the server is. */
   private colors: SemanticColors | undefined
   local?: Local
+  /** @internal */
+  hints!: LabelSet
+  #hideLabels: (() => void)[] = []
   #generation = 0
 
   constructor(
@@ -184,13 +187,17 @@ export class LanguageFeatures {
 
   /** @internal */
   start(): void {
+    const { file, view } = this
     const { connection } = this.client
     this.stop()
+    // They take up room, so what is known of them has to be there with the text.
+    this.hints = file.hints.listeners.length ? new LabelSet() : file.hints
+    this.#hideLabels = [view.showLabels(this.hints), view.showLabels(file.swatches)]
     const { semanticTokensProvider } = connection.capabilities!
     if (semanticTokensProvider)
       this.colors = new SemanticColors(
-        this.view,
-        this.file,
+        view,
+        file,
         connection,
         semanticTokensProvider.legend.tokenTypes
       )
@@ -204,6 +211,7 @@ export class LanguageFeatures {
   /** @internal */
   stop(): void {
     this.colors?.dispose()
+    for (const hide of this.#hideLabels) hide()
     this.#generation++
     this.local?.dispose()
     this.colors = this.local = undefined
