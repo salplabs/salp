@@ -22,6 +22,9 @@ const COMMANDS = {
   ArrowLeft: ['moveLeft:'],
   ArrowRight: ['moveRight:']
 }
+/** Holds in the web view of macOS, and only there does the app take its path for a computer. */
+const LIKE_THE_MAC_APP =
+  'matchMedia("(hover: hover) and (pointer: fine)").matches && !("ontouchstart" in window)'
 
 async function findWebKit() {
   const installed = existsSync(CACHE) ? await readdir(CACHE) : []
@@ -74,6 +77,11 @@ export async function openWebKit({ size = '1400,1000', scale = 2 } = {}) {
     else if (method === 'Target.targetCreated') {
       const { targetInfo } = params
       if (targetInfo.type === 'page' && !targetInfo.isProvisional) targetId = targetInfo.targetId
+      if (targetInfo.type === 'page')
+        // Without it, media queries take the page for one on a phone. Every process has its own.
+        sendTo(targetInfo.targetId, 'Page.setTouchEmulationEnabled', { enabled: false }).catch(
+          () => {}
+        )
       // Each one waits until its debugger is ready.
       if (targetInfo.isPaused)
         sendInput('Target.resume', { targetId: targetInfo.targetId }).catch(() => {})
@@ -115,7 +123,7 @@ export async function openWebKit({ size = '1400,1000', scale = 2 } = {}) {
   /** To what holds the page, which passes on what the mouse and the keys do. */
   const sendInput = (method, params = {}) =>
     request(method, id => post({ id, method, params, pageProxyId }))
-  const send = (method, params = {}) =>
+  const sendTo = (targetId, method, params = {}) =>
     request(method, id => {
       const message = JSON.stringify({ id, method, params })
       post({
@@ -125,6 +133,7 @@ export async function openWebKit({ size = '1400,1000', scale = 2 } = {}) {
         pageProxyId
       })
     })
+  const send = (method, params) => sendTo(targetId, method, params)
 
   const evaluate = async expression => {
     // Only an object that stays in the page can be awaited there.
@@ -260,11 +269,12 @@ export async function openWebKit({ size = '1400,1000', scale = 2 } = {}) {
     fixedLayout: false,
     deviceScaleFactor: scale
   })
-  // Without it, media queries take the page for one on a phone.
-  await send('Page.setTouchEmulationEnabled', { enabled: false })
   await sendInput('Emulation.setActiveAndFocused', { active: true })
   const loadAndPrepare = async (url, ready) => {
     await load(url, ready)
+    // The app would show what it shows on a phone, without a sign of it in the numbers.
+    if (!(await evaluate(LIKE_THE_MAC_APP)))
+      throw new Error('WebKit takes this page for one on a phone: it reports touch, or no mouse.')
     await prepare()
   }
   return Object.assign(page, {

@@ -252,6 +252,8 @@ async function measure(browser, url) {
   for (const name of ['thing_0100', 'thing_1502', 'thing_0104', 'thing_0108', 'thing_0102'])
     await openFile(name)
   await pause(2000)
+  if (!(await evaluate('!!document.querySelector(".salp-code-drawn")')))
+    throw new Error('The editor draws without WebGPU here, unlike in the app.')
   const tabs = await evaluate(centers('[data-tab-id]'))
   const sidebarButton = await centerOf('[aria-label="Toggle Primary Sidebar"]')
   const panelButton = await centerOf('[aria-label="Toggle Bottom Panel"]')
