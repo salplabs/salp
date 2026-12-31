@@ -397,19 +397,27 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     }
   }
 
-  function tabRecoveryContext(project: OpenedProject, token: number): EditorTabRecoveryContext {
+  function tabRecoveryContext(
+    project: OpenedProject,
+    isCurrent: () => boolean
+  ): EditorTabRecoveryContext {
     return {
       projectPath: project.locationKey,
-      isCurrent: () => current(project, token),
+      isCurrent,
+      keepsUnreadTabs: true,
       async readBytes(path) {
         if (!validRecoveryPath(path)) return null
-        const disk = await readBytes(project, path)
-        if (disk !== null) return disk
-        // A missing asset can still retain its saved tab and view state.
-        const draft = [...retained.values()]
-          .reverse()
-          .find(draft => draft.kind === 'binary' && draft.path === path)
-        return draft?.kind === 'binary' ? new Uint8Array(draft.bytes) : null
+        try {
+          return new Uint8Array(await project.fs.readBytes(path))
+        } catch (cause) {
+          // A missing asset can still retain its saved tab and view state.
+          const draft = [...retained.values()]
+            .reverse()
+            .find(draft => draft.kind === 'binary' && draft.path === path)
+          if (draft?.kind === 'binary') return new Uint8Array(draft.bytes)
+          if (isNotFound(cause)) return null
+          throw cause
+        }
       }
     }
   }
@@ -450,7 +458,10 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     token: number
   ): Promise<void> {
     const host = options.documents.tabHost
-    const candidate = await host.openDraft(draft, tabRecoveryContext(project, token))
+    const candidate = await host.openDraft(
+      draft,
+      tabRecoveryContext(project, () => current(project, token))
+    )
     if (!candidate) return
     if (!current(project, token)) {
       host.releaseRecoveryTab(candidate)
@@ -711,7 +722,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
             const missing = new Set<string>()
             // Disk reads are independent; start them together and process in order.
             const documentReads = snapshot.documents.map(document =>
-              validRecoveryPath(document.path) ? readText(project, document.path) : null
+              validRecoveryPath(document.path) ? readTextOnDisk(project, document.path) : null
             )
             const draftReads = draftsToRestore.map(draft =>
               draft.kind === 'text' && validRecoveryPath(draft.path)
@@ -734,7 +745,8 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
               const opened = options.documents.openInBackground({
                 id: document.id,
                 path: document.path,
-                content: disk ?? '',
+                // Unlike a missing file, one that cannot be read right now keeps its tab.
+                content: disk ?? (draft ? '' : undefined),
                 dirty: false
               })
               documentIds.set(document.id, opened.id)
@@ -778,21 +790,10 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
                 descriptors.push(descriptor)
               }
               // Tab restores are independent disk and module loads: start them together and adopt in stored order.
+              const tabContext = tabRecoveryContext(project, () => ctx.isCurrent())
               const restores = await Promise.allSettled(
                 descriptors.map(descriptor =>
-                  options.documents.tabHost.restoreTab(descriptor, {
-                    projectPath: project.locationKey,
-                    isCurrent: () => ctx.isCurrent(),
-                    async readBytes(path) {
-                      if (!validRecoveryPath(path)) return null
-                      const disk = await readBytes(project, path)
-                      if (disk !== null) return disk
-                      const draft = [...retained.values()]
-                        .reverse()
-                        .find(draft => draft.kind === 'binary' && draft.path === path)
-                      return draft?.kind === 'binary' ? new Uint8Array(draft.bytes) : null
-                    }
-                  })
+                  options.documents.tabHost.restoreTab(descriptor, tabContext)
                 )
               )
               const settled: (IdeTab | null)[] = restores.map(result =>

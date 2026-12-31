@@ -14,6 +14,7 @@ import type { NativePane } from '../../editor/nativePane'
 import { menuGroups } from '../../shell/menuItems'
 import type { EditorCode } from './group'
 import type { NativePaneAdapterInput } from './nativePaneInput'
+import { waitForText } from './waitForText'
 
 const scriptPath = /\.[cm]?[jt]s$/i
 
@@ -130,6 +131,11 @@ export function useNativeTextPane(
     const document = resource()
     return !!document?.loading.value && !document.document?.text.length
   })
+  const failure = createMemo(() => {
+    const document = resource()
+    const state = document && waitForText(document, input.key())
+    return state?.type === 'error' ? state : null
+  })
   const restored = createMemo(() => {
     void resource()?.revision.value
     return resource()?.historyRestore?.()
@@ -143,10 +149,12 @@ export function useNativeTextPane(
       key = input.key()
     if (context?.tab.kind !== 'file' || !session) {
       if (input.loading()) return { type: 'loading', key, message: 'Loading editor…' }
-      const failure = input.error()
-      if (failure) return { type: 'error', key, message: failure, retry: input.retry }
+      const message = input.error()
+      if (message) return { type: 'error', key, message, retry: input.retry }
       return null
     }
+    const failed = failure()
+    if (failed) return failed
     const document = resource()
     awaitsText()
     restored()

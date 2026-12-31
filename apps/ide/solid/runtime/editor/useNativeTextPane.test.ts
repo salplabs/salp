@@ -200,3 +200,36 @@ it('attaches the debugger when another pane loaded it before this pane became a 
     test.dispose()
   }
 })
+
+it('says why its file could not be read, and reads it again on request', async () => {
+  const resource = createDocumentResource({
+    identity: 'text-pane-unread',
+    initialRead: () => Promise.reject(new Error('The disk is asleep.')),
+    revert: async () => 'text',
+    parse: async source => source
+  })
+  const session = {
+    tab: { kind: 'file', id: 'text', path: 'text.txt' },
+    resources: [resource],
+    viewState: {}
+  } as unknown as EditorSession
+  const input = {
+    key: () => 'text',
+    session: () => session,
+    context: () => ({ tab: session.tab, session, viewState: session.viewState }),
+    props: () => ({})
+  } as unknown as NativePaneAdapterInput
+  const { pane, dispose } = createRoot(dispose => ({ ...useNativeTextPane(input), dispose }))
+  try {
+    await vi.waitFor(() =>
+      expect(untrack(pane)).toMatchObject({ type: 'error', message: 'The disk is asleep.' })
+    )
+    const failed = untrack(pane)
+    if (failed?.type === 'error') failed.retry?.()
+    await vi.waitFor(() => expect(untrack(pane)?.type).toBe('text'))
+    expect(resource.snapshot().source).toBe('text')
+  } finally {
+    dispose()
+    resource.dispose()
+  }
+})

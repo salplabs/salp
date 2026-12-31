@@ -196,6 +196,8 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
         readonly: () => input.readonly === true,
         initialSource: input.content,
         initialDirty: input.dirty ?? false,
+        load:
+          input.content === undefined ? () => controllerPorts.readText(resourcePath()) : undefined,
         parse: async source => source,
         // Asked for each time, as a rename can turn text into JSON and back.
         get readValue() {
@@ -205,7 +207,11 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
         services: ownedServices
       })
     ) as DocumentResource<unknown>
-    if (!hasDirtyResource(input.path) && resource.snapshot().source !== input.content) {
+    if (
+      input.content !== undefined &&
+      !hasDirtyResource(input.path) &&
+      resource.snapshot().source !== input.content
+    ) {
       // A visual session may have created this resource before the document
       // metadata existed. Hydrate it without making the workspace its owner.
       void resource.load(input.content, true)

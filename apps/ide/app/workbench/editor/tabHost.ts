@@ -134,12 +134,18 @@ export class TabHost {
     return this.registry?.list().some(definition => definition.type === kind) ?? false
   }
 
+  /** Whether `acquire` works at once, without `prepare`. */
+  isPrepared(tab: IdeTab): boolean {
+    return this.hasDefinition(tab.kind) && !tab.readAgain
+  }
+
   async prepare(tab: IdeTab): Promise<() => boolean> {
     const registry = this.registry
     const generation = this.registryGeneration
     const tabGeneration = this.tabGenerations.get(tab.id) ?? 0
     if (!registry) throw new Error('Editor registry is not configured.')
     await registry.ensure?.(tab.kind)
+    await tab.readAgain?.(tab)
     if (generation !== this.registryGeneration)
       throw new Error('Editor workspace changed while loading.')
     if (tabGeneration !== (this.tabGenerations.get(tab.id) ?? 0))
@@ -342,6 +348,7 @@ export class TabHost {
   }
 
   acquire(tab: IdeTab): TabInstance {
+    if (tab.readAgain) throw new Error(`${tab.path} has not been read yet.`)
     const existing = this.instances.get(tab.id)
     const identity = tabIdentity(tab)
     // Reactive callers may supply a new proxy for the same logical tab. Object

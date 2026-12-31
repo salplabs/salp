@@ -52,6 +52,11 @@ export interface IdeTabBase {
   presentation?: { icon: string; primary?: boolean; titlePrefix?: string }
   /** TabGroups owns membership and projects it onto each member. */
   featureSlot?: IdeTabGroupView
+  /**
+   * Reads the file again that could not be read when the tab came back, and says why if it still
+   * cannot. The tab has no session before that. A split copies the tab, so it is passed in.
+   */
+  readAgain?: (tab: IdeTab) => Promise<void>
   /** Preview tabs are replaced when another preview opens in the same group. */
   preview: boolean
 }
