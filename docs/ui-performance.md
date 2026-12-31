@@ -89,7 +89,7 @@ These move to [Solid rules](solid-frontend.md) as the work lands.
 - **A portal's `mount` reads one memo.** The portal takes its content out of the page and puts it back whenever something that `mount` reads changes, even if the target is the same.
 - **Read layout once per frame, before writing.** Fixed-size rows and panels use `contain`, so the browser can skip the rest of the page.
 - **Let the `ResizeObserver` measure first.** It reports a new element before the next paint, when the layout is ready anyway. A read in `onSettled` lays out the half-built page once more.
-- **Don't switch an inherited property on a container.** `visibility`, `pointer-events`, `inert` and ordinary custom properties restyle everything inside. Use `clip-path`, `z-index` or `content-visibility`, or register the property with `inherits: false`. A popup gets its limits before it shows for the first time.
+- **Don't switch an inherited property on a container.** `visibility`, `pointer-events`, `inert` and ordinary custom properties restyle everything inside. Use `clip-path` or `z-index`, or register the property with `inherits: false`. `content-visibility` is cheap to change in Chromium only: WebKit styles everything inside again, as with `display: none`. A popup gets its limits before it shows for the first time.
 - **Fade a color where it shows.** `color` is inherited, so a transition on a container restyles everything inside with each frame. Put it on the label.
 - **What opens as it mounts is made at once.** Give signals their open value at the start, instead of opening in an effect, which makes a second render and layout.
 
@@ -198,7 +198,7 @@ Every click and key shows its result within 8.3 ms of main-thread time.
 - Dialogs, tabs, menus, hints, toasts, popovers, toolbars, form controls and collapsibles are small Solid components on the browser's own `popover`, focus and CSS transitions. Most of them mount several times faster than the ui-sdk parts they replace.
 - A dialog no longer makes the page behind it `inert`, which restyled all of it.
 - Popovers and menus are made and laid out once when they open.
-- A parked sidebar view stays where it was and keeps its layout (`content-visibility`), so going back to it is a repaint.
+- A parked sidebar view stays where it was and keeps its layout (`content-visibility`), so going back to it is a repaint in Chromium. In WebKit it is styled again.
 - A tab, its studio and its panels show in one frame. What loads later has its place kept, so nothing on screen moves.
 - Lists that know how tall they will be (`expectedHeight`) only make the rows that fit.
 - Block and pack icons are encoded off the main thread.
