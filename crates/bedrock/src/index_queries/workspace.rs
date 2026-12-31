@@ -276,18 +276,29 @@ pub(crate) struct State {
     generation: u64,
     /// In path order, parallel to `facts.paths`.
     files: Arc<[SourceFile]>,
-    /// One bit per file handle.
-    members: Arc<[u64]>,
+    members: FileSet,
     pub facts: Facts,
 }
 
-fn members(files: &[SourceFile]) -> Arc<[u64]> {
-    let len = files.iter().map(|file| file.index() + 1).max().unwrap_or(0);
-    let mut bits = vec![0_u64; len.div_ceil(64)];
-    for file in files {
-        bits[file.index() / 64] |= 1 << (file.index() % 64);
+/// A set of files, one bit per handle.
+#[derive(Clone)]
+struct FileSet(Arc<[u64]>);
+
+impl FileSet {
+    fn new(files: &[SourceFile]) -> Self {
+        let len = files.iter().map(|file| file.index() + 1).max().unwrap_or(0);
+        let mut bits = vec![0_u64; len.div_ceil(64)];
+        for file in files {
+            bits[file.index() / 64] |= 1 << (file.index() % 64);
+        }
+        Self(bits.into())
     }
-    bits.into()
+
+    fn contains(&self, file: SourceFile) -> bool {
+        self.0
+            .get(file.index() / 64)
+            .is_some_and(|bits| bits >> (file.index() % 64) & 1 != 0)
+    }
 }
 
 impl State {
@@ -322,9 +333,7 @@ impl State {
     }
 
     fn is_member(&self, file: SourceFile) -> bool {
-        self.members
-            .get(file.index() / 64)
-            .is_some_and(|bits| bits >> (file.index() % 64) & 1 != 0)
+        self.members.contains(file)
     }
 
     fn build(db: &IndexDatabase, data: &Arc<Data>, warmup: Option<&Warmup>) -> Arc<Self> {
@@ -347,7 +356,7 @@ impl State {
         Self {
             data: Arc::clone(data),
             generation: db.generation(),
-            members: members(&files),
+            members: FileSet::new(&files),
             files,
             facts,
         }
@@ -458,7 +467,7 @@ impl State {
         for (gone, held) in old {
             change(gone, Some(*held));
         }
-        self.members = members(&files);
+        self.members = FileSet::new(&files);
         self.files = files;
         changes
     }
@@ -525,14 +534,8 @@ impl State {
 
 /// Whether most of `files` were not in `held`.
 fn is_reseed(held: &[SourceFile], files: &[SourceFile]) -> bool {
-    let bits = members(held);
-    let kept = files
-        .iter()
-        .filter(|file| {
-            bits.get(file.index() / 64)
-                .is_some_and(|bits| bits >> (file.index() % 64) & 1 != 0)
-        })
-        .count();
+    let members = FileSet::new(held);
+    let kept = files.iter().filter(|file| members.contains(**file)).count();
     held.len().max(files.len()) - kept.min(held.len()) > RESEED.max(held.len() / 2)
 }
 

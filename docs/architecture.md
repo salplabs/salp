@@ -31,6 +31,7 @@ One thread owns the analysis of a project. It applies edits and hands out work. 
 ### Snapshots
 
 - A snapshot is a clone. It costs a few pointers and shares everything until one side writes. The writer then copies only the page of files it changes.
+- Tables with one row per file use `Paged` in `salp_bedrock`. Four others look alike but aren't: a page of the source database has several columns that are shared one by one, results of single files are filled in by readers, saved sources are sorted by path, so their pages split and join, and a page of the function index is one index over its files.
 - Memory follows snapshots: a text and its parse go away with the last snapshot that holds them. Nobody has to clean up.
 - Only an open file keeps its JSON tree, which the editor and the index share. The index reads closed files without keeping theirs. Builds share the texts, not the trees: a text remembers that it is valid JSON, so a debug build copies it without parsing.
 - A clone may be edited too. It becomes a branch of its own. Stamps come from one counter for the whole process, so branches never mix up their versions.

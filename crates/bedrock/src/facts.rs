@@ -21,6 +21,7 @@ use crate::pack_spider::{
     is_resolution_catalog_type, resolves_textures, SharedLightningEntry, TextureCatalogs,
     EVENT_USES, GROUP_USES,
 };
+use crate::paged::Paged;
 use crate::project_index::{
     ends_with_ignore_ascii_case, file_contribution, BedrockLanguageInputs,
     BedrockProjectIndexParts, ProjectTranslations,
@@ -112,26 +113,21 @@ impl SchemaContexts {
 pub(crate) struct Words {
     pub counts: WordCounts,
     /// The counted texts, by file handle.
-    texts: Vec<Arc<[Option<Revision>; 64]>>,
+    texts: Paged<Revision>,
 }
 
 impl Words {
-    fn text(&mut self, file: SourceFile) -> &mut Option<Revision> {
-        let (page, slot) = (file.index() / 64, file.index() % 64);
-        if self.texts.len() <= page {
-            self.texts
-                .resize_with(page + 1, || Arc::new([const { None }; 64]));
-        }
-        &mut Arc::make_mut(&mut self.texts[page])[slot]
-    }
-
     /// Count the texts `changes` left instead of those before.
     fn change(&mut self, pack: &Pack<'_>, changes: &[&Change]) -> bool {
         // A file may have moved from one changed path to another, so every
         // previous text is taken before any new one is put in its place.
         let held: Vec<_> = changes
             .iter()
-            .map(|change| change.before.and_then(|file| self.text(file).take()))
+            .map(|change| {
+                change
+                    .before
+                    .and_then(|file| self.texts.row_mut(file.index()).take())
+            })
             .collect();
         let mut changed = false;
         for (change, held) in changes.iter().zip(held) {
@@ -148,7 +144,7 @@ impl Words {
     ) -> bool {
         let next = next.map(|file| {
             let text = file_facts::text(db, file);
-            *self.text(file) = Some(text.clone());
+            *self.texts.row_mut(file.index()) = Some(text.clone());
             text
         });
         self.counts.change(before, next)

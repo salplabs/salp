@@ -23,6 +23,7 @@ use salp_bedrock_data::BedrockDataHandle;
 use serde_json::Value;
 
 use crate::lightning_cache::resolve_resource_texture_path;
+use crate::paged::Paged;
 #[cfg(any(test, feature = "compile"))]
 use crate::BedrockCatalog;
 
@@ -155,14 +156,12 @@ impl std::ops::Deref for SharedLightningEntry {
 pub struct LightningStore {
     /// By slot.
     paths: Arc<Vec<Arc<str>>>,
-    entries: Vec<Arc<Page>>,
+    entries: Paged<SharedLightningEntry>,
     /// Slots of removed files, used again by the next ones.
     free: Vec<u32>,
     all: Files,
     kinds: BTreeMap<Cow<'static, str>, Arc<Files>>,
 }
-
-type Page = [Option<SharedLightningEntry>; 64];
 
 /// Some files and the names in them.
 #[derive(Debug, Default)]
@@ -300,7 +299,7 @@ impl Eq for LightningStore {}
 
 impl LightningStore {
     fn at(&self, slot: u32) -> &SharedLightningEntry {
-        self.entries[slot as usize / 64][slot as usize % 64]
+        self.entries[slot as usize]
             .as_ref()
             .expect("a listed slot has an entry")
     }
@@ -321,14 +320,7 @@ impl LightningStore {
         };
         if Arc::ptr_eq(&self.paths, &other.paths) && Arc::ptr_eq(&self.all.slots, &other.all.slots)
         {
-            let mut pages = self.entries.iter().zip(&other.entries);
-            return pages.all(|(a, b)| {
-                Arc::ptr_eq(a, b)
-                    || a.iter().zip(b.iter()).all(|(a, b)| match (a, b) {
-                        (Some(a), Some(b)) => same(a, b),
-                        (a, b) => a.is_none() && b.is_none(),
-                    })
-            });
+            return self.entries.all_same(&other.entries, same);
         }
         self.len() == other.len()
             && self
@@ -509,16 +501,11 @@ impl LightningStore {
                     slot
                 } else {
                     paths.push(path.into());
-                    if paths.len() > self.entries.len() * 64 {
-                        self.entries.push(Arc::new([const { None }; 64]));
-                    }
                     u32::try_from(paths.len() - 1).expect("file slots fit in u32")
                 }
             }
         };
-        let page = Arc::make_mut(&mut self.entries[slot as usize / 64]);
-        let held = &mut page[slot as usize % 64];
-        let old = std::mem::replace(held, next.clone());
+        let old = std::mem::replace(self.entries.row_mut(slot as usize), next.clone());
         let [old, new] = [&old, &next].map(|entry| entry.as_ref().map(SharedLightningEntry::value));
         self.all.change(&self.paths, slot, old, new);
         let moved = old.map(|entry| &entry.file_type) != new.map(|entry| &entry.file_type);
@@ -571,12 +558,12 @@ impl LightningStore {
                 continue;
             }
             for &slot in files.slots.iter() {
-                let (page, slot) = (slot as usize / 64, slot as usize % 64);
-                let entry = self.entries[page][slot].as_ref();
+                let slot = slot as usize;
+                let entry = self.entries[slot].as_ref();
                 let entry = entry.expect("a listed slot has an entry");
                 let next = catalogs.resolve(entry, roots, known);
                 if !Arc::ptr_eq(&next.value, &entry.value) {
-                    Arc::make_mut(&mut self.entries[page])[slot] = Some(next);
+                    *self.entries.row_mut(slot) = Some(next);
                 }
             }
         }
