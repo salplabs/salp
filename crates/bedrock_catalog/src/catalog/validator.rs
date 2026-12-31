@@ -3116,6 +3116,12 @@ fn flatten<'v, 'd>(
     failures: Vec<Failure<'v, 'd>>,
     unions: &mut Unions<'v>,
 ) -> Vec<Failure<'v, 'd>> {
+    if !failures
+        .iter()
+        .any(|failure| matches!(failure.kind, Kind::Union(_)))
+    {
+        return failures;
+    }
     let mut output = Vec::with_capacity(failures.len());
     for failure in failures {
         match failure.kind {
