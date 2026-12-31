@@ -256,6 +256,20 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     )
   }
 
+  /**
+   * Creates the session of the tab that shows now, unless its editor still has to load. The toolbar
+   * and the pane then change once, along with the tab.
+   */
+  function startSession(): void {
+    const tab = documents.groupStore.getActiveTab()
+    if (!tab || !documents.tabHost.hasDefinition(tab.kind)) return
+    try {
+      documents.tabHost.acquire(tab)
+    } catch {
+      // The pane tries it again, and shows what is wrong.
+    }
+  }
+
   function placeRequestedEditor(
     openOptions: ExplorerOpenOptions,
     placement: EditorPlacement = {}
@@ -276,7 +290,9 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       documents.focusGroup(openOptions.targetGroupId)
     else placeRequestedEditor(openOptions, placement)
     try {
-      return admit()
+      const admitted = admit()
+      if (openOptions.activate !== false) startSession()
+      return admitted
     } finally {
       if (
         openOptions.activate === false &&
@@ -305,7 +321,9 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       path,
       kind ?? (openOptions.forceText ? 'file' : undefined)
     )
-    if (id && openOptions.preview === false) documents.pinTab(id)
+    if (!id) return null
+    if (openOptions.preview === false) documents.pinTab(id)
+    startSession()
     return id
   }
 
@@ -758,6 +776,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     // Choosing a tab focuses its editor even while a preview is still loading.
     opening = null
     select()
+    startSession()
     const target = currentLocation()
     if (previous !== documents.groupStore.getActiveTab()?.id && target)
       navigation.record(origin, target)

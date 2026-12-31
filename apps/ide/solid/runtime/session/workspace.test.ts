@@ -17,11 +17,14 @@ import { followChanges } from '../../testState'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { dragOnto } from '~/workbench/editor/dndTesting'
 import type { EditorGroup } from '../editor/group'
+import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
+import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 
 // Catalog classification and layout geometry are separate boundaries from this
 // resource/session test. JSDOM supplies neither Workers nor Range rectangles.
 vi.mock('~/utils/bedrockFileTypes', () => ({
   bedrockFileType: () => null,
+  knownBedrockFileType: () => null,
   resolveBedrockFileType: async () => null,
   clearBedrockFileTypeCache: () => {}
 }))
@@ -141,7 +144,39 @@ async function setup() {
   return { ...fixture, wrapper }
 }
 
+/** Opens files the way the explorer does. */
+function openersFor(documents: ReturnType<typeof useIdeWorkspace>) {
+  return useIdeFileOpeners({
+    workspace: createTestProjectWorkspace({
+      id: 'project',
+      fs: { readText: async (path: string) => `text of ${path}` }
+    }) as never,
+    documents: documents as never,
+    panels: { showPanel: vi.fn() } as never,
+    languageService: { connection: createSignal(null) } as never,
+    modelPreviewContext: () => null,
+    textureContext: () => null,
+    requestFeatureGroup: async () => ({}),
+    editor: () => null
+  })
+}
+
 describe('the editor workspace', () => {
+  it('goes to a file that was never open without a loading state in between', async () => {
+    const { documents, first, group } = await setup()
+    documents.setActiveTab(documents.focusedGroupId(), first.id)
+    await bindStrip(group(), [])
+    const shown: (string | undefined)[] = []
+    const watching = createLifetime()
+    cleanups.push(() => watching.dispose())
+    watching.run(() => createEffect(group().pane, pane => void shown.push(pane?.type)))
+    await whenSettled()
+    shown.length = 0
+    await openersFor(documents).openExplorerFile('three.txt', { preserveFocus: true })
+    expect(documents.groupStore.getActiveTab()?.path).toBe('three.txt')
+    expect(new Set(shown)).toEqual(new Set(['text']))
+  })
+
   it('updates only the two tabs that a selection changes', async () => {
     const { documents, first, second, group } = await setup()
     const third = documents.open({ path: 'three.txt', content: '3', preview: false }).tab
