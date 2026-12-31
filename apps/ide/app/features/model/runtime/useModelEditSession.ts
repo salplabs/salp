@@ -1,3 +1,4 @@
+import { valueOf } from '@salpland/json-source/tape'
 import { geometryDraft, plainGeometry, type FieldChange } from './geometryDraft'
 import type { Accessor, Signal } from '@solidjs/signals'
 import { untrack } from '@solidjs/signals'
@@ -704,9 +705,14 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       // The file's own text stays the saved baseline; only the document starts blank.
       const diskText = geometryText
       if (blank) geometryText = blank
-      const parsed = options.props.context
-        ? await options.props.context.parseJsonc(geometryText)
-        : JSON.parse(geometryText)
+      const openDoc = !blank ? modelResourceValue14?.sourceDocument(geometryFilePath) : null
+      const parsed = openDoc?.document.text.length
+        ? valueOf(openDoc.document, openDoc.document)
+        : !blank && options.props.context?.assetStore
+          ? (await options.props.context.assetStore.readAssetJson(geometryFilePath)).source
+          : options.props.context
+            ? await options.props.context.parseJsonc(geometryText)
+            : JSON.parse(geometryText)
       if (request !== documentLoadRequest) return
       const next =
         parseGeometryDocument(parsed) ??
@@ -876,11 +882,22 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     if (!isCurrent()) return
     options.invalidateAnimationRequests()
     try {
-      const text = context.assetStore
-        ? await context.assetStore.readAssetText(entry.geometryPath)
-        : await context.readText(entry.geometryPath)
-      if (!isCurrent()) return
-      const parsed = await context.parseJsonc(text)
+      const openDoc = resource?.sourceDocument(entry.geometryPath)
+      let text: string
+      let parsed: unknown
+      if (openDoc?.document.text.length) {
+        parsed = valueOf(openDoc.document, openDoc.document)
+        text = openDoc.snapshot().source
+      } else if (context.assetStore) {
+        const asset = await context.assetStore.readAssetJson(entry.geometryPath)
+        if (!isCurrent()) return
+        parsed = asset.source
+        text = asset.text
+      } else {
+        text = await context.readText(entry.geometryPath)
+        if (!isCurrent()) return
+        parsed = await context.parseJsonc(text)
+      }
       if (!isCurrent()) return
       const next = parseGeometryDocument(parsed) ?? parseGeometryDocument(JSON.parse(text))
       if (!next) throw new Error('Could not parse geometry.')

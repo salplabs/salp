@@ -7,6 +7,7 @@ import { createSignal, createMemo, createStore, onCleanup } from '@solidjs/signa
 import type { AssetChange } from '@salpland/asset-source'
 import { createParticleSeekController, inferParticleDuration } from '@salpland/editor-particle'
 import { jsonEquals } from '@salpland/json-source/jsonEquals'
+import { valueOf } from '@salpland/json-source/tape'
 import {
   parseParticleDocument,
   type ParticleDiagnostic,
@@ -190,12 +191,19 @@ export function createParticlePreviewPanel(
   }
 
   async function readParticleDocument(context: ParticlePreviewContext): Promise<ParticleDocument> {
-    const live = currentSourceText()
+    const open = sharedDocument()
+    if (open && open.document.text.length && !open.snapshot().loading) {
+      const source = valueOf(open.document, open.document)
+      if (!source || typeof source !== 'object' || Array.isArray(source)) {
+        throw new Error('Particle source must contain a JSON object.')
+      }
+      return { path: props.path, source: source as Record<string, unknown> }
+    }
     if (context.assetStore) {
-      const document = await context.assetStore.readAssetJson(props.path, live)
+      const document = await context.assetStore.readAssetJson(props.path)
       return { path: props.path, source: document.source }
     }
-    const text = live ?? (await context.readText(props.path))
+    const text = currentSourceText() ?? (await context.readText(props.path))
     let source: unknown
     try {
       source = await context.parseJsonc(text)

@@ -1681,16 +1681,19 @@ export function useModelPreviewPanel(
       }
 
       status[1]('Loading geometry…')
-      const geometryText = ctx.assetStore
-        ? await ctx.assetStore.readAssetText(entry.geometryPath)
-        : await ctx.readText(entry.geometryPath)
+      const geometryId = entry.geometryId
+      const document = ctx.assetStore
+        ? await ctx.assetStore
+            .readAssetJson(entry.geometryPath)
+            .then(found => found.source)
+            .catch(() => null)
+        : await ctx
+            .readText(entry.geometryPath)
+            .then(text => ctx.parseJsonc(text))
+            .catch(() => null)
       if (!runtimeSession.isCurrent(generation)) {
         return
       }
-      const geometryId = entry.geometryId
-      const document = await Promise.resolve()
-        .then(() => ctx.parseJsonc(geometryText))
-        .catch(() => null)
       // A legacy child may inherit from a parent in another file.
       const parent = document ? await loadGeometryParents(ctx, document) : undefined
       const parsed = document ? geometryEntryFromValue(document, geometryId, { parent }) : null
@@ -1813,10 +1816,15 @@ export function useModelPreviewPanel(
       const { owners } = await context.requestModelAssets(path)
       const block = owners.find(owner => owner.kind === 'block')
       if (!block) return null
-      const document = await context
-        .readText(block.path)
-        .then(text => context.parseJsonc(text))
-        .catch(() => null)
+      const document = context.assetStore
+        ? await context.assetStore
+            .readAssetJson(block.path)
+            .then(found => found.source)
+            .catch(() => null)
+        : await context
+            .readText(block.path)
+            .then(text => context.parseJsonc(text))
+            .catch(() => null)
       return { path: block.path, identifier: blockStates(document).identifier }
     } catch {
       return null
@@ -2235,10 +2243,15 @@ export function useModelPreviewPanel(
           .catch(() => [] as string[])
       )[0]
     if (!path) return null
-    const document = await context
-      .readText(path)
-      .then(text => context.parseJsonc(text))
-      .catch(() => null)
+    const document = context.assetStore
+      ? await context.assetStore
+          .readAssetJson(path)
+          .then(found => found.source)
+          .catch(() => null)
+      : await context
+          .readText(path)
+          .then(text => context.parseJsonc(text))
+          .catch(() => null)
     if (!document) return null
     const parent = await loadGeometryParents(context, document).catch(() => undefined)
     const geometry = geometryEntryFromValue(document, geometryId, { parent })
@@ -2372,10 +2385,15 @@ export function useModelPreviewPanel(
       .requestLightningFind({ fileType: 'blockCulling', cacheKey: 'identifier', matches: [id] })
       .catch(() => [] as string[])
     if (!path) return []
-    const document = await context
-      .readText(path)
-      .then(text => context.parseJsonc(text))
-      .catch(() => null)
+    const document = context.assetStore
+      ? await context.assetStore
+          .readAssetJson(path)
+          .then(found => found.source)
+          .catch(() => null)
+      : await context
+          .readText(path)
+          .then(text => context.parseJsonc(text))
+          .catch(() => null)
     return cullingRules(document)
   }
 
@@ -2681,10 +2699,15 @@ export function useModelPreviewPanel(
   async function loadBlockDefinition(keep = false) {
     const context = props.context
     if (!context || modelPreviewSeedKindForPath(props.path) !== 'block') return
-    const document = await context
-      .readText(props.path)
-      .then(text => context.parseJsonc(text))
-      .catch(() => null)
+    const document = context.assetStore
+      ? await context.assetStore
+          .readAssetJson(props.path)
+          .then(found => found.source)
+          .catch(() => null)
+      : await context
+          .readText(props.path)
+          .then(text => context.parseJsonc(text))
+          .catch(() => null)
     const declared = blockStates(document)
     if (!declared.identifier) return
     blockDocument[1](document)

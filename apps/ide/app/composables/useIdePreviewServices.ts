@@ -358,6 +358,11 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     const store = new PreviewAssetStore({
       ...previewReaders(opened),
       parseJsonc,
+      getDocument: path => {
+        const resource = documents.getResource(path)
+        if (!resource || resource.snapshot().loading) return undefined
+        return resource.document
+      },
       subscribeAssetChanges: listener => assetChanges.subscribe(listener)
     })
     let released = false
