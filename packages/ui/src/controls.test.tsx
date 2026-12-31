@@ -240,6 +240,9 @@ describe('controlled fields', () => {
     ['fr-FR', '1.125', 7, '7'],
     ['de-DE', '0.125', 0.125, '0,125'],
     ['de-DE', '1.1255', 1.1255, '1,1255'],
+    ['de-DE', '1 000.125', 7, '7'],
+    ['de-DE', '1’000.125', 7, '7'],
+    ['en-US', '1 000,125', 7, '7'],
     // Neither language writes these.
     ['de-DE', '1,000,000', 7, '7'],
     ['en-US', '1.000,5', 7, '7'],
@@ -283,6 +286,47 @@ describe('controlled fields', () => {
     fireEvent.keyDown(input, { key: 'ArrowUp' })
     flush()
     expect(value()).toBe(8)
+    view.unmount()
+  })
+
+  it('steps from the value that an emptied field still has', () => {
+    const [value, setValue] = createSignal(19144)
+    const view = render(() => (
+      <NumberField
+        label="Port"
+        value={value()}
+        onValueChange={next => next !== null && setValue(next)}
+      />
+    ))
+    const input = view.getByRole('textbox', { name: 'Port' })
+    fireEvent.input(input, { target: { value: '' } })
+    flush()
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    flush()
+    expect(value()).toBe(19145)
+    view.unmount()
+  })
+
+  it('keeps a value set from elsewhere during an edit that is no number', () => {
+    const [value, setValue] = createSignal<number | null>(7)
+    const view = render(() => (
+      <NumberField label="Count" value={value()} onValueChange={setValue} />
+    ))
+    const input = view.getByRole('textbox', { name: 'Count' })
+    const editWhileItBecomes = (next: number) => {
+      fireEvent.input(input, { target: { value: '-' } })
+      flush()
+      setValue(next)
+      flush()
+    }
+    editWhileItBecomes(9)
+    fireEvent.blur(input)
+    flush()
+    expect(value()).toBe(9)
+    editWhileItBecomes(20)
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    flush()
+    expect(value()).toBe(21)
     view.unmount()
   })
 

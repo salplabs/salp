@@ -46,12 +46,12 @@ function readDecimalMark(): DecimalMark {
 }
 /**
  * Numbers in groups, by the decimal mark of their language: 1,000,000.5 or 1.000.000,5, and with
- * spaces or apostrophes in both. India also has groups of two. No number in groups starts with a
- * zero, so 0,125 is a fraction everywhere.
+ * spaces or apostrophes in both, but one of them per number. India also has groups of two. No number
+ * in groups starts with a zero, so 0,125 is a fraction everywhere.
  */
 const GROUPED: Record<DecimalMark, RegExp> = {
-  '.': /^[+-]?[1-9]\d{0,2}([,\s'’]\d{2,3})*[,\s'’]\d{3}(\.\d*)?(e[+-]?\d+)?$/i,
-  ',': /^[+-]?[1-9]\d{0,2}([.\s'’]\d{2,3})*[.\s'’]\d{3}(,\d*)?(e[+-]?\d+)?$/i
+  '.': /^[+-]?[1-9]\d{0,2}([,\s'’])(\d{2,3}\1)*\d{3}(\.\d*)?(e[+-]?\d+)?$/i,
+  ',': /^[+-]?[1-9]\d{0,2}([.\s'’])(\d{2,3}\1)*\d{3}(,\d*)?(e[+-]?\d+)?$/i
 }
 /** A thousand and more in one language and a fraction in another, like 1.125. */
 const AMBIGUOUS = /^[+-]?[1-9]\d{0,2}\.\d{3}(e[+-]?\d+)?$/i
@@ -99,8 +99,11 @@ export function NumberField(source: NumberFieldProps) {
   const invalid = () => !!(props.invalid || props.error || field?.['aria-invalid'])
   // Typing and Enter can land in one batch, before a signal shows its new value.
   let text: string | null = null
-  /** What an edit started from. A text that ends up as no number can have begun with one. */
+  // A text that ends up as no number can have begun with one, which is reported by then. The value
+  // from before the edit comes back, unless somebody else has set another one since the last key.
   let before: number | null = null
+  let lastSeen: number | null = null
+  const valueWithoutEdit = () => (props.value === lastSeen ? before : props.value)
   const [draft, showDraft] = createSignal<string | null>(null)
   const setDraft = (next: string | null) => {
     text = next
@@ -116,6 +119,7 @@ export function NumberField(source: NumberFieldProps) {
     untrack(() => {
       if (locked()) return void (input.value = format(props.value))
       if (text === null) before = props.value
+      lastSeen = props.value
       setDraft(input.value)
       const value = parse(input.value)
       if (value === null || (value !== undefined && clamp(value) === exact(value))) report(value)
@@ -126,14 +130,15 @@ export function NumberField(source: NumberFieldProps) {
       const value = parse(text)
       setDraft(null)
       if (locked()) return
-      if (value === undefined) report(before)
+      if (value === undefined) report(valueWithoutEdit())
       else report(value === null ? null : clamp(value))
     })
   const stepBy = (amount: number) =>
     untrack(() => {
       if (locked()) return
       const typed = text === null ? props.value : parse(text)
-      const from = typed === undefined ? before : typed
+      // Some owners ignore that the field was emptied, and keep their value.
+      const from = typed === undefined ? valueWithoutEdit() : (typed ?? props.value)
       setDraft(null)
       report(clamp((from ?? 0) + amount))
     })
