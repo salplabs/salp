@@ -203,3 +203,7 @@ opt-level = 3
 
 [profile.wasm-release.package.tsrs_checker]
 opt-level = 3
+
+[patch.crates-io]
+# Leaves out a parser that Salp never runs, see its `src/lib.rs`.
+markdown = { path = "vendor/markdown" }

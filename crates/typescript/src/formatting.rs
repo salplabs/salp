@@ -189,4 +189,13 @@ type U = { value: "changed" };"#;
             );
         }
     }
+
+    /// Oxfmt can also rewrite JSDoc. `vendor/markdown` leaves out the parser
+    /// for that, so the option must stay off.
+    #[test]
+    fn keeps_the_text_of_doc_comments() {
+        let text = "/**\n * *Runs*   it.\n *  1) one\n * @param {string}  a   - the `a`\n */\nfunction run(a){}\n";
+        let pretty = format_script("run.js", text, 4, true).unwrap();
+        assert_eq!(pretty, text.replace("run(a){}", "run(a) {}"));
+    }
 }
