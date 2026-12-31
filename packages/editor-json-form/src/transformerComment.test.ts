@@ -128,20 +128,20 @@ describe('transformer comment edits', () => {
       const edited = applyStructuredTransformerEdit(source, parsed, {
         kind: 'set',
         index: 0,
-        statements: [{ ...statement, options: { ...statement.options, mode: 'b' } }]
+        statement: { ...statement, options: { ...statement.options, mode: 'b' } }
       })!
       expect(edited.source).toBe(source.replace('mode=a', 'mode=b'))
       // Also in the next edit, before the server has parsed the first one.
       const again = applyStructuredTransformerEdit(edited.source, edited.comment, {
         kind: 'set',
         index: 0,
-        statements: [{ ...edited.comment!.statements[0]!, arguments: [value] }]
+        statement: { ...edited.comment!.statements[0]!, arguments: [value] }
       })!
       expect(again.source).toBe(`/* @demo<mode=b, value=${literal}>(${literal}) */\n{}`)
       const cleared = applyStructuredTransformerEdit(again.source, again.comment, {
         kind: 'set',
         index: 0,
-        statements: [{ name: 'demo', arguments: ['"'], options: {} }]
+        statement: { name: 'demo', arguments: ['"'], options: {} }
       })!
       expect(cleared.source).toBe('/* @demo("\\"") */\n{}')
     }
@@ -154,7 +154,7 @@ describe('transformer comment edits', () => {
       applyTransformerEdit(source, parsed, {
         kind: 'set',
         index: 0,
-        statements: [{ name: 'import', arguments: ['./a.json', './b.json'], options: {} }]
+        statement: { name: 'import', arguments: ['./a.json', './b.json'], options: {} }
       })
     ).toBe('/**\n * @import(./a.json, ./b.json)\n * @omit\n */\n{}')
     expect(applyTransformerEdit(source, parsed, { kind: 'remove', index: 1 })).toBe(
@@ -182,27 +182,6 @@ describe('transformer comment edits', () => {
     ).toBeNull()
   })
 
-  it.each([
-    ['/* @import(a, b) @omit */\n{}', '/* @import(a) @extend(b) @omit */\n{}'],
-    [
-      '/**\n * @import(a, b)\n * @omit\n */\n{}',
-      '/**\n * @import(a)\n * @extend(b)\n * @omit\n */\n{}'
-    ]
-  ])('splits a statement in the style of the comment', (source, expected) => {
-    const edited = applyStructuredTransformerEdit(source, comment(source, ['import', 'omit']), {
-      kind: 'set',
-      index: 0,
-      statements: [
-        { name: 'import', arguments: ['a'], options: {} },
-        { name: 'extend', arguments: ['b'], options: {} }
-      ]
-    })!
-    expect(edited.source).toBe(expected)
-    expect(
-      edited.comment!.statements.map(({ start, end }) => edited.source.slice(start, end))
-    ).toEqual(['@import(a)', '@extend(b)', '@omit'])
-  })
-
   it('advances ranges through consecutive edits without reparsing, including duplicate statements and Unicode', () => {
     let current: { source: string; comment: TransformerCommentSource | null } = {
       source: '{}',
@@ -215,19 +194,17 @@ describe('transformer comment edits', () => {
       {
         kind: 'set' as const,
         index: 0,
-        statements: [
-          {
-            ...statement,
-            arguments: ['./longer name.json'],
-            options: { array: 'replace' }
-          }
-        ]
+        statement: {
+          ...statement,
+          arguments: ['./longer name.json'],
+          options: { array: 'replace' }
+        }
       },
       { kind: 'remove' as const, index: 0 },
       {
         kind: 'set' as const,
         index: 0,
-        statements: [{ name: 'omit', arguments: [], options: {} }]
+        statement: { name: 'omit', arguments: [], options: {} }
       },
       { kind: 'remove' as const, index: 0 }
     ]

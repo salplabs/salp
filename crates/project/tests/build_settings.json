@@ -25,5 +25,23 @@
     "expected": "@import(./a.json)",
     "compiled": { "from": ["bee", "a"], "stats": { "health": 1, "speed": 1 }, "own": true },
     "published": ["a.json", "b.json", "bee.json", "c.json"]
+  },
+  {
+    "name": "files of one statement share their settings",
+    "comment": "@extend(./a.json, ./b.json)",
+    "file": "./b.json",
+    "change": { "replacesLists": true },
+    "expected": "@extend<array=replace>(./a.json, ./b.json)",
+    "compiled": { "from": ["bee"], "stats": { "health": 3 }, "own": true },
+    "published": ["a.json", "b.json", "bee.json", "c.json"]
+  },
+  {
+    "name": "all files of a statement win together",
+    "comment": "@extend(./a.json, ./b.json)",
+    "file": "./a.json",
+    "change": { "winner": "other" },
+    "expected": "@import(./a.json, ./b.json)",
+    "compiled": { "from": ["bee", "a", "b"], "stats": 0, "own": true },
+    "published": ["a.json", "b.json", "bee.json", "c.json"]
   }
 ]

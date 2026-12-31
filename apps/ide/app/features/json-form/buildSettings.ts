@@ -20,16 +20,25 @@ export interface CombinedFile {
   readonly argument: number
   /** As it is in the comment. Empty if the statement names no file. */
   readonly path: string
+}
+
+/** The settings of a statement. */
+export interface CombinedSettings {
   /** Whose value counts where both files have one. */
   readonly winner: 'this' | 'other'
   readonly replacesLists: boolean
-  /** The other file itself doesn't get into the build. */
+  /** The other files themselves don't get into the build. */
   readonly isLeftOut: boolean
 }
 
-export type CombinedFileChange = Partial<
-  Pick<CombinedFile, 'path' | 'winner' | 'replacesLists' | 'isLeftOut'>
->
+/**
+ * The files of one statement. They share its settings: a build merges them with each other before
+ * this file, so the same files in statements of their own could give another result.
+ */
+export interface CombinedGroup extends CombinedSettings {
+  readonly statement: number
+  readonly files: readonly CombinedFile[]
+}
 
 const draftOf = ({
   name,
@@ -45,22 +54,16 @@ const draftOf = ({
 const replacesLists = ({ array, replace_arrays: older }: Record<string, string>) =>
   ['replace', 'true'].includes(array ?? older ?? '')
 
-/**
- * One item for each file, in the order in which the build merges them. The files of one `@extend`
- * go below this one from the last to the first, so `@extend(a, b)` is `@extend(b) @extend(a)`.
- */
-export function combinedFiles(statements: Statements): CombinedFile[] {
+export function combinedGroups(statements: Statements): CombinedGroup[] {
   return statements.flatMap(({ name, arguments: paths, options }, statement) => {
     if (name !== 'import' && name !== 'extend') return []
-    const files = (paths.length ? paths : ['']).map((path, argument): CombinedFile => ({
+    return {
       statement,
-      argument,
-      path,
+      files: (paths.length ? paths : ['']).map((path, argument) => ({ statement, argument, path })),
       winner: name === 'extend' ? 'this' : 'other',
       replacesLists: replacesLists(options),
       isLeftOut: options.omit === 'true'
-    }))
-    return name === 'extend' ? files.reverse() : files
+    }
   })
 }
 
@@ -69,33 +72,31 @@ const withOption = (options: Record<string, string>, name: string, value: string
   return value === null ? others : { ...options, [name]: value }
 }
 
-/** Changes one file and leaves the others of its statement as they are. */
-export function changeCombinedFile(
+export function changeCombined(
   statements: Statements,
-  { statement: index, argument }: CombinedFile,
-  change: CombinedFileChange
+  index: number,
+  { winner, replacesLists, isLeftOut }: Partial<CombinedSettings>
 ): TransformerEdit {
   const statement = draftOf(statements[index]!)
-  const { path, winner, isLeftOut } = change
-  const files = [...statement.arguments]
-  if (path !== undefined) files[argument] = path
   let { name, options } = statement
   if (winner) name = winner === 'this' ? 'extend' : 'import'
-  if (change.replacesLists !== undefined) {
-    options = withOption(options, 'array', change.replacesLists ? 'replace' : null)
+  if (replacesLists !== undefined) {
+    options = withOption(options, 'array', replacesLists ? 'replace' : null)
     options = withOption(options, 'replace_arrays', null)
   }
   if (isLeftOut !== undefined) options = withOption(options, 'omit', isLeftOut ? 'true' : null)
+  return { kind: 'set', index, statement: { ...statement, name, options } }
+}
 
-  const isWhole = files.length <= 1 || (path !== undefined && Object.keys(change).length === 1)
-  if (isWhole) return { kind: 'set', index, statements: [{ name, arguments: files, options }] }
-  const parts = [
-    { ...statement, arguments: files.slice(0, argument) },
-    { name, arguments: [files[argument]!], options },
-    { ...statement, arguments: files.slice(argument + 1) }
-  ]
-  if (statement.name === 'extend') parts.reverse()
-  return { kind: 'set', index, statements: parts.filter(part => part.arguments.length) }
+export function replaceCombinedFile(
+  statements: Statements,
+  { statement: index, argument }: CombinedFile,
+  path: string
+): TransformerEdit {
+  const statement = draftOf(statements[index]!)
+  const files = [...statement.arguments]
+  files[argument] = path
+  return { kind: 'set', index, statement: { ...statement, arguments: files } }
 }
 
 export function removeCombinedFile(
@@ -105,7 +106,7 @@ export function removeCombinedFile(
   const statement = draftOf(statements[index]!)
   const files = statement.arguments.filter((_, at) => at !== argument)
   if (!files.length) return { kind: 'remove', index }
-  return { kind: 'set', index, statements: [{ ...statement, arguments: files }] }
+  return { kind: 'set', index, statement: { ...statement, arguments: files } }
 }
 
 /** A new file is most often a template, whose values this one may change. */
@@ -133,9 +134,11 @@ export function changeDebugEvents(
   return {
     kind: 'set',
     index,
-    statements: [
-      { name, arguments: names, options: keepsId ? options : withOption(options, 'id', null) }
-    ]
+    statement: {
+      name,
+      arguments: names,
+      options: keepsId ? options : withOption(options, 'id', null)
+    }
   }
 }
 

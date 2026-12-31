@@ -4,7 +4,7 @@ import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { flush } from '@solidjs/signals'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { readComment } from '../../../test/transformerComment'
-import { changeCombinedFile, combinedFiles } from './buildSettings'
+import { changeCombined } from './buildSettings'
 import { TransformerFile } from './transformerFile'
 
 const request = vi.hoisted(() => vi.fn())
@@ -97,7 +97,7 @@ async function openCombined() {
 it('refuses an edit of statements that somebody has changed since, and asks again', async () => {
   const { file, text, answer, rename, read } = await openCombined()
   const { statements } = file.state.now!.comment!
-  const swap = changeCombinedFile(statements, combinedFiles(statements)[0]!, { winner: 'other' })
+  const swap = changeCombined(statements, 0, { winner: 'other' })
   rename('b')
   request.mockResolvedValueOnce(answer('b'))
   expect(file.edit(swap)).toBe(false)

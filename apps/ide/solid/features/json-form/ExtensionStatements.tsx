@@ -78,7 +78,7 @@ function ExtensionStatement(props: {
     pane.transformers.edit({
       kind: 'set',
       index: props.index,
-      statements: [{ name, arguments: [...values], options: { ...options }, ...change }]
+      statement: { name, arguments: [...values], options: { ...options }, ...change }
     })
   }
   const setOption = (name: string, value: string) => {

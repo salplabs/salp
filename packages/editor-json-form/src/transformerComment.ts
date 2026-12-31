@@ -33,8 +33,7 @@ export type TransformerStatementDraft = {
 
 export type TransformerEdit =
   | { kind: 'add'; statement: TransformerStatementDraft }
-  /** One statement can become several, for example when only one of its files changes. */
-  | { kind: 'set'; index: number; statements: readonly TransformerStatementDraft[] }
+  | { kind: 'set'; index: number; statement: TransformerStatementDraft }
   | { kind: 'remove'; index: number }
 
 /** Values with structure characters are quoted; the parser strips the quotes. */
@@ -153,15 +152,6 @@ function lineEndOf(source: TransformerSource, offset: number): number {
   return -1
 }
 
-/** What goes between two statements: a new line where they have lines of their own. */
-function statementSeparator(
-  source: TransformerSource,
-  { start }: TransformerStatementSource
-): string {
-  const prefix = source.slice(lineStartOf(source, start), start)
-  return /^\s*\*?\s*$/.test(prefix) ? `\n${prefix}` : ' '
-}
-
 /**
  * Plan a local replacement for a transformer edit without flattening the whole document.
  * Returns `null` when the offsets no longer match the source.
@@ -228,25 +218,25 @@ export function planTransformerEdit(
   if (!statement) return null
 
   if (edit.kind === 'set') {
-    const separator = statementSeparator(source, statement)
-    let insert = ''
-    const written = edit.statements.map((draft, index) => {
-      if (index) insert += separator
-      const start = statement.start + insert.length
-      insert += formatTransformerStatement(draft, statement)
-      const end = statement.start + insert.length
-      return { ...draft, ...statementLiterals(draft, statement), start, end }
-    })
+    const insert = formatTransformerStatement(edit.statement, statement)
     if (insert.includes('*/')) return null
-    const delta = insert.length - (statement.end - statement.start)
-    const moved = comment.statements.slice(edit.index + 1).map(entry => ({
-      ...entry,
-      start: entry.start + delta,
-      end: entry.end + delta
-    }))
-    const statements = [...comment.statements.slice(0, edit.index), ...written, ...moved]
+    const { start } = statement
+    const delta = insert.length - (statement.end - start)
+    const written = {
+      ...edit.statement,
+      ...statementLiterals(edit.statement, statement),
+      start,
+      end: statement.end + delta
+    }
+    const statements = comment.statements.map((entry, index) =>
+      index < edit.index
+        ? entry
+        : index === edit.index
+          ? written
+          : { ...entry, start: entry.start + delta, end: entry.end + delta }
+    )
     return {
-      from: statement.start,
+      from: start,
       to: statement.end,
       insert,
       comment: { start: comment.start, end: comment.end + delta, statements }

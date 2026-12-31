@@ -2,27 +2,25 @@ import { createMemo, createSignal, For, Show } from 'solid-js'
 import { Button, hintRef, Menu, Select, ToolbarButton, type QuickPickSection } from '@salplabs/ui'
 import {
   addCombinedFile,
-  changeCombinedFile,
-  combinedFiles,
+  changeCombined,
+  combinedGroups,
   fileChoices,
   inWords,
   nameOf,
   pathFrom,
   removeCombinedFile,
+  replaceCombinedFile,
   resolvePath,
   statementIssues,
   type CombinedFile,
-  type CombinedFileChange,
+  type CombinedGroup,
+  type CombinedSettings,
   type FileChoices
 } from '../../../app/features/json-form/buildSettings'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import { FormIssues } from './FormIssues'
 import { MOST_RESULTS, SearchButton } from './SearchButton'
 
-const WINNERS = [
-  { value: 'this', label: 'This file wins' },
-  { value: 'other', label: 'Other file wins' }
-]
 /** Before the path of somebody who types one instead of choosing a file. */
 const TYPED = 'typed:'
 
@@ -30,14 +28,12 @@ const TYPED = 'typed:'
 export function CombinedFiles(props: { pane: JsonPane; onOpenFile(path: string): void }) {
   const { pane } = props
   const statements = () => pane.transformers.statements
-  const files = createMemo(() => combinedFiles(statements()))
+  const groups = createMemo(() => combinedGroups(statements()))
   const [isPicking, setPicking] = createSignal(false)
   /** The file that the next choice replaces, or none to add one. */
   let replaced: CombinedFile | undefined
   let addButton: HTMLButtonElement | undefined
 
-  const change = (file: CombinedFile, change: CombinedFileChange) =>
-    pane.transformers.edit(changeCombinedFile(statements(), file, change))
   const remove = (file: CombinedFile) => {
     pane.transformers.edit(removeCombinedFile(statements(), file))
     // The menu that had the focus is gone.
@@ -45,28 +41,31 @@ export function CombinedFiles(props: { pane: JsonPane; onOpenFile(path: string):
   }
   const pick = (id: string) => {
     const path = id.startsWith(TYPED) ? id.slice(TYPED.length) : pathFrom(pane.filePath, id)
-    if (replaced) change(replaced, { path })
-    else pane.transformers.edit(addCombinedFile(path))
+    pane.transformers.edit(
+      replaced ? replaceCombinedFile(statements(), replaced, path) : addCombinedFile(path)
+    )
   }
   return (
     <section class="flex flex-col items-start gap-1.5" aria-label="Combine with other files">
       <h3 class="text-xs font-medium text-[var(--salp-text-highlighted)]">
         Combine with other files
       </h3>
-      <Show when={files().length}>
+      <Show when={groups().length}>
         <ul role="list" class="flex w-full flex-col gap-2">
-          <For each={files()} keyed={false}>
-            {file => (
-              <FileRow
+          <For each={groups()} keyed={false}>
+            {group => (
+              <GroupRow
                 pane={pane}
-                file={file()}
+                group={group()}
                 onOpen={props.onOpenFile}
-                onChange={next => change(file(), next)}
-                onReplace={() => {
-                  replaced = file()
+                onChange={change =>
+                  pane.transformers.edit(changeCombined(statements(), group().statement, change))
+                }
+                onReplace={file => {
+                  replaced = file
                   setPicking(true)
                 }}
-                onRemove={() => remove(file())}
+                onRemove={remove}
               />
             )}
           </For>
@@ -84,7 +83,7 @@ export function CombinedFiles(props: { pane: JsonPane; onOpenFile(path: string):
         ref={button => {
           addButton = button
         }}
-        load={() => searchFiles(pane, files())}
+        load={() => searchFiles(pane, groups())}
         emptyText="No file found"
         onPick={pick}
       />
@@ -92,14 +91,49 @@ export function CombinedFiles(props: { pane: JsonPane; onOpenFile(path: string):
   )
 }
 
-function FileRow(props: {
-  pane: JsonPane
-  file: CombinedFile
+interface RowActions {
   onOpen(path: string): void
-  onChange(change: CombinedFileChange): void
-  onReplace(): void
-  onRemove(): void
-}) {
+  onChange(change: Partial<CombinedSettings>): void
+  onReplace(file: CombinedFile): void
+  onRemove(file: CombinedFile): void
+}
+
+/** The files of one statement, with one choice of the winner for all of them. */
+function GroupRow(props: { pane: JsonPane; group: CombinedGroup } & RowActions) {
+  const isShared = () => props.group.files.length > 1
+  const notes = () => {
+    const { replacesLists, isLeftOut } = props.group
+    return [
+      isShared() && 'These files share their settings',
+      replacesLists && 'Replaces lists',
+      isLeftOut && 'Left out of the build itself'
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  return (
+    <li class="flex flex-col gap-0.5">
+      <For each={props.group.files} keyed={false}>
+        {(file, index) => (
+          <FileRow {...props} file={file()} isShared={isShared()} hasWinner={index === 0} />
+        )}
+      </For>
+      <Show when={notes()}>
+        <p class="text-2xs text-[var(--salp-text-muted)]">{notes()}</p>
+      </Show>
+    </li>
+  )
+}
+
+function FileRow(
+  props: {
+    pane: JsonPane
+    group: CombinedGroup
+    file: CombinedFile
+    isShared: boolean
+    hasWinner: boolean
+  } & RowActions
+) {
   const { pane } = props
   const statement = () => pane.transformers.statements[props.file.statement]
   const issues = createMemo(() => {
@@ -112,12 +146,6 @@ function FileRow(props: {
   })
   const target = () => resolvePath(pane.filePath, props.file.path)
   const isMissing = () => issues().some(({ rule }) => rule.endsWith('/missing-file'))
-  const extras = () => {
-    const { replacesLists, isLeftOut } = props.file
-    return [replacesLists && 'Replaces lists', isLeftOut && 'Left out of the build itself']
-      .filter(Boolean)
-      .join(' · ')
-  }
   const name = () => nameOf(props.file.path) || 'No file'
   const pathHint = hintRef({
     get content() {
@@ -125,7 +153,7 @@ function FileRow(props: {
     }
   })
   return (
-    <li class="flex flex-col gap-0.5">
+    <>
       <div class="flex items-center gap-1">
         <div class="flex min-w-0 flex-1">
           <Button
@@ -140,15 +168,22 @@ function FileRow(props: {
             {name()}
           </Button>
         </div>
-        <Select
-          size="xs"
-          class="w-32 shrink-0"
-          ariaLabel={`Who wins, this file or ${name()}`}
-          options={WINNERS}
-          value={props.file.winner}
-          disabled={pane.isReadonly.value}
-          onValueChange={winner => props.onChange({ winner: winner as CombinedFile['winner'] })}
-        />
+        <Show when={props.hasWinner}>
+          <Select
+            size="xs"
+            class="w-32 shrink-0"
+            ariaLabel={`Who wins, this file or ${props.isShared ? 'the others' : name()}`}
+            options={[
+              { value: 'this', label: 'This file wins' },
+              { value: 'other', label: props.isShared ? 'Other files win' : 'Other file wins' }
+            ]}
+            value={props.group.winner}
+            disabled={pane.isReadonly.value}
+            onValueChange={winner =>
+              props.onChange({ winner: winner as CombinedSettings['winner'] })
+            }
+          />
+        </Show>
         <Menu
           ariaLabel={`Options for ${name()}`}
           placement="bottom-end"
@@ -157,15 +192,15 @@ function FileRow(props: {
             [
               {
                 id: 'join',
-                label: 'Join lists of both files',
-                checked: !props.file.replacesLists,
+                label: props.isShared ? 'Join lists of all files' : 'Join lists of both files',
+                checked: !props.group.replacesLists,
                 closeOnSelect: true,
                 onCheckedChange: () => props.onChange({ replacesLists: false })
               },
               {
                 id: 'replace',
                 label: 'Replace lists',
-                checked: props.file.replacesLists,
+                checked: props.group.replacesLists,
                 closeOnSelect: true,
                 onCheckedChange: () => props.onChange({ replacesLists: true })
               }
@@ -173,8 +208,8 @@ function FileRow(props: {
             [
               {
                 id: 'leave-out',
-                label: 'Leave the other file out of the build',
-                checked: props.file.isLeftOut,
+                label: `Leave the other ${props.isShared ? 'files' : 'file'} out of the build`,
+                checked: props.group.isLeftOut,
                 closeOnSelect: true,
                 onCheckedChange: isLeftOut => props.onChange({ isLeftOut })
               }
@@ -184,14 +219,14 @@ function FileRow(props: {
                 id: 'change',
                 label: 'Choose another file…',
                 iconName: 'file-search',
-                onSelect: () => props.onReplace()
+                onSelect: () => props.onReplace(props.file)
               },
               {
                 id: 'remove',
                 label: 'Remove',
                 iconName: 'trash-2',
                 danger: true,
-                onSelect: () => props.onRemove()
+                onSelect: () => props.onRemove(props.file)
               }
             ]
           ]}
@@ -206,19 +241,18 @@ function FileRow(props: {
           )}
         />
       </div>
-      <Show when={extras()}>
-        <p class="text-2xs text-[var(--salp-text-muted)]">{extras()}</p>
-      </Show>
       <Show when={issues().length}>
         <FormIssues issues={issues()} />
       </Show>
-    </li>
+    </>
   )
 }
 
 /** Asks for the files of the project, and then finds those that fit. */
-async function searchFiles(pane: JsonPane, combined: readonly CombinedFile[]) {
-  const taken = new Set(combined.map(({ path }) => resolvePath(pane.filePath, path)))
+async function searchFiles(pane: JsonPane, groups: readonly CombinedGroup[]) {
+  const taken = new Set(
+    groups.flatMap(({ files }) => files.map(({ path }) => resolvePath(pane.filePath, path)))
+  )
   const paths = (await pane.listFiles()).filter(path => !taken.has(path))
   const choices = fileChoices(pane.filePath, paths)
   return (query: string) => fileSections(choices, query)

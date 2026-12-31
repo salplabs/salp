@@ -119,15 +119,15 @@ it('takes a path that somebody types', async () => {
   expect(text()).toBe('/* @extend(./later.json) */\n')
 })
 
-it('changes one of several files in a statement and leaves the others', async () => {
+it('changes the files of one statement together, and removes them one by one', async () => {
   const { choose, text } = await open('/* note @import(./a.json, ./b.json) @mine:step(x) */\n')
+  expect(screen.getAllByRole('combobox', { name: /Who wins/ })).toHaveLength(1)
   await choose('b.json', 'Replace lists')
-  expect(text()).toBe(
-    '/* note @import(./a.json) @import<array=replace>(./b.json) @mine:step(x) */\n'
-  )
-  expect(screen.getByText('Replaces lists')).toBeTruthy()
+  expect(text()).toBe('/* note @import<array=replace>(./a.json, ./b.json) @mine:step(x) */\n')
+  expect(screen.getByText('These files share their settings · Replaces lists')).toBeTruthy()
   await choose('a.json', 'Remove')
   expect(text()).toBe('/* note @import<array=replace>(./b.json) @mine:step(x) */\n')
+  expect(screen.getByText('Replaces lists')).toBeTruthy()
 })
 
 it('opens a combined file once the popover is gone', async () => {

@@ -4,21 +4,22 @@ import cases from '../../../../../crates/project/tests/build_settings.json'
 import { readComment } from '../../../test/transformerComment'
 import {
   addCombinedFile,
-  changeCombinedFile,
+  changeCombined,
   changeDebugEvents,
-  combinedFiles,
+  combinedGroups,
   debugEvents,
   fileChoices,
   inWords,
   pathFrom,
   removeCombinedFile,
+  replaceCombinedFile,
   resolvePath,
   statementIssues,
-  type CombinedFileChange
+  type CombinedSettings
 } from './buildSettings'
 
 const statementsOf = (body: string) => readComment(`/* ${body} */`)!.statements
-const names = (body: string) => combinedFiles(statementsOf(body)).map(({ path }) => path)
+const filesOf = (body: string) => combinedGroups(statementsOf(body)).flatMap(({ files }) => files)
 
 /** What the comment says after an edit. */
 function after(body: string, edit: TransformerEdit): string {
@@ -27,15 +28,28 @@ function after(body: string, edit: TransformerEdit): string {
   const next = source.slice(0, change.from) + change.insert + source.slice(change.to)
   return next.slice(0, next.indexOf('{}')).replace(/^\/\* | \*\/\n$/g, '')
 }
-const changed = (body: string, path: string, change: CombinedFileChange) => {
+const changed = (
+  body: string,
+  path: string,
+  { path: next, ...settings }: Partial<CombinedSettings> & { path?: string }
+) => {
   const statements = statementsOf(body)
-  const file = combinedFiles(statements).find(file => file.path === path)!
-  return after(body, changeCombinedFile(statements, file, change))
+  const file = filesOf(body).find(file => file.path === path)!
+  const edit =
+    next === undefined
+      ? changeCombined(statements, file.statement, settings)
+      : replaceCombinedFile(statements, file, next)
+  return after(body, edit)
 }
 
 describe('files to combine', () => {
-  it('are in the order in which a build merges them', () => {
-    expect(names('@import(a, b) @omit @extend(c, d) @extend(e)')).toEqual(['a', 'b', 'd', 'c', 'e'])
+  it('are together if one statement names them', () => {
+    const groups = combinedGroups(statementsOf('@import(a, b) @omit @extend(c, d) @extend(e)'))
+    expect(groups.map(({ files }) => files.map(({ path }) => path))).toEqual([
+      ['a', 'b'],
+      ['c', 'd'],
+      ['e']
+    ])
   })
 
   it.each([
@@ -44,23 +58,14 @@ describe('files to combine', () => {
     ['@extend(a)', 'a', { replacesLists: true }, '@extend<array=replace>(a)'],
     ['@extend<array=replace>(a)', 'a', { replacesLists: false }, '@extend(a)'],
     ['@import(a)', 'a', { isLeftOut: true }, '@import<omit=true>(a)'],
-    ['@import(a, b)', 'a', { path: 'c' }, '@import(c, b)'],
-    ['@import(a, b, c)', 'b', { winner: 'this' }, '@import(a) @extend(b) @import(c)'],
-    // The last file of an extend is merged first, so its parts change places.
-    ['@extend(a, b, c)', 'b', { winner: 'other' }, '@extend(c) @import(b) @extend(a)'],
-    [
-      '@import<array=replace>(a, b)',
-      'b',
-      { isLeftOut: true },
-      '@import<array=replace>(a) @import<array=replace, omit=true>(b)'
-    ]
+    ['@import(a, b)', 'a', { path: 'c' }, '@import(c, b)']
   ] as const)('%s: changes %s to %o', (body, path, change, expected) => {
     expect(changed(body, path, change)).toBe(expected)
   })
 
   // A test of the build checks what these comments make of the files.
   it.each(cases)('$name', ({ comment, file, change, expected }) => {
-    expect(changed(comment, file, change as CombinedFileChange)).toBe(expected)
+    expect(changed(comment, file, change as Partial<CombinedSettings>)).toBe(expected)
   })
 
   it.each([
@@ -71,25 +76,20 @@ describe('files to combine', () => {
     ['@import<array=concat, replace_arrays=true>(a)', false],
     ['@import<array=false>(a)', false]
   ])('%s: knows whether it replaces lists', (body, expected) => {
-    expect(combinedFiles(statementsOf(body))[0]!.replacesLists).toBe(expected)
+    expect(combinedGroups(statementsOf(body))[0]!.replacesLists).toBe(expected)
   })
 
   it('may stay out of the build whoever wins', () => {
-    const isLeftOut = (body: string) => combinedFiles(statementsOf(body))[0]!.isLeftOut
+    const isLeftOut = (body: string) => combinedGroups(statementsOf(body))[0]!.isLeftOut
     expect(isLeftOut('@import<omit=true>(a)')).toBe(true)
     expect(isLeftOut('@extend<omit=true>(a)')).toBe(true)
     expect(isLeftOut('@extend<omit=false>(a)')).toBe(false)
   })
 
-  it('keep their order when one of them changes', () => {
-    const body = '@extend(a, b, c)'
-    expect(names(changed(body, 'b', { winner: 'other' }))).toEqual(names(body))
-  })
-
   it('go one by one', () => {
     const remove = (body: string, at: number) => {
       const statements = statementsOf(body)
-      return after(body, removeCombinedFile(statements, combinedFiles(statements)[at]!))
+      return after(body, removeCombinedFile(statements, filesOf(body)[at]!))
     }
     expect(remove('@import(a, b) @omit', 0)).toBe('@import(b) @omit')
     expect(remove('@import(a) @omit', 0)).toBe('@omit')
