@@ -23,6 +23,7 @@ import {
   type BinaryResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
+import { sameBytes } from '~/workbench/resources/binaryResource'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import type {
   EditorResourceRegistry,
@@ -114,10 +115,6 @@ function cloneState(state: StructureResourceState): StructureResourceState {
     // Assembly data is replaced wholesale on every reload, never mutated.
     jigsaw: state.jigsaw
   }
-}
-
-function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index])
 }
 
 /** Coalesce a paint stroke into one overlay publication. */
