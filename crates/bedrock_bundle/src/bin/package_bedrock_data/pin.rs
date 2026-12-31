@@ -124,6 +124,20 @@ fn protect(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// `mklink` takes `/` for the start of an option, and may not know the `\\?\`
+/// that `canonicalize` puts in front.
+#[cfg(any(windows, test))]
+fn for_mklink(path: &str) -> String {
+    let path = path.replace('/', "\\");
+    match path.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => rest.to_owned(),
+        },
+        None => path,
+    }
+}
+
 fn link(root: &Path, target: &Path) -> io::Result<()> {
     let link = source_link(root);
     if link.canonicalize().ok() == Some(target.canonicalize()?) {
@@ -150,7 +164,7 @@ fn link(root: &Path, target: &Path) -> io::Result<()> {
         }
         let output = Command::new("cmd")
             .args(["/C", "mklink", "/J"])
-            .args([&link, target])
+            .args([&link, target].map(|path| for_mklink(&path.to_string_lossy())))
             .output()?;
         match output.status.success() {
             true => Ok(()),
@@ -292,6 +306,20 @@ mod tests {
         set_up_in(&root, &downloads).unwrap();
         let linked = source_link(&root).canonicalize().unwrap();
         assert!(linked.starts_with(downloads.canonicalize().unwrap()));
+    }
+
+    #[test]
+    fn mklink_gets_plain_windows_paths() {
+        for (path, plain) in [
+            (r"\\?\C:\data", r"C:\data"),
+            (
+                r"C:\salp\packages/data/source",
+                r"C:\salp\packages\data\source",
+            ),
+            (r"\\?\UNC\server\share\data", r"\\server\share\data"),
+        ] {
+            assert_eq!(for_mklink(path), plain);
+        }
     }
 
     #[test]
