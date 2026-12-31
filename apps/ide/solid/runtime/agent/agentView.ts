@@ -12,7 +12,7 @@ import type { AgentEffort, AgentProviderId } from '@salpland/agent-host/protocol
 import type { AgentThread } from '../../../app/workbench/agent/threads'
 import type { AgentController } from '../../../app/workbench/agent/useAgentSidebar'
 import type { AgentMessageView, AgentReview } from '../../agent/contracts'
-import { sameContents } from '../../../app/workbench/agent/agentState'
+import { sameContents } from '~/utils/publication'
 import { openSignInPage } from '../../../app/workbench/agent/client'
 import { defaultModel } from '../../../app/workbench/agent/models'
 import { NEW_THREAD_KEY } from '../../../app/workbench/agent/useAgentSidebar'

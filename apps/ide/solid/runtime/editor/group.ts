@@ -57,8 +57,11 @@ export function createEditorGroup(
     }
 
   const agent = getContext(AgentControllerKey)
+  const published = createMemo(() => new Map(props.tabs.map(tab => [tab.id, tab])))
   /** Lives as long as its tab is in the strip, so a change reaches only what shows it. */
-  const createTab = (entry: () => Tab, id: string, record: () => TabGroupSection['group']) => {
+  const createTab = (current: () => Tab, id: string, record: () => TabGroupSection['group']) => {
+    // The strip holds the tabs themselves, which change in place. What they say is published.
+    const entry = createMemo(() => published().get(id) ?? current())
     const icon = createMemo(() => api.tabIcon(entry()))
     return {
       id,

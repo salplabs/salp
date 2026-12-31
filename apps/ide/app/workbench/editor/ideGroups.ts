@@ -22,6 +22,7 @@ import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
 import type { EditorLanguage } from '../codeEditor/editorLanguage'
 import { createSignal, runWithOwner } from '@solidjs/signals'
 import { TabGroups, type SerializedTabGroup } from './tabGroups'
+import { keepUnchanged, sameContents } from '~/utils/publication'
 
 export const MAX_EDITOR_GROUPS = 3
 
@@ -159,7 +160,8 @@ export class EditorGroupStore {
   }
 
   /** Immutable native publication; command queries below use canonical metadata. */
-  private readonly nativeState = createSignal(this.snapshot())
+  private published = this.snapshot()
+  private readonly nativeState = createSignal(this.published)
   readonly read = this.nativeState[0]
 
   private hiddenPresentationTabs(): Set<string> {
@@ -224,7 +226,14 @@ export class EditorGroupStore {
     }
   }
   private publish(): void {
+    const before = this.published
     const next = this.snapshot()
+    next.groups = keepUnchanged(before.groups, next.groups, 'tabIds')
+    next.tabs = keepUnchanged(before.tabs, next.tabs, 'featureSlot')
+    next.documents = keepUnchanged(before.documents, next.documents)
+    next.tabGroups = keepUnchanged(before.tabGroups, next.tabGroups, 'tabIds', 'recentTabIds')
+    if (sameContents(before, next)) return
+    this.published = next
     runWithOwner(null, () => this.nativeState[1](next))
   }
 
@@ -257,6 +266,8 @@ export class EditorGroupStore {
     try {
       this.tabs.clear()
       for (const tab of tabs) this.tabs.set(tab.id, tab)
+      // A restored tab can have the ID and the values of one that is gone, but is another one.
+      this.published = { ...this.published, tabs: [] }
       const restored = groups.slice(0, MAX_EDITOR_GROUPS).map(group => {
         const tabIds = group.tabIds.filter(id => this.tabs.has(id))
         return {

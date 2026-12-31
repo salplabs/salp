@@ -12,6 +12,7 @@ import { createWorkbenchWorkspace } from './workspace'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
+import { followChanges } from '../../testState'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { dragOnto } from '~/workbench/editor/dndTesting'
 import type { EditorGroup } from '../editor/group'
@@ -124,6 +125,44 @@ async function setup() {
 }
 
 describe('the editor workspace', () => {
+  it('updates only the two tabs that a selection changes', async () => {
+    const { documents, first, second, group } = await setup()
+    const third = documents.open({ path: 'three.txt', content: '3', preview: false }).tab
+    documents.setActiveTab(documents.focusedGroupId(), first.id)
+    await whenSettled()
+    const changed = await followChanges(
+      Object.fromEntries(
+        group()
+          .sections()
+          .flatMap(section => section.tabs())
+          .map(tab => [
+            tab.path(),
+            {
+              get selected() {
+                return tab.selected()
+              },
+              get dirty() {
+                return tab.dirty()
+              },
+              get label() {
+                return tab.label()
+              },
+              get preview() {
+                return tab.preview()
+              }
+            }
+          ])
+      )
+    )
+    const strip = await followChanges({ sections: group().sections })
+    expect(
+      await strip(() => documents.setActiveTab(documents.focusedGroupId(), second.id))
+    ).toEqual([])
+    expect(
+      await changed(() => documents.setActiveTab(documents.focusedGroupId(), third.id))
+    ).toEqual(['two.txt.selected', 'three.txt.selected'])
+    expect(await changed(() => documents.unpinTab(third.id))).toEqual(['three.txt.preview'])
+  })
   it('keeps controlled split layouts in the canonical ratio owner and persists only a committed one', async () => {
     const fixture = await setup()
     const { workspace } = fixture

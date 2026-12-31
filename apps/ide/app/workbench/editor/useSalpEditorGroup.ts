@@ -35,7 +35,8 @@ import {
 import { createHistoryController, type HistoryController } from './history'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import type { EditorGroup } from './ideGroups'
-import type { SerializedTabGroup } from './tabGroups'
+import type { SerializedTabGroup, TabGroupSection } from './tabGroups'
+import { sameContents } from '~/utils/publication'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
 import { isEditableTab, type TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
@@ -352,16 +353,32 @@ export function useSalpEditorGroup(
     }
     return [...retained, ...projectFiles]
   })
-  const tabSections = createMemo(() => {
-    const groups = featureNavigation.state?.()
-    groups?.read()
-    return (
-      groups?.renderSections(props.group.id) ??
-      props.group.tabIds
-        .flatMap(id => props.tabs.find(tab => tab.id === id) ?? [])
-        .map(tab => ({ key: tab.id, group: null, tabs: [tab], collapsed: false }))
-    )
-  })
+  const tabSections = createMemo(
+    (): TabGroupSection[] => {
+      const groups = featureNavigation.state?.()
+      const { group, tabs } = props
+      if (!groups)
+        return group.tabIds
+          .flatMap(id => tabs.find(tab => tab.id === id) ?? [])
+          .map(tab => ({ key: tab.id, group: null, tabs: [tab], collapsed: false }))
+      const records = groups.read().groups
+      return groups.renderSections(group.id).map(section => ({
+        ...section,
+        group: records.find(record => record.id === section.group?.id) ?? section.group
+      }))
+    },
+    // Selecting a tab rarely changes which ones there are.
+    {
+      equals: (before, next) =>
+        before.length === next.length &&
+        next.every(
+          ({ key, group, tabs }, index) =>
+            before[index]!.key === key &&
+            before[index]!.group === group &&
+            sameContents(before[index]!.tabs, tabs)
+        )
+    }
+  )
   const groupTabs = createMemo(() => tabSections().flatMap(section => section.tabs))
   const groupsByTab = createMemo(() => {
     const byTab = new Map<string, SerializedTabGroup>()

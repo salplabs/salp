@@ -3,6 +3,7 @@ import { createTabId, type IdeTab, type IdeTabFeatureSlot } from './ideTabs'
 import type { EditorGroup } from './ideGroups'
 import { sameDocumentPath } from './documentIdentity'
 import { isRecoveryPath } from './editorTabRecovery'
+import { keepUnchanged, sameContents } from '~/utils/publication'
 
 /** A selected source can differ from a composite editor's primary owner. */
 export function tabGroupMemberPath(tab: IdeTab): string {
@@ -40,6 +41,8 @@ export type TabGroupSection = {
   collapsed: boolean
 }
 export type SerializedTabGroup = TabGroupRecord
+/** The feature that a tab without a group was opened for. */
+type TabGroupContext = { id: string; key: string | null; label: string }
 
 type TabGroupStore = {
   changed?(): void
@@ -64,18 +67,31 @@ export class TabGroups {
   private membershipGeneration = 0
   private readonly membershipListeners = new Set<(change: TabGroupMembershipChange) => void>()
   private readonly closingGroups = new Map<string, number>()
-  private readonly nativeState = createSignal<{
-    groups: SerializedTabGroup[]
-    contexts: Array<readonly [string, { key: string | null; label: string }]>
-  }>({ groups: this.snapshot(), contexts: [...this.contexts] })
+  private published: { groups: SerializedTabGroup[]; contexts: TabGroupContext[] } = {
+    groups: [],
+    contexts: []
+  }
+  private readonly nativeState = createSignal(this.published)
   readonly read = this.nativeState[0]
   private publish(): void {
+    const before = this.published
     const groups = this.snapshot()
     const next = {
-      groups: this.store.presentGroups?.(groups) ?? groups,
-      contexts: [...this.contexts].map(([id, context]) => [id, { ...context }] as const)
+      groups: keepUnchanged(
+        before.groups,
+        this.store.presentGroups?.(groups) ?? groups,
+        'tabIds',
+        'recentTabIds'
+      ),
+      contexts: keepUnchanged(
+        before.contexts,
+        [...this.contexts].map(([id, context]) => ({ id, ...context }))
+      )
     }
-    runWithOwner(null, () => this.nativeState[1](next))
+    if (!sameContents(before, next)) {
+      this.published = next
+      runWithOwner(null, () => this.nativeState[1](next))
+    }
     this.store.changed?.()
   }
   constructor(private readonly store: TabGroupStore) {}

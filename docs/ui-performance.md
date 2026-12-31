@@ -158,6 +158,7 @@ Step 8 replaced what was still ui-sdk's in menus and toolbars.
 - `host.state` is one object of getters over the session's own signals. Nothing is published, copied or compared any more, so a component that reads a field follows that field alone.
 - Explorer, sidebar panels, output, editor groups, agent, notifications and windows give their state the same way. A memo is only used where something is worked out.
 - Rows and tabs live as long as what they show, and update in place. A changed tab reaches only that tab.
+- The editor groups and tab groups still publish copies. An item with the same values stays the same object (`keepUnchanged`), so selecting a tab updates the two tabs it concerns.
 - The agent session still publishes everything at once. `splitPublication` turns that into one value per field. Text that streams in changes the messages of its own thread, where it used to rebuild all threads and compare them twice. A thread's messages are prepared for display when something first shows them.
 - `menuActionRevision` is gone. Actions follow the revision of the open editors directly.
 - Commands keep their check that the project and file are still the same.

@@ -56,12 +56,12 @@ function setup(path = shared, currentId?: string) {
   const registryGroups = new Map<string, TabGroupRecord>()
   const [readRegistry, publishRegistry] = createSignal({
     groups: [] as TabGroupRecord[],
-    contexts: [] as Array<readonly [string, { key: string | null; label: string }]>
+    contexts: [] as Array<{ id: string; key: string | null; label: string }>
   })
   const publishGroups = () =>
     publishRegistry({
       groups: [...new Set(registryGroups.values())],
-      contexts: [...selected].map(([id, key]) => [id, { key, label: key }] as const)
+      contexts: [...selected].map(([id, key]) => ({ id, key, label: key }))
     })
   const setRegistryGroup = (id: string, value: TabGroupRecord) => {
     registryGroups.set(id, value)

@@ -60,7 +60,7 @@ export function useFeatureTabNavigation(options: {
     readGroupForTab(id)?.featureKey ??
     state?.()
       .read()
-      .contexts?.find(([tabId]) => tabId === id)?.[1].key ??
+      .contexts?.find(context => context.id === id)?.key ??
     null
   const openTabId = createMemo(() => readPopup().tabId)
   const choosingGroup = createMemo(() => readPopup().choosingGroup)
