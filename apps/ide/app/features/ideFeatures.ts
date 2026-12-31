@@ -12,7 +12,6 @@ import { textureFeature } from './texture/textureFeature'
 import { flowFeature } from './flow/flowFeature'
 import { spatialFeature } from './spatial/spatialFeature'
 import { worldFeature } from './world/worldFeature'
-import { biomeFeature } from './biome/biomeFeature'
 import {
   modelAgentContribution,
   particleAgentContribution,
@@ -38,8 +37,6 @@ export const ideFeatureDescriptors: readonly IdeFeatureDescriptor[] = [
   particleFeature,
   serverPreviewFeature,
   dialogueFeature,
-  // Settings-only — no editor/panel body to hydrate.
-  biomeFeature,
   textureAgentContribution,
   modelAgentContribution,
   particleAgentContribution,

@@ -7,7 +7,7 @@ export const spatialFeature: LazyIdeFeatureContribution = {
   id: 'spatial',
   editorKinds: ['structure'],
   openers: structureFileOpeners,
-  settings: { label: 'Spatial', category: 'Spatial' },
+  settings: { label: 'Structure', category: 'Structure' },
   /** Voxel studio image IO uses the raw texture ImageEditContext, not the texture-host wrapper. */
   editorContext: { key: 'structure', source: 'textureImage' },
   load: async () => (await import('./spatialFeatureContribution')).spatialFeatureContribution

@@ -7,5 +7,6 @@ export const worldFeature: LazyIdeFeatureContribution = {
   id: 'world',
   editorKinds: ['world'],
   openers: worldFileOpeners,
+  settings: { label: 'World', category: 'World' },
   load: async () => (await import('./worldFeatureContribution')).worldFeatureContribution
 }

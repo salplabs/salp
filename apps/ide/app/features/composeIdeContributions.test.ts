@@ -196,3 +196,15 @@ it('loads numeric model commands without constructing Model Studio or a renderin
   ).toBe(false)
   composition.dispose()
 })
+
+it('finds actions for the keybinding page of every feature that has one', async () => {
+  const { contributions, dispose } = createIdeComposition()
+  const pages = contributions.listFeatures().filter(feature => feature.settings)
+  await Promise.all(pages.map(feature => contributions.loadFeature(feature.id)))
+  const categories = new Set(
+    flattenActionGroups(ideActionMetadata(contributions)).map(action => action.category)
+  )
+  expect(pages.length).toBeGreaterThan(0)
+  expect(pages.filter(feature => !categories.has(feature.settings!.category))).toEqual([])
+  dispose()
+})
