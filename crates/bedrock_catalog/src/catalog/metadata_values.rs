@@ -170,6 +170,17 @@ impl<'s> EnumValues<'s> {
             .as_str()
     }
 
+    /// Whether at least `count` different strings start with `text`, of values
+    /// with a sorted index.
+    pub(super) fn has_starts(self, text: &str, count: usize) -> bool {
+        let mut previous = None;
+        (self.values.sorted_start(text)..self.values.len())
+            .map_while(|at| self.sorted_text(at).filter(|name| name.starts_with(text)))
+            .filter(|name| previous.replace(*name) != Some(*name))
+            .nth(count - 1)
+            .is_some()
+    }
+
     /// The first description among the equal strings from `position` on.
     pub(super) fn sorted_description(self, position: usize) -> Option<&'s str> {
         let text = self.sorted_text(position)?;

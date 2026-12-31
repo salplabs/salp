@@ -214,6 +214,7 @@ impl<'s> ValueMenu<'s> {
     /// of vanilla's before it gets to them.
     pub(super) fn page(&self, prefix: &str, limit: usize) -> ValuePage {
         let query = FuzzyQuery::new(prefix);
+        let starts = FuzzyQuery::new(prefix).only_starts();
         // Every name fits nothing typed equally well.
         let query = (!prefix.is_empty()).then_some(&query);
         // One more than fits tells whether there are more.
@@ -228,6 +229,10 @@ impl<'s> ValueMenu<'s> {
                     rank_sorted([display], at, query, keep, &mut found);
                 }
                 Source::Enum(values) => {
+                    // Names that start with the text leave no room for others
+                    // when there are enough of them.
+                    let filled = query.is_some() && values.has_starts(prefix, keep);
+                    let query = if filled { Some(&starts) } else { query };
                     let names = (0..values.values.len())
                         .map(|position| values.sorted_text(position).unwrap_or_default());
                     rank_sorted(names, at, query, keep, &mut found);
@@ -436,8 +441,18 @@ mod tests {
         first.push(first[3].clone());
         let second = names(300..900, 17);
         let small = names(0..9, 5);
-        let schemas = [&first, &second, &small].map(|names| json!({"enum": names}));
-        let all = [first, second, small].concat();
+        // Some start with `stone`, in several ways, and others only have it.
+        let starts: Vec<String> = (0..300)
+            .map(|index| match index % 5 {
+                0 => format!("stone_{index}{}", "_long".repeat(index)),
+                1 => format!("demo:stone_{index}"),
+                2 => format!("STONE_{index}"),
+                3 => format!("sandstone_{index}"),
+                _ => format!("stone{index}"),
+            })
+            .collect();
+        let schemas = [&first, &second, &small, &starts].map(|names| json!({"enum": names}));
+        let all = [first, second, small, starts].concat();
         for prefix in ["", "demo:", "stone", "sand_1", "é", "dst", "missing"] {
             for limit in [0, 1, 7, 128, 512, 2_000, usize::MAX] {
                 let page = page(&schemas, prefix, limit);

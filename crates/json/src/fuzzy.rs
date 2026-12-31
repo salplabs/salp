@@ -8,6 +8,11 @@ const WORDS: i32 = 2000;
 const INSIDE: i32 = 1000;
 const ABBREVIATION: i32 = 400;
 
+/// A score is one of these, less the length of the name, of which 200
+/// characters count: the longest name that starts with the text is still ahead
+/// of any other match.
+const _: () = assert!(PREFIX - 200 > WORD_START);
+
 /// How well typed text fits a name. Higher is better; `None` means not at all.
 ///
 /// Best is the start of the name or of the part behind its namespace, then the
@@ -23,7 +28,7 @@ pub fn fuzzy_completion_score(candidate: &str, query: &str) -> Option<i32> {
     // One-off scoring of ASCII text allocates nothing, and collects no letters:
     // the search for their order rules out the same names.
     if candidate.is_ascii() && query.is_ascii() {
-        return score_ascii(candidate.as_bytes(), query.as_bytes(), None);
+        return score_ascii(candidate.as_bytes(), query.as_bytes(), None, false);
     }
     FuzzyQuery::new(query).score(candidate)
 }
@@ -33,18 +38,34 @@ pub struct FuzzyQuery<'a> {
     query: &'a str,
     /// The [`ascii_mask`] of an ASCII query. Others have their characters.
     ascii: Result<u32, Vec<char>>,
+    only_starts: bool,
 }
 impl<'a> FuzzyQuery<'a> {
     pub fn new(query: &'a str) -> Self {
         let ascii = ascii_letters(query).ok_or_else(|| query.chars().collect());
-        Self { query, ascii }
+        Self {
+            query,
+            ascii,
+            only_starts: false,
+        }
+    }
+    /// Leaves out ASCII names if neither they nor their part behind the
+    /// namespace start with the text. They score lower than all that do.
+    pub fn only_starts(self) -> Self {
+        Self {
+            only_starts: true,
+            ..self
+        }
     }
     pub fn score(&self, candidate: &str) -> Option<i32> {
         let name = || candidate.chars().collect::<Vec<_>>();
         match &self.ascii {
-            Ok(mask) if candidate.is_ascii() => {
-                score_ascii(candidate.as_bytes(), self.query.as_bytes(), Some(*mask))
-            }
+            Ok(mask) if candidate.is_ascii() => score_ascii(
+                candidate.as_bytes(),
+                self.query.as_bytes(),
+                Some(*mask),
+                self.only_starts,
+            ),
             Ok(_) => score(&name(), &self.query.chars().collect::<Vec<_>>()),
             Err(query) => score(&name(), query),
         }
@@ -94,7 +115,12 @@ fn ascii_mask(bytes: &[u8]) -> u32 {
         .fold(0, |mask, byte| mask | 1u32 << (byte & 31))
 }
 
-fn score_ascii(name: &[u8], query: &[u8], query_mask: Option<u32>) -> Option<i32> {
+fn score_ascii(
+    name: &[u8],
+    query: &[u8],
+    query_mask: Option<u32>,
+    only_starts: bool,
+) -> Option<i32> {
     // A literal prefix already has the best possible score. This includes
     // typing a shared namespace across hundreds of names.
     if query.is_empty() {
@@ -102,6 +128,16 @@ fn score_ascii(name: &[u8], query: &[u8], query_mask: Option<u32>) -> Option<i32
     }
     if name.starts_with(query) {
         return Some(PREFIX - name.len().min(200) as i32 + 1);
+    }
+    if only_starts {
+        let starts = |part: &[u8]| {
+            let start = part.get(..query.len());
+            start.is_some_and(|start| start.eq_ignore_ascii_case(query))
+        };
+        let colon = name.iter().rposition(|&byte| byte == b':');
+        if !starts(name) && !colon.is_some_and(|colon| starts(&name[colon + 1..])) {
+            return None;
+        }
     }
     // Every match has all characters of the query, so most names stop here.
     if name.len() < query.len() || query_mask.is_some_and(|mask| mask & !ascii_mask(name) != 0) {
