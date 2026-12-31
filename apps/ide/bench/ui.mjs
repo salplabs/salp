@@ -203,7 +203,8 @@ async function measure(browser, url) {
     }
     await repeat(4, take => take())
     await pause(1000)
-    const few = Math.min(count, quick ? 5 : 10)
+    // An even number of times, so that a step that toggles something ends as it began.
+    const few = Math.min(count, quick ? 4 : 10)
     const work = isWebKit ? undefined : await repeat(quick ? Math.min(count, 10) : count, workOf)
     // The trace has to last until the frame shows.
     const frames = (
@@ -223,7 +224,7 @@ async function measure(browser, url) {
       return
     }
     results[name].memory = mean(await repeat(few, take => measureAllocations(browser, take)))
-    if (quick) results[name].calls = median(await repeat(3, take => countCalls(browser, take)))
+    if (quick) results[name].calls = median(await repeat(4, take => countCalls(browser, take)))
   }
   await run('switch tab', 20, 350, index => click(tabs[index % 2]))
   await run('switch tab in one folder', 20, 350, index => click(tabs[2 + (index % 2)]))
