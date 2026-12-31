@@ -25,11 +25,11 @@ export const median = values => values.toSorted((a, b) => a - b)[values.length >
 
 /**
  * Starts a browser that ends with this process, however that ends, and deletes its profile then.
- * `close` does both now.
+ * `close` does both now. The `script` next to this file calls `runBrowser`.
  */
-export function startBrowser(profile, command, pipes = []) {
-  const script = fileURLToPath(new URL('browser.sh', import.meta.url))
-  const child = spawn('/bin/sh', [script, profile, ...command], {
+export function startBrowser(script, args, pipes = []) {
+  const path = fileURLToPath(new URL(script, import.meta.url))
+  const child = spawn(process.execPath, [path, ...args], {
     stdio: ['pipe', 'ignore', 'ignore', ...pipes]
   })
   const ended = new Promise(resolve => child.once('exit', resolve))
@@ -45,7 +45,8 @@ export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
   const path = BROWSERS.find(candidate => candidate && existsSync(candidate))
   if (!path) throw new Error('No browser found. Set CHROME_PATH.')
   const profile = await mkdtemp(join(tmpdir(), 'salp-bench-'))
-  const browser = startBrowser(profile, [
+  const browser = startBrowser('runChromium.mjs', [
+    profile,
     path,
     '--headless=new',
     '--remote-debugging-port=0',

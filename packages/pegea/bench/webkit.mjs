@@ -2,14 +2,11 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readdir } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { pause, startBrowser } from './chromium.mjs'
 
 /** Where Playwright keeps the browsers that it installed. */
 const CACHE = join(homedir(), 'Library/Caches/ms-playwright')
 const PROGRAM = 'Playwright.app/Contents/MacOS/Playwright'
-/** Runs the browser and removes what it leaves outside of its profile. */
-const RUN = fileURLToPath(new URL('webkit.sh', import.meta.url))
 const LONGEST_ANSWER_MS = 20_000
 /** What the bits of `modifiers` and `buttons` mean here. */
 const MODIFIERS = { shift: 1, ctrl: 2, alt: 4, meta: 8 }
@@ -48,7 +45,7 @@ export async function openWebKit({ size = '1400,1000', scale = 2 } = {}) {
   const [width, height] = size.split(',').map(Number)
   const folder = await findWebKit()
   const profile = await mkdtemp(join(tmpdir(), 'salp-bench-webkit-'))
-  const browser = startBrowser(profile, ['/bin/sh', RUN, folder, profile], ['pipe', 'pipe'])
+  const browser = startBrowser('runWebKit.mjs', [profile, folder], ['pipe', 'pipe'])
   const [, , , toBrowser, fromBrowser] = browser.stdio
   const page = { onevent: undefined }
   const waiting = new Map()
