@@ -41,6 +41,7 @@
     "package": "node scripts/build.mjs package"
   },
   "devDependencies": {
+    "@salplabs/data": "workspace:*",
     "adm-zip": "^0.6.1",
     "cross-spawn": "^8.0.0",
     "vite-plus": "catalog:vite-plus"

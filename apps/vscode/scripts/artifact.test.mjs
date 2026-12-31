@@ -78,6 +78,7 @@ test('publication instructions require the entire matching preview set', async (
       'readme.md',
       ...manifest.contributes.grammars.map(g => g.path),
       'bin/bedrock-README.md',
+      'bin/bedrock-LICENSE',
       'bin/bedrock-LICENSE.bridge-core',
       `bin/salp-bedrock-${manifest.version}.bin`
     ])

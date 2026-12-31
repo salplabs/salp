@@ -39,6 +39,7 @@
     "verify:release": "node scripts/release.mjs"
   },
   "devDependencies": {
+    "@salplabs/data": "workspace:*",
     "@types/node": "^26.6.12",
     "@types/vscode": "~1.91.0",
     "@typescript/native": "npm:typescript@7.1.2",
@@ -99,6 +100,12 @@
           "default": "salp",
           "description": "Path or command name for the Salp executable that provides `salp lsp`.",
           "scope": "resource"
+        },
+        "salp.dataPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Data file to use instead of the one inside Salp, as an absolute path. `salp data dev` prints it. The language server restarts when the file changes.",
+          "scope": "window"
         }
       }
     },

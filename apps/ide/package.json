@@ -32,6 +32,7 @@
     "@salplabs/asset-source": "workspace:*",
     "@salplabs/catena": "workspace:*",
     "@salplabs/columns": "workspace:*",
+    "@salplabs/data": "workspace:*",
     "@salplabs/editor-flow": "workspace:*",
     "@salplabs/editor-json-form": "workspace:*",
     "@salplabs/editor-model": "workspace:*",

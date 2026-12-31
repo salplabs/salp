@@ -38,14 +38,23 @@ node .github/scripts/package-cli.mjs --platform darwin-aarch64
 node .github/scripts/smoke-cli.mjs --archive dist/salp-darwin-aarch64.tar.gz
 ```
 
+## Data
+
+A release contains the newest commit of [`salplabs/data`](https://github.com/salplabs/data), whatever `data.json` pins. The workflow looks it up once and uses it in every job. After all builds and tests passed, it gives that commit the tag of the release, so the data of `v0.2.0` is `v0.2.0` too.
+
+If the data already has the tag, the release uses that commit and leaves the tag alone. So a rerun gives the same result, and a patch can use older data: tag that commit in `salplabs/data` before you push the tag of Salp.
+
+Nightlies use the newest data too, but don't tag it.
+
 ## What a release updates
 
-After a stable tag such as `v0.2.0`, [`release.yml`](../.github/workflows/release.yml) does the rest in this order. Betas and release candidates skip the VS Code packages and steps 2 and 3.
+After a stable tag such as `v0.2.0`, [`release.yml`](../.github/workflows/release.yml) does the rest in this order. Betas and release candidates skip the VS Code packages and steps 3 and 4.
 
-1. **GitHub release:** the CLI, the desktop app and a VS Code package for each platform.
-2. **Extension stores:** the VS Code packages go to the Visual Studio Marketplace and Open VSX as pre-releases.
-3. **Web:** the site, the browser IDE and the phone page, as in [Web deployment](web-deployment.md).
-4. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) becomes a copy of `packages/actions` and gets the same tag. Never edit it there, because the next release removes such changes. A rerun never moves a tag. Betas and release candidates only add their tag, and nightlies nothing.
+1. **Data:** [`salplabs/data`](#data) gets the same tag.
+2. **GitHub release:** the CLI, the desktop app and a VS Code package for each platform.
+3. **Extension stores:** the VS Code packages go to the Visual Studio Marketplace and Open VSX as pre-releases.
+4. **Web:** the site, the browser IDE and the phone page, as in [Web deployment](web-deployment.md).
+5. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) becomes a copy of `packages/actions` and gets the same tag. Never edit it there, because the next release removes such changes. A rerun never moves a tag. Betas and release candidates only add their tag, and nightlies nothing.
 
 A patch for an older version, such as `v0.14.3` after `v0.15.0`, gets its GitHub release, packages and tags, but doesn't become the latest release, deploy the web apps or move `main` of the actions.
 
@@ -62,7 +71,10 @@ Everything after the first step only runs in `salplabs/salp`, and every job only
 | Environment | Holds |
 | --- | --- |
 | `Deploy Web` | The variable `CLOUDFLARE_ACCOUNT_ID`, and the secret `CLOUDFLARE_API_TOKEN` that can edit the three Workers |
+| `Publish Data` | The secret `DATA_DEPLOY_KEY`: the private half of a deploy key of `salplabs/data` with write access |
 | `Publish Actions` | The secret `ACTIONS_DEPLOY_KEY`: the private half of a deploy key of `salplabs/actions` with write access |
+
+`salplabs/data` must be public, because every build downloads the data from there. Protect its `main` branch and its `v*` tags: nobody may move or delete them. In `salplabs/salp`, make the check **Pinned data is merged** required for `main`.
 
 Deploy each Worker once by hand first.
 

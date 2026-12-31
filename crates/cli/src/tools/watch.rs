@@ -22,7 +22,11 @@ pub(crate) struct ProjectWatcher {
 
 impl ProjectWatcher {
     pub(crate) fn new(project: &ProjectRoot) -> Result<Self> {
-        salp_service::ProjectWatcher::new(project.path.as_std_path().to_path_buf())
+        Self::of_folder(project.path.as_std_path())
+    }
+
+    pub(crate) fn of_folder(folder: &Path) -> Result<Self> {
+        salp_service::ProjectWatcher::new(folder.to_path_buf())
             .map(|watcher| Self {
                 watcher: Arc::new(Mutex::new(watcher)),
                 draft: None,

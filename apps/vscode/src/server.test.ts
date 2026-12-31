@@ -31,6 +31,16 @@ test('a failed shutdown still ends the process', async () => {
   await exit
 })
 
+test('a server gets its own variables beside the inherited ones', async () => {
+  const print = 'process.stdout.write(process.env.SALP_BEDROCK_DATA + !!process.env.PATH)'
+  const server = new ServerProcess(process.execPath, ['-e', print], undefined, {
+    SALP_BEDROCK_DATA: 'data.bin'
+  })
+  const child = await server.spawn()
+  const [output] = await once(child.stdout!, 'data')
+  assert.equal(String(output), 'data.bintrue')
+})
+
 test('a missing executable keeps its error code', async () => {
   await assert.rejects(new ServerProcess('./absent-salp', []).spawn(), { code: 'ENOENT' })
 })

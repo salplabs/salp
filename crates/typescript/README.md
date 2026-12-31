@@ -46,7 +46,7 @@ vanilla packs) or `npm` for metadata and packages not tied to a game version.
 A manifest's `x.y.z-beta` selects the build for the project's `targetVersion`,
 or the closest build with a warning; a stable target only uses a preview build
 when npm has no stable build. Without a `targetVersion`, the latest stable version
-in `minecraftVersions.json` selects it, without a warning.
+in `minecraftVersions.json` of Salp's data selects it, without a warning.
 Cache hits work offline. Metadata/selector caches preserve resolution
 without mixing package versions; failures leave missing imports diagnosable
 and can be retried when online. The pure checker itself performs no network or

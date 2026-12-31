@@ -9,7 +9,7 @@ import { vanillaGeometries, vanillaModelCatalogLoaded } from '~/features/shared/
 /**
  * Vanilla special shapes are ordinary Bedrock entity geometry. The JSON holds
  * the cuboids, double-sided planes and per-face material/UV rectangles (served
- * by the language service from `bedrock_data/studio/voxel`); this
+ * by the language service from `bedrock/studio/voxel` of the data); this
  * adapter only selects state variants and rotates bones. There is no second
  * geometry compiler or special-block tessellator.
  *

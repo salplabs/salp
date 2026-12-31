@@ -4,12 +4,12 @@ A mob is many files: behavior, looks, models, textures, sounds and more. PackSpi
 
 It has no list of rules of its own. Two things make a connection:
 
-1. The schema of a file says that a value [refers to](schema-extensions.md#refer-to-names-and-files) another file.
+1. The schema of a file says that a value [refers to](https://github.com/salplabs/data/blob/main/docs/schema-keywords.md#refer-to-names-and-files) another file.
 2. The file type says that the other file belongs to the same feature.
 
 ## `feature`
 
-In `crates/bedrock/bedrock_data/fileDefinition`:
+In [`bedrock/fileDefinition`](https://github.com/salplabs/data/tree/main/bedrock/fileDefinition) of Salp's data:
 
 ```json
 {

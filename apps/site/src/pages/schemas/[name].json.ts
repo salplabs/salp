@@ -1,5 +1,5 @@
 import type { APIRoute, GetStaticPaths } from 'astro'
-import extension from '../../../../../crates/bedrock/bedrock_data/schema/extensionManifest/main.json'
+import extension from '@salplabs/data/salp/schema/extensionManifest/main.json'
 import theme from '../../../../../docs/schemas/theme.v1.schema.json'
 
 export const getStaticPaths: GetStaticPaths = () => [

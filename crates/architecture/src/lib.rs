@@ -155,10 +155,11 @@ pub fn forbidden_domain_deps(krate: &str) -> Names {
 }
 
 /// The Bedrock bundle compiler. It sits above every Bedrock crate and runs in
-/// `cargo bedrock-data` only, so no crate may depend on it on any edge.
+/// `cargo bedrock-data` and `salp data`, so only the CLI may depend on it.
 pub const BUNDLE_COMPILER: &str = "salp_bedrock_bundle";
+pub const BUNDLE_COMPILER_USER: &str = "salp_cli";
 /// `(crate, feature)` pairs that compile bundle artifacts. Only the bundle
-/// compiler enables them; runtime builds decode the artifacts instead.
+/// compiler and the feature anchor enable them; other runtime builds decode the artifacts instead.
 pub const BUNDLE_COMPILE_FEATURES: &[(&str, &str)] = &[
     ("salp_bedrock", "compile"),
     ("salp_bedrock_catalog", "compile"),
@@ -253,7 +254,7 @@ pub struct QueryBoundary {
 const WASM: Option<&str> = Some("wasm32-unknown-unknown");
 
 pub const WASM_FORBIDDEN_PACKAGE_PREFIXES: &[&str] = &["rquickjs", "tauri", "wasmtime"];
-const WASM_NATIVE_DEPS: &[&str] = &["notify", "salp_bds", "tokio"];
+const WASM_NATIVE_DEPS: &[&str] = &["notify", "salp_bds", "salp_bedrock_bundle", "tokio", "zstd"];
 
 pub const SHIPPED_CLI_DEPS: &[&str] = &[
     "salp_analysis",

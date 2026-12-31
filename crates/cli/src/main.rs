@@ -52,6 +52,7 @@ async fn run(cli: Cli) -> Result<()> {
             | Commands::Completions { .. }
             | Commands::Upgrade { .. }
             | Commands::Server { .. }
+            | Commands::Data { .. }
     ) {
         use miette::IntoDiagnostic;
         salp_bedrock_data::BedrockDataHandle::current().into_diagnostic()?;
@@ -357,6 +358,7 @@ async fn run(cli: Cli) -> Result<()> {
             cli::ExtensionAction::Create { name } => tools::create_extension(&name, &config).await,
             cli::ExtensionAction::List => tools::extension_status(&config).await,
         },
+        Commands::Data { action } => tools::data(action).await,
         Commands::Completions { shell } => tools::completions(shell),
         Commands::Upgrade {
             check,

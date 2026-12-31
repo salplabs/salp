@@ -25,10 +25,13 @@ export const BEDROCK_DATA_MESSAGE = 'salp/bedrock-data' as const
 export const BEDROCK_CACHE_NAME = BEDROCK_ASSET_CACHE
 const BEDROCK_FETCH_LOCK = 'salp-bedrock-data-fetch'
 
+/** The bytes, or the `salp data dev` server that has them. */
 type BedrockDataMessage = {
   type: typeof BEDROCK_DATA_MESSAGE
-  buffer: ArrayBuffer
-}
+} & ({ buffer: ArrayBuffer } | { server: string })
+
+/** Set while `salp data dev` provides the data. Nothing is stored then. */
+let dataServer: string | undefined
 
 let memoryBytes: Uint8Array | undefined
 let memoryPromise: Promise<Uint8Array> | undefined
@@ -44,11 +47,25 @@ let receiverInstalled = false
 
 export function isBedrockDataMessage(data: unknown): data is BedrockDataMessage {
   return (
-    !!data &&
-    typeof data === 'object' &&
-    (data as { type?: unknown }).type === BEDROCK_DATA_MESSAGE &&
-    (data as { buffer?: unknown }).buffer instanceof ArrayBuffer
+    !!data && typeof data === 'object' && (data as { type?: unknown }).type === BEDROCK_DATA_MESSAGE
   )
+}
+
+/** Load the data from `salp data dev`, in this page and the workers it starts. */
+export function useBedrockDataServer(server: string | undefined): void {
+  if (server === dataServer) return
+  shareGeneration += 1
+  dataServer = server
+  memoryBytes = undefined
+  memoryPromise = undefined
+}
+
+async function fetchFromDataServer(server: string): Promise<Uint8Array> {
+  const response = await fetch(`${server}/data.bin`, { cache: 'no-store' }).catch(() => undefined)
+  if (!response?.ok) {
+    throw new Error(`No data at ${server}. Start \`salp data dev\`, then reload the page.`)
+  }
+  return new Uint8Array(await response.arrayBuffer())
 }
 
 /** Inject bytes from a transferable main-thread delivery (or tests). */
@@ -59,6 +76,7 @@ export function provideSharedBedrockBytes(bytes: Uint8Array): void {
 }
 
 async function networkOrCacheFetch(): Promise<Uint8Array> {
+  if (dataServer) return fetchFromDataServer(dataServer)
   // Production web + Vitest stubs use Cache Storage. Vite development bypasses
   // stable asset keys after rebuilds; Tauri uses its native asset / HTTP cache.
   if (canUseCacheStorage()) {
@@ -101,7 +119,7 @@ export function loadSharedBedrockBytes(): Promise<Uint8Array> {
   const startedAt = shareGeneration
   const attempt = (async () => {
     try {
-      if (canUseCacheStorage()) {
+      if (!dataServer && canUseCacheStorage()) {
         const cached = await matchDurableAsset(BEDROCK_CACHE_NAME, bedrockDataUrl)
         if (cached) {
           if (shareGeneration !== startedAt) {
@@ -143,7 +161,7 @@ export async function invalidateSharedBedrockBytes(): Promise<void> {
   shareGeneration += 1
   memoryBytes = undefined
   memoryPromise = undefined
-  await deleteDurableCache(BEDROCK_CACHE_NAME)
+  if (!dataServer) await deleteDurableCache(BEDROCK_CACHE_NAME)
 }
 
 /** ArrayBuffer copy safe to transfer to one worker without emptying the share. */
@@ -154,8 +172,18 @@ export async function cloneBedrockBufferForTransfer(): Promise<ArrayBuffer> {
   return bytes.slice().buffer
 }
 
+/** Main thread: name the `salp data dev` server, if any, before a worker's first request. */
+export function nameDataServer(worker: Worker): void {
+  if (!dataServer) return
+  worker.postMessage({
+    type: BEDROCK_DATA_MESSAGE,
+    server: dataServer
+  } satisfies BedrockDataMessage)
+}
+
 /** Main thread: push a transferable catalog copy into a newly spawned worker. */
 export function deliverBedrockDataToWorker(worker: Worker): void {
+  if (dataServer) return nameDataServer(worker)
   void cloneBedrockBufferForTransfer()
     .then(buffer => {
       try {
@@ -188,13 +216,15 @@ export function installWorkerBedrockDataReceiver(): void {
   receiverInstalled = true
   self.addEventListener('message', (event: MessageEvent) => {
     if (!isBedrockDataMessage(event.data)) return
-    provideSharedBedrockBytes(new Uint8Array(event.data.buffer))
+    if ('server' in event.data) useBedrockDataServer(event.data.server)
+    else provideSharedBedrockBytes(new Uint8Array(event.data.buffer))
   })
 }
 
 /** Clear in-memory memos (and optionally Cache Storage), e.g. between tests. */
 export async function resetBedrockDataShare(options?: { clearCache?: boolean }): Promise<void> {
   shareGeneration += 1
+  dataServer = undefined
   memoryBytes = undefined
   memoryPromise = undefined
   if (options?.clearCache) {

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { loadVanillaModelCatalog } from './vanillaModelCatalog'
 
-const DIRECTORY = '../../../../../crates/bedrock/bedrock_data/studio/voxel/'
+const DIRECTORY = '../../../../../packages/data/source/bedrock/studio/voxel/'
 
 function read(name: string): Record<string, unknown> {
   return JSON.parse(readFileSync(fileURLToPath(new URL(DIRECTORY + name, import.meta.url)), 'utf8'))

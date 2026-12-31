@@ -7,8 +7,11 @@
 //! them. Passes read the process's Bedrock data, so one process compiles one
 //! bundle. Nothing at runtime depends on this crate.
 
+mod checks;
+#[cfg(feature = "package")]
 mod package;
 
+#[cfg(feature = "package")]
 pub use package::{bundle_name, check, package, PackageOptions};
 
 use salp_bedrock_data::{
@@ -62,31 +65,6 @@ pub struct Compiled {
     pub stamp: Stamp,
 }
 
-/// Every JSON source without comments or whitespace, so passes compile, and
-/// hosts parse, the bytes the bundle ships. A source the parser rejects stays
-/// as authored, so its consumer still reports it where it is read.
-fn minify(files: &mut BTreeMap<String, Vec<u8>>) -> io::Result<()> {
-    for (path, bytes) in files.iter_mut() {
-        if !path.ends_with(".json") {
-            continue;
-        }
-        let Ok(text) = std::str::from_utf8(bytes) else {
-            continue;
-        };
-        let Ok(authored) = salp_json::JsonDocument::parse_strict(text, None) else {
-            continue;
-        };
-        let minified = salp_json::minify_json(text);
-        let compact = salp_json::JsonDocument::parse_strict(minified.as_str(), None)
-            .map_err(|error| invalid(format!("{path}: minifying broke it: {error}")))?;
-        if compact.root_value() != authored.root_value() {
-            return Err(invalid(format!("{path}: minifying changed its value")));
-        }
-        *bytes = minified.into_bytes();
-    }
-    Ok(())
-}
-
 /// The section of a source no pass rewrote: what only some hosts read gets a
 /// section of its own, so the others never decompress it.
 fn source_section(path: &str) -> Option<String> {
@@ -98,35 +76,52 @@ fn source_section(path: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A section's (or the index's) zstd frame: level 19 in a 4 MB window. An 8 MB window
-/// saves 2 KB of a 413 KB bundle and doubles the decoder's buffer. The body
-/// checksum covers the frame, so it carries none of its own.
-fn compress(payload: &[u8]) -> Vec<u8> {
-    let mut compressor = zstd::bulk::Compressor::new(19).expect("zstd level 19");
-    for parameter in [
-        zstd::zstd_safe::CParameter::WindowLog(22),
-        zstd::zstd_safe::CParameter::ChecksumFlag(false),
-        zstd::zstd_safe::CParameter::ContentSizeFlag(true),
-    ] {
-        compressor
-            .set_parameter(parameter)
-            .expect("supported zstd parameter");
+/// How a compile stores each section and the index: as a zstd frame.
+pub type Frame = fn(&[u8]) -> Vec<u8>;
+
+/// The largest block of a zstd frame, and the window that such blocks need.
+const RAW_BLOCK: usize = 128 * 1024;
+
+/// A zstd frame of raw blocks. Packing takes most of a compile, which the
+/// bundle of `salp data dev` can do without. See RFC 8878 §3.1.1.
+pub fn unpacked(payload: &[u8]) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(payload.len() + payload.len() / RAW_BLOCK * 3 + 16);
+    frame.extend(0xfd2f_b528_u32.to_le_bytes());
+    // A content size of 8 bytes; a window of 2^(10 + 7) bytes.
+    frame.extend([0b1100_0000, 7 << 3]);
+    frame.extend((payload.len() as u64).to_le_bytes());
+    let mut rest = payload;
+    loop {
+        let (block, after) = rest.split_at(rest.len().min(RAW_BLOCK));
+        // Bit 0 marks the last block; type 0 in the next two is a raw one.
+        let header = (block.len() as u32) << 3 | u32::from(after.is_empty());
+        frame.extend(&header.to_le_bytes()[..3]);
+        frame.extend(block);
+        rest = after;
+        if rest.is_empty() {
+            return frame;
+        }
     }
-    compressor.compress(payload).expect("compressing in memory")
 }
 
 fn invalid(message: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
 }
 
-/// Compile the checkout at `source` into the bundle for Salp `version`.
+/// Compile the checkout at `source` into the bundle for Salp `version`, stored
+/// with `frame`.
 ///
 /// Installs the sources as the process's Bedrock data for the passes, so a
 /// process compiles once.
-pub fn compile(source: &Path, version: &str) -> io::Result<Compiled> {
+pub fn compile(source: &Path, version: &str, frame: Frame) -> io::Result<Compiled> {
     let (mut files, stamp) = snapshot(source)?;
-    minify(&mut files)?;
-    let sources = BedrockData::from_sources(files.clone()).map_err(invalid)?;
+    let authored = checks::Authored::parse(&files).map_err(invalid)?;
+    authored.check().map_err(invalid)?;
+    for (path, bytes) in &mut files {
+        *bytes = authored.minified(path).map_err(invalid)?;
+    }
+    let sources = BedrockData::from_sources(files.clone())
+        .map_err(|error| invalid(authored.locate(&error.to_string())))?;
     initialize_bedrock_data(sources).map_err(|error| {
         invalid(format!(
             "{error}; the bundle compiler compiles once per process"
@@ -134,8 +129,7 @@ pub fn compile(source: &Path, version: &str) -> io::Result<Compiled> {
     })?;
     let mut owners = BTreeMap::new();
     for pass in PASSES {
-        let outputs =
-            (pass.compile)().map_err(|error| invalid(format!("{}: {error}", pass.owner)))?;
+        let outputs = (pass.compile)().map_err(|error| invalid(authored.locate(&error)))?;
         for (path, bytes) in outputs {
             if let Some(owner) = owners.insert(path.clone(), pass.owner) {
                 return Err(invalid(format!(
@@ -172,7 +166,7 @@ pub fn compile(source: &Path, version: &str) -> io::Result<Compiled> {
     };
     let bytes = BedrockData::from_sources(files)
         .map_err(invalid)?
-        .encode_with(version, section, compress);
+        .encode_with(version, section, frame);
     // Read the bundle back as hosts will, through every owner's decoders.
     let written =
         BedrockData::from_versioned_bundle(bytes.clone().into(), version).map_err(invalid)?;
@@ -183,9 +177,10 @@ pub fn compile(source: &Path, version: &str) -> io::Result<Compiled> {
     Ok(Compiled { bytes, stamp })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "package"))]
 mod tests {
     use super::*;
+    use crate::package::packed;
     use salp_bedrock_data::checkout::{read_sources, source_directory};
 
     fn sources() -> BedrockData {
@@ -201,9 +196,20 @@ mod tests {
     }
 
     #[test]
-    fn hosts_read_what_the_compiler_compresses() {
-        let bundle = sources().encode_with(env!("CARGO_PKG_VERSION"), |_| None, compress);
-        BedrockData::from_bundle(bundle.into()).unwrap();
+    fn hosts_read_what_the_compiler_writes() {
+        for frame in [packed, unpacked] {
+            let bundle = sources().encode_with(env!("CARGO_PKG_VERSION"), |_| None, frame);
+            BedrockData::from_bundle(bundle.into()).unwrap();
+        }
+    }
+
+    #[test]
+    fn any_zstd_decoder_reads_an_unpacked_frame() {
+        for length in [0, 1, RAW_BLOCK, RAW_BLOCK + 1, 3 * RAW_BLOCK] {
+            let payload: Vec<u8> = (0..length).map(|index| (index % 251) as u8).collect();
+            let decoded = zstd::decode_all(unpacked(&payload).as_slice()).unwrap();
+            assert!(decoded == payload, "{length} bytes");
+        }
     }
 
     #[test]

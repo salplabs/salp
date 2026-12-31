@@ -52,7 +52,7 @@ const AREA_PATHS = [
     'languages',
     /^(?:crates\/(?:analysis|language_analysis|lint|lsp|json|molang|molang_compiler|mcfunction|typescript)\/|packages\/(?:pegea-lsp|json-source|molang)\/)/
   ],
-  ['bedrock', /^crates\/(?:bedrock|bedrock_catalog|bedrock_formats|bedrock_data)\//],
+  ['bedrock', /^(?:crates\/(?:bedrock\w*)\/|packages\/data\/|data\.json$)/],
   [
     'worlds',
     /^(?:crates\/world\/|packages\/editor-world\/|apps\/ide\/app\/features\/(?:world|structure)\/)/

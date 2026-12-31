@@ -6,7 +6,7 @@ import { walkFiles } from './files.mjs'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 
-export const RETIRED_SNAPSHOTS = ['crates/bedrock/bedrock_data/world', 'apps/ide/public/world']
+export const RETIRED_SNAPSHOTS = ['apps/ide/public/world']
 const VANILLA_FILE =
   /^(?:blocks\.json|.*(?:^|\/)(?:world\/vanilla\/.*|resource_pack\/.*|textures\/(?:blocks|entity)\/.+\.(?:png|tga)|textures\/terrain_texture\.jsonc?))$/i
 
@@ -18,7 +18,7 @@ const posix = (root, path) => relative(root, path).split(sep).join('/')
  */
 export function vanillaAssetFailures({
   root = ROOT,
-  source = join(root, 'crates/bedrock/bedrock_data'),
+  source = join(root, 'packages/data/source/bedrock'),
   outputs = []
 } = {}) {
   const failures = RETIRED_SNAPSHOTS.filter(path => existsSync(join(root, path))).map(

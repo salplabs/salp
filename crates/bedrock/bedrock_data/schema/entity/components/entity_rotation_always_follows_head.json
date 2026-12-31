@@ -1,6 +1,0 @@
-{
-	"type": "object",
-	"additionalProperties": false,
-	"properties": {},
-	"description": "Keeps the entity yaw aligned with its head after look goals run."
-}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import catalog from '../../../../crates/bedrock/bedrock_data/schema/geometry/general.json'
+import catalog from '@salplabs/data/bedrock/schema/geometry/general.json'
 import reference from './fixtures/itemDisplay.blockbench-4.12.6.json'
 import {
   ITEM_DISPLAY_CONTEXTS,

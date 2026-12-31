@@ -49,6 +49,7 @@ export async function inspect(directory, target) {
     binary,
     `salp-bedrock-${pkg.version}.bin`,
     'bedrock-README.md',
+    'bedrock-LICENSE',
     'bedrock-LICENSE.bridge-core'
   ]
   assert.deepEqual(

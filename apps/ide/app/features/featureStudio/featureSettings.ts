@@ -1,6 +1,6 @@
 /**
  * Data-driven values Create Feature can change while copying a feature
- * (`crates/bedrock/bedrock_data/studio/feature/settings.json`), per member
+ * (`bedrock/studio/feature/settings.json` of the data), per member
  * kind: a feature's settings are those of every member it owns.
  *
  * A setting is found wherever its component appears: base components,
@@ -26,7 +26,7 @@ import {
   replaceJsoncValue,
   valueAtPointer as valueAt
 } from '@salplabs/json-source'
-import settingsData from '../../../../../crates/bedrock/bedrock_data/studio/feature/settings.json'
+import settingsData from '@salplabs/data/bedrock/studio/feature/settings.json'
 import type {
   FeatureKindSettings,
   FeatureSetting,

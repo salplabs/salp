@@ -2,7 +2,7 @@
 
 The lightning cache is Salp's index of a project: which entities exist, which textures they use, which functions they run. Suggestions, go-to-definition, previews and [PackSpider](pack-spider.md) all use it.
 
-The JSON files in `crates/bedrock/bedrock_data/lightningCache` say what to collect from each file type. A file type names its file in `lightningCache`.
+The JSON files in [`bedrock/lightningCache`](https://github.com/salplabs/data/tree/main/bedrock/lightningCache) of Salp's data say what to collect from each file type. A file type names its file in `lightningCache`.
 
 ```json
 [
@@ -79,14 +79,14 @@ To repeat a path with different names, use a template:
 | `in` | Reads |
 | --- | --- |
 | `file` | The whole file, for `.mcfunction` |
-| `embedded` | Strings that the schema marks as commands, or that [the script file type](schema-extensions.md#commands-in-scripts) lists |
+| `embedded` | Strings that the schema marks as commands, or that [the script file type](https://github.com/salplabs/data/blob/main/docs/schema-keywords.md#commands-in-scripts) lists |
 | `path` | Strings at the rule's `path` |
 
 ### Molang variables
 
 `molang.variables` with `"in": "embedded"` collects the variables that a file's Molang uses. `isDefinition` is `"true"` where a variable is set.
 
-A variable belongs to the entity that runs the Molang, not to the file. The `variables` setting of a [Molang profile](schema-extensions.md#molang) says how far a name reaches:
+A variable belongs to the entity that runs the Molang, not to the file. The `variables` setting of a [Molang profile](https://github.com/salplabs/data/blob/main/docs/schema-keywords.md#molang) says how far a name reaches:
 
 | `variables` | A name is shared by |
 | --- | --- |

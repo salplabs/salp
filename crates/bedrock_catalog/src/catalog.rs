@@ -4892,8 +4892,6 @@ mod bundled_entity_predicate_tests;
 #[cfg(test)]
 mod conditional_reference_tests;
 #[cfg(test)]
-mod issue_780_schema_tests;
-#[cfg(test)]
 mod legacy_project_schema_tests;
 #[cfg(test)]
 mod tests;

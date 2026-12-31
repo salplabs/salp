@@ -82,6 +82,9 @@ importers:
       '@salplabs/columns':
         specifier: workspace:*
         version: link:../../packages/columns
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../../packages/data
       '@salplabs/editor-flow':
         specifier: workspace:*
         version: link:../../packages/editor-flow
@@ -294,6 +297,9 @@ importers:
       '@fontsource/inter':
         specifier: ^5.3.2
         version: 5.3.2
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../../packages/data
       '@salplabs/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -333,6 +339,9 @@ importers:
 
   apps/vscode:
     devDependencies:
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../../packages/data
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -541,6 +550,12 @@ importers:
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2
 
+  packages/data:
+    devDependencies:
+      vite-plus:
+        specifier: catalog:vite-plus
+        version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
+
   packages/editor-flow:
     dependencies:
       '@salplabs/catena':
@@ -628,6 +643,9 @@ importers:
         specifier: workspace:*
         version: link:../particle-renderer
     devDependencies:
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../data
       '@typescript/native':
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2
@@ -797,6 +815,9 @@ importers:
         specifier: workspace:*
         version: link:../scene
     devDependencies:
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../data
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -916,6 +937,9 @@ importers:
 
   packages/salp-wasm:
     devDependencies:
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../data
       adm-zip:
         specifier: ^0.6.1
         version: 0.6.1

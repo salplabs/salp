@@ -49,6 +49,7 @@ const ignore = readFileSync(join(EXTENSION, '.vscodeignore'), 'utf8')
 const files = [
   binary,
   `salp-bedrock-${version}.bin`,
+  'bedrock-LICENSE',
   'bedrock-LICENSE.bridge-core',
   'bedrock-README.md'
 ]

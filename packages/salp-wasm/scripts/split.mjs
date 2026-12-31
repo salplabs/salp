@@ -106,7 +106,7 @@ export async function ensureWasmSplit(offline) {
 /** What the split depends on besides the engine itself. */
 export function splitInputs(bedrockData) {
   const support = ['memoryProject.mjs', 'frames.mjs'].map(name => `../smoke/support/${name}`)
-  const versions = '../../../crates/bedrock/bedrock_data/minecraftVersions.json'
+  const versions = '../../data/source/bedrock/minecraftVersions.json'
   const recorded = ['split.mjs', 'record.mjs', versions, ...support]
   return [BINARYEN, bedrockData, ...recorded.map(name => readFileSync(join(SCRIPTS, name), 'utf8'))]
 }

@@ -1,6 +1,7 @@
 import { setupError } from './recovery'
 import { createProject, installExtension, manageExtensions } from './commands'
 import { Projects } from './explorer'
+import { dataEnvironment, watchData } from './data'
 import { ProjectActions } from './actions'
 import { allowTrigger, matchQuotedEdits, startsJsonValue } from './completion'
 import * as vscode from 'vscode'
@@ -92,7 +93,7 @@ export function activate(context: vscode.ExtensionContext) {
       watcher.onDidChange(uri => actions?.invalidate(uri))
       watcher.onDidDelete(uri => actions?.invalidate(uri))
     }
-    const serverProcess = new ServerProcess(command, ['lsp'], folder?.uri.fsPath)
+    const serverProcess = new ServerProcess(command, ['lsp'], folder?.uri.fsPath, dataEnvironment())
     const server: Client = new Client('salp', 'Salp Language Server', () => serverProcess.spawn(), {
       documentSelector: selectors(root),
       workspaceFolder: folder,
@@ -312,6 +313,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.window.registerTreeDataProvider('salp.projects', explorer),
     configs,
     vscode.window.onDidChangeActiveTextEditor(updateEditorContext),
+    watchData(() => void restart()),
     configs.onDidCreate(detect),
     configs.onDidChange(detect),
     configs.onDidDelete(detect),

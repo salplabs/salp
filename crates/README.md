@@ -20,8 +20,8 @@ project module. The shared source crate keeps input definitions independent.
 | `dash` | `salp_dash` | bridge.'s Dash compiler as a stage before the build: compiles the packs and serves them as a project filesystem |
 | `std` | `salp_std` | Builtin execution adapters, JavaScript plugins and script preparation |
 | `cache` | `salp_cache` | Persistent content keys, namespaces and memo storage helpers |
-| `bedrock_data` | `salp_bedrock_data` | Immutable release bytes and project metadata, without domain dependencies |
-| `bedrock_bundle` | `salp_bedrock_bundle` | `cargo bedrock-data`: compiles the checkout's Bedrock data into the one bundle every host loads; nothing depends on it |
+| `bedrock_data` | `salp_bedrock_data` | Immutable release bytes, project metadata and the data checkout in use, without domain dependencies |
+| `bedrock_bundle` | `salp_bedrock_bundle` | Gets the pinned data, checks it and compiles it into the one bundle every host loads, for `cargo bedrock-data` and `salp data`; only the CLI depends on it |
 | `bedrock_catalog` | `salp_bedrock_catalog` | Stateless classification, schemas and completion over semantic projections |
 | `bedrock` | `salp_bedrock` | Project index, compiled lightning declarations and pack graphs |
 | `bedrock_formats` | `salp_bedrock_formats` | Portable NBT, mcstructure documents, edit sessions and meshing |

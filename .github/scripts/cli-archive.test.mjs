@@ -22,6 +22,7 @@ test('CLI archives retain binary permissions, resource bytes and attribution', a
     'salp',
     'salp-bedrock-fixture.bin',
     'LICENSE',
+    'bedrock-LICENSE',
     'bedrock-LICENSE.bridge-core',
     'bedrock-README.md'
   ])
@@ -48,6 +49,7 @@ test.skipIf(!platform || process.platform === 'win32')(
     for (const name of [
       'salp-bedrock-fixture.bin',
       'LICENSE',
+      'bedrock-LICENSE',
       'bedrock-LICENSE.bridge-core',
       'bedrock-README.md'
     ])

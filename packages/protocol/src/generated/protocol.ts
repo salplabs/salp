@@ -2025,7 +2025,7 @@ export type SourceReplacement = { path: string, before: string, after: string, r
 
 export type SourceRequest = { source: string, };
 
-export type StorageArea = "vanilla" | "bds" | "scriptTypes" | "extensions" | "worldPreview" | "servers" | "ide" | "agent" | "installedExtensions" | "liveReload" | "state" | "projectCache" | "projectTrash" | "projectDrafts" | "projectLibrary" | "packIcons" | "thumbnails" | "agentThreads" | "agentImages" | "agentJournal" | "workspaceRecovery";
+export type StorageArea = "vanilla" | "bds" | "scriptTypes" | "extensions" | "dataSources" | "worldPreview" | "servers" | "ide" | "agent" | "installedExtensions" | "liveReload" | "state" | "projectCache" | "projectTrash" | "projectDrafts" | "projectLibrary" | "packIcons" | "thumbnails" | "agentThreads" | "agentImages" | "agentJournal" | "workspaceRecovery";
 
 export type StorageBackend = "files" | "browserDatabase";
 
@@ -2478,6 +2478,7 @@ export const STORAGE_AREAS = {
   bds: {"path":"cache/bds","scope":"device","backend":"files","label":"Dedicated servers","partitioned":true,"rebuildable":true,"removable":true},
   scriptTypes: {"path":"cache/script_types","scope":"device","backend":"files","label":"Script API types","partitioned":true,"rebuildable":true,"removable":true},
   extensions: {"path":"cache/extensions","scope":"device","backend":"files","label":"Compiled extensions","partitioned":true,"rebuildable":true,"removable":true},
+  dataSources: {"path":"cache/data","scope":"device","backend":"files","label":"Data for building Salp","partitioned":true,"rebuildable":true,"removable":true},
   worldPreview: {"path":"cache/world_preview","scope":"device","backend":"files","label":"World previews","partitioned":false,"rebuildable":true,"removable":true},
   packIcons: {"path":"salp_pack_icons","scope":"device","backend":"browserDatabase","label":"Pack icons","partitioned":false,"rebuildable":true,"removable":true},
   thumbnails: {"path":"salp_thumbnails","scope":"device","backend":"browserDatabase","label":"Preview thumbnails","partitioned":false,"rebuildable":true,"removable":true},

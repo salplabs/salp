@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { onTestFinished, test } from 'vite-plus/test'
+import { dataDirectory } from '@salplabs/data'
 import AdmZip from 'adm-zip'
 import {
   convertReferenceModel,
@@ -117,7 +118,7 @@ test('ported authored templates retain the checked-in reference geometry and all
   const archive = { getEntry: () => ({ getData: () => Buffer.from('{}') }) }
   const result = importModels(archive, archive, directory)
   const catalog = JSON.parse(
-    readFileSync(join(ROOT, 'crates/bedrock/bedrock_data/studio/voxel/specialModels.json'), 'utf8')
+    readFileSync(join(dataDirectory(), 'bedrock/studio/voxel/specialModels.json'), 'utf8')
   )
   assert.deepEqual(Object.keys(result), Object.keys(catalog))
   for (const name of [

@@ -438,6 +438,7 @@ fn replace_binary(executable: &Path, archive: &[u8], asset: &str, version: &str)
     fs::copy(&replacement, &staged).into_diagnostic()?;
     // Require all attribution before changing the installation.
     let attribution = [
+        "bedrock-LICENSE",
         "bedrock-LICENSE.bridge-core",
         "bedrock-README.md",
         "LICENSE",
@@ -850,6 +851,7 @@ mod tests {
                 fs::write(incoming.join(&bundle_name), bundle(version)).unwrap();
             }
             for name in [
+                "bedrock-LICENSE",
                 "bedrock-LICENSE.bridge-core",
                 "bedrock-README.md",
                 "LICENSE",
@@ -928,6 +930,7 @@ mod tests {
         fs::copy(candidate(true), incoming.join(name)).unwrap();
         fs::write(incoming.join("salp-bedrock-0.2.0.bin"), bundle("0.2.0")).unwrap();
         for name in [
+            "bedrock-LICENSE",
             "bedrock-LICENSE.bridge-core",
             "bedrock-README.md",
             "LICENSE",

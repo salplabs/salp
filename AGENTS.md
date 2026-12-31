@@ -20,13 +20,14 @@
 
 | Task | Command |
 | --- | --- |
-| Set up a new worktree | `pnpm install --frozen-lockfile`; for Rust, `cargo seed` (reuses another worktree's compiled third-party crates), then `cargo bedrock-data` |
-| Rust focused test | `cargo test-crate <crate> <filter>`; select `--lib`, `--bin <binary>` or `--test <target>` where appropriate; run `cargo bedrock-data` first when Bedrock data or its compiler changed |
+| Set up a new worktree | `pnpm install --frozen-lockfile`; for Rust, `cargo seed` (reuses another worktree's compiled third-party crates), then `cargo bedrock-data` (downloads the pinned data once for all worktrees) |
+| Rust focused test | `cargo test-crate <crate> <filter>`; select `--lib`, `--bin <binary>` or `--test <target>` where appropriate; run `cargo bedrock-data` first when `data.json`, `data.local.json` or the data compiler changed |
 | Rust check; run the CLI | `cargo check-crate <crate>`; `cargo run -- <args>`. Plain `cargo <command> -p <crate>` recompiles shared dependencies: keep it for release builds, benches and a crate's own features |
 | JS/component test file | `pnpm -C <package-dir> test <test-file>` |
 | JS typecheck | `pnpm -C <package-dir> typecheck` |
 | Rust format and lint | `cargo fmt --all`; `cargo lint` (workspace clippy alias) |
 | Workspace policy (ownership, features, licenses) | `cargo test -p salp_architecture` |
+| Data: use another checkout; move the pin; test it | `data.local.json` with `{ "path": "../data" }`; `cargo bedrock-data --pin`; `cargo run -- data test ../data` |
 | Web format and lint files; drop `--fix` to check | `pnpm exec vp check --fix <paths>` |
 | Generate protocol; append `--check` to verify | `cargo protocol` |
 | Inspect verification plan | `pnpm verify <quick/full/release> --area <area> --dry-run` |
@@ -38,6 +39,7 @@
 - When you merge a PR, delete the worktree attached to its branch as your last step: from the main checkout, run `git worktree remove <path>` (this also frees its `target` and `node_modules`). Never delete the main checkout or add `--force`: if Git refuses, or the worktree has unmerged commits or is in use by another session, keep it and say why.
 - Put tooling with its owner: Cargo for Rust (aliases in `.cargo/config.toml`), Oxlint rules for import boundaries, Vitest or `cargo test` for checks, `.github/scripts` for CI-only Node ESM. Never add a root `scripts/` tool.
 - Extend or refactor existing shared code for a new use; do not write a second implementation of the same job.
+- Schemas, commands and other data live in [`salplabs/data`](https://github.com/salplabs/data), not here. Import them from `@salplabs/data` in packages and through `salp_bedrock_data` in Rust. A pull request may pin an open data change; merge that one first and pin its commit on `main`.
 - Fix slow code with better data structures, shared allocations or fewer allocations. Add a cache only when no structural fix exists, and say why.
 - Keep async code reachable from `salp_service` `Send`. Only the desktop crate catches violations: run `cargo check --locked -p salp_desktop` (in a fresh worktree, first `node apps/desktop/scripts/prepare-resources.mjs`). Keep Tauri dependencies in `apps/desktop`, outside `crates/`.
 - Regenerate `packages/protocol/src/generated/protocol.ts` from `crates/protocol`; do not edit it by hand. Import wire types from `@salplabs/protocol`; `@salplabs/ide-runtime/protocol` remains the presentation+wire barrel for IDE app code.

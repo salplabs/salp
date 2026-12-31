@@ -1,8 +1,0 @@
-{
-	"$schema": "http://json-schema.org/draft-07/schema",
-	"title": "Control Flags",
-	"description": "What the behavior takes control of while it runs.",
-	"type": "array",
-	"items": { "type": "string", "enum": ["move", "look", "jump"] },
-	"uniqueItems": true
-}

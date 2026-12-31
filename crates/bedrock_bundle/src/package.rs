@@ -10,6 +10,23 @@ use std::{
 /// The data is MIT, and so are the parts of it from bridge-core.
 const ATTRIBUTION: &[&str] = &["LICENSE", "LICENSE.bridge-core", "README.md"];
 
+/// The frame of a bundle people download: level 19 in a 4 MB window. An 8 MB
+/// window saves 2 KB of a 413 KB bundle and doubles the decoder's buffer. The
+/// body checksum covers the frame, so it carries none of its own.
+pub(crate) fn packed(payload: &[u8]) -> Vec<u8> {
+    let mut compressor = zstd::bulk::Compressor::new(19).expect("zstd level 19");
+    for parameter in [
+        zstd::zstd_safe::CParameter::WindowLog(22),
+        zstd::zstd_safe::CParameter::ChecksumFlag(false),
+        zstd::zstd_safe::CParameter::ContentSizeFlag(true),
+    ] {
+        compressor
+            .set_parameter(parameter)
+            .expect("supported zstd parameter");
+    }
+    compressor.compress(payload).expect("compressing in memory")
+}
+
 /// The release bundle file name for `version`.
 pub fn bundle_name(version: &str) -> String {
     format!("salp-bedrock-{version}.bin")
@@ -38,7 +55,7 @@ pub fn package(
         out_dir,
         source,
         version,
-        &compile(source, version)?,
+        &compile(source, version, packed)?,
         options,
     )
 }
@@ -47,7 +64,7 @@ pub fn package(
 /// catches a compiler change the sources' stamp cannot see.
 pub fn check(out_dir: &Path, source: &Path, version: &str) -> io::Result<PathBuf> {
     let output = out_dir.join(bundle_name(version));
-    let current = compile(source, version)?;
+    let current = compile(source, version, packed)?;
     if fs::read(&output).ok() != Some(current.bytes) {
         return Err(io::Error::other(format!(
             "{} is not what the current compiler writes; run `cargo bedrock-data`",
@@ -115,7 +132,7 @@ mod tests {
     /// The checkout compiled once: a process compiles one bundle.
     fn compiled() -> &'static Compiled {
         static COMPILED: OnceLock<Compiled> = OnceLock::new();
-        COMPILED.get_or_init(|| compile(&source_directory().unwrap(), VERSION).unwrap())
+        COMPILED.get_or_init(|| compile(&source_directory().unwrap(), VERSION, packed).unwrap())
     }
 
     #[test]

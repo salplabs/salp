@@ -1,7 +1,8 @@
 import { deviceLiterals } from '../../packages/pyrosome/deviceLiterals.mjs'
+import { dataDirectory } from '@salplabs/data'
 import { bundledNotices } from './build/bundledNotices.mjs'
 import { defineConfig } from 'vite-plus'
-import { defaultClientConditions, type Plugin } from 'vite'
+import { defaultClientConditions, searchForWorkspaceRoot, type Plugin } from 'vite'
 import solid from '@solidjs/vite-plugin'
 import { vueFreeIdeGraph } from './build/vueFreeGraph.mjs'
 import tailwindcss from '@tailwindcss/vite'
@@ -164,7 +165,13 @@ export default defineConfig(({ mode, command }) => ({
     },
     dedupe: ['solid-js', '@solidjs/web', '@solidjs/signals']
   },
-  server: { strictPort: true },
+  server: {
+    strictPort: true,
+    // Salp's data lies outside the repository.
+    ...(command === 'serve'
+      ? { fs: { allow: [searchForWorkspaceRoot(root), dataDirectory()] } }
+      : {})
+  },
   build: {
     assetsDir: 'assets',
     manifest: true,

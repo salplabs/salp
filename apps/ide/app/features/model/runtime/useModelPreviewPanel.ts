@@ -173,7 +173,7 @@ const FALLBACK_TEXTURE =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 
 /** The schema location of a material an entity names. */
-const MATERIAL_REFERENCE = 'general/reference/material.json'
+const MATERIAL_REFERENCE = 'bedrock/schema/general/reference/material.json'
 
 /** The player an attachable is shown on: vanilla's humanoid in Steve's skin. */
 const WEARER_GEOMETRY = 'geometry.humanoid.custom'
