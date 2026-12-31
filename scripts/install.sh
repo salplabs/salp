@@ -34,7 +34,7 @@ mkdir -p "$bin"
 tar -xzf "$tmp/$asset" -C "$tmp"
 set -- "$tmp"/salp-bedrock-*.bin
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "Archive is missing its Bedrock resource." >&2; exit 1; }
-for name in salp bedrock-LICENSE bedrock-LICENSE.bridge-core bedrock-README.md LICENSE; do
+for name in salp bedrock-LICENSE bedrock-LICENSE.bridge-core bedrock-LICENSE-DOCS bedrock-README.md LICENSE; do
   [ -f "$tmp/$name" ] || { echo "Archive is missing $name." >&2; exit 1; }
 done
 SALP_BEDROCK_DATA="$1" "$tmp/salp" check-data
@@ -45,6 +45,7 @@ fi
 install -m 644 "$1" "$bin/$(basename "$1")"
 install -m 644 "$tmp/bedrock-LICENSE" "$bin/bedrock-LICENSE"
 install -m 644 "$tmp/bedrock-LICENSE.bridge-core" "$bin/bedrock-LICENSE.bridge-core"
+install -m 644 "$tmp/bedrock-LICENSE-DOCS" "$bin/bedrock-LICENSE-DOCS"
 install -m 644 "$tmp/bedrock-README.md" "$bin/bedrock-README.md"
 install -m 644 "$tmp/LICENSE" "$bin/LICENSE"
 install -m 755 "$tmp/salp" "$bin/salp.next"

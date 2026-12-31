@@ -24,6 +24,7 @@ test('CLI archives retain binary permissions, resource bytes and attribution', a
     'LICENSE',
     'bedrock-LICENSE',
     'bedrock-LICENSE.bridge-core',
+    'bedrock-LICENSE-DOCS',
     'bedrock-README.md'
   ])
     writeFileSync(join(stage, name), Buffer.from([0, 13, 10, 255]))
@@ -51,6 +52,7 @@ test.skipIf(!platform || process.platform === 'win32')(
       'LICENSE',
       'bedrock-LICENSE',
       'bedrock-LICENSE.bridge-core',
+      'bedrock-LICENSE-DOCS',
       'bedrock-README.md'
     ])
       writeFileSync(join(stage, name), 'fixture')

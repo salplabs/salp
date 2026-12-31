@@ -7,8 +7,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The data is MIT, and so are the parts of it from bridge-core.
-const ATTRIBUTION: &[&str] = &["LICENSE", "LICENSE.bridge-core", "README.md"];
+/// The data is MIT, and so are the parts of it from bridge-core. Texts from
+/// Microsoft's documentation are CC BY 4.0, which `LICENSE-DOCS` explains.
+const ATTRIBUTION: &[&str] = &[
+    "LICENSE",
+    "LICENSE.bridge-core",
+    "LICENSE-DOCS",
+    "README.md",
+];
 
 /// The frame of a bundle people download: level 19 in a 4 MB window. An 8 MB
 /// window saves 2 KB of a 413 KB bundle and doubles the decoder's buffer. The
@@ -199,7 +205,11 @@ mod tests {
         assert_eq!(fs::metadata(&output).unwrap().modified().unwrap(), before);
         assert!(!out.join("salp-bedrock-0.0.0.bin").exists());
         assert!(!out.join("salp-bedrock-0.0.0.bin.stamp").exists());
-        for name in ["bedrock-LICENSE", "bedrock-LICENSE.bridge-core"] {
+        for name in [
+            "bedrock-LICENSE",
+            "bedrock-LICENSE.bridge-core",
+            "bedrock-LICENSE-DOCS",
+        ] {
             assert!(out.join(name).is_file(), "{name}");
         }
         assert_eq!(
