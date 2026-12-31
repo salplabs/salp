@@ -9,3 +9,6 @@ patches/*.patch whitespace=-space-before-tab
 crates/dash/js/**/*.ts text eol=lf
 crates/dash/js/**/*.js text eol=lf
 crates/dash/dash.js text eol=lf linguist-generated=true
+
+# Recorded by `node .github/scripts/cli-order.mjs`; nobody reviews it line by line.
+.github/scripts/cli-order.txt text eol=lf linguist-generated=true
