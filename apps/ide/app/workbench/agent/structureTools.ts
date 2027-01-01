@@ -246,10 +246,11 @@ function structurePage(
       revision,
       size: grid.size,
       region: { min, max },
-      layers,
+      // Without a choice, the region says it: a list of thousands of levels would fill the page.
+      ...(requested ? { layers } : {}),
       mode,
       order:
-        'Y levels in layers, then Z, then X (X fastest); detail offsets count cells, summary offsets count palette entries',
+        'Y levels (those in layers, or all of region), then Z, then X (X fastest); detail offsets count cells, summary offsets count palette entries',
       width,
       depth,
       regionCells: values.length,

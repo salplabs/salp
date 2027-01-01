@@ -211,6 +211,25 @@ describe('agent structure tools', () => {
     })
   })
 
+  it('shows the overview of the tallest structure on one page', async () => {
+    const f = fixture()
+    vi.mocked(f.toolkit.read).mockResolvedValue({
+      size: [1, 4096, 1],
+      palette: [block('minecraft:air')],
+      cells: new Int32Array(4096),
+      jigsaws: [],
+      entities: []
+    })
+    const path = 'BP/structures/floor.mcstructure'
+    const result = await executeIdeTool(f.workspace, 'InspectStructure', { path })
+    expect(result.ok).toBe(true)
+    expect(JSON.parse(result.output)).toMatchObject({
+      region: { min: [0, 0, 0], max: [0, 4095, 0] },
+      counts: [{ block: 'minecraft:air', count: 4096 }],
+      complete: true
+    })
+  })
+
   it('counts repeated palette entries as one block and separates void from air', async () => {
     const f = fixture()
     const wall: StructureGrid = {
