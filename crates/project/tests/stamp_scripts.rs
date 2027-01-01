@@ -671,6 +671,34 @@ async fn a_new_link_to_an_ignored_manifest_is_noticed() {
     assert!(!outputs(root).contains_key("BP/scripts/main.js"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_in_place_of_an_empty_folder_is_noticed() {
+    for path in ["BP/scripts/manifest.json", "BP/scripts/dep.js"] {
+        let dir = project();
+        let root = dir.path();
+        write(root, ".gitignore", "BP/scripts/other.*\n");
+        write(root, "BP/scripts/other.json", "{}");
+        write(root, "BP/scripts/other.js", "export const dep = 'linked';");
+        write(root, "BP/scripts/dep.ts", "export const dep = 'written';");
+        write(
+            root,
+            "BP/scripts/main.ts",
+            "import { dep } from './dep.js'; console.log(dep);",
+        );
+        std::fs::create_dir(root.join(path)).unwrap();
+        build(root).await;
+        assert!(outputs(root)["BP/scripts/main.js"].contains("written"));
+        assert_reused(root, "the first build").await;
+        std::fs::remove_dir(root.join(path)).unwrap();
+        let other = Path::new("other").with_extension(Path::new(path).extension().unwrap());
+        std::os::unix::fs::symlink(other, root.join(path)).unwrap();
+        build_like_fresh(root, path).await;
+        let main = outputs(root).remove("BP/scripts/main.js");
+        assert!(!main.is_some_and(|main| main.contains("written")), "{path}");
+    }
+}
+
 /// Times that changed without the contents are recorded again.
 #[cfg(unix)]
 #[tokio::test]

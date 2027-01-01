@@ -80,6 +80,7 @@ pub(crate) async fn observed(
     let fs = host.source_fs.as_ref();
     let mut found = BTreeMap::<&Utf8Path, Found<'_>>::new();
     let mut listed = BTreeSet::new();
+    let mut folders = BTreeSet::new();
     for (entry, observed) in host.capture.script_observations() {
         let graph = host.capture.script_graph(entry);
         if let Some(graph) = graph {
@@ -96,16 +97,16 @@ pub(crate) async fn observed(
             if in_packs(host, path) {
                 here = match here {
                     // Loaders look for a manifest and its entries on their own.
-                    // To them, a folder is the same as nothing.
                     None if !discovered(path) => {
                         if fs.metadata(path).await.is_ok_and(|found| found.is_dir) {
+                            folders.insert(path);
                             continue;
                         }
                         Some(MISSING)
                     }
                     // A file that appears in a pack is discovered, except when it is a
-                    // link to an ignored one. So look at a missing place here as well.
-                    Some(here) if here.kind == FoundKind::Missing => Some(here),
+                    // link to an ignored one. So look here as well where none was.
+                    Some(here) if here.kind != FoundKind::File => Some(here),
                     _ => continue,
                 };
             }
@@ -143,6 +144,16 @@ pub(crate) async fn observed(
     }
     if !inputs.is_empty() && !salp_workspace::folder_times_follow_entries(fs).await {
         return None;
+    }
+    for path in folders {
+        if !found.contains_key(path.as_path()) {
+            let leads_to = fs.canonicalize(path).await.ok()?;
+            inputs.push(OutsideInput {
+                path: path.to_string(),
+                link: (leads_to != *path).then(|| leads_to.into_string()),
+                state: State::Dir,
+            });
+        }
     }
     for (path, found) in found {
         inputs.push(record(fs, path, found, read_started_ns).await?);
