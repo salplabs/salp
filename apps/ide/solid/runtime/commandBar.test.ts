@@ -186,10 +186,11 @@ describe('command bar', () => {
     expect(rows(test)[0]?.label).toBe('Fox')
     const symbolId = rows(test)[0]!.id
     test.bar.select(symbolId)
+    test.bar.afterClose()
+    await whenSettled()
     expect(test.openSymbol).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Fox', line: 7, column: 3 })
     )
-    await whenSettled()
     expect(test.page.command.open).toBe(false)
     test.bar.show('quickOpen')
     await whenSettled()
@@ -208,7 +209,23 @@ describe('command bar', () => {
     expect(rows(test).map(item => item.label)).toEqual(['demo:cow'])
     const { key } = test.page.command.featureGroups[0]!
     test.bar.select(key)
+    test.bar.afterClose()
+    await whenSettled()
     expect(test.page.command.openFeatureGroup).toHaveBeenCalledWith(key, 'BP/cow.json')
+  })
+
+  it('opens a file only after the palette gave the focus back', async () => {
+    const test = await fixture({ mode: 'quickOpen' })
+    test.bar.setQuery('entities/12.json')
+    await whenSettled()
+    test.bar.select(rows(test)[0]!.id)
+    await whenSettled()
+    expect(test.page.command.open).toBe(false)
+    // An opening asks where the focus is. Before this, it would still find the palette.
+    expect(test.page.command.openFile).not.toHaveBeenCalled()
+    test.bar.afterClose()
+    await whenSettled()
+    expect(test.page.command.openFile).toHaveBeenCalledExactlyOnceWith('BP/entities/12.json')
   })
 
   it('waits for project analysis before discovering features', async () => {

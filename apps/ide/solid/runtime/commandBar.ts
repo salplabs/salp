@@ -39,11 +39,12 @@ export function createCommandBar(
   const [chosenTypes, setChosenTypes] = createSignal<readonly string[]>([])
   const [featureRefreshing, setFeatureRefreshing] = createSignal(false)
   let featureRequest = 0
-  let pendingAction: string | null = null
+  /** Opens or runs what was chosen, once the palette has closed. */
+  let choice: (() => unknown) | null = null
   let disposed = false
   onCleanup(() => {
     disposed = true
-    pendingAction = null
+    choice = null
   })
   const safely = (operation: () => unknown) => {
     if (disposed) return
@@ -256,10 +257,10 @@ export function createCommandBar(
     show(mode: 'commands' | 'quickOpen') {
       page.command.mode = mode
       if (disposed) return
-      pendingAction = null
+      choice = null
       page.command.open = true
     },
-    /** Also called right after `select`, whose action still has to run. */
+    /** Also called right after `select`, whose choice still has to run. */
     close() {
       if (disposed) return
       // A close and reopen in one turn never shows the effect a closed palette, so closing ends
@@ -287,21 +288,25 @@ export function createCommandBar(
       const entry = results().entry(id)
       if (!entry) return
       if (entry.kind === 'action' && resolveActionValue(entry.action.disabled, false)) return
-      pendingAction = null
-      if (entry.kind === 'file') safely(() => page.command.openFile(entry.path))
-      else if (entry.kind === 'feature' && entry.feature.seedPath)
-        safely(() => page.command.openFeatureGroup(entry.feature.key, entry.feature.seedPath!))
-      else if (entry.kind === 'symbol') safely(() => page.command.openCommandSymbol(entry.symbol))
-      else if (entry.kind === 'action') pendingAction = entry.action.id
+      choice = null
+      if (entry.kind === 'file') choice = () => page.command.openFile(entry.path)
+      else if (entry.kind === 'symbol') choice = () => page.command.openCommandSymbol(entry.symbol)
+      else if (entry.kind === 'action') choice = () => page.shell.ideActions.run(entry.action.id)
+      else if (entry.feature.seedPath) {
+        const { key, seedPath } = entry.feature
+        choice = () => page.command.openFeatureGroup(key, seedPath)
+      }
       page.command.open = false
     },
-    /** The palette released the focus. An action may open another window, so it runs one settle later. */
+    /**
+     * The palette gave the focus back. Only now can an opening tell where the user is, and it may
+     * open another window, so it runs one settle later.
+     */
     afterClose() {
       void whenSettled().then(() => {
-        const action = pendingAction
-        pendingAction = null
-        if (!disposed && action && !page.command.open)
-          safely(() => page.shell.ideActions.run(action))
+        const run = choice
+        choice = null
+        if (run && !page.command.open) safely(run)
       })
     }
   }
