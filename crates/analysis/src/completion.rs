@@ -1308,6 +1308,25 @@ mod property_completion_tests {
     use salp_bedrock_catalog::BedrockSchemaContext;
 
     #[test]
+    fn equal_value_labels_insert_distinct_json_types() {
+        let source = r#"{"key":""}"#;
+        let edit = ValueEdit::new(source, 8..8, true, &LineIndex::new(source));
+        for value in [json!("1"), json!(1)] {
+            assert_eq!(display_json_value(&value), "1");
+            let (edit, _) = edit.text_edit(&value);
+            let mut result = source.to_owned();
+            result.replace_range(
+                edit.range.start.character as usize..edit.range.end.character as usize,
+                &edit.new_text,
+            );
+            assert_eq!(
+                serde_json::from_str::<Value>(&result).unwrap()["key"],
+                value
+            );
+        }
+    }
+
+    #[test]
     fn property_keys_are_escaped_for_their_insert_format() {
         let name = "雪\"\\\n$1}";
         let components = [("entity".to_owned(), [name.to_owned()].into())];

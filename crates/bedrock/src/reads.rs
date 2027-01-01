@@ -84,7 +84,6 @@ impl<T> Fact<T> {
         fact
     }
 
-    #[cfg(test)]
     pub fn get(&self) -> Option<&Arc<T>> {
         self.made.get()
     }

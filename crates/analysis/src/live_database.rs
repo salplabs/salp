@@ -113,23 +113,39 @@ pub(crate) mod tests {
     use super::*;
     use std::cell::Cell;
 
+    type OnCheck = Box<dyn FnOnce(&JobStop)>;
+
     thread_local! {
-        /// Checks a job on this thread may still make before it is cancelled.
         static CHECKS_LEFT: Cell<usize> = const { Cell::new(usize::MAX) };
+        static ON_CHECK: Cell<Option<OnCheck>> = const { Cell::new(None) };
     }
 
     pub(super) fn count_check(stop: &JobStop) {
         CHECKS_LEFT.with(|left| match left.get().checked_sub(1) {
             Some(rest) => left.set(rest),
-            None => stop.cancel(),
+            None => {
+                if let Some(action) = ON_CHECK.take() {
+                    action(stop);
+                }
+            }
         });
     }
 
     /// Run a job that is cancelled at its check number `checks`, from zero.
     pub(crate) fn cancelled_at_check<T>(checks: usize, job: impl FnOnce() -> T) -> T {
-        CHECKS_LEFT.with(|left| left.set(checks));
+        at_check(checks, JobStop::cancel, job)
+    }
+
+    pub(crate) fn at_check<T>(
+        checks: usize,
+        action: impl FnOnce(&JobStop) + 'static,
+        job: impl FnOnce() -> T,
+    ) -> T {
+        CHECKS_LEFT.set(checks);
+        ON_CHECK.set(Some(Box::new(action)));
         let result = job();
-        CHECKS_LEFT.with(|left| left.set(usize::MAX));
+        CHECKS_LEFT.set(usize::MAX);
+        ON_CHECK.set(None);
         result
     }
 

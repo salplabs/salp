@@ -1476,27 +1476,30 @@ async fn a_real_watcher_keeps_searches_right() {
     let target = outside.path().join("c.json");
     std::fs::write(&target, "needle").unwrap();
     std::os::unix::fs::symlink(&target, root.join("BP/c.json")).unwrap();
-    settles(&mut state, &["BP/c.json"]).await;
-    // Past the events of the link itself.
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    settles(&mut state, &["BP/c.json"]).await;
+    // Change a known file after each link operation. Wait for the search
+    // to see that later event before changing the unwatched target.
+    let marker = root.join("BP/a.json");
+    std::fs::write(&marker, "needle").unwrap();
+    settles(&mut state, &["BP/a.json", "BP/c.json"]).await;
     std::fs::write(&target, "without it").unwrap();
     let cancel = SearchCancellation::default();
     let found = state.find(request(0, vec![]), &cancel).await.unwrap();
-    assert!(found.is_empty());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, "BP/a.json");
 
     // Nor does one tell that the target of a broken link is there now.
     std::fs::remove_file(root.join("BP/c.json")).unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    std::fs::write(&marker, "absent").unwrap();
     settles(&mut state, &[]).await;
     let target = outside.path().join("later");
     std::os::unix::fs::symlink(&target, root.join("BP/later")).unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    settles(&mut state, &[]).await;
+    std::fs::write(&marker, "needle").unwrap();
+    settles(&mut state, &["BP/a.json"]).await;
     std::fs::create_dir(&target).unwrap();
     std::fs::write(target.join("d.json"), "needle").unwrap();
     let cancel = SearchCancellation::default();
     let found = state.find(request(0, vec![]), &cancel).await.unwrap();
-    assert_eq!(found[0].path, "BP/later/d.json");
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1].path, "BP/later/d.json");
     drop(watcher);
 }

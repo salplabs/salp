@@ -535,6 +535,15 @@ impl IndexWorkspace {
         })
     }
 
+    /// Whether a reader has already built the full index for this snapshot.
+    pub fn has_index(self, db: &IndexDatabase) -> bool {
+        self.get(db)
+            .shared
+            .cell
+            .ready()
+            .is_some_and(|state| state.facts.derived.index.get().is_some())
+    }
+
     /// Read the rows of `file` ahead of the first index, on any thread that
     /// holds a clone of the database.
     pub fn read_ahead(self, db: &IndexDatabase, file: SourceFile) {

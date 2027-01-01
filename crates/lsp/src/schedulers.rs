@@ -320,11 +320,11 @@ impl DiagnosticScheduler {
 
     /// The project changed around `uri`, whose text may be as it was. `resume`
     /// is when typing counts as paused.
-    pub(crate) fn reschedule(&mut self, uri: &str, version: i32, resume: Instant) {
+    pub(crate) fn reschedule(&mut self, uri: &str, version: i32, now: Instant, resume: Instant) {
         let id = self.documents.intern(uri);
         let document = self.documents.get_mut(id);
         document.interrupted |= document.cancel() == Some(version);
-        let due = Instant::now() + DIAGNOSTIC_DEBOUNCE;
+        let due = now + DIAGNOSTIC_DEBOUNCE;
         let due = if document.interrupted {
             due.max(resume)
         } else {
@@ -1939,22 +1939,26 @@ mod tests {
         // A check that is still running when the next key comes.
         let job = analysis.prepare_document_diagnostics(other).unwrap();
         scheduler.track_in_flight(other, 1, job.stop().clone());
-        let mut pause = Instant::now();
+        let mut now = Instant::now();
         for version in 2..10 {
             open(&mut analysis, typed, version, "2");
-            pause = Instant::now() + WORKSPACE_DIAGNOSTICS_IDLE;
+            now += DIAGNOSTIC_DEBOUNCE;
+            let pause = now + WORKSPACE_DIAGNOSTICS_IDLE;
             scheduler.schedule(typed.into(), version);
-            scheduler.reschedule(typed, version, pause);
-            scheduler.reschedule(other, 1, pause);
+            scheduler.reschedule(typed, version, now, pause);
+            scheduler.reschedule(other, 1, now, pause);
             assert_eq!(scheduler.pending_due(other), Some(pause));
-            assert!(scheduler.pending_due(typed).unwrap() < pause);
+            assert_eq!(
+                scheduler.pending_due(typed),
+                Some(now + DIAGNOSTIC_DEBOUNCE)
+            );
         }
         assert!(run_diagnostics(job).findings.is_none());
         let mut published = Vec::new();
-        while scheduler.has_work() && pause.elapsed() < Duration::from_secs(10) {
-            published.extend(scheduler.poll(&analysis, false, true, None, pause, Encoding::Value));
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        settle(|| {
+            published.extend(scheduler.poll(&analysis, true, true, None, now, Encoding::Value));
+            scheduler.has_work()
+        });
         assert_eq!(scheduler.take_submitted(), [typed, other]);
         let last = published.pop().unwrap().into_value();
         assert_eq!(last["params"]["uri"], other);

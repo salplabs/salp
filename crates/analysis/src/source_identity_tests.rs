@@ -956,7 +956,10 @@ fn schema_completion_alone_answers_like_one_after_the_index() {
             .collect::<Vec<_>>()
     };
     let cold = labels(items);
+    let input = probe.analysis.project_input(&uri).unwrap();
+    assert!(!input.has_index(&probe.analysis.db));
     probe.analysis.project_index().unwrap();
+    assert!(input.has_index(&probe.analysis.db));
     let (items, _) = probe
         .analysis
         .completion_items_at(&uri, lsp_types::Position::new(0, at as u32), None, false)

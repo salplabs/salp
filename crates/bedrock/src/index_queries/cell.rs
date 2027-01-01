@@ -84,6 +84,10 @@ impl<S, R: Clone + Default> Cell<S, R> {
         }
     }
 
+    pub fn ready(&self) -> Option<&S> {
+        self.state.get().map(Arc::as_ref)
+    }
+
     /// The rows that a first state will be made from, while there is none.
     pub fn rows(&self) -> Option<R> {
         match &*self.start() {

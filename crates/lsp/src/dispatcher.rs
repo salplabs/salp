@@ -510,9 +510,10 @@ impl Dispatcher {
     }
 
     pub(crate) fn reschedule_open_diagnostics(&mut self) {
+        let now = Instant::now();
         let resume = self.typing_pause();
         for (uri, version) in self.analysis.open_documents() {
-            self.diagnostics.reschedule(uri, version, resume);
+            self.diagnostics.reschedule(uri, version, now, resume);
         }
     }
 

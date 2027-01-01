@@ -136,30 +136,32 @@ fn a_finished_build_is_what_the_live_analysis_reads() {
 }
 
 #[test]
-fn a_write_during_builds_waits_for_none_and_leaves_no_stale_index() {
-    let mut analysis = install(Analysis::try_new().unwrap(), 64);
-    let mut workers = Vec::new();
-    for round in 0..20 {
-        let job = analysis.prepare_index().unwrap();
-        workers.push(std::thread::spawn(move || {
-            let stop = job.stop.clone();
-            let result = run_index(job);
-            // A build that a write overtook never claims to be complete.
-            result.complete && !stop.is_set()
-        }));
-        assert!(analysis.apply_workspace_file_change(
-            PATH,
-            Some(&entity(&format!("edited{round}"))),
-            None
-        ));
-    }
-    for worker in workers {
-        worker.join().unwrap();
-    }
+fn a_write_during_a_build_stops_it_and_leaves_no_stale_index() {
+    let mut analysis = install(Analysis::try_new().unwrap(), 4);
+    let job = analysis.prepare_index().unwrap();
+    let (started, inside) = mpsc::channel();
+    let (resume, edited) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        // The first stop check precedes the build, the second follows one file.
+        crate::live_database::tests::at_check(
+            1,
+            move |_| {
+                started.send(()).unwrap();
+                edited
+                    .recv_timeout(LIMIT)
+                    .expect("write waited for the build");
+            },
+            || run_index(job),
+        )
+    });
+    inside.recv_timeout(LIMIT).expect("build did not start");
+    assert!(analysis.apply_workspace_file_change(PATH, Some(&entity("edited")), None));
+    resume.send(()).unwrap();
+    assert!(!worker.join().unwrap().complete);
     assert!(run_index(analysis.prepare_index().unwrap()).complete);
     assert_eq!(
         analysis.sweep_inputs(),
-        install_named("edited19", 64).sweep_inputs()
+        install_named("edited", 4).sweep_inputs()
     );
 }
 

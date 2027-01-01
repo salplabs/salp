@@ -4881,19 +4881,18 @@ fn completion_keeps_distinct_values_with_the_same_display() {
     let mut catalog = catalog();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
         "bedrock/schema/manifest/main.json".into(),
-        json!({"anyOf":[{"enum":[true]},{"enum":["true"]}]}),
+        json!({"anyOf":[{"enum":[true, 1]},{"enum":["true", "1"]}]}),
     )]));
     let completion = catalog
         .resolve_schema("/data/bedrock/schema/manifest/main.json", None)
-        .and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, "true", 10))
+        .and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, "", 10))
         .unwrap();
     let values = completion
         .options
         .into_iter()
         .map(|option| option.value)
         .collect::<Vec<_>>();
-    assert!(values.contains(&json!(true)));
-    assert!(values.contains(&json!("true")));
+    assert_eq!(values, [json!("1"), json!(1), json!("true"), json!(true)]);
 }
 
 #[test]
