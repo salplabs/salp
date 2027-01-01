@@ -643,6 +643,16 @@ async fn looking_for_an_entry_keeps_builds_reusable() {
     write(root, "BP/scripts/main.js", "console.log(1);");
     build_like_fresh(root, "a folder with the name of an entry").await;
     assert_reused(root, "a folder with the name of an entry").await;
+
+    // A folder in place of the entry hides the script that would be used.
+    std::fs::remove_dir(root.join("BP/scripts/main.ts")).unwrap();
+    std::fs::remove_file(root.join("BP/scripts/main.js")).unwrap();
+    std::fs::create_dir(root.join("BP/scripts/main.js")).unwrap();
+    write(root, "BP/scripts/main.ts", "console.log(2);");
+    build_like_fresh(root, "a folder in place of the entry").await;
+    std::fs::remove_dir(root.join("BP/scripts/main.js")).unwrap();
+    build_like_fresh(root, "the folder is gone").await;
+    assert!(outputs(root).contains_key("BP/scripts/main.js"));
 }
 
 #[cfg(unix)]

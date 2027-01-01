@@ -128,6 +128,21 @@ describe('transformer comment edits', () => {
     )
   })
 
+  it('keeps the quotes of a name that stays', () => {
+    const source = "/* @debug('a:b') */\n{}"
+    const parsed = comment(source, ['debug'])
+    const statement = parsed.statements[0]!
+    statement.arguments = ['a:b']
+    statement.argumentLiterals = ["'a:b'"]
+    const names = ['a:b', 'c:d']
+    const edit = applyStructuredTransformerEdit(source, parsed, {
+      kind: 'set',
+      index: 0,
+      statement: { name: 'debug', arguments: names, options: {}, names }
+    })!
+    expect(edit.source).toBe("/* @debug('a:b', c:d) */\n{}")
+  })
+
   it.each(['"false"', 'false', '"42"', '42', '""'])(
     'keeps the argument and option literal %s when changing only mode',
     literal => {

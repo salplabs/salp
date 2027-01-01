@@ -61,7 +61,7 @@ function statementLiterals(
 ): Literals {
   const literal = (value: string, kept: string | undefined) => {
     if (value === '') return kept ?? ''
-    if (statement.names?.includes(value) && !kept?.startsWith('"')) return formatName(value)
+    if (statement.names?.includes(value) && !/^["']/.test(kept ?? '')) return formatName(value)
     return kept ?? formatArgument(value)
   }
   return {
