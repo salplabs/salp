@@ -18,12 +18,12 @@ use crate::ast::{MolangKind, MolangNode};
 use crate::definitions;
 use crate::diagnostics;
 use crate::math_builtin::MathBuiltin;
-use crate::parser::{parse, Parsed, ParsedEmbeddedMolang};
+use crate::parser::{parse, parse_with_version, Parsed, ParsedEmbeddedMolang};
 use crate::semantic_tokens::{
     embedded_source_intersects_range, encode_semantic_spans, filter_spans_for_range,
     semantic_spans, semantic_token_types, span_intersects_range,
 };
-use crate::Span;
+use crate::{MolangVersion, Span};
 
 /// Extra names and documentation supplied by an editor integration.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -125,7 +125,13 @@ impl MolangCompletionIndex {
         let target = schema.target_version.as_deref();
         let mut names = builtins.clone();
         names.retain(|name, _| {
-            !name.starts_with("query.") || definitions::is_known_query_for(name, target)
+            if name.starts_with("query.") {
+                definitions::is_known_query_for(name, target)
+            } else if name.starts_with("math.") {
+                definitions::signature_for(name, target).is_some()
+            } else {
+                true
+            }
         });
         // A variable unavailable for the target still carries its descriptive detail.
         for signature in definitions::engine_variables() {
@@ -219,9 +225,23 @@ impl MolangLanguageService {
         self
     }
 
+    /// Parse `source` using the [`MolangVersion`] derived from `target_version`
+    /// when configured, or [`MolangVersion::LATEST`] otherwise.
+    fn parse_for_target(&self, source: &str) -> Parsed {
+        match self
+            .schema
+            .target_version
+            .as_deref()
+            .and_then(MolangVersion::from_engine_version_str)
+        {
+            Some(version) => parse_with_version(source, version),
+            None => parse(source),
+        }
+    }
+
     /// Validate a standalone Molang document using UTF-8 byte spans.
     pub fn findings(&self, source: &str) -> Vec<salp_text::SourceDiagnostic> {
-        let parsed = parse(source);
+        let parsed = self.parse_for_target(source);
         self.findings_parsed(&parsed)
     }
 
@@ -283,13 +303,25 @@ impl MolangLanguageService {
             } => crate::scan_jsonc_strings(source, pointer_patterns)
                 .into_iter()
                 .flat_map(|embedded| {
-                    self.findings(&embedded.decoded)
+                    if embedded.decoded.is_empty() && embedded.version.is_none() {
+                        return Vec::new();
+                    }
+                    let findings = match embedded.version {
+                        Some(raw) => {
+                            let parsed =
+                                parse_with_version(&embedded.decoded, MolangVersion::from_raw(raw));
+                            self.findings_parsed(&parsed)
+                        }
+                        None => self.findings(&embedded.decoded),
+                    };
+                    findings
                         .into_iter()
                         .map(move |mut finding| {
                             finding.range = embedded.source_span_for(finding.range);
                             finding.code = embedded_code(finding.code);
                             finding
                         })
+                        .collect()
                 })
                 .collect(),
             MolangSource::JsoncParsed { entries, .. } => {
@@ -316,6 +348,9 @@ impl MolangLanguageService {
         embedded: &ParsedEmbeddedMolang,
         messages: &mut QueryContextMessages,
     ) -> Vec<salp_text::SourceDiagnostic> {
+        if embedded.embedded.decoded.is_empty() && embedded.embedded.version.is_none() {
+            return Vec::new();
+        }
         let findings = self.findings_parsed_with_messages(
             &embedded.parsed,
             restricted_query_context(&embedded.context),
@@ -641,7 +676,11 @@ impl MolangLanguageService {
             return definitions::engine_variable_allowed(signature, &entry.context)
                 .then(|| markdown_hover(definitions::hover_documentation(signature)));
         }
-        self.hover(source, position)
+        let version_check = definitions::VersionCheck::for_expression(
+            &entry.parsed.expression,
+            self.schema.target_version.as_deref(),
+        );
+        self.hover_with_version(source, position, version_check)
     }
 
     /// Signature help in a retained JSON string at a byte offset in its host.
@@ -655,14 +694,30 @@ impl MolangLanguageService {
     }
 
     pub fn hover(&self, source: &str, position: Position) -> Option<Hover> {
+        self.hover_with_version(
+            source,
+            position,
+            definitions::VersionCheck::from_target(self.schema.target_version.as_deref()),
+        )
+    }
+
+    fn hover_with_version(
+        &self,
+        source: &str,
+        position: Position,
+        version_check: definitions::VersionCheck<'_>,
+    ) -> Option<Hover> {
         let offset = LineIndex::new(source).offset(source.len(), position);
         let word = builtin_word_at(source, offset)?.to_ascii_lowercase();
         let word = word
             .strip_prefix("q.")
             .map_or(word.clone(), |member| format!("query.{member}"));
-        let doc = self.schema.symbols.get(&word).cloned().or_else(|| {
-            definitions::documentation_for(&word, self.schema.target_version.as_deref())
-        })?;
+        let doc = self
+            .schema
+            .symbols
+            .get(&word)
+            .cloned()
+            .or_else(|| definitions::documentation_for_version(&word, version_check))?;
         Some(markdown_hover(doc))
     }
 
@@ -702,7 +757,11 @@ impl MolangLanguageService {
             }
             _ => return None,
         };
-        let signature = definitions::signature_for(&name, self.schema.target_version.as_deref())?;
+        let version_check = definitions::VersionCheck::for_expression(
+            &parsed.expression,
+            self.schema.target_version.as_deref(),
+        );
+        let signature = definitions::signature_for_version(&name, version_check)?;
         if signature.constant {
             return None;
         }
@@ -1314,6 +1373,8 @@ fn validate_builtin_node(
     in_redirect: bool,
     diagnostics: &mut Vec<salp_text::SourceDiagnostic>,
 ) {
+    let version_check =
+        definitions::VersionCheck::for_expression(expression.ast, schema.target_version.as_deref());
     match expression.kind() {
         MolangKind::Call { callee, args: _ } => {
             if let MolangKind::Path(path) = callee.kind() {
@@ -1329,39 +1390,44 @@ fn validate_builtin_node(
                             Some("Replace `math.lerp_rotate` with `math.lerprotate`."),
                         ));
                     } else if let Some(signature) =
-                        definitions::signature_for(&name, schema.target_version.as_deref())
+                        definitions::signature_for_version(&name, version_check)
                     {
-                        validate_call(
-                            expression,
-                            signature,
-                            schema.target_version.as_deref(),
-                            diagnostics,
-                        );
+                        validate_call(expression, signature, version_check, diagnostics);
                     } else if namespace.is_some() {
-                        let unavailable = namespace == Some("query")
-                            && schema.target_version.is_some()
+                        let unavailable_query = namespace == Some("query")
+                            && version_check != definitions::VersionCheck::Unconstrained
                             && definitions::is_known_query(&name);
+                        let unavailable_math = namespace == Some("math")
+                            && version_check != definitions::VersionCheck::Unconstrained
+                            && definitions::is_known_math(&name);
                         diagnostics.push(builtin_diagnostic(
                             callee.span().clone(),
-                            if namespace == Some("math") {
+                            if namespace == Some("math") && !unavailable_math {
                                 salp_text::Severity::Error
                             } else {
                                 salp_text::Severity::Warning
                             },
-                            if namespace == Some("math") {
+                            if unavailable_math {
+                                diagnostics::CODE_MATH_UNAVAILABLE
+                            } else if namespace == Some("math") {
                                 diagnostics::CODE_UNKNOWN_MATH
-                            } else if unavailable {
+                            } else if unavailable_query {
                                 diagnostics::CODE_QUERY_UNAVAILABLE
                             } else {
                                 diagnostics::CODE_UNKNOWN_QUERY
                             },
-                            if unavailable {
+                            if unavailable_math {
+                                format!(
+                                    "Molang math function `{name}` is not available for target version {}",
+                                    version_check.label().unwrap_or_default()
+                                )
+                            } else if unavailable_query {
                                 format!(
                                     "Molang query `{name}` is not available for target version {}",
-                                    schema.target_version.as_deref().unwrap_or_default()
+                                    version_check.label().unwrap_or_default()
                                 )
                             } else {
-                                    format!("unknown Molang member `{name}`; check the spelling or use completion")
+                                format!("unknown Molang member `{name}`; check the spelling or use completion")
                             },
                             Some("Check the built-in name or choose a completion."),
                         ));
@@ -1371,18 +1437,31 @@ fn validate_builtin_node(
         }
         MolangKind::MathCall { func, args } => {
             let name = format!("math.{}", func.name());
-            if let Some(signature) =
-                definitions::signature_for(&name, schema.target_version.as_deref())
-            {
+            if let Some(signature) = definitions::signature_for_version(&name, version_check) {
                 validate_math_call(
                     expression,
                     &name,
                     args,
                     signature,
                     func,
-                    schema.target_version.as_deref(),
+                    version_check,
                     diagnostics,
                 );
+            } else if version_check != definitions::VersionCheck::Unconstrained
+                && definitions::is_known_math(&name)
+            {
+                let callee_span = expression.span().start
+                    ..expression.span().start + ("math.".len() + func.name().len());
+                diagnostics.push(builtin_diagnostic(
+                    callee_span,
+                    salp_text::Severity::Warning,
+                    diagnostics::CODE_MATH_UNAVAILABLE,
+                    format!(
+                        "Molang math function `{name}` is not available for target version {}",
+                        version_check.label().unwrap_or_default()
+                    ),
+                    Some("Check the built-in name or update the target version."),
+                ));
             }
             for arg in args {
                 if is_resource_array_access(arg) {
@@ -1412,32 +1491,41 @@ fn validate_builtin_node(
                 ));
                 return;
             }
-            let known =
-                definitions::signature_for(&name, schema.target_version.as_deref()).is_some();
-            let known_any_version =
-                namespace == Some("query") && definitions::is_known_query(&name);
+            let known = definitions::signature_for_version(&name, version_check).is_some();
             if known {
                 return;
             }
-            let unavailable = known_any_version && schema.target_version.is_some();
+            let unavailable_query = namespace == Some("query")
+                && version_check != definitions::VersionCheck::Unconstrained
+                && definitions::is_known_query(&name);
+            let unavailable_math = namespace == Some("math")
+                && version_check != definitions::VersionCheck::Unconstrained
+                && definitions::is_known_math(&name);
             diagnostics.push(builtin_diagnostic(
                 path_span(expression),
-                if namespace == Some("math") {
+                if namespace == Some("math") && !unavailable_math {
                     salp_text::Severity::Error
                 } else {
                     salp_text::Severity::Warning
                 },
-                if namespace == Some("math") {
+                if unavailable_math {
+                    diagnostics::CODE_MATH_UNAVAILABLE
+                } else if namespace == Some("math") {
                     diagnostics::CODE_UNKNOWN_MATH
-                } else if unavailable {
+                } else if unavailable_query {
                     diagnostics::CODE_QUERY_UNAVAILABLE
                 } else {
                     diagnostics::CODE_UNKNOWN_QUERY
                 },
-                if unavailable {
+                if unavailable_math {
+                    format!(
+                        "Molang math function `{name}` is not available for target version {}",
+                        version_check.label().unwrap_or_default()
+                    )
+                } else if unavailable_query {
                     format!(
                         "Molang query `{name}` is not available for target version {}",
-                        schema.target_version.as_deref().unwrap_or_default()
+                        version_check.label().unwrap_or_default()
                     )
                 } else {
                     format!(
@@ -1479,15 +1567,28 @@ fn validate_builtin_node(
                     | crate::BinaryOp::Subtract
                     | crate::BinaryOp::Multiply
                     | crate::BinaryOp::Divide
-            ) && (is_resource_array_access(left) || is_resource_array_access(right))
-            {
-                diagnostics.push(builtin_diagnostic(
-                    expression.span(),
-                    salp_text::Severity::Error,
-                    diagnostics::CODE_RESOURCE_ARRAY_ARITHMETIC,
-                    "cannot perform arithmetic on resource array access".into(),
-                    Some("Resource arrays (`array.*`) return textures, geometries, or materials, not numbers."),
-                ));
+            ) {
+                if is_resource_array_access(left) || is_resource_array_access(right) {
+                    diagnostics.push(builtin_diagnostic(
+                        expression.span(),
+                        salp_text::Severity::Error,
+                        diagnostics::CODE_RESOURCE_ARRAY_ARITHMETIC,
+                        "cannot perform arithmetic on resource array access".into(),
+                        Some("Resource arrays (`array.*`) return textures, geometries, or materials, not numbers."),
+                    ));
+                }
+                if expression.ast.version().reports_expression_errors()
+                    && (is_string_expression(left, version_check)
+                        || is_string_expression(right, version_check))
+                {
+                    diagnostics.push(builtin_diagnostic(
+                        expression.span(),
+                        salp_text::Severity::Error,
+                        diagnostics::CODE_STRING_ARITHMETIC,
+                        "cannot perform arithmetic on a string expression".into(),
+                        Some("Use numeric expressions with arithmetic operators."),
+                    ));
+                }
             }
             if matches!(op, crate::BinaryOp::Add | crate::BinaryOp::Subtract)
                 && ((is_sign_or_scaled_sign(left) && is_numeric_constant(right))
@@ -1513,6 +1614,17 @@ fn validate_builtin_node(
                     diagnostics::CODE_RESOURCE_ARRAY_ARITHMETIC,
                     "cannot perform arithmetic on resource array access".into(),
                     Some("Resource arrays (`array.*`) return textures, geometries, or materials, not numbers."),
+                ));
+            }
+            if expression.ast.version().reports_expression_errors()
+                && is_string_expression(value, version_check)
+            {
+                diagnostics.push(builtin_diagnostic(
+                    expression.span(),
+                    salp_text::Severity::Error,
+                    diagnostics::CODE_STRING_ARITHMETIC,
+                    "cannot perform arithmetic on a string expression".into(),
+                    Some("Use numeric expressions with arithmetic operators."),
                 ));
             }
         }
@@ -1642,7 +1754,7 @@ fn canonical_builtin_path(path: crate::ast::Path<'_>) -> (String, Option<&str>) 
 fn validate_call(
     call: MolangNode<'_>,
     signature: &definitions::Signature,
-    target: Option<&str>,
+    version_check: definitions::VersionCheck<'_>,
     diagnostics: &mut Vec<salp_text::SourceDiagnostic>,
 ) {
     let MolangKind::Call { callee, args } = call.kind() else {
@@ -1716,7 +1828,7 @@ fn validate_call(
         }) else {
             continue;
         };
-        if let Some(actual) = incompatible_kinds(argument, target, parameter.kind) {
+        if let Some(actual) = incompatible_kinds(argument, version_check, parameter.kind) {
             diagnostics.push(builtin_diagnostic(
                 argument.span().clone(),
                 salp_text::Severity::Error,
@@ -1746,7 +1858,7 @@ fn validate_math_call(
     args: crate::ast::MolangList<'_>,
     signature: &definitions::Signature,
     func: MathBuiltin,
-    target: Option<&str>,
+    version_check: definitions::VersionCheck<'_>,
     diagnostics: &mut Vec<salp_text::SourceDiagnostic>,
 ) {
     let callee_span = call.span().start..call.span().start + ("math.".len() + func.name().len());
@@ -1809,7 +1921,7 @@ fn validate_math_call(
         }) else {
             continue;
         };
-        if let Some(actual) = incompatible_kinds(argument, target, parameter.kind) {
+        if let Some(actual) = incompatible_kinds(argument, version_check, parameter.kind) {
             diagnostics.push(builtin_diagnostic(
                 argument.span().clone(),
                 salp_text::Severity::Error,
@@ -1826,13 +1938,21 @@ fn validate_math_call(
     }
 }
 
+fn is_string_expression(
+    expression: MolangNode<'_>,
+    version_check: definitions::VersionCheck<'_>,
+) -> bool {
+    incompatible_kinds(expression, version_check, definitions::ValueKind::Number).as_deref()
+        == Some("string")
+}
+
 fn signature_for_expression(
     expression: MolangNode<'_>,
-    target: Option<&str>,
+    version_check: definitions::VersionCheck<'_>,
 ) -> Option<&'static definitions::Signature> {
     if let MolangKind::Path(path) = expression.kind() {
         let (name, _) = canonical_builtin_path(path);
-        definitions::signature_for(&name, target)
+        definitions::signature_for_version(&name, version_check)
     } else {
         None
     }
@@ -1841,7 +1961,7 @@ fn signature_for_expression(
 /// Report a type mismatch only if every possible result is incompatible.
 fn incompatible_kinds(
     mut expression: MolangNode<'_>,
-    target: Option<&str>,
+    version_check: definitions::VersionCheck<'_>,
     expected: definitions::ValueKind,
 ) -> Option<String> {
     let mut alternatives = smallvec::SmallVec::<[MolangNode<'_>; 4]>::new();
@@ -1876,12 +1996,12 @@ fn incompatible_kinds(
             MolangKind::Binary { .. } | MolangKind::Assign { .. } => {
                 Some(definitions::ValueKind::Number)
             }
-            MolangKind::Call { callee, .. } => {
-                signature_for_expression(callee, target).map(|signature| signature.return_kind)
-            }
+            MolangKind::Call { callee, .. } => signature_for_expression(callee, version_check)
+                .map(|signature| signature.return_kind),
             MolangKind::MathCall { func, .. } => {
                 let name = format!("math.{}", func.name());
-                definitions::signature_for(&name, target).map(|signature| signature.return_kind)
+                definitions::signature_for_version(&name, version_check)
+                    .map(|signature| signature.return_kind)
             }
             _ => None,
         }?;

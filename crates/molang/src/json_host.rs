@@ -141,6 +141,9 @@ pub struct EmbeddedMolang {
     pub source_parts: Vec<Span>,
     /// The source span of every byte in `decoded`.
     pub decoded_byte_spans: ByteSpans,
+    /// Explicit raw Molang version from a surrounding versioned expression
+    /// object (`{"expression": "...", "version": N}`), if present.
+    pub version: Option<i16>,
 }
 
 /// The source span of each decoded byte, as runs: a plain string is one run
@@ -547,7 +550,14 @@ pub fn validate_jsonc_molang(
     scan_jsonc_strings(source, patterns)
         .into_iter()
         .flat_map(|embedded| {
-            parse_expression(&embedded.decoded)
+            let parsed = match embedded.version {
+                Some(raw) => crate::parse_expression_with_version(
+                    &embedded.decoded,
+                    crate::MolangVersion::from_raw(raw),
+                ),
+                None => parse_expression(&embedded.decoded),
+            };
+            parsed
                 .issues()
                 .iter()
                 .map(|diagnostic| {
@@ -616,6 +626,10 @@ struct Container {
     array: Option<usize>,
     /// Malformed input ended it: whatever is behind its last value is not in it.
     ended: bool,
+    /// Integer `"version"` sibling seen in this object, if any.
+    object_version: Option<i16>,
+    /// Indices into `Scanner::found` for `"expression"` string members of this object.
+    expression_hits: smallvec::SmallVec<[usize; 2]>,
 }
 
 struct Scanner<'a, 'p, F> {
@@ -667,7 +681,12 @@ impl<'a, F: FnMut(PointerRule, &str) -> bool> Scanner<'a, '_, F> {
         self.value(self.automaton.root(), &mut open);
         while let Some(container) = open.last_mut() {
             let Some(state) = self.next_value(container) else {
-                open.pop();
+                let finished = open.pop().expect("open container");
+                if let Some(version) = finished.object_version {
+                    for index in finished.expression_hits {
+                        self.found[index].1.version = Some(version);
+                    }
+                }
                 if let Some(parent) = open.last() {
                     self.end_value(parent);
                 }
@@ -708,20 +727,36 @@ impl<'a, F: FnMut(PointerRule, &str) -> bool> Scanner<'a, '_, F> {
         let start = self.index;
         match self.source.as_bytes().get(self.index).copied() {
             Some(bracket @ (b'{' | b'[')) => {
+                if let Some(parent) = open.last_mut() {
+                    if parent.array.is_none()
+                        && self.path.last().map(AsRef::as_ref) == Some("version")
+                    {
+                        parent.object_version = None;
+                    }
+                }
                 self.index += 1;
                 open.push(Container {
                     state,
                     array: (bracket == b'[').then_some(0),
                     ended: false,
+                    object_version: None,
+                    expression_hits: smallvec::SmallVec::new(),
                 });
             }
             Some(b'"') => {
+                if let Some(parent) = open.last_mut() {
+                    if parent.array.is_none()
+                        && self.path.last().map(AsRef::as_ref) == Some("version")
+                    {
+                        parent.object_version = None;
+                    }
+                }
                 let start = self.index;
                 let (end, closed) = self.string_end();
                 // A value still being typed ends at its line, as the JSON
                 // lexer reads it; it hosts what is typed so far.
                 if state.is_hit() {
-                    self.record(state, start, end, closed);
+                    self.record(state, start, end, closed, open);
                 }
             }
             Some(_) => {
@@ -736,6 +771,17 @@ impl<'a, F: FnMut(PointerRule, &str) -> bool> Scanner<'a, '_, F> {
                     )
                 {
                     self.index += 1;
+                }
+                if let Some(parent) = open.last_mut() {
+                    if parent.array.is_none()
+                        && self.path.last().map(AsRef::as_ref) == Some("version")
+                    {
+                        let raw = self.source[start..self.index].trim();
+                        parent.object_version = raw
+                            .parse::<i64>()
+                            .ok()
+                            .map(|value| value.clamp(i16::MIN as i64, i16::MAX as i64) as i16);
+                    }
                 }
             }
             None => {}
@@ -831,7 +877,14 @@ impl<'a, F: FnMut(PointerRule, &str) -> bool> Scanner<'a, '_, F> {
         (self.index, false)
     }
 
-    fn record(&mut self, state: PointerState, start: usize, end: usize, closed: bool) {
+    fn record(
+        &mut self,
+        state: PointerState,
+        start: usize,
+        end: usize,
+        closed: bool,
+        open: &mut [Container],
+    ) {
         let token = &self.source[start..end];
         let decoded = if closed {
             salp_syntax::decode_string_literal(token)
@@ -847,10 +900,12 @@ impl<'a, F: FnMut(PointerRule, &str) -> bool> Scanner<'a, '_, F> {
         let Some(decoded) = decoded else {
             return;
         };
+        let is_expression_key = self.path.last().map(AsRef::as_ref) == Some("expression");
         for rule in self.automaton.rules(state) {
             if !(self.select)(rule, &decoded) {
                 continue;
             }
+            let hit_index = self.found.len();
             self.found.push((
                 rule,
                 EmbeddedMolang::from_parts(
@@ -861,6 +916,13 @@ impl<'a, F: FnMut(PointerRule, &str) -> bool> Scanner<'a, '_, F> {
                     HostPath::text(pointer_of(&self.path)),
                 ),
             ));
+            if is_expression_key {
+                if let Some(parent) = open.last_mut() {
+                    if parent.array.is_none() {
+                        parent.expression_hits.push(hit_index);
+                    }
+                }
+            }
         }
     }
 }
@@ -877,7 +939,19 @@ fn pointer_of<S: AsRef<str>>(path: &[S]) -> String {
 impl EmbeddedMolang {
     /// The string a document walk matched.
     pub fn from_match(hit: &salp_json::pointer_automaton::PointerMatch<'_, '_>) -> Option<Self> {
-        Self::from_node(hit.node, hit.array())
+        let mut embedded = Self::from_node(hit.node, hit.array())?;
+        if matches!(
+            hit.path.last(),
+            Some(salp_json::pointer_automaton::PathSegment::Key("expression"))
+        ) {
+            if let Some(parent) = hit.parent {
+                let parent = hit.node.document().node(parent);
+                if let Some(raw) = parent.get("version").and_then(|value| value.as_i64()) {
+                    embedded.version = Some(raw.clamp(i16::MIN as i64, i16::MAX as i64) as i16);
+                }
+            }
+        }
+        Some(embedded)
     }
 
     /// The string node `node` of a parsed document, an element of `array`
@@ -919,6 +993,7 @@ impl EmbeddedMolang {
             source_span: start..end,
             source_parts: Vec::new(),
             decoded_byte_spans,
+            version: None,
         }
     }
 }
@@ -1134,6 +1209,7 @@ mod tests {
             source_span: 10..50,
             source_parts: Vec::new(),
             decoded_byte_spans: (0..27).map(|offset| 10 + offset..11 + offset).collect(),
+            version: None,
         };
         assert_eq!(embedded.source_span_for(23..23), 33..33);
     }

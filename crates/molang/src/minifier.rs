@@ -63,6 +63,7 @@ fn fold_static(ast: &mut MolangDocument, id: NodeId) {
             None
         }
         Kind::Binary { op, left, right } => {
+            let signed_division = ast.version.signed_division_fix();
             if op == BinaryOp::Divide {
                 if let (
                     Kind::Binary {
@@ -74,14 +75,15 @@ fn fold_static(ast: &mut MolangDocument, id: NodeId) {
                 ) = (ast.nodes[left].kind, number(right))
                 {
                     let (l, r) = (number(il), number(ir));
-                    if l.is_some() ^ r.is_some() && denom.abs() >= crate::evaluator::DIVIDE_EPSILON
-                    {
+                    let abs = denom.abs();
+                    if l.is_some() ^ r.is_some() && abs >= crate::evaluator::DIVIDE_EPSILON {
                         let (factor, rest) = if let Some(factor) = l {
                             (factor, ir)
                         } else {
                             (r.unwrap(), il)
                         };
-                        let factor = ast.push(Kind::Number(factor / denom), span);
+                        let effective_denom = if signed_division { denom } else { abs };
+                        let factor = ast.push(Kind::Number(factor / effective_denom), span);
                         ast.nodes[id].kind = Kind::Binary {
                             op: BinaryOp::Multiply,
                             left: factor,
@@ -93,7 +95,7 @@ fn fold_static(ast: &mut MolangDocument, id: NodeId) {
             }
             let (l, r) = (number(left), number(right));
             if let (Some(l), Some(r)) = (l, r) {
-                ast.nodes[id].kind = Kind::Number(binary_numbers(op, l, r));
+                ast.nodes[id].kind = Kind::Number(binary_numbers(op, l, r, signed_division));
                 return;
             }
             use BinaryOp::*;

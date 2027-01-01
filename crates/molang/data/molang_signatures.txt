@@ -14,53 +14,53 @@ math.copy_sign|value:number,sign:number|number|function|Return A with the sign o
 math.cos|degrees:number|number|function|Cosine of value in degrees
 math.die_roll|count:number,low:number,high:number|number|function|Return the sum of num random numbers between low and high
 math.die_roll_integer|count:number,low:number,high:number|number|function|Return the sum of num random integer numbers between low and high
-math.ease_in_back|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, overshooting backward before accelerating into the end
-math.ease_in_bounce|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting with bounce oscillations and settling into the end
-math.ease_in_circ|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting slowly and accelerating along a circular curve
-math.ease_in_cubic|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting slowly and accelerating rapidly toward the end
-math.ease_in_elastic|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting with elastic oscillations before accelerating into the end
-math.ease_in_expo|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting slowly and accelerating extremely rapidly toward the end
-math.ease_in_out_back|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, overshooting at both start and end with smoother change in the middle
-math.ease_in_out_bounce|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting and ending with bounce oscillations and smoother motion in the middle
-math.ease_in_out_circ|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting and ending slowly with circular acceleration and deceleration in the middle
-math.ease_in_out_cubic|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting slowly, accelerating rapidly in the middle, then slowing at the end
-math.ease_in_out_elastic|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, oscillating elastically at both ends with stable change in the middle
-math.ease_in_out_expo|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting and ending slowly with extremely rapid change in the middle
-math.ease_in_out_quad|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting slowly, accelerating in the middle, then slowing at the end
-math.ease_in_out_quart|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting slowly, accelerating very rapidly in the middle, then slowing at the end
-math.ease_in_out_quint|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting slowly, accelerating extremely rapidly in the middle, then slowing at the end
-math.ease_in_out_sine|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting and ending slowly with smoother change in the middle
-math.ease_in_quad|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting slowly and accelerating toward the end
-math.ease_in_quart|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting slowly and accelerating very rapidly toward the end
-math.ease_in_quint|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting slowly and accelerating extremely rapidly toward the end
-math.ease_in_sine|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting slowly and accelerating smoothly toward the end
-math.ease_out_back|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, overshooting past the end before settling
-math.ease_out_bounce|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, approaching the end with diminishing bounce oscillations
-math.ease_out_circ|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting fast and decelerating along a circular curve
-math.ease_out_cubic|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting fast and decelerating rapidly
-math.ease_out_elastic|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, overshooting the end with elastic oscillations before settling
-math.ease_out_expo|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting extremely fast and decelerating gradually
-math.ease_out_quad|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting fast and decelerating toward the end
-math.ease_out_quart|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting fast and decelerating very rapidly
-math.ease_out_quint|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting fast and decelerating extremely rapidly
-math.ease_out_sine|start:number,end:number,0_to_1:number|number|function|Output goes from start to end via 0_to_1, starting fast and decelerating smoothly
+math.ease_in_back|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, overshooting backward before accelerating into the end
+math.ease_in_bounce|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting with bounce oscillations and settling into the end
+math.ease_in_circ|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting slowly and accelerating along a circular curve
+math.ease_in_cubic|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting slowly and accelerating rapidly toward the end
+math.ease_in_elastic|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting with elastic oscillations before accelerating into the end
+math.ease_in_expo|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting slowly and accelerating extremely rapidly toward the end
+math.ease_in_out_back|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, overshooting at both start and end with smoother change in the middle
+math.ease_in_out_bounce|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting and ending with bounce oscillations and smoother motion in the middle
+math.ease_in_out_circ|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting and ending slowly with circular acceleration and deceleration in the middle
+math.ease_in_out_cubic|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting slowly, accelerating rapidly in the middle, then slowing at the end
+math.ease_in_out_elastic|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, oscillating elastically at both ends with stable change in the middle
+math.ease_in_out_expo|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting and ending slowly with extremely rapid change in the middle
+math.ease_in_out_quad|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting slowly, accelerating in the middle, then slowing at the end
+math.ease_in_out_quart|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting slowly, accelerating very rapidly in the middle, then slowing at the end
+math.ease_in_out_quint|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting slowly, accelerating extremely rapidly in the middle, then slowing at the end
+math.ease_in_out_sine|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting and ending slowly with smoother change in the middle
+math.ease_in_quad|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting slowly and accelerating toward the end
+math.ease_in_quart|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting slowly and accelerating very rapidly toward the end
+math.ease_in_quint|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting slowly and accelerating extremely rapidly toward the end
+math.ease_in_sine|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting slowly and accelerating smoothly toward the end
+math.ease_out_back|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, overshooting past the end before settling
+math.ease_out_bounce|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, approaching the end with diminishing bounce oscillations
+math.ease_out_circ|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting fast and decelerating along a circular curve
+math.ease_out_cubic|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting fast and decelerating rapidly
+math.ease_out_elastic|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, overshooting the end with elastic oscillations before settling
+math.ease_out_expo|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting extremely fast and decelerating gradually
+math.ease_out_quad|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting fast and decelerating toward the end
+math.ease_out_quart|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting fast and decelerating very rapidly
+math.ease_out_quint|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting fast and decelerating extremely rapidly
+math.ease_out_sine|start:number,end:number,0_to_1:number|number|function,since=1.21.120|Output goes from start to end via 0_to_1, starting fast and decelerating smoothly
 math.exp|value:number|number|function|Calculate e to the value-th power
 math.floor|value:number|number|function|Round value down to the nearest integral number
 math.hermite_blend|value:number|number|function|Hermite basis blend, useful for smooth interpolation; works best with values in the range [0, 1]
-math.inverse_lerp|start:number,end:number,value:number|number|function|Return normalized progress between start and end for value
+math.inverse_lerp|start:number,end:number,value:number|number|function,since=1.21.120|Return normalized progress between start and end for value
 math.lerp|start:number,end:number,0_to_1:number|number|function|Linearly interpolate from start to end via 0_to_1
 math.lerprotate|start:number,end:number,0_to_1:number|number|function|Interpolate the shortest direction around a circle from start degrees to end degrees via 0_to_1
 math.ln|value:number|number|function|Natural logarithm of value
 math.max|A:number,B:number|number|function|Return the higher of A and B
 math.min|A:number,B:number|number|function|Return the lower of A and B
-math.min_angle|degrees:number|number|function|Minimize angle magnitude in degrees into the range [-180, 180)
+math.min_angle|degrees:number|number|function,since=1.17.10|Minimize angle magnitude in degrees into the range [-180, 180)
 math.mod|value:number,denominator:number|number|function|Return the remainder of value divided by denominator
 math.pi||number|constant|Return the floating-point constant pi
 math.pow|base:number,exponent:number|number|function|Raise base to the exponent power
 math.random|low:number,high:number|number|function|Return a random value between low and high, inclusive
 math.random_integer|low:number,high:number|number|function|Return a random integer between low and high, inclusive
 math.round|value:number|number|function|Round value to the nearest integral number
-math.sign|value:number|number|function|Return 1 if value is positive, and -1 otherwise
+math.sign|value:number|number|function|Return -1 if value is negative, and 1 otherwise
 math.sin|degrees:number|number|function|Sine of value in degrees
 math.sqrt|value:number|number|function|Square root of value
 math.trunc|value:number|number|function|Round value toward zero
@@ -69,7 +69,7 @@ query.actor_count||number|constant,requires=actor|Returns the number of actors r
 query.all|value:any,value:any,values...:any|number|variadic,min=3,since=1.21.130|Requires at least 3 arguments. Evaluates the first argument, then returns 1.0 if all of the following arguments evaluate to the same value as the first. Otherwise it returns 0.0.
 query.all_animations_finished||number|unknown,requires=animation-controller|Only valid in an animation controller. Returns 1.0 if all animations in the current animation controller state have played through at least once, else it returns 0.0.
 query.all_tags|tag:string@tag,tags...:string@tag|number|unknown,requires=tag-predicate|Returns if the item or block has all of the tags specified.
-query.anger_level||number|constant,since=1.21.130,requires=actor+server|Returns the anger level of the actor [0,n). On errors or if the actor has no anger level, returns 0. Available on the Server only.
+query.anger_level||number|constant,since=1.19.0,requires=actor+server|Returns the anger level of the actor [0,n). On errors or if the actor has no anger level, returns 0. Available on the Server only.
 query.anim_time||number|constant|Returns the time in seconds since the current animation started, else 0.0 if not called within an animation.
 query.any|value:any,value:any,values...:any|number|variadic,min=3,since=1.21.130|Requires at least 3 arguments. Evaluates the first argument, then returns 1.0 if any of the following arguments evaluate to the same value as the first. Otherwise it returns 0.0.
 query.any_animation_finished||number|unknown,requires=animation-controller|Only valid in an animation controller. Returns 1.0 if any animation in the current animation controller state has played through at least once, else it returns 0.0.
@@ -80,14 +80,14 @@ query.armor_damage_slot||number|unknown,since=1.21.130,requires=actor|Takes the 
 query.armor_material_slot||number|unknown|Takes the armor slot index as a parameter, and returns the armor material type in the requested armor slot. The valid values for the armor slot index are 0 (head), 1 (chest), 2 (legs) and 3 (feet).
 query.armor_texture_slot||number|unknown|Takes the armor slot index as a parameter, and returns the texture type of the requested slot. The valid values for the armor slot index are 0 (head), 1 (chest), 2 (legs), 3 (feet) and 4 (body).
 query.average_frame_time||number|unknown|Returns the time in *seconds* of the average frame time over the last 'n' frames. If an argument is passed, it is assumed to be the number of frames in the past that you wish to query. 'query.average_frame_time' (or the equivalent 'query.average_frame_time(0)') will return the frame time of the frame before the current one. 'query.average_frame_time(1)' will return the average frame time of the previous two frames. Currently we store the history of the last 30 frames, although note that this may change in the future. Asking for more frames will result in only sampling the number of frames stored.
-query.base_swing_duration||number|unknown,since=1.21.130,requires=actor|Returns the duration of the mob's swing/attack animation, determined by the carried item and unmodified by effects applied on the mob. To access the swing/attack animation progress, use "variable.attack_time" instead.
+query.base_swing_duration||number|unknown,since=1.21.120,requires=actor|Returns the duration of the mob's swing/attack animation, determined by the carried item and unmodified by effects applied on the mob. To access the swing/attack animation progress, use "variable.attack_time" instead.
 query.block_face||number|unknown|Returns the block face for this (only valid for certain triggers such as placing blocks, or interacting with block) (Down=0.0, Up=1.0, North=2.0, South=3.0, West=4.0, East=5.0, Undefined=6.0).
 query.block_has_all_tags|x:number,y:number,z:number,tag:string@blockTag,tags...:string@blockTag|number|unknown|Takes a world-origin-relative position and one or more tag names, and returns either 0 or 1 based on if the block at that position has all of the tags provided.
 query.block_has_any_tag|x:number,y:number,z:number,tag:string@blockTag,tags...:string@blockTag|number|unknown|Takes a world-origin-relative position and one or more tag names, and returns either 0 or 1 based on if the block at that position has any of the tags provided.
 query.block_neighbor_has_all_tags|x:number,y:number,z:number,tag:string@blockTag,tags...:string@blockTag|number|unknown,requires=block|Takes a block-relative position and one or more tag names, and returns either 0 or 1 based on if the block at that position has all of the tags provided.
 query.block_neighbor_has_any_tag|x:number,y:number,z:number,tag:string@blockTag,tags...:string@blockTag|number|unknown,requires=block|Takes a block-relative position and one or more tag names, and returns either 0 or 1 based on if the block at that position has any of the tags provided.
 query.block_property|state:string@blockState|number|unknown,requires=block,removed=1.20.40|(No longer available in pack min_engine_version 1.20.40.) Returns the value of the associated block's Block State.
-query.block_state|state:string@blockState|number|function,since=1.20.40,requires=block|Returns the value of the associated block's Block State.
+query.block_state|state:string@blockState|number|function,since=1.20.10,requires=block|Returns the value of the associated block's Block State.
 query.blocking||number|unknown,requires=actor|Returns 1.0 if the entity is blocking, else it returns 0.0.
 query.body_x_rotation||number|unknown,requires=actor|Returns the body pitch rotation if called on an actor, else it returns 0.0.
 query.body_y_rotation||number|unknown,requires=actor|Returns the body yaw rotation if called on an actor, else it returns 0.0.
@@ -100,7 +100,7 @@ query.camera_distance_range_lerp||number|unknown|Takes two distances (any order)
 query.camera_rotation||number|unknown|Returns the rotation of the camera. Requires one argument representing the rotation axis you would like (0 for x, 1 for y).
 query.can_climb||number|unknown,requires=actor|Returns 1.0 if the entity can climb, else it returns 0.0.
 query.can_damage_nearby_mobs||number|unknown,requires=actor|Returns 1.0 if the entity can damage nearby mobs, else it returns 0.0.
-query.can_dash||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity can dash, else it returns 0.0
+query.can_dash||number|unknown,since=1.19.50,requires=actor|Returns 1.0 if the entity can dash, else it returns 0.0
 query.can_fly||number|unknown,requires=actor|Returns 1.0 if the entity can fly, else it returns 0.0.
 query.can_power_jump||number|unknown,requires=actor|Returns 1.0 if the entity can power jump, else it returns 0.0.
 query.can_swim||number|unknown,requires=actor|Returns 1.0 if the entity can swim, else it returns 0.0.
@@ -110,14 +110,14 @@ query.cardinal_block_face_placed_on||number|unknown,requires=actor|DEPRECATED (p
 query.cardinal_facing||number|unknown|Returns the current facing of the player (Down=0.0, Up=1.0, North=2.0, South=3.0, West=4.0, East=5.0, Undefined=6.0).
 query.cardinal_facing_2d||number|unknown|Returns the current facing of the player ignoring up/down part of the direction (North=2.0, South=3.0, West=4.0, East=5.0, Undefined=6.0).
 query.cardinal_player_facing||number|unknown,requires=actor|Returns the current facing of the player (Down=0.0, Up=1.0, North=2.0, South=3.0, West=4.0, East=5.0, Undefined=6.0).
-query.client_max_render_distance||number|unknown,since=1.21.130,requires=client|Returns the max render distance in chunks of the current client. Available on the Client (Resource Packs) only.
-query.client_memory_tier||number|unknown,since=1.21.130,requires=client|Returns a number representing the client RAM memory tier, 0 = 'SuperLow', 1 = 'Low', 2 = 'Mid', 3 = 'High', or 4 = 'SuperHigh'. Available on the Client (Resource Packs) only.
+query.client_max_render_distance||number|unknown,since=1.21.40,requires=client|Returns the max render distance in chunks of the current client. Available on the Client (Resource Packs) only.
+query.client_memory_tier||number|unknown,since=1.21.40,requires=client|Returns a number representing the client RAM memory tier, 0 = 'SuperLow', 1 = 'Low', 2 = 'Mid', 3 = 'High', or 4 = 'SuperHigh'. Available on the Client (Resource Packs) only.
 query.combine_entities|entities...:array|array|variadic,requires=actor|Combines any valid entity references from all arguments into a single array. Note that order is not preserved, and duplicates and invalid values are removed.
 query.cooldown_time|slot:string@equipmentSlot,index:number|number|unknown|Returns the total cooldown time in seconds for the item held or worn by the specified equipment slot name (and if required second numerical slot id), otherwise returns 0. Uses the same name and id that the replaceitem command takes when querying entities. Preview 1.27.0 also accepts 'main_hand' and 'off_hand' for the hand equipment slots.
 query.cooldown_time_remaining|slot:string@equipmentSlot,index:number|number|unknown|Returns the cooldown time remaining in seconds for specified cooldown type or the item held or worn by the specified equipment slot name (and if required second numerical slot id), otherwise returns 0. Uses the same name and id that the replaceitem command takes when querying entities. Returns highest cooldown if no parameters are supplied. Preview 1.27.0 also accepts 'main_hand' and 'off_hand' for the hand equipment slots.
 query.count||number|unknown|Counts the number of things passed to it (arrays are counted as the number of elements they contain; non-arrays count as 1).
 query.current_squish_value||number|unknown,requires=actor|Returns the squish value for the current entity, or 0.0 if this doesn't make sense.
-query.dash_cooldown_progress||number|unknown,since=1.21.130,requires=actor|(No longer available in pack min_engine_version 1.20.50.) DEPRECATED. DO NOT USE AFTER 1.20.40. Please see camel.entity.json script.pre_animation for example of how to now process dash cooldown. Returns dash cooldown progress if the entity can dash, else it returns 0.0.
+query.dash_cooldown_progress||number|unknown,requires=actor,removed=1.20.50|(No longer available in pack min_engine_version 1.20.50.) DEPRECATED. DO NOT USE AFTER 1.20.40. Please see camel.entity.json script.pre_animation for example of how to now process dash cooldown. Returns dash cooldown progress if the entity can dash, else it returns 0.0.
 query.day||number|constant|Returns the day of the current level.
 query.death_ticks||number|unknown,requires=actor|Returns the elapsed ticks since the mob started dying.
 query.debug_output||number|unknown|debug log a value to the output debug window for builds that have one
@@ -125,9 +125,9 @@ query.delta_time||number|constant|Returns the time in seconds since the previous
 query.distance_from_camera||number|constant,requires=actor|Returns the distance of the root of this actor or particle emitter from the camera.
 query.effect_emitter_count||number|unknown|Returns the total number of active emitters of the callee's particle effect type.
 query.effect_particle_count||number|unknown|Returns the total number of active particles of the callee's particle effect type.
-query.entity_biome_has_all_tags|tag:string@biomeTag,tags...:string@biomeTag|number|unknown,since=1.21.130,requires=actor+client|Compares the biome the entity is standing in with one or more tag names, and returns either 0 or 1 based on if all of the tag names match. Only supported in resource packs (client-side).
-query.entity_biome_has_any_identifier|biome:string@biomeIdentifier,biomes...:string@biomeIdentifier|number|unknown,since=1.21.130,requires=actor+client|Compares the biome the entity is standing in with one or more identifier names, and returns either 0 or 1 based on if any of the identifier names match. Only supported in resource packs (client-side).
-query.entity_biome_has_any_tags|tag:string@biomeTag,tags...:string@biomeTag|number|unknown,since=1.21.130,requires=actor+client|Compares the biome the entity is standing in with one or more tag names, and returns either 0 or 1 based on if any of the tag names match. Only supported in resource packs (client-side).
+query.entity_biome_has_all_tags|tag:string@biomeTag,tags...:string@biomeTag|number|unknown,since=1.21.120,requires=actor+client|Compares the biome the entity is standing in with one or more tag names, and returns either 0 or 1 based on if all of the tag names match. Only supported in resource packs (client-side).
+query.entity_biome_has_any_identifier|biome:string@biomeIdentifier,biomes...:string@biomeIdentifier|number|unknown,since=1.21.120,requires=actor+client|Compares the biome the entity is standing in with one or more identifier names, and returns either 0 or 1 based on if any of the identifier names match. Only supported in resource packs (client-side).
+query.entity_biome_has_any_tags|tag:string@biomeTag,tags...:string@biomeTag|number|unknown,since=1.21.120,requires=actor+client|Compares the biome the entity is standing in with one or more tag names, and returns either 0 or 1 based on if any of the tag names match. Only supported in resource packs (client-side).
 query.equipment_count||number|unknown,requires=actor|Returns the number of equipped armor pieces for an actor from 0 to 5, not counting items held in hands. (To query for hand slots, use query.is_item_equipped or query.is_item_name_any).
 query.equipped_item_all_tags|slot:string@equipmentSlot,tag:string@itemTag,tags...:string@itemTag|number|unknown|Takes a slot name followed by any tag you want to check for in the form of 'tag_name' and returns 1 if all of the tags are on that equipped item, 0 otherwise. Preview 1.27.0 also accepts 'main_hand' and 'off_hand' for the hand equipment slots.
 query.equipped_item_any_tag|slot:string@equipmentSlot,tag:string@itemTag,tags...:string@itemTag|number|unknown|Takes a slot name followed by any tag you want to check for in the form of 'tag_name' and returns 0 if none of the tags are on that equipped item or 1 if at least 1 tag exists. Preview 1.27.0 also accepts 'main_hand' and 'off_hand' for the hand equipment slots.
@@ -149,25 +149,25 @@ query.get_nearby_entities||number|unknown|Legacy catalog entry; Bedrock.dev does
 query.get_pack_setting|setting:string@packSetting|number|unknown,since=1.21.130,requires=client|Returns value of Pack Setting slider, parameter is name of slider. Available on the Client (Resource Packs) only.
 query.get_relative_block_state||number|unknown|Legacy catalog entry; Bedrock.dev does not currently provide a query description.
 query.get_root_locator_offset|locator:string@locator,axis:number|number|unknown|Gets specified axis of the specified locator offset of the root model.
-query.graphics_mode_is_any|mode:string@graphicsMode,modes...:string@graphicsMode|number|unknown,since=1.21.130,requires=client|Takes in one or more arguments ('simple', 'fancy', 'deferred', 'raytraced'). If the graphics mode of the client matches any of the arguments, return 1.0. Available on the Client (Resource Packs) only.
+query.graphics_mode_is_any|mode:string@graphicsMode,modes...:string@graphicsMode|number|unknown,since=1.21.70,requires=client|Takes in one or more arguments ('simple', 'fancy', 'deferred', 'raytraced'). If the graphics mode of the client matches any of the arguments, return 1.0. Available on the Client (Resource Packs) only.
 query.ground_speed||number|unknown,requires=actor|Returns the ground speed of the entity in meters/second.
 query.had_component_group|group:string@componentGroup|number|function,requires=actor+server+property-default|Usable only in behavior packs when determining the default value for an entity's Property. Requires one string argument. If the entity is being loaded from data that was last saved with a component_group with the specified name, returns 1.0, otherwise returns 0.0. The purpose of this query is to allow entity definitions to change and still be able to load the correct state of entities.
 query.has_all_biome_tags|tag:string@biomeTag,tags...:string@biomeTag|number|variadic,since=1.26.50,requires=worldgen|Returns whether all supplied biome tags match at the current world generation placement position.
 query.has_any_biome_tags|tag:string@biomeTag,tags...:string@biomeTag|number|variadic,since=1.26.50,requires=worldgen|Returns whether any supplied biome tag matches at the current world generation placement position.
 query.has_any_family|family:string@entityFamily,families...:string@entityFamily|number|unknown,requires=actor|Returns 1 if the entity has any of the specified families, else 0.
-query.has_any_leashed_entity_of_type|type:string@entityIdentifier,types...:string@entityIdentifier|number|unknown,since=1.21.130,requires=actor|Returns whether or not the entity is currently leashing other entities of the designated types.
+query.has_any_leashed_entity_of_type|type:string@entityIdentifier,types...:string@entityIdentifier|number|unknown,since=1.21.80,requires=actor|Returns whether or not the entity is currently leashing other entities of the designated types.
 query.has_armor_slot||number|unknown,requires=actor|Takes the armor slot index as a parameter, and returns 1.0 if the entity has armor in the requested slot, else it returns 0.0. The valid values for the armor slot index are 0 (head), 1 (chest), 2 (legs) and 3 (feet).
 query.has_biome_tag|tag:string@biomeTag|number|unknown,requires=worldgen|Returns whether or not a Block Placement Target has a specific biome tag
 query.has_block_property|state:string@blockState|number|unknown,requires=block,removed=1.20.40|(No longer available in pack min_engine_version 1.20.40.) Returns 1.0 if the associated block has the given block state or 0.0 if not.
-query.has_block_state|state:string@blockState|number|unknown,since=1.20.40,requires=block|Returns 1.0 if the associated block has the given block state or 0.0 if not.
+query.has_block_state|state:string@blockState|number|unknown,since=1.20.10,requires=block|Returns 1.0 if the associated block has the given block state or 0.0 if not.
 query.has_cape||number|unknown,requires=actor|Returns 1.0 if the player has a cape, else it returns 0.0.
 query.has_collision||number|unknown,requires=actor|Returns 1.0 if the entity has collisions enabled, else it returns 0.0.
-query.has_dash_cooldown||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity has cooldown on its dash, else it returns 0.0
+query.has_dash_cooldown||number|unknown,since=1.19.50,requires=actor|Returns 1.0 if the entity has cooldown on its dash, else it returns 0.0
 query.has_gravity||number|unknown,requires=actor|Returns 1.0 if the entity is affected by gravity, else it returns 0.0.
 query.has_head_gear||number|unknown,since=1.21.130,requires=actor|Returns boolean whether an Actor has an item in their head armor slot or not, or false if no actor in current context
 query.has_owner||number|unknown,requires=actor|Returns true if the entity has an owner ID else it returns false
 query.has_player_rider||number|unknown,requires=actor|Returns 1 if the entity has a player riding it in any seat, else it returns 0.
-query.has_property|property:string@entityProperty|number|unknown,since=1.21.130,requires=actor|Takes one argument: the name of the property on the Actor. Returns 1.0 if a property with the given name exists, 0 otherwise.
+query.has_property|property:string@entityProperty|number|unknown,since=1.19.20,requires=actor|Takes one argument: the name of the property on the Actor. Returns 1.0 if a property with the given name exists, 0 otherwise.
 query.has_rider||number|unknown,requires=actor|Returns 1.0 if the entity has a rider, else it returns 0.0
 query.has_target||number|unknown,requires=actor|Returns 1.0 if the entity has a target, else it returns 0.0
 query.head_is_in_water||number|function,since=1.26.50,requires=actor|Returns whether the entity head is in water.
@@ -175,8 +175,8 @@ query.head_roll_angle||number|unknown,requires=actor|Returns the roll angle of t
 query.head_x_rotation||number|unknown,requires=actor|Takes one argument as a parameter. Returns the nth head x rotation of the entity if it makes sense, else it returns 0.0.
 query.head_y_rotation||number|unknown,requires=actor|Takes one argument as a parameter. Returns the nth head y rotation of the entity if it makes sense, else it returns 0.0. Horses, zombie horses, skeleton horses, donkeys and mules require a second parameter that clamps rotation in degrees.
 query.health||number|unknown,requires=actor|Returns the health of the entity, or 0.0 if it doesn't make sense to call on this entity.
-query.heartbeat_interval||number|unknown,since=1.21.130,requires=actor|Returns the heartbeat interval of the actor in seconds. Returns 0 when the actor has no heartbeat.
-query.heartbeat_phase||number|unknown,since=1.21.130,requires=actor+client|Returns the heartbeat phase of the actor. 0.0 if at start of current heartbeat, 1.0 if at the end. Returns 0 on errors or when the actor has no heartbeat. Available on the Client (Resource Packs) only.
+query.heartbeat_interval||number|unknown,since=1.19.0,requires=actor|Returns the heartbeat interval of the actor in seconds. Returns 0 when the actor has no heartbeat.
+query.heartbeat_phase||number|unknown,since=1.19.0,requires=actor+client|Returns the heartbeat phase of the actor. 0.0 if at start of current heartbeat, 1.0 if at the end. Returns 0 on errors or when the actor has no heartbeat. Available on the Client (Resource Packs) only.
 query.heightmap||number|unknown,requires=worldgen|Queries Height Map
 query.hurt_direction||number|unknown,requires=actor|Returns the hurt direction for the actor, otherwise returns 0.
 query.hurt_time||number|unknown,requires=actor|Returns the hurt time for the actor, otherwise returns 0.
@@ -199,20 +199,20 @@ query.is_celebrating_special||number|unknown,requires=actor|Returns 1.0 if the e
 query.is_charged||number|unknown,requires=actor|Returns 1.0 if the entity is charged, else it returns 0.0.
 query.is_charging||number|unknown,requires=actor|Returns 1.0 if the entity is charging, else it returns 0.0.
 query.is_chested||number|unknown,requires=actor|Returns 1.0 if the entity has chests attached to it, else it returns 0.0.
-query.is_cooldown_category|category:string@cooldownCategory,slot:string@equipmentSlot,index:number|number|unknown,since=1.21.130|Returns 1.0 if the specified held or worn item has the specified cooldown category, otherwise returns 0.0. First argument is the cooldown name to check for, second argument is the equipment slot name, and if required third argument is the numerical slot id. For second and third arguments, uses the same name and id that the replaceitem command takes when querying entities. Preview 1.27.0 also accepts 'main_hand' and 'off_hand' for the hand equipment slots.
+query.is_cooldown_category|category:string@cooldownCategory,slot:string@equipmentSlot,index:number|number|unknown,since=1.21.110|Returns 1.0 if the specified held or worn item has the specified cooldown category, otherwise returns 0.0. First argument is the cooldown name to check for, second argument is the equipment slot name, and if required third argument is the numerical slot id. For second and third arguments, uses the same name and id that the replaceitem command takes when querying entities. Preview 1.27.0 also accepts 'main_hand' and 'off_hand' for the hand equipment slots.
 query.is_crawling||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity is crawling, else it returns 0.0
 query.is_critical||number|unknown,requires=actor|Returns 1.0 if the entity is critical, else it returns 0.0.
-query.is_croaking||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity is croaking, else it returns 0.0.
+query.is_croaking||number|unknown,since=1.18.10,requires=actor|Returns 1.0 if the entity is croaking, else it returns 0.0.
 query.is_dancing||number|unknown,requires=actor|Returns 1.0 if the entity is dancing, else it returns 0.0.
 query.is_delayed_attacking||number|unknown,requires=actor|Returns 1.0 if the entity is attacking using the delayed attack, else it returns 0.0.
-query.is_digging||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity is digging, else it returns 0.0.
+query.is_digging||number|unknown,since=1.18.30,requires=actor|Returns 1.0 if the entity is digging, else it returns 0.0.
 query.is_eating||number|unknown,requires=actor|Returns 1.0 if the entity is eating, else it returns 0.0.
-query.is_eating_mob||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity is eating a mob, else it returns 0.0.
+query.is_eating_mob||number|unknown,since=1.18.10,requires=actor|Returns 1.0 if the entity is eating a mob, else it returns 0.0.
 query.is_elder||number|unknown,requires=actor|Returns 1.0 if the entity is an elder version of it, else it returns 0.0.
-query.is_emerging||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity is emerging, else it returns 0.0.
+query.is_emerging||number|unknown,since=1.18.30,requires=actor|Returns 1.0 if the entity is emerging, else it returns 0.0.
 query.is_emoting||number|unknown,requires=actor|Returns 1.0 if the entity is emoting, else it returns 0.0.
 query.is_enchanted||number|unknown,requires=actor|Returns 1.0 if the entity is enchanted, else it returns 0.0.
-query.is_feeling_happy||number|unknown,since=1.21.130|(No longer available in pack min_engine_version 1.20.50.) DEPRECATED after 1.20.40. Returns 1.0 if behavior.timer_flag_2 is running, else it returns 0.0.
+query.is_feeling_happy||number|unknown,removed=1.20.50|(No longer available in pack min_engine_version 1.20.50.) DEPRECATED after 1.20.40. Returns 1.0 if behavior.timer_flag_2 is running, else it returns 0.0.
 query.is_fire_immune||number|unknown,requires=actor|Returns 1.0 if the entity is immune to fire, else it returns 0.0.
 query.is_first_person||number|constant,requires=actor|Returns 1.0 if the entity is being rendered in first person mode, else it returns 0.0.
 query.is_ghost||number|unknown,requires=actor|Returns 1.0 if an entity is a ghost, else it returns 0.0.
@@ -222,7 +222,7 @@ query.is_idling||number|unknown,requires=actor|Returns 1.0 if the entity is idli
 query.is_ignited||number|unknown,requires=actor|Returns 1.0 if the entity is ignited, else it returns 0.0.
 query.is_illager_captain||number|unknown,requires=actor|Returns 1.0 if the entity is an illager captain, else it returns 0.0.
 query.is_in_contact_with_water||number|unknown,requires=actor|Returns 1.0 if the entity is in contact with any water (water, rain, splash water bottle), else it returns 0.0.
-query.is_in_lava||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity is in lava, else it returns 0.0.
+query.is_in_lava||number|unknown,since=1.20.40,requires=actor|Returns 1.0 if the entity is in lava, else it returns 0.0.
 query.is_in_love||number|unknown,requires=actor|Returns 1.0 if the entity is in love, else it returns 0.0.
 query.is_in_ui||number|unknown,requires=actor|Returns 1.0 if the entity is rendered as part of the UI, else it returns 0.0.
 query.is_in_water||number|constant,requires=actor|Returns 1.0 if the entity is in water, else it returns 0.0.
@@ -230,8 +230,8 @@ query.is_in_water_or_rain||number|unknown,requires=actor|Returns 1.0 if the enti
 query.is_interested||number|unknown,requires=actor|Returns 1.0 if the entity is interested, else it returns 0.0.
 query.is_invisible||number|unknown,requires=actor|Returns 1.0 if the entity is invisible, else it returns 0.0.
 query.is_item_equipped|slot:scalar@handSlot|number|function,min=0|Takes one optional hand slot as a parameter (0 or 'main_hand' for main hand, 1 or 'off_hand' for off hand), and returns 1.0 if there is an item in the requested slot (defaulting to the main hand if no parameter is supplied), otherwise returns 0.0. Preview 1.27.0 also accepts 'slot.weapon.mainhand' and 'slot.weapon.offhand'.
-query.is_item_name_any|slot:string@equipmentSlot,items...:scalar@itemIdentifier|number|unknown,since=1.21.130|Takes an equipment slot name (see the replaceitem command) and an optional slot index value. (The slot index is required for slot names that have multiple slots, for example 'slot.hotbar'.) After that, takes one or more full name (with 'namespace:') strings to check for. Returns 1.0 if an item in the specified slot has any of the specified names, otherwise returns 0.0. An empty string '' can be specified to check for an empty slot. Note that querying slot.enderchest, slot.saddle, slot.armor, or slot.chest will only work in behavior packs. A preferred query to query.get_equipped_item_name, as it can be adjusted by Mojang to avoid breaking content if names are changed.
-query.is_jump_goal_jumping||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity is doing a jump goal jump, else it returns 0.0.
+query.is_item_name_any|slot:string@equipmentSlot,items...:scalar@itemIdentifier|number|unknown,since=1.18.10|Takes an equipment slot name (see the replaceitem command) and an optional slot index value. (The slot index is required for slot names that have multiple slots, for example 'slot.hotbar'.) After that, takes one or more full name (with 'namespace:') strings to check for. Returns 1.0 if an item in the specified slot has any of the specified names, otherwise returns 0.0. An empty string '' can be specified to check for an empty slot. Note that querying slot.enderchest, slot.saddle, slot.armor, or slot.chest will only work in behavior packs. A preferred query to query.get_equipped_item_name, as it can be adjusted by Mojang to avoid breaking content if names are changed.
+query.is_jump_goal_jumping||number|unknown,since=1.18.20,requires=actor|Returns 1.0 if the entity is doing a jump goal jump, else it returns 0.0.
 query.is_jumping||number|unknown,requires=actor|Returns 1.0 if the entity is jumping, else it returns 0.0.
 query.is_laying||number|function,since=1.26.70,requires=actor|Returns 1.0 when the entity is a passenger of a block in the Laying pose, otherwise 0.0. Requires Beta APIs for block passengers.
 query.is_laying_down||number|unknown,requires=actor|Returns 1.0 if the entity is laying down, else it returns 0.0.
@@ -239,15 +239,15 @@ query.is_laying_egg||number|unknown,requires=actor|Returns 1.0 if the entity is 
 query.is_leashed||number|unknown,requires=actor|Returns 1.0 if the entity is leashed to something, else it returns 0.0.
 query.is_levitating||number|unknown,requires=actor|Returns 1.0 if the entity is levitating, else it returns 0.0.
 query.is_lingering||number|unknown,requires=actor|Returns 1.0 if the entity is lingering, else it returns 0.0.
-query.is_local_player||number|constant,since=1.21.130,requires=actor|Takes no arguments. Returns 1.0 if the entity is the local player for the current game window, else it returns 0.0. In splitscreen returns 0.0 for the other local players for other views. Always returns 0.0 if used in a behavior pack.
+query.is_local_player||number|constant,since=1.19.60,requires=actor|Takes no arguments. Returns 1.0 if the entity is the local player for the current game window, else it returns 0.0. In splitscreen returns 0.0 for the other local players for other views. Always returns 0.0 if used in a behavior pack.
 query.is_moving||number|unknown,requires=actor|Returns 1.0 if the entity is moving, else it returns 0.0.
-query.is_name_any|name:string@literal,names...:string@literal|number|unknown,since=1.21.130,requires=actor|Takes one or more arguments. If the entity's name is any of the specified string values, returns 1.0. Otherwise returns 0.0. A preferred query to query.get_name, as it can be adjusted by Mojang to avoid breaking content if names are changed.
+query.is_name_any|name:string@literal,names...:string@literal|number|unknown,since=1.18.10,requires=actor|Takes one or more arguments. If the entity's name is any of the specified string values, returns 1.0. Otherwise returns 0.0. A preferred query to query.get_name, as it can be adjusted by Mojang to avoid breaking content if names are changed.
 query.is_on_fire||number|unknown,requires=actor|Returns 1.0 if the entity is on fire, else it returns 0.0.
 query.is_on_ground||number|unknown,requires=actor|Returns 1.0 if the entity is on the ground, else it returns 0.0.
 query.is_on_screen||number|unknown,requires=actor|Returns 1.0 if this is called on an entity at a time when it is known if it is on screen, else it returns 0.0.
 query.is_onfire||number|unknown,requires=actor|Returns 1.0 if the entity is on fire, else it returns 0.0.
 query.is_orphaned||number|unknown,requires=actor|Returns 1.0 if the entity is orphaned, else it returns 0.0.
-query.is_owner_identifier_any|identifier:string@entityIdentifier,identifiers...:string@entityIdentifier|number|unknown,since=1.21.130,requires=actor|Takes one or more arguments. Returns whether the root actor identifier is any of the specified strings. A preferred query to query.owner_identifier, as it can be adjusted by Mojang to avoid breaking content if names are changed.
+query.is_owner_identifier_any|identifier:string@entityIdentifier,identifiers...:string@entityIdentifier|number|unknown,since=1.18.10,requires=actor|Takes one or more arguments. Returns whether the root actor identifier is any of the specified strings. A preferred query to query.owner_identifier, as it can be adjusted by Mojang to avoid breaking content if names are changed.
 query.is_pack_setting_enabled|setting:string@packSetting|number|unknown,since=1.21.130,requires=client|Returns 1.0 if the Pack Setting toggle is enabled, parameter is name of toggle. Available on the Client (Resource Packs) only.
 query.is_pack_setting_selected|setting:string@packSetting,option:string@packSettingOption|number|unknown,since=1.21.130,requires=client|Returns 1.0 if the Pack Setting dropdown (first parameter) matches the string value of the second parameter (selection). Available on the Client (Resource Packs) only.
 query.is_persona_or_premium_skin||number|unknown,requires=actor|Returns 1.0 if the player has a persona or premium skin, else it returns 0.0.
@@ -257,14 +257,14 @@ query.is_pregnant||number|unknown,requires=actor|Returns 1.0 if the entity is pr
 query.is_ram_attacking||number|unknown,requires=actor|Returns 1.0 if the entity is using a ram attack, else it returns 0.0.
 query.is_resting||number|unknown,requires=actor|Returns 1.0 if the entity is resting, else it returns 0.0.
 query.is_riding||number|unknown,requires=actor|Returns 1.0 if the entity is riding, else it returns 0.0.
-query.is_riding_any_entity_of_type|type:string@entityIdentifier,types...:string@entityIdentifier|number|unknown,since=1.21.130,requires=actor|Returns whether or not the entity is currently riding an entity of any of the designated types.
-query.is_rising||number|unknown,since=1.21.130|(No longer available in pack min_engine_version 1.20.50.) DEPRECATED after 1.20.40. Returns 1.0 if behavior.timer_flag_2 is running, else it returns 0.0.
+query.is_riding_any_entity_of_type|type:string@entityIdentifier,types...:string@entityIdentifier|number|unknown,since=1.21.90,requires=actor|Returns whether or not the entity is currently riding an entity of any of the designated types.
+query.is_rising||number|unknown,removed=1.20.50|(No longer available in pack min_engine_version 1.20.50.) DEPRECATED after 1.20.40. Returns 1.0 if behavior.timer_flag_2 is running, else it returns 0.0.
 query.is_roaring||number|unknown,requires=actor|Returns 1.0 if the entity is currently roaring, else it returns 0.0.
 query.is_rolling||number|unknown,requires=actor|Returns 1.0 if the entity is rolling, else it returns 0.0.
 query.is_saddled||number|unknown,requires=actor|Returns 1.0 if the entity has a saddle, else it returns 0.0.
 query.is_scared||number|unknown,requires=actor|Returns 1.0 if the entity is scared, else it returns 0.0.
-query.is_scenting||number|unknown,since=1.21.130|(No longer available in pack min_engine_version 1.20.50.) DEPRECATED after 1.20.40. Returns 1.0 if behavior.timer_flag_1 is running, else it returns 0.0.
-query.is_searching||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity is searching, else it returns 0.0.
+query.is_scenting||number|unknown,removed=1.20.50|(No longer available in pack min_engine_version 1.20.50.) DEPRECATED after 1.20.40. Returns 1.0 if behavior.timer_flag_1 is running, else it returns 0.0.
+query.is_searching||number|unknown,since=1.20.0,requires=actor|Returns 1.0 if the entity is searching, else it returns 0.0.
 query.is_selected_item||number|unknown,requires=actor|Returns true if the player has selected an item in the inventory, else it returns 0.0.
 query.is_shaking||number|unknown,requires=actor|Returns 1.0 if the entity is casting, else it returns 0.0.
 query.is_shaking_wetness||number|unknown,requires=actor|Returns 1.0 if the entity is shaking water off, else it returns 0.0.
@@ -275,9 +275,9 @@ query.is_sitting||number|unknown,requires=actor|Returns 1.0 if the entity is sit
 query.is_sleeping||number|unknown,requires=actor|Returns 1.0 if the entity is sleeping, else it returns 0.0.
 query.is_sneaking||number|unknown,requires=actor|Returns 1.0 if the entity is sneaking, else it returns 0.0.
 query.is_sneezing||number|unknown,requires=actor|Returns 1.0 if the entity is sneezing, else it returns 0.0.
-query.is_sniffing||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity is sniffing, else it returns 0.0.
-query.is_sonic_boom||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity is using sonic boom, else it returns 0.0.
-query.is_spectator||number|unknown,since=1.21.130,requires=actor|Returns 1.0 if the entity is spectator, else it returns 0.0.
+query.is_sniffing||number|unknown,since=1.18.30,requires=actor|Returns 1.0 if the entity is sniffing, else it returns 0.0.
+query.is_sonic_boom||number|unknown,since=1.19.0,requires=actor|Returns 1.0 if the entity is using sonic boom, else it returns 0.0.
+query.is_spectator||number|unknown,since=1.19.50,requires=actor|Returns 1.0 if the entity is spectator, else it returns 0.0.
 query.is_sprinting||number|unknown,requires=actor|Returns 1.0 if the entity is sprinting, else it returns 0.0.
 query.is_stackable||number|unknown,requires=actor|Returns 1.0 if the entity is stackable, else it returns 0.0.
 query.is_stalking||number|unknown,requires=actor|Returns 1.0 if the entity is stalking, else it returns 0.0.
@@ -300,8 +300,8 @@ query.kinetic_weapon_dismount_duration||number|unknown,since=1.21.130|Returns th
 query.kinetic_weapon_knockback_duration||number|unknown,since=1.21.130|Returns the "max_duration" value of "knockback_conditions" from the main-hand item's "minecraft:kinetic_weapon" component, or 0 if the component is not present.
 query.last_frame_time||number|unknown|Returns the time in *seconds* of the last frame. If an argument is passed, it is assumed to be the number of frames in the past that you wish to query. 'query.last_frame_time' (or the equivalent 'query.last_frame_time(0)') will return the frame time of the frame before the current one. 'query.last_frame_time(1)' will return the frame time of two frames ago. Currently we store the history of the last 30 frames, although note that this may change in the future. Passing an index more than the available data will return the oldest frame stored.
 query.last_hit_by_player||number|unknown,requires=actor|Returns 1.0 if the entity was last hit by the player, else it returns 0.0. If called by the client always returns 0.0.
-query.last_input_mode_is_any|mode:string@inputMode,modes...:string@inputMode|number|unknown,since=1.21.130,requires=client|Takes one or more arguments ('keyboard_and_mouse', 'touch', or 'gamepad'). If the last input used is any of the specified string values, returns 1.0. Otherwise returns 0.0. Available on the Client (Resource Packs) only.
-query.leashed_entity_count||number|unknown,since=1.21.130,requires=actor|Returns the number of entities for which this entity is the leash holder.
+query.last_input_mode_is_any|mode:string@inputMode,modes...:string@inputMode|number|unknown,since=1.21.50,requires=client|Takes one or more arguments ('keyboard_and_mouse', 'touch', or 'gamepad'). If the last input used is any of the specified string values, returns 1.0. Otherwise returns 0.0. Available on the Client (Resource Packs) only.
+query.leashed_entity_count||number|unknown,since=1.21.80,requires=actor|Returns the number of entities for which this entity is the leash holder.
 query.lie_amount||number|unknown,requires=actor|Returns the lie down amount for the entity.
 query.life_span||number|unknown,requires=actor|Returns the limited life span of an entity, or 0.0 if it lives forever
 query.life_time||number|constant|Returns the time in seconds since the current animation started, else 0.0 if not called within an animation.
@@ -318,7 +318,7 @@ query.minimum_frame_time||number|unknown|Returns the time in *seconds* of the le
 query.model_scale||number|unknown,requires=actor|Returns the scale of the current entity.
 query.modified_distance_moved||number|unknown,requires=actor|Returns the total distance the entity has moved horizontally in meters (since the entity was last loaded, not necessarily since it was originally created) modified along the way by status flags such as is_baby or on_fire.
 query.modified_move_speed||number|unknown,requires=actor|Returns the current walk speed of the entity modified by status flags such as is_baby or on_fire.
-query.modified_swing_duration||number|unknown,since=1.21.130,requires=actor|Returns the duration of the mob's swing/attack animation, determined by the carried item and modified by effects applied on the mob. To access the swing/attack animation progress, use "variable.attack_time" instead.
+query.modified_swing_duration||number|unknown,since=1.21.120,requires=actor|Returns the duration of the mob's swing/attack animation, determined by the carried item and modified by effects applied on the mob. To access the swing/attack animation progress, use "variable.attack_time" instead.
 query.moo||number|unknown|Legacy catalog entry; Bedrock.dev does not currently provide a query description.
 query.moon_brightness||number|unknown|Returns the brightness of the moon (FULL_MOON=1.0, WANING_GIBBOUS=0.75, FIRST_QUARTER=0.5, WANING_CRESCENT=0.25, NEW_MOON=0.0, WAXING_CRESCENT=0.25, LAST_QUARTER=0.5, WAXING_GIBBOUS=0.75).
 query.moon_phase||number|unknown|Returns the phase of the moon (FULL_MOON=0, WANING_GIBBOUS=1, FIRST_QUARTER=2, WANING_CRESCENT=3, NEW_MOON=4, WAXING_CRESCENT=5, LAST_QUARTER=6, WAXING_GIBBOUS=7).
@@ -332,22 +332,22 @@ query.player_level||number|unknown,requires=actor|Returns the players level if t
 query.position||number|unknown,requires=actor|Returns the absolute position of an actor. Takes one argument that represents the desired axis (0 == x-axis, 1 == y-axis, 2 == z-axis).
 query.position_delta||number|unknown,requires=actor|Returns the position delta for an actor. Takes one argument that represents the desired axis (0 == x-axis, 1 == y-axis, 2 == z-axis).
 query.previous_squish_value||number|unknown,requires=actor|Returns the previous squish value for the current entity, or 0.0 if this doesn't make sense.
-query.property|property:string@entityProperty|number|unknown,since=1.21.130,requires=actor|Takes one argument: the name of the property on the entity. Returns the value of that property if it exists, else 0.0 if not.
+query.property|property:string@entityProperty|number|unknown,since=1.19.20,requires=actor|Takes one argument: the name of the property on the entity. Returns the value of that property if it exists, else 0.0 if not.
 query.relative_block_has_all_tags|x:number,y:number,z:number,tag:string@blockTag,tags...:string@blockTag|number|unknown,requires=actor|Takes an entity-relative position and one or more tag names, and returns either 0 or 1 based on if the block at that position has all of the tags provided.
 query.relative_block_has_any_tag|x:number,y:number,z:number,tag:string@blockTag,tags...:string@blockTag|number|unknown,requires=actor|Takes an entity-relative position and one or more tag names, and returns either 0 or 1 based on if the block at that position has any of the tags provided.
 query.remaining_durability||number|unknown|Returns how much durability an item has remaining.
-query.ride_body_x_rotation||number|unknown,since=1.21.130,requires=actor|Returns the body pitch world-rotation of the ride an entity, else it returns 0.0.
-query.ride_body_y_rotation||number|unknown,since=1.21.130,requires=actor|Returns the body yaw world-rotation of the ride of on an entity, else it returns 0.0.
-query.ride_head_x_rotation||number|unknown,since=1.21.130,requires=actor|Returns the head x world-rotation of the ride of an entity, else it returns 0.0.
-query.ride_head_y_rotation||number|unknown,since=1.21.130,requires=actor|Takes one optional argument as a parameter. Returns the head y world-rotation of the ride of an entity, else it returns 0.0. First parameter only for horses, zombie horses, skeleton horses, donkeys and mules that clamps rotation in degrees.
-query.rider_body_x_rotation||number|unknown,since=1.21.130,requires=actor|Returns the body pitch world-rotation of a valid rider at the provided index if called on an entity, else it returns 0.0.
-query.rider_body_y_rotation||number|unknown,since=1.21.130,requires=actor|Returns the body yaw world-rotation of a valid rider at the provided index if called on an entity, else it returns 0.0.
-query.rider_head_x_rotation||number|unknown,since=1.21.130,requires=actor|Takes one argument as a parameter. Returns the head x world-rotation of the rider entity at the provided index, else it returns 0.0.
-query.rider_head_y_rotation||number|unknown,since=1.21.130,requires=actor|Takes one or two arguments as parameters. Returns the head y world-rotation of the rider entity at the provided index, else it returns 0.0. Horses, zombie horses, skeleton horses, donkeys and mules require a second parameter that clamps rotation in degrees.
+query.ride_body_x_rotation||number|unknown,since=1.20.70,requires=actor|Returns the body pitch world-rotation of the ride an entity, else it returns 0.0.
+query.ride_body_y_rotation||number|unknown,since=1.20.70,requires=actor|Returns the body yaw world-rotation of the ride of on an entity, else it returns 0.0.
+query.ride_head_x_rotation||number|unknown,since=1.20.70,requires=actor|Returns the head x world-rotation of the ride of an entity, else it returns 0.0.
+query.ride_head_y_rotation||number|unknown,since=1.20.70,requires=actor|Takes one optional argument as a parameter. Returns the head y world-rotation of the ride of an entity, else it returns 0.0. First parameter only for horses, zombie horses, skeleton horses, donkeys and mules that clamps rotation in degrees.
+query.rider_body_x_rotation||number|unknown,since=1.20.70,requires=actor|Returns the body pitch world-rotation of a valid rider at the provided index if called on an entity, else it returns 0.0.
+query.rider_body_y_rotation||number|unknown,since=1.20.70,requires=actor|Returns the body yaw world-rotation of a valid rider at the provided index if called on an entity, else it returns 0.0.
+query.rider_head_x_rotation||number|unknown,since=1.20.70,requires=actor|Takes one argument as a parameter. Returns the head x world-rotation of the rider entity at the provided index, else it returns 0.0.
+query.rider_head_y_rotation||number|unknown,since=1.20.70,requires=actor|Takes one or two arguments as parameters. Returns the head y world-rotation of the rider entity at the provided index, else it returns 0.0. Horses, zombie horses, skeleton horses, donkeys and mules require a second parameter that clamps rotation in degrees.
 query.roll_counter||number|unknown,requires=actor|Returns the roll counter of the entity.
 query.rotation_to_camera||number|unknown|Returns the rotation required to aim at the camera. Requires one argument representing the rotation axis you would like (0 for x, 1 for y).
 query.scoreboard|objective:string@scoreboardObjective|number|unknown,requires=actor+server|Takes one argument - the name of the scoreboard entry for this entity. Returns the specified scoreboard value for this entity. Available only with behavior packs.
-query.server_memory_tier||number|unknown,since=1.21.130,requires=server|Returns a number representing the server RAM memory tier, 0 = 'SuperLow', 1 = 'Low', 2 = 'Mid', 3 = 'High', or 4 = 'SuperHigh'. Available on the server side (Behavior Packs) only.
+query.server_memory_tier||number|unknown,since=1.21.40,requires=server|Returns a number representing the server RAM memory tier, 0 = 'SuperLow', 1 = 'Low', 2 = 'Mid', 3 = 'High', or 4 = 'SuperHigh'. Available on the server side (Behavior Packs) only.
 query.shake_angle||number|unknown,requires=actor|Returns the shaking angle of the entity if it makes sense, else it returns 0.0.
 query.shake_time||number|unknown,requires=actor|Returns the shake time of the entity.
 query.shield_blocking_bob||number|unknown|Returns the how much the offhand shield should translate down when blocking and being hit.
@@ -362,11 +362,11 @@ query.spellcolor.g||number|constant,requires=actor|The g channel of the entity s
 query.spellcolor.b||number|constant,requires=actor|The b channel of the entity spell-color struct, from 0.0 to 1.0.
 query.spellcolor.a||number|constant,requires=actor|The a channel of the entity spell-color struct, from 0.0 to 1.0.
 query.standing_scale||number|unknown,requires=actor|Returns the scale of how standing up the entity is.
-query.state_time||number|unknown,since=1.21.130,requires=animation-controller|Only valid in an animation controller. Returns the time in seconds in the current animation controller state.
+query.state_time||number|unknown,since=1.21.0,requires=animation-controller|Only valid in an animation controller. Returns the time in seconds in the current animation controller state.
 query.structural_integrity||number|unknown,requires=actor|Returns the structural integrity for the actor, otherwise returns 0.
-query.surface_particle_color||number|unknown,since=1.21.130,requires=actor+client|Returns the particle color for the block located in the surface below the actor (scanned up to 10 blocks down). The struct contains '.r' '.g' '.b' and '.a' members, each 0.0 to 1.0. If no actor is specified or if no surface is found, each member value is set to 0.0. Available on the Client (Resource Packs) only.
-query.surface_particle_texture_coordinate||number|unknown,since=1.21.130,requires=actor+client|Returns the texture coordinate for generating particles for the block located in the surface below the actor (scanned up to 10 blocks down) in a struct with 'u' and 'v' keys. If no actor is specified or if no surface is found, u and v will be 0.0. Available on the Client (Resource Packs) only.
-query.surface_particle_texture_size||number|unknown,since=1.21.130,requires=actor+client|Returns the texture size for generating particles for the block located in the surface below the actor (scanned up to 10 blocks down). If no actor is specified or if no surface is found, each member value will be 0.0. Available on the Client (Resource Packs) only.
+query.surface_particle_color||number|unknown,since=1.19.0,requires=actor+client|Returns the particle color for the block located in the surface below the actor (scanned up to 10 blocks down). The struct contains '.r' '.g' '.b' and '.a' members, each 0.0 to 1.0. If no actor is specified or if no surface is found, each member value is set to 0.0. Available on the Client (Resource Packs) only.
+query.surface_particle_texture_coordinate||number|unknown,since=1.19.0,requires=actor+client|Returns the texture coordinate for generating particles for the block located in the surface below the actor (scanned up to 10 blocks down) in a struct with 'u' and 'v' keys. If no actor is specified or if no surface is found, u and v will be 0.0. Available on the Client (Resource Packs) only.
+query.surface_particle_texture_size||number|unknown,since=1.19.0,requires=actor+client|Returns the texture size for generating particles for the block located in the surface below the actor (scanned up to 10 blocks down). If no actor is specified or if no surface is found, each member value will be 0.0. Available on the Client (Resource Packs) only.
 query.swell_amount||number|unknown,requires=actor|Returns how swollen the entity is. Only works for "minecraft:creeper" and "minecraft:wither".
 query.swelling_dir||number|unknown,requires=actor|Returns the swelling direction of the entity if it makes sense, else it returns 0.0.
 query.swim_amount||number|unknown,requires=actor|Returns the amount the current entity is swimming.
@@ -376,14 +376,14 @@ query.target_y_rotation||number|unknown,requires=actor|Returns the y rotation re
 query.texture_frame_index||number|unknown|Returns the icon index of the experience orb.
 query.ticks_since_last_kinetic_weapon_hit||number|unknown,since=1.21.130|Returns the number of ticks elapsed since the user last hit something while using a kinetic weapon. Returns -1.0 if no kinetic weapon is being used or if nothing has been hit yet. Hits that occur while the user is unloaded are not counted.
 query.time_of_day||number|constant|Returns the time of day (midnight=0.0, sunrise=0.25, noon=0.5, sunset=0.75) of the dimension the entity is in.
-query.time_since_last_vibration_detection||number|unknown,since=1.21.130,requires=actor+client|Returns the time in seconds since the last vibration detected by the actor. On errors or if no vibration has been detected yet, returns -1. Available on the Client (Resource Packs) only.
+query.time_since_last_vibration_detection||number|unknown,since=1.19.0,requires=actor+client|Returns the time in seconds since the last vibration detected by the actor. On errors or if no vibration has been detected yet, returns -1. Available on the Client (Resource Packs) only.
 query.time_stamp||number|unknown|Returns the current time stamp of the level
-query.timer_flag_1||number|unknown,since=1.21.130|Returns 1.0 if behavior.timer_flag_1 is running, else it returns 0.0.
-query.timer_flag_2||number|unknown,since=1.21.130|Returns 1.0 if behavior.timer_flag_2 is running, else it returns 0.0.
-query.timer_flag_3||number|unknown,since=1.21.130|Returns 1.0 if behavior.timer_flag_3 is running, else it returns 0.0.
+query.timer_flag_1||number|unknown,since=1.20.40|Returns 1.0 if behavior.timer_flag_1 is running, else it returns 0.0.
+query.timer_flag_2||number|unknown,since=1.20.40|Returns 1.0 if behavior.timer_flag_2 is running, else it returns 0.0.
+query.timer_flag_3||number|unknown,since=1.20.40|Returns 1.0 if behavior.timer_flag_3 is running, else it returns 0.0.
 query.total_emitter_count||number|unknown|Returns the total number of active emitters in the world.
 query.total_particle_count||number|unknown|Returns the total number of active particles in the world.
-query.touch_only_affects_hotbar||number|unknown,since=1.21.130,requires=client|Returns 1.0 if the touch input only affects the touchbar, otherwise returns 0.0. Available on the Client (Resource Packs) only.
+query.touch_only_affects_hotbar||number|unknown,since=1.21.50,requires=client|Returns 1.0 if the touch input only affects the touchbar, otherwise returns 0.0. Available on the Client (Resource Packs) only.
 query.trade_tier||number|unknown,requires=actor|Returns the trade tier of the entity if it makes sense, else it returns 0.0
 query.unhappy_counter||number|unknown|Always returns zero. (Was originally meant to indicate Panda unhappiness but due to an early code change it has always only returned zero)
 query.variant||number|unknown,requires=actor|Returns the entity's variant index

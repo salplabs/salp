@@ -158,26 +158,34 @@ fn write(
 }
 /// The result of any operator but `??`, whose result need not be a number.
 #[inline]
-pub(crate) fn binary(op: BinaryOp, left: &MolangValue, right: &MolangValue) -> f64 {
+pub(crate) fn binary(
+    op: BinaryOp,
+    left: &MolangValue,
+    right: &MolangValue,
+    signed_division: bool,
+) -> f64 {
     match op {
         // Values of different types are never equal.
         BinaryOp::Equal => (left == right) as u8 as f64,
         BinaryOp::NotEqual => (left != right) as u8 as f64,
-        _ => binary_numbers(op, left.number(), right.number()),
+        _ => binary_numbers(op, left.number(), right.number(), signed_division),
     }
 }
 #[inline]
-pub(crate) fn binary_numbers(op: BinaryOp, a: f64, b: f64) -> f64 {
+pub(crate) fn binary_numbers(op: BinaryOp, a: f64, b: f64, signed_division: bool) -> f64 {
     let flag = |value: bool| value as u8 as f64;
     match op {
         BinaryOp::Add => a + b,
         BinaryOp::Subtract => a - b,
         BinaryOp::Multiply => a * b,
         BinaryOp::Divide => {
-            if b.abs() < DIVIDE_EPSILON {
+            let abs = b.abs();
+            if abs < DIVIDE_EPSILON {
                 0.0
-            } else {
+            } else if signed_division {
                 a / b
+            } else {
+                a / abs
             }
         }
         BinaryOp::Equal => flag(a == b),
@@ -357,7 +365,7 @@ fn eval(expr: MolangNode<'_>, host: &mut impl MolangHost) -> Flow {
                 let l = flow_value(results.pop().unwrap());
                 results.push(Flow::Value(match op {
                     BinaryOp::Coalesce => r,
-                    op => binary(op, &l, &r).into(),
+                    op => binary(op, &l, &r, ast.version.signed_division_fix()).into(),
                 }));
             }
             Task::Ternary(yes, no) => {

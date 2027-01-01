@@ -108,6 +108,49 @@ pub(crate) fn hover_documentation(signature: &Signature) -> String {
     )
 }
 
+/// Active version constraint for built-in catalog resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VersionCheck<'a> {
+    /// No version constraint: all catalog entries are available.
+    Unconstrained,
+    /// Exact engine version string (e.g. from project `target_version`).
+    Engine(&'a str, [u32; 3]),
+    /// Explicit [`crate::MolangVersion`] (from `parse_with_version`,
+    /// `format_version`, or a versioned JSON expression object).
+    Molang(crate::MolangVersion),
+}
+
+impl<'a> VersionCheck<'a> {
+    pub(crate) fn from_target(target: Option<&'a str>) -> Self {
+        match target.and_then(|value| version_parts(value).map(|parts| (value, parts))) {
+            Some((label, parts)) => Self::Engine(label, parts),
+            None => Self::Unconstrained,
+        }
+    }
+
+    pub(crate) fn for_expression(expr: &crate::MolangDocument, target: Option<&'a str>) -> Self {
+        if let Some(version) = expr.version_override() {
+            if let Some(target_str) = target {
+                if crate::MolangVersion::from_engine_version_str(target_str) == Some(version) {
+                    if let Some(parts) = version_parts(target_str) {
+                        return Self::Engine(target_str, parts);
+                    }
+                }
+            }
+            return Self::Molang(version);
+        }
+        Self::from_target(target)
+    }
+
+    pub(crate) fn label(self) -> Option<&'a str> {
+        match self {
+            Self::Unconstrained => None,
+            Self::Engine(label, _) => Some(label),
+            Self::Molang(version) => Some(version.engine_version_str().unwrap_or("-1")),
+        }
+    }
+}
+
 pub fn query_signature(name: &str, target: Option<&str>) -> Option<&'static Signature> {
     let full = name.strip_prefix("query.").unwrap_or(name);
     let name = format!("query.{full}");
@@ -115,16 +158,32 @@ pub fn query_signature(name: &str, target: Option<&str>) -> Option<&'static Sign
     is_available(signature, target).then_some(signature)
 }
 
+pub fn query_signature_for_version(
+    name: &str,
+    version: crate::MolangVersion,
+) -> Option<&'static Signature> {
+    let full = name.strip_prefix("query.").unwrap_or(name);
+    let name = format!("query.{full}");
+    let signature = by_name().get(name.as_str()).copied()?;
+    is_available_for(signature, VersionCheck::Molang(version)).then_some(signature)
+}
+
 pub(crate) fn signature_for(name: &str, target: Option<&str>) -> Option<&'static Signature> {
+    signature_for_version(name, VersionCheck::from_target(target))
+}
+
+pub(crate) fn signature_for_version(
+    name: &str,
+    check: VersionCheck<'_>,
+) -> Option<&'static Signature> {
     let name = if name.bytes().any(|c| c.is_ascii_uppercase()) {
         std::borrow::Cow::Owned(name.to_ascii_lowercase())
     } else {
         std::borrow::Cow::Borrowed(name)
     };
     let signature = by_name().get(name.as_ref()).copied()?;
-    if name.starts_with("math.")
-        || ((name.starts_with("query.") || name.starts_with("variable."))
-            && is_available(signature, target))
+    if (name.starts_with("math.") || name.starts_with("query.") || name.starts_with("variable."))
+        && is_available_for(signature, check)
     {
         Some(signature)
     } else {
@@ -194,6 +253,10 @@ pub fn is_known_query(name: &str) -> bool {
     name.starts_with("query.") && by_name().contains_key(name)
 }
 
+pub fn is_known_math(name: &str) -> bool {
+    name.starts_with("math.") && by_name().contains_key(name)
+}
+
 pub(crate) fn is_known_query_for(name: &str, target: Option<&str>) -> bool {
     name.starts_with("query.")
         && by_name()
@@ -206,6 +269,10 @@ pub(crate) fn is_known_query_for(name: &str, target: Option<&str>) -> bool {
 /// only a lookup that knows the string's context ([`engine_variable`])
 /// documents it.
 pub(crate) fn documentation_for(name: &str, target: Option<&str>) -> Option<String> {
+    documentation_for_version(name, VersionCheck::from_target(target))
+}
+
+pub(crate) fn documentation_for_version(name: &str, check: VersionCheck<'_>) -> Option<String> {
     let name = if name.bytes().any(|c| c.is_ascii_uppercase()) {
         std::borrow::Cow::Owned(name.to_ascii_lowercase())
     } else {
@@ -214,12 +281,16 @@ pub(crate) fn documentation_for(name: &str, target: Option<&str>) -> Option<Stri
     if name.starts_with("variable.") {
         return None;
     }
-    if let Some(signature) = signature_for(&name, target) {
+    if let Some(signature) = signature_for_version(&name, check) {
         if signature.name != "query.unknown" {
             return Some(hover_documentation(signature));
         }
     }
-    is_known_query_for(&name, target).then(|| {
+    (name.starts_with("query.")
+        && by_name()
+            .get(name.as_ref())
+            .is_some_and(|signature| is_available_for(signature, check)))
+    .then(|| {
         format!(
             "### `{name}`\n\nDocumented Bedrock Molang query (catalog {}).\n\n[Bedrock.dev](https://bedrock.dev/docs/stable/Molang#{name})",
             latest_stable().unwrap_or_default()
@@ -340,17 +411,45 @@ fn parse_kind(kind: &str) -> Option<ValueKind> {
 /// Without a target any version may be meant, so every query is available, as
 /// in the schemas.
 fn is_available(signature: &Signature, target: Option<&str>) -> bool {
-    target.and_then(version_parts).is_none_or(|target| {
-        signature
-            .minimum_version
-            .is_none_or(|minimum| minimum <= target)
-            && signature
-                .removed_version
-                .is_none_or(|removed| target < removed)
-    })
+    is_available_for(signature, VersionCheck::from_target(target))
+}
+
+pub(crate) fn is_available_for(signature: &Signature, check: VersionCheck<'_>) -> bool {
+    match check {
+        VersionCheck::Unconstrained => true,
+        VersionCheck::Engine(_, target) => {
+            signature
+                .minimum_version
+                .is_none_or(|minimum| minimum <= target)
+                && signature
+                    .removed_version
+                    .is_none_or(|removed| target < removed)
+        }
+        VersionCheck::Molang(version) => match version.engine_version() {
+            None => {
+                // `MolangVersion::Invalid` resolves no standard queries or
+                // version-gated built-ins under strict checks.
+                !signature.name.starts_with("query.")
+                    && signature.minimum_version.is_none()
+                    && signature.removed_version.is_none()
+            }
+            Some(target) => {
+                let min_ok = version.next_engine_version().is_none_or(|next| {
+                    signature
+                        .minimum_version
+                        .is_none_or(|minimum| minimum < next)
+                });
+                let removed_ok = signature
+                    .removed_version
+                    .is_none_or(|removed| target < removed);
+                min_ok && removed_ok
+            }
+        },
+    }
 }
 
 fn version_parts(version: &str) -> Option<[u32; 3]> {
+    let version = version.split('+').next()?.split('-').next()?;
     let mut values = version.split('.').map(str::parse::<u32>);
     Some([
         values.next()?.ok()?,

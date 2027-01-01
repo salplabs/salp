@@ -202,6 +202,10 @@ pub struct MolangDocument {
     pub(crate) root: NodeId,
     /// Only the parsed document owns its trailing statement separator.
     pub(crate) terminated: bool,
+    /// Molang language and evaluation version for this document.
+    pub(crate) version: crate::MolangVersion,
+    /// Whether `version` was explicitly supplied rather than defaulted.
+    pub(crate) version_explicit: bool,
     /// Syntax issues in source order; empty for a valid expression.
     pub(crate) issues: Vec<crate::ParseDiagnostic>,
     /// Comments, scanned on first request: evaluation never reads them.
@@ -215,7 +219,12 @@ fn parsed_text(source: &salp_revision::Revision) -> &str {
 }
 
 impl MolangDocument {
-    pub(crate) fn lowercase_pair(source: salp_revision::Revision, dot: usize) -> Self {
+    pub(crate) fn lowercase_pair(
+        source: salp_revision::Revision,
+        dot: usize,
+        version: crate::MolangVersion,
+        version_explicit: bool,
+    ) -> Self {
         let text = |start, end| Text {
             span: Span::from_usize(start, end),
             normalized: false,
@@ -226,6 +235,8 @@ impl MolangDocument {
                 span: Span::from_usize(0, source.len()),
             }]),
             texts: InlineArena::from_inline([text(0, dot), text(dot + 1, source.len())]),
+            version,
+            version_explicit,
             ..Self::new(source)
         }
     }
@@ -248,6 +259,8 @@ impl MolangDocument {
             normalized: String::new(),
             root: NodeId(0),
             terminated: false,
+            version: crate::MolangVersion::LATEST,
+            version_explicit: false,
             issues: Vec::new(),
             trivia: std::sync::OnceLock::new(),
             execution: crate::execution::Cache::default(),
@@ -272,6 +285,15 @@ impl MolangDocument {
         self.trivia
             .get_or_init(|| crate::semantic_tokens::trivia(self.source()))
     }
+    /// The Molang language and evaluation version of this document.
+    pub fn version(&self) -> crate::MolangVersion {
+        self.version
+    }
+    /// Explicit version override when the document was parsed with a specific
+    /// [`crate::MolangVersion`], or `None` when defaulted.
+    pub fn version_override(&self) -> Option<crate::MolangVersion> {
+        self.version_explicit.then_some(self.version)
+    }
     /// Syntax issues in source order; empty for a valid expression.
     pub fn issues(&self) -> &[crate::ParseDiagnostic] {
         &self.issues
@@ -288,6 +310,8 @@ impl MolangDocument {
         self.normalized.clear();
         self.root = NodeId(0);
         self.terminated = false;
+        self.version = crate::MolangVersion::LATEST;
+        self.version_explicit = false;
         self.issues.clear();
         self.trivia.take();
         self.execution = crate::execution::Cache::default();
@@ -968,7 +992,7 @@ impl fmt::Display for MolangNode<'_> {
                 Print::Operand(node, precedence, left) => {
                     let parens = match node.kind() {
                         MolangKind::Binary { op, .. } => {
-                            let (child, _) = binary_precedence(op);
+                            let (child, _) = binary_precedence(op, self.ast.version);
                             child < precedence || child == precedence && !left
                         }
                         MolangKind::Assign { .. } => precedence > 0,
@@ -1015,7 +1039,7 @@ impl fmt::Display for MolangNode<'_> {
                             separate_minus(&mut out);
                             out.push('-');
                             // `-(a*b)` is `-a*b`.
-                            binary_precedence(BinaryOp::Multiply).0
+                            binary_precedence(BinaryOp::Multiply, self.ast.version).0
                         } else {
                             out.push('!');
                             REDIRECT
@@ -1026,7 +1050,7 @@ impl fmt::Display for MolangNode<'_> {
                         stack.extend([Print::Text(")"), Print::Node(value), Print::Text("(")])
                     }
                     MolangKind::Binary { op, left, right } => {
-                        let (prec, _) = binary_precedence(op);
+                        let (prec, _) = binary_precedence(op, self.ast.version);
                         stack.extend([
                             Print::Operand(right, prec, false),
                             Print::Text(operator(op)),
@@ -1040,8 +1064,12 @@ impl fmt::Display for MolangNode<'_> {
                         // `a ? b` has no second branch.
                         let mut open = false;
                         if !matches!(no.kind(), MolangKind::Void) {
-                            stack
-                                .extend([Print::Operand(no, TERNARY - 1, false), Print::Text(":")]);
+                            let no_prec = if self.ast.version.right_assoc_ternary() {
+                                TERNARY - 1
+                            } else {
+                                TERNARY
+                            };
+                            stack.extend([Print::Operand(no, no_prec, false), Print::Text(":")]);
                             open = lacks_else(yes);
                         }
                         stack.extend([
@@ -1199,22 +1227,39 @@ fn lacks_else(mut node: MolangNode<'_>) -> bool {
     }
 }
 /// Precedences matching `parser::precedence`. Assignment is 1, `??` is 2,
-/// ternary `?:` is 3, `*` is 9, `/` is 10, `->` is 11, postfix is 12.
+/// ternary `?:` is 3, `*` is 13, `/` is 14, `->` is 15, postfix is 16.
 const TERNARY: u8 = 3;
-const REDIRECT: u8 = 11;
-const POSTFIX: u8 = 12;
-fn binary_precedence(op: BinaryOp) -> (u8, bool) {
-    match op {
-        BinaryOp::Coalesce => (2, false),
-        BinaryOp::Or => (4, false),
-        BinaryOp::And => (5, false),
-        BinaryOp::Equal | BinaryOp::NotEqual => (6, false),
-        BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual => {
-            (7, false)
+const REDIRECT: u8 = 15;
+const POSTFIX: u8 = 16;
+fn binary_precedence(op: BinaryOp, version: crate::MolangVersion) -> (u8, bool) {
+    if version.c_like_logic_precedence() {
+        match op {
+            BinaryOp::Coalesce => (2, false),
+            BinaryOp::Or => (4, false),
+            BinaryOp::And => (5, false),
+            BinaryOp::Equal | BinaryOp::NotEqual => (6, false),
+            BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual => {
+                (7, false)
+            }
+            BinaryOp::Add | BinaryOp::Subtract => (12, false),
+            BinaryOp::Multiply => (13, false),
+            BinaryOp::Divide => (14, false),
         }
-        BinaryOp::Add | BinaryOp::Subtract => (8, false),
-        BinaryOp::Multiply => (9, false),
-        BinaryOp::Divide => (10, false),
+    } else {
+        match op {
+            BinaryOp::Coalesce => (2, false),
+            BinaryOp::And => (4, false),
+            BinaryOp::Or => (5, false),
+            BinaryOp::Less => (6, false),
+            BinaryOp::Equal => (7, false),
+            BinaryOp::GreaterEqual => (8, false),
+            BinaryOp::Greater => (9, false),
+            BinaryOp::LessEqual => (10, false),
+            BinaryOp::NotEqual => (11, false),
+            BinaryOp::Add | BinaryOp::Subtract => (12, false),
+            BinaryOp::Multiply => (13, false),
+            BinaryOp::Divide => (14, false),
+        }
     }
 }
 

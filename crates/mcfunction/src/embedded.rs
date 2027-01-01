@@ -146,6 +146,7 @@ impl ParsedEmbeddedMcfunction {
             source_span: range.start - 1..range.end + 1,
             source_parts: Vec::new(),
             decoded_byte_spans,
+            version: None,
         };
         let mut parsed = Self::from_host(host, leading_slash, &|_, command| analyze(command));
         let CommandSourceMap::HostString(host, _) = parsed.embedded.source_map else {
@@ -588,6 +589,7 @@ mod tests {
                         )
                     })
                     .collect(),
+                version: None,
             };
             let line_index = LineIndex::new(source);
             let positions = embedded.positions(source, &line_index);

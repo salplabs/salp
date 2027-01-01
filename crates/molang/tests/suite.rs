@@ -35,5 +35,7 @@ mod performance_semantics;
 mod semantic_tokens;
 #[path = "suite/tokenizer_parity.rs"]
 mod tokenizer_parity;
+#[path = "suite/version_gating.rs"]
+mod version_gating;
 #[path = "suite/walker_parity.rs"]
 mod walker_parity;

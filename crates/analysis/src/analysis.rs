@@ -397,6 +397,11 @@ impl Analysis {
         }
         // Embedded regions and schema-backed completions depend on pack routing
         // as well as source text. Retire snapshots made under the old config.
+        let target_version = config
+            .requires
+            .target_version
+            .as_deref()
+            .and_then(salp_molang::MolangVersion::from_engine_version_str);
         for document in self.documents.values_mut() {
             if document.language == Language::Json {
                 document.analysis = Arc::default();
@@ -405,9 +410,11 @@ impl Analysis {
                     .bedrock
                     .as_ref()
                     .and_then(|_| document.input?.definition(&self.db));
-                document
-                    .snapshot
-                    .reset_editor_definition(self.bedrock.as_ref(), definition);
+                document.snapshot.reset_editor_definition(
+                    self.bedrock.as_ref(),
+                    definition,
+                    target_version,
+                );
             }
         }
         // Foreground requests and background jobs share these configured
@@ -1303,7 +1310,11 @@ impl Analysis {
                 .and_then(|previous| previous.path_definition)
                 .or_else(|| input.path_definition(&self.db));
             let definition = path_definition.or_else(|| input.definition(&self.db));
-            editor.set_editor_definition(Some(catalog), definition);
+            let target_version = input
+                .workspace
+                .and_then(|workspace| workspace.target_version(&self.db).as_deref())
+                .and_then(salp_molang::MolangVersion::from_engine_version_str);
+            editor.set_editor_definition(Some(catalog), definition, target_version);
         }
         let mut document = Document::new(uri.to_owned(), language_id, version, editor);
         document.input = input;

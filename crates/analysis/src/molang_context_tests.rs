@@ -2135,3 +2135,393 @@ fn local_temporary_names_map_back_into_the_script() {
         source.rfind("speed").unwrap()
     );
 }
+
+mod molang_version_gating_tests {
+    use super::*;
+    use salp_molang::{execute, MapHost, MolangVersion};
+
+    fn block_with_condition(format_version: &str, condition: serde_json::Value) -> String {
+        json!({
+            "format_version": format_version,
+            "minecraft:block": {
+                "description": {
+                    "identifier": "demo:lamp",
+                    "states": { "demo:lit": [false, true] }
+                },
+                "permutations": [{
+                    "condition": condition,
+                    "components": {}
+                }]
+            }
+        })
+        .to_string()
+    }
+
+    fn entity_with_molang(format_version: &str, expr: serde_json::Value) -> String {
+        json!({
+            "format_version": format_version,
+            "minecraft:client_entity": {
+                "description": {
+                    "identifier": "demo:actor",
+                    "scripts": {
+                        "pre_animation": [expr]
+                    }
+                }
+            }
+        })
+        .to_string()
+    }
+
+    fn first_embedded_eval(path: &str, source: String) -> (MolangVersion, f64) {
+        let uri = format!("{ROOT}/{path}");
+        let mut a = analysis(vec![(path, source.clone())]);
+        a.open_document(uri.clone(), "json".into(), 1, source, false);
+        let snapshot = a.document(&uri).unwrap().effective_snapshot();
+        let entry = &snapshot.embedded_molang()[0];
+        let mut host = MapHost::default();
+        (
+            entry.parsed.expression.version(),
+            execute(&entry.parsed.expression, &mut host).number(),
+        )
+    }
+
+    fn molang_finding_codes(path: &str, source: String) -> Vec<String> {
+        let uri = format!("{ROOT}/{path}");
+        let mut a = analysis(vec![(path, source.clone())]);
+        a.open_document(uri.clone(), "json".into(), 1, source, false);
+        let (_, file) = a.findings_at(&uri, None).unwrap();
+        file.findings
+            .into_iter()
+            .filter_map(|f| f.code.map(|c| c.into_owned()))
+            .filter(|code| code.starts_with("salp::molang::"))
+            .collect()
+    }
+
+    #[test]
+    fn format_version_controls_ternary_associativity_and_reparse_on_edit() {
+        let expr = json!("1 ? 2 : 3 ? 4 : 5");
+        let v4_source = block_with_condition("1.18.0", expr.clone());
+        let v5_source = block_with_condition("1.18.10", expr);
+
+        assert_eq!(
+            first_embedded_eval("BP/blocks/demo.json", v4_source.clone()),
+            (MolangVersion::V4, 4.0)
+        );
+        assert_eq!(
+            first_embedded_eval("BP/blocks/demo.json", v5_source.clone()),
+            (MolangVersion::V5, 2.0)
+        );
+
+        // Editing only `format_version` must invalidate EmbeddedParses and reparse.
+        let uri = format!("{ROOT}/BP/blocks/demo.json");
+        let mut a = analysis(vec![("BP/blocks/demo.json", v4_source.clone())]);
+        a.open_document(uri.clone(), "json".into(), 1, v4_source, false);
+        let first_doc = a
+            .document(&uri)
+            .unwrap()
+            .effective_snapshot()
+            .embedded_molang()[0]
+            .parsed
+            .expression
+            .clone();
+        assert_eq!(first_doc.version(), MolangVersion::V4);
+        assert_eq!(execute(&first_doc, &mut MapHost::default()).number(), 4.0);
+
+        a.open_document(uri.clone(), "json".into(), 2, v5_source, false);
+        let second_doc = a
+            .document(&uri)
+            .unwrap()
+            .effective_snapshot()
+            .embedded_molang()[0]
+            .parsed
+            .expression
+            .clone();
+        assert_eq!(second_doc.version(), MolangVersion::V5);
+        assert_eq!(execute(&second_doc, &mut MapHost::default()).number(), 2.0);
+    }
+
+    #[test]
+    fn format_version_controls_logic_and_comparison_precedence() {
+        let logic = json!("0 && 1 || 1");
+        assert_eq!(
+            first_embedded_eval(
+                "BP/blocks/demo.json",
+                block_with_condition("1.18.10", logic.clone())
+            ),
+            (MolangVersion::V5, 0.0)
+        );
+        assert_eq!(
+            first_embedded_eval(
+                "BP/blocks/demo.json",
+                block_with_condition("1.18.20", logic)
+            ),
+            (MolangVersion::V6, 1.0)
+        );
+
+        let comparison = json!("1 < 2 == 1");
+        assert_eq!(
+            first_embedded_eval(
+                "BP/blocks/demo.json",
+                block_with_condition("1.18.10", comparison.clone())
+            ),
+            (MolangVersion::V5, 0.0)
+        );
+        assert_eq!(
+            first_embedded_eval(
+                "BP/blocks/demo.json",
+                block_with_condition("1.18.20", comparison)
+            ),
+            (MolangVersion::V6, 1.0)
+        );
+    }
+
+    #[test]
+    fn format_version_controls_negative_division() {
+        let expr = json!("5 / -1");
+        assert_eq!(
+            first_embedded_eval(
+                "BP/blocks/demo.json",
+                block_with_condition("1.19.50", expr.clone())
+            ),
+            (MolangVersion::V6, 5.0)
+        );
+        assert_eq!(
+            first_embedded_eval("BP/blocks/demo.json", block_with_condition("1.19.60", expr)),
+            (MolangVersion::V7, -5.0)
+        );
+    }
+
+    #[test]
+    fn format_version_gates_block_property_and_block_state_queries() {
+        let v9_prop = molang_finding_codes(
+            "BP/blocks/demo.json",
+            block_with_condition("1.20.10", json!("q.block_property('demo:lit')")),
+        );
+        assert!(
+            !v9_prop.contains(&"salp::molang::embedded::query_unavailable".to_owned()),
+            "1.20.10 block_property: {v9_prop:?}"
+        );
+        let v9_state = molang_finding_codes(
+            "BP/blocks/demo.json",
+            block_with_condition("1.20.10", json!("q.block_state('demo:lit')")),
+        );
+        assert!(
+            !v9_state.contains(&"salp::molang::embedded::query_unavailable".to_owned()),
+            "1.20.10 block_state: {v9_state:?}"
+        );
+
+        let v10_prop = molang_finding_codes(
+            "BP/blocks/demo.json",
+            block_with_condition("1.20.40", json!("q.block_property('demo:lit')")),
+        );
+        assert!(
+            v10_prop.contains(&"salp::molang::embedded::query_unavailable".to_owned()),
+            "1.20.40 block_property: {v10_prop:?}"
+        );
+        let v10_state = molang_finding_codes(
+            "BP/blocks/demo.json",
+            block_with_condition("1.20.40", json!("q.block_state('demo:lit')")),
+        );
+        assert!(
+            !v10_state.contains(&"salp::molang::embedded::query_unavailable".to_owned()),
+            "1.20.40 block_state: {v10_state:?}"
+        );
+    }
+
+    #[test]
+    fn format_version_gates_removed_1_20_50_actor_queries() {
+        for query in ["q.is_scenting", "q.dash_cooldown_progress"] {
+            let v10 = molang_finding_codes(
+                "RP/entity/demo.json",
+                entity_with_molang("1.20.40", json!(query)),
+            );
+            assert!(
+                !v10.contains(&"salp::molang::embedded::query_unavailable".to_owned()),
+                "1.20.40 {query}: {v10:?}"
+            );
+
+            let v11 = molang_finding_codes(
+                "RP/entity/demo.json",
+                entity_with_molang("1.20.50", json!(query)),
+            );
+            assert!(
+                v11.contains(&"salp::molang::embedded::query_unavailable".to_owned()),
+                "1.20.50 {query}: {v11:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn versioned_expression_object_overrides_document_format_version() {
+        let v4_override = entity_with_molang(
+            "1.21.100",
+            json!({"expression": "1 ? 2 : 3 ? 4 : 5", "version": 4}),
+        );
+        let v5_override = entity_with_molang(
+            "1.21.100",
+            json!({"expression": "1 ? 2 : 3 ? 4 : 5", "version": 5}),
+        );
+
+        let uri = format!("{ROOT}/RP/entity/demo.json");
+        let mut a = analysis(vec![("RP/entity/demo.json", v4_override.clone())]);
+        a.open_document(uri.clone(), "json".into(), 1, v4_override, false);
+        let first_entry = &a
+            .document(&uri)
+            .unwrap()
+            .effective_snapshot()
+            .embedded_molang()[0];
+        assert_eq!(first_entry.embedded.version, Some(4));
+        assert_eq!(first_entry.parsed.expression.version(), MolangVersion::V4);
+        assert_eq!(
+            execute(&first_entry.parsed.expression, &mut MapHost::default()).number(),
+            4.0
+        );
+
+        // Editing `"version": 4` to `"version": 5` reparses the same expression text.
+        a.open_document(uri.clone(), "json".into(), 2, v5_override, false);
+        let second_entry = &a
+            .document(&uri)
+            .unwrap()
+            .effective_snapshot()
+            .embedded_molang()[0];
+        assert_eq!(second_entry.embedded.version, Some(5));
+        assert_eq!(second_entry.parsed.expression.version(), MolangVersion::V5);
+        assert_eq!(
+            execute(&second_entry.parsed.expression, &mut MapHost::default()).number(),
+            2.0
+        );
+
+        // Versioned object also overrides query availability against a 1.21.100 document.
+        let v10_query = molang_finding_codes(
+            "RP/entity/demo.json",
+            entity_with_molang(
+                "1.21.100",
+                json!({"expression": "q.is_scenting", "version": 10}),
+            ),
+        );
+        assert!(
+            !v10_query.contains(&"salp::molang::embedded::query_unavailable".to_owned()),
+            "{v10_query:?}"
+        );
+    }
+
+    #[test]
+    fn project_target_version_applies_when_format_version_is_missing_or_invalid() {
+        let missing_fv = json!({
+            "minecraft:client_entity": {
+                "description": {
+                    "identifier": "demo:actor",
+                    "scripts": { "pre_animation": ["1 ? 2 : 3 ? 4 : 5"] }
+                }
+            }
+        })
+        .to_string();
+        let invalid_fv = json!({
+            "format_version": "not-a-version",
+            "minecraft:client_entity": {
+                "description": {
+                    "identifier": "demo:actor",
+                    "scripts": { "pre_animation": ["1 ? 2 : 3 ? 4 : 5"] }
+                }
+            }
+        })
+        .to_string();
+
+        for (name, source) in [("missing", missing_fv), ("invalid", invalid_fv)] {
+            let mut a = Analysis::try_new().unwrap();
+            a.install_project(WorkspaceSnapshot {
+                root_uri: ROOT.into(),
+                config_source:
+                    r#"{"name":"Molang","targetVersion":"1.18.0","packs":{"behaviorPack":"BP","resourcePack":"RP"}}"#
+                        .into(),
+                files: vec![WorkspaceFileEntry {
+                    bytes: None,
+                    path: "RP/entity/demo.json".into(),
+                    source: source.clone().into(),
+                }],
+                revision: 0,
+            })
+            .unwrap();
+            let uri = format!("{ROOT}/RP/entity/demo.json");
+            a.open_document(uri.clone(), "json".into(), 1, source, false);
+            let entry = &a
+                .document(&uri)
+                .unwrap()
+                .effective_snapshot()
+                .embedded_molang()[0];
+            assert_eq!(
+                entry.parsed.expression.version(),
+                MolangVersion::V4,
+                "{name}"
+            );
+            assert_eq!(
+                execute(&entry.parsed.expression, &mut MapHost::default()).number(),
+                4.0,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_frozen_resource_format_versions_do_not_downgrade_modern_molang() {
+        // Modern client entities (`1.10.0`), particles (`1.10.0`), and client
+        // animations (`1.8.0`) keep frozen schema format_versions while Molang
+        // follows project targetVersion (or LATEST when unconstrained).
+        let client_entity = entity_with_molang("1.10.0", json!("math.ease_in_quad(0, 1, 0.5)"));
+        assert!(
+            molang_finding_codes("RP/entity/demo.json", client_entity).is_empty(),
+            "1.10.0 client entity should allow modern math functions"
+        );
+        assert_eq!(
+            first_embedded_eval(
+                "RP/entity/demo.json",
+                entity_with_molang("1.10.0", json!("1 ? 2 : 3 ? 4 : 5"))
+            ),
+            (MolangVersion::LATEST, 2.0)
+        );
+
+        let particle = json!({
+            "format_version": "1.10.0",
+            "particle_effect": {
+                "description": {
+                    "identifier": "demo:spark",
+                    "basic_render_parameters": {
+                        "material": "particles_alpha",
+                        "texture": "textures/particle/particles"
+                    }
+                },
+                "components": {
+                    "minecraft:emitter_lifetime_once": {
+                        "active_time": "math.ease_in_quad(0, 1, 0.5)"
+                    }
+                }
+            }
+        })
+        .to_string();
+        assert!(
+            molang_finding_codes("RP/particles/spark.json", particle).is_empty(),
+            "1.10.0 particle should allow modern math functions"
+        );
+
+        // An explicit versioned object still forces V0 on a 1.10.0 client entity.
+        assert_eq!(
+            first_embedded_eval(
+                "RP/entity/demo.json",
+                entity_with_molang(
+                    "1.10.0",
+                    json!({"expression": "1 ? 2 : 3 ? 4 : 5", "version": 0})
+                )
+            ),
+            (MolangVersion::V0, 4.0)
+        );
+
+        // A 1.16.100 behavior-pack block still respects its document format_version.
+        assert_eq!(
+            first_embedded_eval(
+                "BP/blocks/demo.json",
+                block_with_condition("1.16.100", json!("1 ? 2 : 3 ? 4 : 5"))
+            ),
+            (MolangVersion::V0, 4.0)
+        );
+    }
+}

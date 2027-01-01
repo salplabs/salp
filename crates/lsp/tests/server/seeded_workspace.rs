@@ -340,7 +340,7 @@ fn config_change_retargets_language_services() {
     };
     let mut server = Dispatcher::with_workspace(WorkspaceSnapshot {
         root_uri: "file:///salp/workspace/retarget".into(),
-        config_source: config("1.21.0"),
+        config_source: config("1.18.0"),
         files: Vec::new(),
         revision: 0,
     })
@@ -362,7 +362,7 @@ fn config_change_retargets_language_services() {
         "textDocument/didOpen",
         json!({ "textDocument": { "uri": uri, "languageId": "molang", "version": 1, "text": "query.anger_level" } }),
     ));
-    assert!(unavailable_for(&opened, "1.21.0"), "{opened:?}");
+    assert!(unavailable_for(&opened, "1.18.0"), "{opened:?}");
 
     server.apply_workspace_file_change("config.json", Some(&config("1.17.30")), None);
     let changed = server.handle(notification(

@@ -9,7 +9,7 @@ use crate::json_host::EmbeddedMolang;
 use crate::lexer::{self, SpannedToken, TokenKind};
 use crate::math_builtin::MathBuiltin;
 use crate::semantic_tokens::{semantic_spans_with_trivia, SemanticSpan, SemanticSpans};
-use crate::Span;
+use crate::{MolangVersion, Span};
 
 mod variables;
 pub use variables::VariableExpression;
@@ -96,12 +96,32 @@ pub fn parse(source: &str) -> Parsed {
     parse_shared(salp_revision::Revision::from(source))
 }
 
+/// Parse source using an explicit [`MolangVersion`].
+pub fn parse_with_version(source: &str, version: MolangVersion) -> Parsed {
+    parse_shared_with_version(salp_revision::Revision::from(source), version)
+}
+
 pub fn parse_shared(source: impl Into<salp_revision::Revision>) -> Parsed {
-    let source = source.into();
+    parse_shared_internal(source.into(), MolangVersion::LATEST, false)
+}
+
+/// Parse a shared source revision using an explicit [`MolangVersion`].
+pub fn parse_shared_with_version(
+    source: impl Into<salp_revision::Revision>,
+    version: MolangVersion,
+) -> Parsed {
+    parse_shared_internal(source.into(), version, true)
+}
+
+fn parse_shared_internal(
+    source: salp_revision::Revision,
+    version: MolangVersion,
+    version_explicit: bool,
+) -> Parsed {
     if let Some((dot, uppercase)) = simple_path_dot(&source) {
         let tokens = smallvec::SmallVec::from_buf(lexer::path_pair_tokens(dot, source.len()));
         return Parsed {
-            expression: path_document(source, dot, uppercase),
+            expression: path_document(source, dot, uppercase, version, version_explicit),
             tokens,
             redirect_scopes: smallvec::SmallVec::new(),
             semantic_spans: std::sync::OnceLock::new(),
@@ -109,7 +129,7 @@ pub fn parse_shared(source: impl Into<salp_revision::Revision>) -> Parsed {
             paths: std::sync::OnceLock::new(),
         };
     }
-    let parser = Parser::<false>::new(&source, source.clone());
+    let parser = Parser::<false>::new(&source, source.clone(), version, version_explicit);
     let (expression, tokens, redirect_scopes) = parser.parse_document_with_tokens();
     let tokens = smallvec::SmallVec::from_vec(tokens);
     Parsed {
@@ -124,22 +144,55 @@ pub fn parse_shared(source: impl Into<salp_revision::Revision>) -> Parsed {
 /// Parse for execution/build tools without computing editor metadata.
 /// Use [`parse`] for language-service requests.
 pub fn parse_expression(source: &str) -> MolangDocument {
+    parse_expression_internal(source, MolangVersion::LATEST, false)
+}
+
+/// Parse for execution/build tools using an explicit [`MolangVersion`].
+pub fn parse_expression_with_version(source: &str, version: MolangVersion) -> MolangDocument {
+    parse_expression_internal(source, version, true)
+}
+
+fn parse_expression_internal(
+    source: &str,
+    version: MolangVersion,
+    version_explicit: bool,
+) -> MolangDocument {
     if let Some((dot, uppercase)) = simple_path_dot(source) {
-        return path_document(salp_revision::Revision::from(source), dot, uppercase);
+        return path_document(
+            salp_revision::Revision::from(source),
+            dot,
+            uppercase,
+            version,
+            version_explicit,
+        );
     }
-    Parser::<true>::new(source, salp_revision::Revision::from(source)).parse_document()
+    Parser::<true>::new(
+        source,
+        salp_revision::Revision::from(source),
+        version,
+        version_explicit,
+    )
+    .parse_document()
 }
 
 fn simple_path_dot(source: &str) -> Option<(usize, bool)> {
     lexer::path_pair(source).filter(|&(dot, _)| !lexer::is_keyword(&source[..dot]))
 }
 
-fn path_document(source: salp_revision::Revision, dot: usize, uppercase: bool) -> MolangDocument {
+fn path_document(
+    source: salp_revision::Revision,
+    dot: usize,
+    uppercase: bool,
+    version: MolangVersion,
+    version_explicit: bool,
+) -> MolangDocument {
     if !uppercase {
-        return MolangDocument::lowercase_pair(source, dot);
+        return MolangDocument::lowercase_pair(source, dot, version, version_explicit);
     }
     let end = source.len();
     let mut ast = MolangDocument::new(source);
+    ast.version = version;
+    ast.version_explicit = version_explicit;
     let head = ast.text(0..dot, true);
     let member = ast.text(dot + 1..end, true);
     let path = ast.path(&[head, member]);
@@ -149,7 +202,25 @@ fn path_document(source: salp_revision::Revision, dot: usize, uppercase: bool) -
 
 /// Parse source, returning a Miette diagnostic when syntax is invalid.
 pub fn parse_strict(source: &str, name: impl Into<String>) -> Result<MolangDocument, MolangError> {
-    let mut parsed = parse_expression(source);
+    parse_strict_internal(source, name, MolangVersion::LATEST, false)
+}
+
+/// Parse source strictly using an explicit [`MolangVersion`].
+pub fn parse_strict_with_version(
+    source: &str,
+    name: impl Into<String>,
+    version: MolangVersion,
+) -> Result<MolangDocument, MolangError> {
+    parse_strict_internal(source, name, version, true)
+}
+
+fn parse_strict_internal(
+    source: &str,
+    name: impl Into<String>,
+    version: MolangVersion,
+    version_explicit: bool,
+) -> Result<MolangDocument, MolangError> {
+    let mut parsed = parse_expression_internal(source, version, version_explicit);
     if let Some(first) = parsed.issues.first() {
         Err(MolangError {
             source_code: NamedSource::new(name.into(), source.to_owned()),
@@ -163,11 +234,22 @@ pub fn parse_strict(source: &str, name: impl Into<String>) -> Result<MolangDocum
 
 pub(crate) fn parse_preview_expression<const HOST_NUMBERS: bool>(source: &str) -> MolangDocument {
     if let Some((dot, uppercase)) = simple_path_dot(source) {
-        return path_document(salp_revision::Revision::from(source), dot, uppercase);
+        return path_document(
+            salp_revision::Revision::from(source),
+            dot,
+            uppercase,
+            MolangVersion::LATEST,
+            false,
+        );
     }
-    Parser::<false, HOST_NUMBERS>::new(source, salp_revision::Revision::from(source))
-        .with_preview()
-        .parse_document()
+    Parser::<false, HOST_NUMBERS>::new(
+        source,
+        salp_revision::Revision::from(source),
+        MolangVersion::LATEST,
+        false,
+    )
+    .with_preview()
+    .parse_document()
 }
 
 pub(crate) const PREVIEW_MAX_DEPTH: usize = 64;
@@ -302,13 +384,19 @@ struct Parser<'a, const STREAM: bool, const HOST_NUMBERS: bool = false> {
     index: usize,
     diagnostics: Vec<ParseDiagnostic>,
     ast: MolangDocument,
+    version: MolangVersion,
     preview: bool,
     depth: usize,
     tasks: smallvec::SmallVec<[Task; 32]>,
     scratch: smallvec::SmallVec<[NodeId; 16]>,
 }
 impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_NUMBERS> {
-    fn new(source: &'a str, owner: salp_revision::Revision) -> Self {
+    fn new(
+        source: &'a str,
+        owner: salp_revision::Revision,
+        version: MolangVersion,
+        version_explicit: bool,
+    ) -> Self {
         let mut diagnostics = Vec::new();
         let mut text_count = 0;
         let mut separators = 0;
@@ -334,6 +422,8 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
             })
         };
         let mut ast = MolangDocument::new(owner);
+        ast.version = version;
+        ast.version_explicit = version_explicit;
         if STREAM {
             let estimate = source.len().min(1024);
             let separators = if estimate < 48 { 0 } else { estimate / 16 };
@@ -352,6 +442,7 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
         diagnostics: Vec<ParseDiagnostic>,
         ast: MolangDocument,
     ) -> Self {
+        let version = ast.version;
         Self {
             source,
             fold: source.len() > 16384 || needs_case_fold(source),
@@ -362,6 +453,7 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
             lexical,
             diagnostics,
             ast,
+            version,
             preview: false,
             depth: 0,
             tasks: smallvec::SmallVec::new(),
@@ -547,6 +639,17 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
                 self.bump();
             }
         }
+        if exprs.is_empty()
+            && !self.preview
+            && self.version.reports_unexpected_operators()
+            && self.diagnostics.is_empty()
+            && self.lexical.is_empty()
+        {
+            self.issue(
+                MolangIssueKind::ExpectedExpression,
+                0..self.current().span.end,
+            );
+        }
         self.ast.root = if exprs.len() == 1 {
             exprs[0]
         } else {
@@ -689,7 +792,7 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
                                 },
                                 start,
                             ));
-                            task = Task::Expr(13);
+                            task = Task::Expr(17);
                         }
                         TokenKind::LParen => {
                             self.tasks.push(task);
@@ -715,7 +818,12 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
                             task = Task::List(ListKind::Array, start, self.scratch.len());
                         }
                         _ => {
-                            self.issue(MolangIssueKind::ExpectedExpression, token.span.clone());
+                            if HOST_NUMBERS
+                                || self.version.reports_unexpected_operators()
+                                || !is_unexpected_operator_token(token.kind)
+                            {
+                                self.issue(MolangIssueKind::ExpectedExpression, token.span.clone());
+                            }
                             result = self.ast.push(Kind::Void, token.span);
                         }
                     }
@@ -784,7 +892,11 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
                     let yes = result;
                     if self.eat(TokenKind::Colon).is_some() {
                         self.tasks.push(Task::No(condition, yes));
-                        task = Task::Expr(prec - 1);
+                        task = Task::Expr(if HOST_NUMBERS || self.version.right_assoc_ternary() {
+                            prec - 1
+                        } else {
+                            prec
+                        });
                         continue;
                     } else {
                         let end = self.span(yes).end;
@@ -819,7 +931,11 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
                             | TokenKind::MinusMinus
                     ) || matches!(task, Task::Infix(_))
                     {
-                        let (prec, right_assoc) = precedence(&kind);
+                        let (prec, right_assoc) = if HOST_NUMBERS {
+                            precedence_latest(&kind)
+                        } else {
+                            precedence(&kind, self.version)
+                        };
                         if prec <= min {
                             let Some(next) = self.tasks.pop() else {
                                 return result;
@@ -1046,7 +1162,29 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
         self.ast.push(kind, start..close.span.end)
     }
 }
-fn precedence(k: &TokenKind) -> (u8, bool) {
+fn is_unexpected_operator_token(k: TokenKind) -> bool {
+    matches!(
+        k,
+        TokenKind::Plus
+            | TokenKind::Star
+            | TokenKind::Slash
+            | TokenKind::Eq
+            | TokenKind::EqEq
+            | TokenKind::NotEq
+            | TokenKind::Lt
+            | TokenKind::Lte
+            | TokenKind::Gt
+            | TokenKind::Gte
+            | TokenKind::And
+            | TokenKind::Or
+            | TokenKind::Coalesce
+            | TokenKind::Question
+            | TokenKind::Colon
+            | TokenKind::Arrow
+    )
+}
+#[inline]
+fn precedence_latest(k: &TokenKind) -> (u8, bool) {
     match k {
         TokenKind::Eq => (1, true),
         TokenKind::Coalesce => (2, false),
@@ -1055,11 +1193,35 @@ fn precedence(k: &TokenKind) -> (u8, bool) {
         TokenKind::And => (5, false),
         TokenKind::EqEq | TokenKind::NotEq => (6, false),
         TokenKind::Lt | TokenKind::Lte | TokenKind::Gt | TokenKind::Gte => (7, false),
-        TokenKind::Plus | TokenKind::Minus => (8, false),
-        TokenKind::Star => (9, false),
-        TokenKind::Slash => (10, false),
-        TokenKind::Arrow => (11, true),
+        TokenKind::Plus | TokenKind::Minus => (12, false),
+        TokenKind::Star => (13, false),
+        TokenKind::Slash => (14, false),
+        TokenKind::Arrow => (15, true),
         _ => (0, false),
+    }
+}
+fn precedence(k: &TokenKind, version: MolangVersion) -> (u8, bool) {
+    if version.c_like_logic_precedence() {
+        precedence_latest(k)
+    } else {
+        match k {
+            TokenKind::Eq => (1, true),
+            TokenKind::Coalesce => (2, false),
+            TokenKind::Question => (3, version.right_assoc_ternary()),
+            TokenKind::And => (4, false),
+            TokenKind::Or => (5, false),
+            TokenKind::Lt => (6, false),
+            TokenKind::EqEq => (7, false),
+            TokenKind::Gte => (8, false),
+            TokenKind::Gt => (9, false),
+            TokenKind::Lte => (10, false),
+            TokenKind::NotEq => (11, false),
+            TokenKind::Plus | TokenKind::Minus => (12, false),
+            TokenKind::Star => (13, false),
+            TokenKind::Slash => (14, false),
+            TokenKind::Arrow => (15, true),
+            _ => (0, false),
+        }
     }
 }
 fn binary(k: &TokenKind) -> BinaryOp {
