@@ -156,6 +156,23 @@ describe('files', () => {
     expect(client.follows(uriOf('old'))).toBe(false)
   })
 
+  it.each([true, false])('edits the same file after a rename step (same owner: %s)', async same => {
+    const { apply, client, documents, project, textOf } = await openProject({ old: 'one' })
+    project.renameFile.mockImplementation(async () => {
+      const moved = same ? documents.get('old')! : new EditorDocument('two')
+      documents.delete('old')
+      documents.set('new', moved)
+      client.hold(uriOf('new'), 'json', moved)
+      return true
+    })
+    const documentChanges: lsp.WorkspaceEdit['documentChanges'] = [
+      { kind: 'rename', oldUri: uriOf('old'), newUri: uriOf('new') },
+      inFile('new', [replace(0, 3, '1')])
+    ]
+    expect(await apply({ documentChanges })).toBe(same)
+    expect(textOf('new')).toBe(same ? '1' : 'two')
+  })
+
   it('puts text where it belongs if the user types while a file moves', async () => {
     const { apply, project, textOf, documents } = await openProject({ a: 'one two' })
     project.renameFile.mockImplementation((async () => {

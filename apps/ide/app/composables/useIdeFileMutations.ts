@@ -242,20 +242,22 @@ export function useIdeFileMutations(options: {
       failure = err
     }
     if (workspace.currentProject() !== project) throw new Error('Workspace operation is stale')
-    if (failure) warn(failure instanceof Error ? failure.message : String(failure))
     let hasMoved = false
     try {
       await applyExplorerMutation(payload, () => {
         hasMoved = true
       })
     } finally {
-      if (
-        hasMoved &&
-        updateReferences &&
-        workspace.currentProject() === project &&
-        !(await updateReferences())
-      )
-        warn(`Files that changed in the meantime still name “${payload.path}”.`)
+      if (hasMoved && workspace.currentProject() === project) {
+        try {
+          if (updateReferences && !(await updateReferences()))
+            failure = `Files that changed in the meantime still name “${payload.path}”.`
+        } catch (error) {
+          failure = error
+        }
+        if (failure && workspace.currentProject() === project)
+          warn(failure instanceof Error ? failure.message : String(failure))
+      }
     }
   }
 

@@ -4,6 +4,7 @@ import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
+import type { TextEdit } from 'vscode-languageserver-protocol'
 import type { WorkspaceFiles } from '~/workbench/lsp/workspaceEdits'
 import { closeEditors, connectProject, uriOf } from '../../test/codeEditor'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
@@ -94,6 +95,49 @@ it('undoes and redoes a language server rename in all its files together', async
     await documents.dispose()
   }
 })
+
+it.each([true, false])(
+  'updates imports after moving a script (also imported: %s)',
+  async imported => {
+    const { documents, callbacks, owner } = harness()
+    const { client, project, server } = await connectProject()
+    const from = 'BP/scripts/lib/grow.ts'
+    const to = 'BP/scripts/grow.ts'
+    const main = 'BP/scripts/main.ts'
+    try {
+      Object.assign(project, {
+        documentOf: callbacks.documentOf,
+        applyTextEdits: edits => callbacks.applyTextEdits!(edits, owner)
+      } satisfies Partial<WorkspaceFiles>)
+      const changes: Record<string, TextEdit[]> = {}
+      function addImport(path: string, name: string, newText: string) {
+        documents.open({ path, content: `import "${name}"`, preview: false })
+        client.hold(uriOf(path), 'typescript', callbacks.documentOf(path)!)
+        const range = {
+          start: { line: 0, character: 8 },
+          end: { line: 0, character: 8 + name.length }
+        }
+        changes[uriOf(path)] = [{ range, newText }]
+      }
+      addImport(from, './size.js', './lib/size.js')
+      if (imported) addImport(main, './lib/grow.js', './grow.js')
+      const update = client.edits.updateFileReferences(uriOf(from), uriOf(to))
+      server.answer('workspace/willRenameFiles', { changes })
+      const apply = await update
+      documents.remapPath(from, to)
+      client.dropFile(uriOf(from))
+      documents.open({ path: from, content: 'replacement', preview: false })
+      expect(await apply()).toBe(true)
+      const source = (path: string) => documents.getResource(path)!.snapshot().source
+      expect(source(from)).toBe('replacement')
+      expect(source(to)).toBe('import "./lib/size.js"')
+      if (imported) expect(source(main)).toBe('import "./grow.js"')
+    } finally {
+      closeEditors()
+      await documents.dispose()
+    }
+  }
+)
 
 it('does not open a file for an edit in a replacement project with the same id', async () => {
   const f = harness()

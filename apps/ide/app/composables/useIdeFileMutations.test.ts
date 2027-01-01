@@ -200,6 +200,16 @@ describe('shared file mutations', () => {
     )
   })
 
+  it('reports a rejected reference edit separately from a successful move', async () => {
+    const f = fixture()
+    f.updateReferences.mockRejectedValueOnce(new Error('File changed'))
+    await f.applyUserMutation({ kind: 'rename', path: 'old.ts', to: 'new.ts' })
+    expect(f.remapPath).toHaveBeenCalledWith('old.ts', 'new.ts')
+    expect(f.toast.add).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title: 'References were not updated', description: 'File changed' })
+    )
+  })
+
   it('leaves the files naming it alone when the file could not move', async () => {
     const f = fixture()
     const refused = new Error('Destination is occupied')

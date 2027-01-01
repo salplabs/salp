@@ -7,6 +7,7 @@ import {
   type Snapshot
 } from '@salplabs/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
+import { documentPathSuffix } from '../editor/documentIdentity'
 import type { IdeLanguageClient } from './ideLanguageClient'
 
 /** What the IDE does with the files of the project. Paths are relative to the project. */
@@ -30,10 +31,12 @@ export interface WorkspaceFiles {
 
 type FileStep = lsp.CreateFile | lsp.RenameFile | lsp.DeleteFile
 type Step = lsp.TextDocumentEdit | FileStep
+type Move = { from: string; to: string }
 type EditRequest = 'textDocument/rename' | 'workspace/willRenameFiles' | 'codeAction/resolve'
 
 /** The texts that the server knew when it was asked for an edit. */
-export type Texts = ReadonlyMap<string, { file: OpenDocument; snapshot: Snapshot }>
+export type Texts = ReadonlyMap<string, RequestedText | undefined>
+type RequestedText = { file: OpenDocument; snapshot: Snapshot }
 
 /** The changes of one file, once they are known to fit. */
 interface Prepared {
@@ -62,7 +65,7 @@ export class WorkspaceEdits {
 
   /** Take these at the same time as the request for an edit is made. */
   texts(): Texts {
-    const texts = new Map<string, { file: OpenDocument; snapshot: Snapshot }>()
+    const texts = new Map<string, RequestedText>()
     for (const file of this.client.documents.values())
       texts.set(file.uri, { file, snapshot: file.snapshot() })
     return texts
@@ -88,7 +91,9 @@ export class WorkspaceEdits {
       files: [{ oldUri, newUri }]
     })
     if (!result || isEmpty(result)) return async () => true
-    const apply = await this.prepareAll(result, texts)
+    const from = this.files.toProjectPath(oldUri)
+    const to = this.files.toProjectPath(newUri)
+    const apply = from && to && (await this.prepareAll(result, texts, { from, to }))
     if (!apply) throw new Error('A file that names it could not be edited.')
     return apply
   }
@@ -105,21 +110,24 @@ export class WorkspaceEdits {
   /** Returns what applies the edit, or null if it does not fit. */
   private async prepareAll(
     edit: lsp.WorkspaceEdit,
-    texts: Texts
+    texts: Texts,
+    move?: Move
   ): Promise<(() => Promise<boolean>) | null> {
     const steps = stepsOf(edit)
-    const later = new Set<string>()
+    // A rename step carries the captured text to the new URI.
+    const later = new Map<string, RequestedText | undefined>()
     const known: lsp.TextDocumentEdit[] = []
     for (const step of steps) {
       if (!('kind' in step)) {
         if (step.edits.length && !later.has(step.textDocument.uri)) known.push(step)
-      } else if (step.kind === 'create') later.add(step.uri)
-      else if (step.kind === 'rename') later.add(step.newUri)
+      } else if (step.kind === 'create') later.set(step.uri, undefined)
+      else if (step.kind === 'rename')
+        later.set(step.newUri, later.get(step.oldUri) ?? texts.get(step.oldUri))
     }
-    if (this.files.applyTextEdits && known.length > 1 && steps.every(step => !('kind' in step)))
-      return this.prepareTextPlan(known, texts)
     const prepared = await this.prepare(known, texts)
     if (!prepared) return null
+    if (this.files.applyTextEdits && known.length > 1 && steps.every(step => !('kind' in step)))
+      return () => this.applyTextPlan(prepared, move)
 
     return async () => {
       let isApplied = false
@@ -128,12 +136,10 @@ export class WorkspaceEdits {
           if (!(await this.applyFileStep(step))) return false
         } else if (step.edits.length) {
           let ready = prepared.get(step)
-          const isTracked = texts.has(step.textDocument.uri)
-          // The user can go on typing while files move. Only of the files that the server knew is
-          // it known where an edit belongs then.
-          if (!ready || (isTracked && ready.document.version !== ready.version))
+          if (!ready) ready = (await this.prepare([step], later))?.get(step)
+          else if (ready.document.version !== ready.version && texts.has(step.textDocument.uri))
             ready = (await this.prepare([step], texts))?.get(step)
-          if (!ready || !this.isCurrent(step, ready)) return false
+          if (!ready || !this.currentPath(step, ready, move)) return false
           if (!ready.document.edit({ changes: ready.changes })) return false
         }
         isApplied = true
@@ -171,18 +177,18 @@ export class WorkspaceEdits {
       if (!ready) return null
       prepared.set(step, ready)
     }
-    for (const [step, ready] of prepared) if (!this.isCurrent(step, ready)) return null
+    for (const [step, ready] of prepared) if (!this.currentPath(step, ready)) return null
     return prepared
   }
 
-  private isCurrent(step: lsp.TextDocumentEdit, { document, version }: Prepared) {
-    const path = this.files.toProjectPath(step.textDocument.uri)
-    return (
-      path !== null &&
-      this.files.documentOf(path) === document &&
-      document.version === version &&
-      document.canEdit()
-    )
+  private currentPath(step: lsp.TextDocumentEdit, { document, version }: Prepared, move?: Move) {
+    let path = this.files.toProjectPath(step.textDocument.uri)
+    if (!path || document.version !== version || !document.canEdit()) return null
+    if (move) {
+      const suffix = documentPathSuffix(path, move.from)
+      if (suffix !== null) path = move.to + suffix
+    }
+    return this.files.documentOf(path) === document ? path : null
   }
 
   /** Prepares a step for a file that is open. Returns undefined for others. */
@@ -192,7 +198,7 @@ export class WorkspaceEdits {
   ): Prepared | null | undefined {
     const file = this.client.documents.get(uri)
     const about = texts.get(uri)
-    if (file !== about?.file) return null
+    if (file && file.document !== about?.file.document) return null
     if (!about) return version == null ? undefined : null
     if (version != null && about.file.document.version !== version) return null
     return prepareIn(
@@ -212,16 +218,14 @@ export class WorkspaceEdits {
   }
 
   /** A symbol rename has one undo step even when it touches several files. */
-  private async prepareTextPlan(steps: lsp.TextDocumentEdit[], texts: Texts) {
-    const prepared = await this.prepare(steps, texts)
-    if (!prepared) return null
+  private async applyTextPlan(prepared: Map<lsp.TextDocumentEdit, Prepared>, move?: Move) {
     const byPath = new Map<string, Prepared>()
     for (const [step, ready] of prepared) {
-      const path = this.files.toProjectPath(step.textDocument.uri)
-      if (!path || byPath.has(path)) return null
+      const path = this.currentPath(step, ready, move)
+      if (!path || byPath.has(path)) return false
       byPath.set(path, ready)
     }
-    return () => this.files.applyTextEdits!(byPath)
+    return this.files.applyTextEdits!(byPath)
   }
 
   private async applyFileStep(step: FileStep): Promise<boolean> {
