@@ -2223,7 +2223,7 @@ fn file_metadata(bytes: &[u8], modified_ns: u128) -> FsMetadata {
         is_dir: false,
         len: bytes.len() as u64,
         modified_ns: Some(modified_ns),
-        changed_ns: None,
+        version: None,
     }
 }
 

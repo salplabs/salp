@@ -4,9 +4,7 @@ use salp_cache::ProjectFileState;
 use salp_fs::{FsMetadata, SharedSource};
 
 pub(crate) fn metadata_unchanged(state: &ProjectFileState, found: &FsMetadata) -> bool {
-    state.length == found.len
-        && state.changed_ns.is_some()
-        && state.changed_ns == found.change_time()
+    state.length == found.len && state.version.is_some() && state.version == found.version()
 }
 
 /// Capture a changed source without requiring a contiguous representation.
@@ -38,13 +36,14 @@ fn state(length: u64, fingerprint: String, file: Option<&FsMetadata>) -> Project
 #[cfg(test)]
 mod tests {
     use super::*;
+    use salp_fs::FileVersion;
 
     #[test]
     fn metadata_unchanged_requires_a_matching_time() {
-        let found = |modified_ns, changed_ns| FsMetadata {
+        let found = |modified_ns, version| FsMetadata {
             len: 4,
             modified_ns,
-            changed_ns,
+            version,
             ..Default::default()
         };
         let state = |file| source_state_from_bytes(b"test", Some(&file));
@@ -56,9 +55,11 @@ mod tests {
             &state(found(None, None)),
             &found(None, None)
         ));
-        // Another file with the same modification time.
-        let old = state(found(Some(99), Some(100)));
-        assert!(metadata_unchanged(&old, &found(Some(99), Some(100))));
-        assert!(!metadata_unchanged(&old, &found(Some(99), Some(101))));
+        // Other files with the same modification time.
+        let version = |time, number| found(Some(99), Some(FileVersion::new(time, number)));
+        let old = state(version(100, 1));
+        assert!(metadata_unchanged(&old, &version(100, 1)));
+        assert!(!metadata_unchanged(&old, &version(101, 1)));
+        assert!(!metadata_unchanged(&old, &version(100, 2)));
     }
 }

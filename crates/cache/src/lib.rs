@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{FsError, FsMetadata, ProjectFs};
+use salp_fs::{FileVersion, FsError, FsMetadata, ProjectFs};
 use salp_fs::{PathKey, PathMapExt};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use thiserror::Error;
@@ -52,17 +52,17 @@ pub struct ProjectFileState {
     pub fingerprint: String,
     #[serde(default)]
     pub modified_ns: Option<u128>,
-    /// [`FsMetadata::change_time`] as the contents were read. Build sessions
+    /// [`FsMetadata::version`] as the contents were read. Build sessions
     /// don't read a file again while this and its length still match.
     #[serde(default)]
-    pub changed_ns: Option<u128>,
+    pub version: Option<FileVersion>,
 }
 
 impl ProjectFileState {
     /// Take over the times of the file the contents were read from.
     pub fn set_times(&mut self, file: Option<&FsMetadata>) {
         self.modified_ns = file.and_then(|file| file.modified_ns);
-        self.changed_ns = file.and_then(FsMetadata::change_time);
+        self.version = file.and_then(FsMetadata::version);
     }
 }
 

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::export::WorldSummary;
 
 const RECORDS: &str = "salp/.local/cache/export/archives.json";
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 /// How long before a run a world file must have been written for its metadata to
 /// vouch for it, as for sources: file systems keep times as coarse as two seconds.
 const SETTLED: Duration = Duration::from_secs(2);

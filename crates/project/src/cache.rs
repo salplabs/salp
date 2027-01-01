@@ -7,7 +7,7 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::ownership::{self, Owned};
 use salp_cache::{hash, hash128, CacheCatalog};
-use salp_fs::{FsMetadata, PathKey, ProjectFs};
+use salp_fs::{FileVersion, FsMetadata, PathKey, ProjectFs};
 use salp_project_config::BuildMode;
 use serde::{Deserialize, Serialize};
 
@@ -108,8 +108,8 @@ impl CachedOutput {
 pub struct BuildCache {
     mode: BuildMode,
     entries: BTreeMap<String, CachedOutput>,
-    /// When each output had last changed ([`change_time`]) as it was read and
-    /// found to hold its entry's bytes: while size and time are unchanged, a
+    /// The version each output had ([`short_version`]) as it was read and found
+    /// to hold its entry's bytes: while size and version are unchanged, a
     /// build trusts the output without reading it. Dropped when the entry changes.
     observed: BTreeMap<String, u64>,
     /// Entries recorded or removed since the cache was last saved. They hold
@@ -783,16 +783,16 @@ impl BuildCache {
     }
 }
 
-/// [`FsMetadata::change_time`] as it is saved.
-fn change_time(metadata: &FsMetadata) -> Option<u64> {
-    u64::try_from(metadata.change_time()?).ok()
+/// [`FsMetadata::version`] as it is saved.
+fn short_version(metadata: &FsMetadata) -> Option<u64> {
+    metadata.version().map(FileVersion::short)
 }
 
 fn unchanged(found: &salp_fs::FsMetadata, len: u64, seen: u64, cutoff: u128) -> bool {
     !found.is_dir
         && found.len == len
         && found.modified_ns.is_some_and(|time| time < cutoff)
-        && change_time(found) == Some(seen)
+        && short_version(found) == Some(seen)
 }
 
 /// A timestamp must already be settled when validation starts. A slow read
@@ -823,7 +823,7 @@ impl OutputTimes {
         len: u64,
         metadata: salp_fs::FsMetadata,
     ) {
-        let Some(time) = change_time(&metadata) else {
+        let Some(time) = short_version(&metadata) else {
             return;
         };
         if self.unchanged(&metadata, len, time) {

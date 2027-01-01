@@ -29,7 +29,7 @@ pub struct OverlayReport {
     pub affects_others: bool,
 }
 
-type Stamp = (u64, Option<u128>);
+type Stamp = (u64, Option<salp_fs::FileVersion>);
 
 pub struct OverlayLint {
     analysis: Analysis,
@@ -500,7 +500,7 @@ async fn stamps<'a>(
         .zip(found.into_iter().chain(std::iter::repeat(None)))
         .map(|(path, found)| {
             let stamp = found
-                .map(|meta| (meta.len, meta.change_time()))
+                .map(|meta| (meta.len, meta.version()))
                 .unwrap_or_default();
             (path.into_string(), stamp)
         })

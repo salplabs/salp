@@ -7,7 +7,7 @@
 //! offset instead of an allocation, and copying them copies no strings.
 use crate::SourceContent;
 use camino::Utf8Path;
-use salp_fs::{canonical_path_str, is_below, is_within, FsMetadata, PathKey, PathStr};
+use salp_fs::{canonical_path_str, is_below, is_within, FileVersion, FsMetadata, PathKey, PathStr};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -232,14 +232,14 @@ impl SourcePages {
     }
 }
 
-/// File metadata with [`FsMetadata::change_time`] as its only time, and without
+/// File metadata with [`FsMetadata::version`] as its only time, and without
 /// the padding an aligned `u128` needs: 26 bytes per file instead of 48, with
-/// every timestamp bit. The spare bits of the last byte tell whether there is
+/// every bit of it. The spare bits of the last byte tell whether there is
 /// any, and whether searches look at the file.
 #[derive(Clone, Copy, Debug, Default)]
 struct Stamp {
     len: [u8; 8],
-    changed_ns: Option<[u8; 16]>,
+    version: Option<[u8; 16]>,
     flags: u8,
 }
 
@@ -251,7 +251,7 @@ impl Stamp {
     fn new(metadata: Option<FsMetadata>) -> Self {
         metadata.map_or_else(Self::default, |metadata| Self {
             len: metadata.len.to_ne_bytes(),
-            changed_ns: metadata.change_time().map(u128::to_ne_bytes),
+            version: metadata.version().map(|version| version.0.to_ne_bytes()),
             flags: Self::KNOWN | if metadata.is_dir { Self::IS_DIR } else { 0 },
         })
     }
@@ -260,7 +260,9 @@ impl Stamp {
         (self.flags & Self::KNOWN != 0).then(|| FsMetadata {
             len: u64::from_ne_bytes(self.len),
             modified_ns: None,
-            changed_ns: self.changed_ns.map(u128::from_ne_bytes),
+            version: self
+                .version
+                .map(|bytes| FileVersion(u128::from_ne_bytes(bytes))),
             is_dir: self.flags & Self::IS_DIR != 0,
         })
     }
@@ -730,12 +732,12 @@ mod tests {
 
     #[test]
     fn stamps_keep_every_bit_without_padding() {
-        for changed_ns in [None, Some(0), Some(u128::MAX)] {
+        for version in [None, Some(FileVersion(0)), Some(FileVersion(u128::MAX))] {
             let metadata = FsMetadata {
                 is_dir: true,
                 len: u64::MAX,
                 modified_ns: None,
-                changed_ns,
+                version,
             };
             let mut stamp = Stamp::new(Some(metadata.clone()));
             stamp.flags |= Stamp::SEARCHED;

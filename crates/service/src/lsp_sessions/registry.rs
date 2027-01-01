@@ -47,7 +47,7 @@ pub(super) async fn seed_stamps(
             stamps.push(SnapshotFileStamp {
                 path: file.path.clone(),
                 length: meta.len,
-                changed_ns: meta.change_time(),
+                version: meta.version(),
             });
         } else if file.source.is_empty()
             && salp_workspace::classify_workspace_path_in(path, extension_files)
