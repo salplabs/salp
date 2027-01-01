@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../../test/editors'
 import { describe, expect, it, vi } from 'vitest'
 import { EditorGroupStore, MAX_EDITOR_GROUPS } from './ideGroups'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -12,7 +13,7 @@ describe('EditorGroupStore', () => {
     'pins a dirty preview at %s admission without reactive settlement',
     kind => {
       const dirty = new Set<string>()
-      const groups = new EditorGroupStore({ isDirtyNow: id => dirty.has(id) })
+      const groups = new EditorGroupStore(editorCatalog().tabs, { isDirtyNow: id => dirty.has(id) })
       const original = groups.openTab(createFileTab({ path: 'edited.ts' })).tab
       dirty.add(original.id)
       const next =
@@ -32,7 +33,7 @@ describe('EditorGroupStore', () => {
   it.each(['file', 'media', 'editor'] as const)(
     'opens and reuses background %s previews without selecting or replacing the active preview',
     async kind => {
-      const groups = new EditorGroupStore()
+      const groups = new EditorGroupStore(editorCatalog().tabs)
       const visible = groups.openTab(createFileTab({ path: 'visible.ts' })).tab
       const changed = vi.fn()
       const owner = createLifetime()
@@ -74,7 +75,7 @@ describe('EditorGroupStore', () => {
   )
 
   it('reuses source editors across panes in the background without changing focus or recent member order', async () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const left = groups.getFocusedGroupId()
     const first = groups.openTab(createFileTab({ path: 'one', preview: false }), undefined, {
       source: 'workspace'
@@ -118,7 +119,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('reuses an agent thread tab and keeps its title in step', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const first = groups.openTab(createAgentTab({ threadId: 'thread-1', title: 'New thread' })).tab
     const again = groups.openTab(
       createAgentTab({ threadId: 'thread-1', title: 'Where do cows spawn?' })
@@ -134,7 +135,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('opens agent reviews as one preview tab per thread that switches file in place', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const preview = groups.openTab(createFileTab({ path: 'preview.ts' })).tab
     const first = groups.openTab(
       createAgentReviewTab({ threadId: 'thread-1', file: 'BP/entities/cow.json' })
@@ -158,7 +159,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('opens file tabs in the focused group with per-group preview replacement', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'a.ts' }
     const b = { path: 'b.ts' }
 
@@ -173,7 +174,7 @@ describe('EditorGroupStore', () => {
   it.each(['file', 'audio', 'diff', 'editor'] as const)(
     'removes temporary tab-group membership when a %s preview replaces its members',
     kind => {
-      const groups = new EditorGroupStore()
+      const groups = new EditorGroupStore(editorCatalog().tabs)
       const first = groups.openTab(createFileTab({ path: 'a.ts', preview: false })).tab
       const second = groups.openTab(createFileTab({ path: 'b.ts', preview: false })).tab
       groups.tabGroups.merge(first.id, second.id)
@@ -201,7 +202,7 @@ describe('EditorGroupStore', () => {
   )
 
   it('keeps pinned tabs when opening a new preview', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'a.ts' }
     const b = { path: 'b.ts' }
 
@@ -218,7 +219,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('pins and unpins an individual tab without replacing it', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const file = { path: 'a.ts' }
     const tab = groups.openTab(createFileTab({ path: file.path, preview: true })).tab
 
@@ -230,7 +231,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('opens temporary diff previews and refreshes the active preview', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const first = groups.openTab(
       createDiffTab({
         path: 'BP/entities/cow.json',
@@ -278,7 +279,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('does not split when the focused group has only one tab', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'a.ts' }
     groups.openTab(createFileTab({ path: a.path, preview: false }))
 
@@ -288,7 +289,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('splits by moving the active tab into a new group', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'a.ts' }
     const b = { path: 'b.ts' }
     groups.openTab(createFileTab({ path: a.path, preview: false }))
@@ -303,7 +304,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('splits right up to the max group count', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const paths = ['a.ts', 'b.ts', 'c.ts', 'd.ts']
     for (const path of paths) {
       const doc = { path }
@@ -322,7 +323,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('moves tabs between groups and collapses empty groups', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'a.ts' }
     const b = { path: 'b.ts' }
     groups.openTab(createFileTab({ path: a.path, preview: false }))
@@ -340,7 +341,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('knows no tab of a file once its only tab closes', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'a.ts' }
     const b = { path: 'b.ts' }
     groups.openTab(createFileTab({ path: a.path, preview: false }))
@@ -354,7 +355,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('activates an existing tab in the focused group instead of duplicating', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'a.ts' }
     const b = { path: 'b.ts' }
     const tabA = groups.openTab(createFileTab({ path: a.path, preview: false })).tab
@@ -367,7 +368,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('keeps case-distinct authored files separate', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const upper = groups.openTab(createFileTab({ path: 'BP/A.json', preview: false })).tab
     const lower = groups.openTab(createFileTab({ path: 'BP/a.json', preview: false })).tab
     expect(upper.id).not.toBe(lower.id)
@@ -376,7 +377,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('finds and reuses file tabs through equivalent paths', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const first = groups.openTab(
       createFileTab({ path: 'BP\\entities\\Cow.json', preview: false })
     ).tab
@@ -395,7 +396,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('reorders tabs within a group by index', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'a.ts' }
     const b = { path: 'b.ts' }
     const c = { path: 'c.ts' }
@@ -413,7 +414,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('moves a tab into another group at a specific index', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'a.ts' }
     const b = { path: 'b.ts' }
     const c = { path: 'c.ts' }
@@ -434,7 +435,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('splits a tab beside a group and rejects sole-tab same-group no-ops', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'a.ts' }
     const b = { path: 'b.ts' }
     const tabA = groups.openTab(createFileTab({ path: a.path, preview: false })).tab
@@ -454,7 +455,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('creates an empty focused group beside another for explorer splits', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'a.ts' }
     groups.openTab(createFileTab({ path: a.path, preview: false }))
     const leftId = groups.getFocusedGroupId()
@@ -473,7 +474,7 @@ describe('EditorGroupStore', () => {
   })
 
   it('remaps tab paths for file and folder renames', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const a = { path: 'src/a.ts' }
     const b = { path: 'src/nested/b.ts' }
     groups.openTab(createFileTab({ path: a.path, preview: false }))
@@ -493,7 +494,7 @@ describe('EditorGroupStore', () => {
 })
 
 it('admits immediate command queries while native publication replaces the focused group', async () => {
-  const groups = new EditorGroupStore()
+  const groups = new EditorGroupStore(editorCatalog().tabs)
   const tab = groups.openTab(createFileTab({ path: 'one.json' })).tab
   const retiredId = groups.getFocusedGroupId()
   const observed: Array<string | undefined> = []
@@ -524,7 +525,7 @@ it('admits immediate command queries while native publication replaces the focus
 })
 
 it('defers only new tabs in the target pane and keeps canonical queries and other panes live', async () => {
-  const store = new EditorGroupStore()
+  const store = new EditorGroupStore(editorCatalog().tabs)
   const original = store.openTab(createFileTab({ path: 'original.txt', preview: false })).tab
   const pane = store.getFocusedGroupId()
   const other = store.createGroupBeside(pane, 'after')!
@@ -552,7 +553,7 @@ it('defers only new tabs in the target pane and keeps canonical queries and othe
 })
 
 it('publishes only when the focused pane or a pin changes', async () => {
-  const groups = new EditorGroupStore()
+  const groups = new EditorGroupStore(editorCatalog().tabs)
   const { tab, groupId } = groups.openTab(createFileTab({ path: 'a.ts' }))
   await settledTick()
   const before = groups.read()
@@ -569,7 +570,7 @@ it('publishes only when the focused pane or a pin changes', async () => {
 })
 
 it('publishes the same tabs and groups again until they change', async () => {
-  const groups = new EditorGroupStore()
+  const groups = new EditorGroupStore(editorCatalog().tabs)
   const { tab: first, groupId } = groups.openTab(createFileTab({ path: 'a.ts', preview: false }))
   const { tab: second } = groups.openTab(createFileTab({ path: 'b.ts', preview: false }))
   await settledTick()
@@ -590,7 +591,7 @@ it('publishes the same tabs and groups again until they change', async () => {
 
 it('pins the entire preview group when its last member has an unpublished edit', () => {
   const dirty = new Set<string>()
-  const groups = new EditorGroupStore({ isDirtyNow: id => dirty.has(id) })
+  const groups = new EditorGroupStore(editorCatalog().tabs, { isDirtyNow: id => dirty.has(id) })
   const a = groups.openTab(createFileTab({ path: 'a.ts', preview: false })).tab
   const b = groups.openTab(createFileTab({ path: 'b.ts', preview: false })).tab
   groups.tabGroups.merge(b.id, a.id)

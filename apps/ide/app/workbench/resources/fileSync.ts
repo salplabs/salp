@@ -28,7 +28,7 @@ type FileContents<C> = {
   read(): Promise<DiskRead<C>>
   /** Like `read`, but also reverts the files that belong to this one. */
   revert?(kept?: KeptFiles): Promise<DiskRead<C>>
-  write?(contents: C, hasNewerEdits: () => boolean): Promise<SaveResult<C>>
+  write?(contents: C, hasNewerEdits: () => boolean): SaveResult<C>
   /** The file holds the draft, encoded as `contents`. */
   saved?(contents: C): void
   publishOverlay(contents: C, dirty: boolean): Promise<void>
@@ -262,9 +262,10 @@ export function createFileSync<C>(
     isSaving = true
     contents.publish()
     try {
-      const result = await contents.write(draft, hasNewerEdits)
+      const save = contents.write(draft, hasNewerEdits)
+      const result = await save.onDisk
       if (lifecycle.isDisposed()) {
-        if (result.kind === 'written') await result.published
+        if (result.kind === 'written') await save.published
         return false
       }
       if (result.kind === 'conflict') {
@@ -275,7 +276,7 @@ export function createFileSync<C>(
       setDisk(draft, false)
       attempts = []
       contents.publish()
-      await result.published
+      await save.published
       if (!lifecycle.isOpen() || conflict) return false
       isRecovered = false
       markSaved()

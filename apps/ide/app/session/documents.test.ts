@@ -1,7 +1,7 @@
 import { createProjectLifetime } from '~/project/projectOperation'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { createLifetime } from '~/shared/owner'
 import { useSavedTabGroups } from '~/workbench/tabs/useSavedTabGroups'
 import { createSavedGroups } from './documents'

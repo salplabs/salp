@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../test/editors'
 import { editorServices } from '../../test/editorServices'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { savesText } from '../../test/savedFiles'
@@ -13,11 +14,7 @@ import { classifyBedrockFile } from '@salplabs/ide-runtime/browser'
 import { createOpenedFileStore, type OpenedFile } from './openedFiles'
 import { filesFromDrop } from './browserOpenedFiles'
 import { listenFileLaunch, pickOpenedFiles } from './fileLaunch'
-import { createIdeDocuments } from './useIdeDocuments'
-import {
-  createEditorDefinitionRegistry,
-  workbenchSessionDefinitions
-} from '../../test/editorRegistry'
+import { createIdeDocuments } from '../../test/workspace'
 import { useIdeFileIntake } from './useIdeFileIntake'
 
 vi.mock('@salplabs/ide-runtime/browser', async original => ({
@@ -63,7 +60,7 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
   } as unknown as OpenedProject
   const project = createTestProjectWorkspace(hasProject ? opened : null)
   if (hasProject) documents.startProject(opened)
-  const files = createOpenedFileStore()
+  const files = createOpenedFileStore(editorCatalog().tabs)
   const imported = vi.fn()
   const workspace = {
     ...project,
@@ -75,7 +72,9 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
       return null
     })
   }
-  const open = vi.fn(async (_path: string) => {})
+  const open = vi.fn(async (path: string) => {
+    if (files.isLoose(path)) documents.open({ path, content: 'text', preview: false })
+  })
   const changed = vi.fn(async () => {})
   const refresh = vi.fn(async () => {})
   const add = vi.fn()
@@ -144,6 +143,14 @@ it('releases native grants after intake unless a tab still needs them', async ()
   f.files.retainShown(new Set([path]))
   f.files.retainShown(new Set())
   expect(original.release).toHaveBeenCalledOnce()
+})
+
+it('forgets a picked browser file that could not be opened', async () => {
+  const f = setup()
+  f.open.mockImplementation(async () => {})
+  vi.mocked(pickOpenedFiles).mockResolvedValueOnce([file('failed.txt')])
+  await f.intake.pick()
+  expect(f.files.list()).toEqual([])
 })
 
 it('releases picks abandoned while waiting for the workspace', async () => {
@@ -359,6 +366,7 @@ it('opens an external file standalone while a project is active', async () => {
 
 it('opens the imported copy when no tab is left to adopt', async () => {
   const f = setup()
+  f.open.mockImplementation(async () => {})
   const input = file('external.json')
   await f.intake.accept([input])
   const opened = f.open.mock.calls[0]![0]
@@ -388,7 +396,6 @@ it('keeps the adopted tab session and its unsaved edits, then saves into the pro
       })
     })
   )
-  f.documents.tabHost.configureRegistry(createEditorDefinitionRegistry(workbenchSessionDefinitions))
   const { tab } = f.documents.open({ path: opened, content: '{"value":1}', preview: false })
   const session = f.documents.tabHost.acquire(tab)
   const resource = f.documents.getResource(opened)!

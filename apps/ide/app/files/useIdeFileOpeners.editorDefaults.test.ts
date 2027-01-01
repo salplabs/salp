@@ -2,7 +2,7 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createMemo } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { openingEditor, replaceEditors } from '../../test/editors'
-import { createIdeDocuments } from './useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { useIdeFileOpeners } from './useIdeFileOpeners'
 import { resetPreference, updatePreference } from '~/settings/idePreferences'
 

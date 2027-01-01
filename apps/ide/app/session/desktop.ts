@@ -29,7 +29,8 @@ export function createDesktopClose(
   const { closing, toast } = options
   const requestClose = createNativeCloseHandler({
     flush: closing.flushEdits,
-    confirm: () => closing.confirmLeave('Quit Salp IDE', 'Save your changes before quitting?'),
+    confirm: quit =>
+      closing.confirmLeave('Quit Salp IDE', 'Save your changes before quitting?', quit),
     setVisible: host.setNativeWindowVisible,
     async close() {
       await options.clear()
@@ -44,8 +45,8 @@ export function createDesktopClose(
       })
   })
   // Unlike quitting, installing an update asks before flushing the panes.
-  const prepareRestart = () =>
-    closing.confirmLeave('Update Salp IDE', 'Save your changes before restarting?', true)
+  const prepareRestart: NativeUpdaterOptions['prepareRestart'] = install =>
+    closing.confirmLeave('Update Salp IDE', 'Save your changes before restarting?', install, true)
   return { requestClose, prepareRestart }
 }
 

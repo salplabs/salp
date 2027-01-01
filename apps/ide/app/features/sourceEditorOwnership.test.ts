@@ -1,6 +1,5 @@
-import { editorCatalog } from '../../test/editors'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { flowFileOpeners } from '~/features/flow/flowFileOpeners'
 import { dialogueEditor } from '~/features/dialogue/ui/definition'
 import { jsonFormFileOpeners } from '~/features/json-form/jsonFormFileOpeners'
@@ -43,7 +42,6 @@ describe('feature-owned source editors', () => {
     'shares canonical source and history with text through the %s contribution',
     async (kind, opener) => {
       const f = fixture()
-      f.documents.tabHost.configureRegistry(editorCatalog())
       const path = 'BP/dialogue/example.json'
       const text = f.documents.open({ path, content: '{"scenes":[]}', preview: false })
       const source = f.documents.getResource(path)!

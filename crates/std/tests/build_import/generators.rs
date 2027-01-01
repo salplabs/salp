@@ -582,7 +582,7 @@ async fn start_js_generator(source: &Arc<MemFs>) -> (Arc<MemFs>, BuiltinPipeline
 }
 
 #[tokio::test]
-async fn a_dependency_added_earlier_in_the_same_rebuild_stays_a_dependency() {
+async fn a_helper_added_with_its_generator_builds_like_a_fresh_start() {
     let generator = Utf8Path::new("BP/scripts/generate.gen.js");
     let helper = Utf8Path::new("BP/scripts/helper.js");
     let source = Arc::new(MemFs::with_files([(generator.as_str(), INITIAL_GENERATOR)]));
@@ -595,20 +595,17 @@ async fn a_dependency_added_earlier_in_the_same_rebuild_stays_a_dependency() {
         .write(generator, generator_importing("./helper.js").as_bytes())
         .await
         .unwrap();
-    // The generator loads first and adds the helper as its dependency; the
-    // helper's own event must not turn it into an emitted passthrough file.
     let result = session
         .rebuild(&[generator.to_path_buf(), helper.to_path_buf()], &pipeline)
         .await
         .unwrap();
     assert!(result.delta.incremental);
     assert!(result.delta.changed.contains_path(helper));
-    let files = output.walk_files(Utf8Path::new("out")).await.unwrap();
-    assert!(
-        !files
-            .iter()
-            .any(|file| file.as_str().ends_with("helper.js")),
-        "{files:?}"
+    let (fresh, _, _) = start_js_generator(&source).await;
+    let out = Utf8Path::new("out");
+    assert_eq!(
+        output.walk_files(out).await.unwrap(),
+        fresh.walk_files(out).await.unwrap()
     );
 }
 

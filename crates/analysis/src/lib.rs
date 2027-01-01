@@ -31,6 +31,8 @@ mod mcfunction;
 mod molang_arguments;
 mod molang_variables;
 mod navigation;
+mod open_documents;
+pub use open_documents::{DocumentChanges, DocumentEvent, DocumentSave, OpenDocuments};
 mod project;
 pub mod queries;
 mod render_controller_names;

@@ -187,7 +187,7 @@ pub(crate) fn proven(found: &FsMetadata, length: u64, version: FileVersion) -> b
 /// The pack sources `host` read, when every one of them can be trusted by metadata.
 #[cfg(not(target_arch = "wasm32"))]
 fn trusted_inputs(host: &BuildHost) -> Option<Vec<TrustedInput>> {
-    host.record.permit()?;
+    host.record.published().then_some(())?;
     let read_started_ns = host.record.inputs().read_started_ns?;
     if host.record.inputs().view.has_overlays() {
         return None;

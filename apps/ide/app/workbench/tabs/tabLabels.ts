@@ -4,12 +4,12 @@ import { sectionsOf, type TabGroupSection } from './tabGroups'
 import { keepUnchanged } from '~/shared/publication'
 import type { IdeTab } from './ideTabs'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { isEditableTab, tabIcon as definedIcon, tabTitlePrefix } from './tabs'
 import { useFeatureTabNavigation } from './useFeatureTabNavigation'
 import type { EditorGroupInput } from '~/workbench/editor/groupInput'
 
 export function createTabLabels(props: EditorGroupInput) {
   const featureNavigation = useFeatureTabNavigation({
+    descriptions: props.tabHost.editors.tabs,
     tabs: () => props.tabs,
     tabsNow: () => props.store.listTabs(),
     groupId: () => props.group.id,
@@ -52,7 +52,7 @@ export function createTabLabels(props: EditorGroupInput) {
         featureNavigation.appearance(tab) ?? fileIcon(featureNavigation.path(tab))
       return { name: icon, color }
     }
-    return { name: definedIcon(tab) }
+    return { name: props.tabHost.editors.tabs.tabIcon(tab) }
   }
 
   function tabLabel(tab: IdeTab) {
@@ -65,7 +65,7 @@ export function createTabLabels(props: EditorGroupInput) {
 
   function tabKind(tab: IdeTab): string | undefined {
     const group = tabGroup(tab)
-    const prefix = tabTitlePrefix(tab)
+    const prefix = props.tabHost.editors.tabs.tabTitlePrefix(tab)
     return (!group || group.expanded) && prefix && tab.title.startsWith(`${prefix} · `)
       ? prefix
       : undefined
@@ -80,7 +80,7 @@ export function createTabLabels(props: EditorGroupInput) {
   }
 
   function tabDirty(tab: IdeTab): boolean {
-    if (!isEditableTab(tab)) return false
+    if (!props.tabHost.editors.tabs.isEditableTab(tab)) return false
     const group = tabGroup(tab)
     return (group && !group.expanded ? group.tabIds : [tab.id]).some(id =>
       props.tabHost.isDirty(id)

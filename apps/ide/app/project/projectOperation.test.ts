@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { captureProjectOperation, StaleProjectOperation } from './projectOperation'
 
 const workspaces: ReturnType<typeof createIdeDocuments>[] = []

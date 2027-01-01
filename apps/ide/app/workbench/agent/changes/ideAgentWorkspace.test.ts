@@ -2,7 +2,7 @@ import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 
 import { expect, it, vi } from 'vite-plus/test'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../../test/workspace'
 import { captureProjectOperation } from '~/project/projectOperation'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createIdeAgentWorkspace } from './ideAgentWorkspace'

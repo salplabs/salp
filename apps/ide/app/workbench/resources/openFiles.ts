@@ -98,6 +98,11 @@ export class OpenFiles {
 
   private unindex(entry: Entry): void {
     const key = normalizeDocumentPath(entry.path)
-    if (this.byPath.get(key) === entry) this.byPath.delete(key)
+    if (this.byPath.get(key) !== entry) return
+    this.byPath.delete(key)
+    if (this.entries.size <= this.byPath.size) return
+    for (const other of this.entries)
+      if (other !== entry && normalizeDocumentPath(other.path) === key)
+        return void this.byPath.set(key, other)
   }
 }

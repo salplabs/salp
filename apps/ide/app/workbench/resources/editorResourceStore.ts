@@ -1,3 +1,4 @@
+import type { PathMove } from '~/workbench/editor/studioFiles'
 import { createMemo, createSignal, onCleanup, runWithOwner, type Accessor } from '@solidjs/signals'
 import { createKeySet, type KeySet } from '@salplabs/ui/key-set'
 import { createLifetime, type Lifetime } from '~/shared/owner'
@@ -241,10 +242,18 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   }
 
   /** A file or folder was renamed. Fails if that would give a file two documents. */
-  moveFiles(from: string, to: string, adoptReadonly = false): void {
-    this.assertCanMove(from, to)
-    this.files.move(from, to, adoptReadonly)
-    for (const resource of this.list()) resource.filesMoved?.(from, to)
+  moveFiles(
+    from: string,
+    to: string,
+    adoptReadonly = false,
+    companions: readonly PathMove[] = []
+  ): void {
+    const pairs: PathMove[] = [[from, to], ...companions]
+    for (const [source, target] of pairs) this.assertCanMove(source, target)
+    for (const [source, target] of pairs)
+      this.files.move(source, target, adoptReadonly && source === from)
+    for (const resource of this.list())
+      for (const [source, target] of pairs) resource.filesMoved?.(source, target)
     this.changed()
   }
 

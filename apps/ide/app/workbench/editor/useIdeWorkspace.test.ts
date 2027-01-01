@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../../test/editors'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
@@ -8,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createEffect, createMemo } from '@solidjs/signals'
 import { whenSettled as settledTick } from '~/shared/settled'
 import { createLifetime } from '~/shared/owner'
-import { useIdeWorkspace } from './useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { createDocumentResource } from '~/workbench/resources/editorResources'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { TabHost } from './tabHost'
@@ -347,7 +348,7 @@ describe('useIdeWorkspace', () => {
   })
   it('uses the injected TabHost resource lifetime instead of creating a document store', () => {
     const resources = new EditorResourceRegistry()
-    const workspace = useIdeWorkspace([], { tabHost: new TabHost({ resources }) })
+    const workspace = useIdeWorkspace([], { tabHost: new TabHost(editorCatalog(), { resources }) })
 
     workspace.openInBackground({ path: 'src/a.ts', content: 'a' })
 
@@ -421,7 +422,7 @@ describe('useIdeWorkspace', () => {
   })
 
   it('does not make a dirty tab temporary again', () => {
-    const host = new TabHost()
+    const host = new TabHost(editorCatalog())
     const workspace = useIdeWorkspace([], { tabHost: host })
     const opened = workspace.open({ path: 'a.ts', content: 'a', preview: true })
     workspace.pinTab(opened.tab.id)
@@ -545,7 +546,7 @@ describe('useIdeWorkspace', () => {
 
   describe('what is unsaved', () => {
     async function twoViews() {
-      const host = new TabHost({ registry: createEditorDefinitionRegistry() })
+      const host = new TabHost(createEditorDefinitionRegistry())
       const workspace = useIdeWorkspace([], { tabHost: host })
       const text = workspace.open({ path: 'BP/a.json', content: '{}', preview: false })
       const visual = workspace.openSourceEditor({ path: 'BP/a.json', content: '{}' }, document =>
@@ -694,7 +695,7 @@ describe('useIdeWorkspace', () => {
     }
     const openText = (path: string) => {
       const registry = createEditorDefinitionRegistry()
-      const workspace = useIdeWorkspace([], { tabHost: new TabHost({ registry }) })
+      const workspace = useIdeWorkspace([], { tabHost: new TabHost(registry) })
       const show = (path: string, content: string) =>
         workspace.open({ path, content, preview: false }).tab
       const tab = show(path, 'some long text')
@@ -988,7 +989,7 @@ describe('useIdeWorkspace', () => {
   })
 
   it('installs a usable fresh activation even when tab-host cleanup fails', async () => {
-    const host = new TabHost()
+    const host = new TabHost(editorCatalog())
     const workspace = useIdeWorkspace([], { tabHost: host })
     const first = workspace.controller
     const failure = new Error('resource cleanup failed')

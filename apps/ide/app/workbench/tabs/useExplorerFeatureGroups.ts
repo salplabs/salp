@@ -6,7 +6,6 @@ import type { FeatureGroupView } from './featureGroups'
 import type { ProjectLifetime } from '~/project/projectOperation'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { FeatureTabProject } from './featureTabProject'
-import { portableTab } from './editorTabRecovery'
 import { openSavedTabView } from './savedTabViews'
 
 /** Explorer admission uses the same lazy graph, resource owners and view reconstruction as tab navigation. */
@@ -139,7 +138,7 @@ export function useExplorerFeatureGroups(options: {
         if (!source || !pane) return
         // Existing membership and foreign panes keep their own view lifecycles.
         if (documents.tabGroups.groupForTab(anchorId) || !pane.tabIds.includes(anchorId)) {
-          const descriptor = portableTab(source)
+          const descriptor = documents.editors.tabs.portableTab(source)
           anchorId = await operation.run(() =>
             openSavedTabView(
               {

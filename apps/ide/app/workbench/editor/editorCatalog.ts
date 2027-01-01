@@ -1,9 +1,10 @@
+import { describeTabs } from '~/workbench/tabs/tabs'
 import type { EditorFileCategory } from '~/files/editorDefaults'
 import type { FileOpenTarget } from '@salplabs/ide-core'
 import { canOpen, type FileOpenerDefinition } from '~/files/fileOpeners'
 import type { IdeActionGroup } from '~/shell/actions/actions'
 import type { EditorDefinition, EditorParts } from './defineEditor'
-import type { EditorDefinitionRegistry, SessionDefinition } from './editorDefinitions'
+import type { SessionDefinition } from './editorDefinitions'
 import type { EditorRecoveryDraft } from '~/workbench/tabs/editorTabRecovery'
 import type { IdeTab } from '~/workbench/tabs/ideTabs'
 
@@ -11,7 +12,8 @@ import type { IdeTab } from '~/workbench/tabs/ideTabs'
 type CatalogOpener = FileOpenerDefinition & { editorKind: IdeTab['kind'] }
 
 /** All editors of the app. Those with `load` have their sessions and panes once they are loaded. */
-export class EditorCatalog implements EditorDefinitionRegistry {
+export class EditorCatalog {
+  readonly tabs = describeTabs(kind => this.byKind.get(kind)?.tab)
   readonly categories: readonly EditorFileCategory[]
   readonly openers: readonly CatalogOpener[]
   private readonly byKind: ReadonlyMap<string, EditorDefinition>
@@ -19,6 +21,7 @@ export class EditorCatalog implements EditorDefinitionRegistry {
   private readonly loaded = new Map<string, EditorParts>()
 
   constructor(readonly definitions: readonly EditorDefinition[]) {
+    this.definitions = Object.isFrozen(definitions) ? definitions : Object.freeze([...definitions])
     this.byKind = new Map(definitions.map(editor => [editor.kind, editor]))
     for (const { kind, parts } of definitions) if (parts) this.loaded.set(kind, parts)
     this.categories = definitions

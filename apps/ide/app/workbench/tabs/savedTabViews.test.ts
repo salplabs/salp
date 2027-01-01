@@ -3,7 +3,7 @@ import { createEffect, createRoot } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { TabHost } from '~/workbench/editor/tabHost'
 import {
   createEditorDefinitionRegistry,
@@ -22,12 +22,12 @@ afterEach(async () => {
 })
 function setup() {
   const documents = useIdeWorkspace([], {
-    tabHost: new TabHost({
-      registry: createEditorDefinitionRegistry([
+    tabHost: new TabHost(
+      createEditorDefinitionRegistry([
         ...workbenchSessionDefinitions,
         featureCompositeProbeDefinition
       ])
-    })
+    )
   })
   const readText = vi.fn(async () => 'disk source')
   const project = {

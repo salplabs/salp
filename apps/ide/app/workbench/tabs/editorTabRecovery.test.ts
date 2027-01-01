@@ -1,13 +1,7 @@
 import { editorCatalog } from '../../../test/editors'
 import { describe, expect, it } from 'vitest'
 import { installEditor } from '../../../test/editors'
-import {
-  isRecoveryPath,
-  isRestorable,
-  needsFile,
-  portableTab,
-  restoredTab
-} from './editorTabRecovery'
+import { isRecoveryPath, needsFile } from './editorTabRecovery'
 import { createDiffTab, createFileTab, createMediaTab, type IdeTabBase } from './ideTabs'
 
 interface RecoveryProbeTab extends IdeTabBase {
@@ -59,17 +53,29 @@ const stored = {
 describe('stored tabs', () => {
   it('opens a tab again with what its editor needs, and with nothing else that was stored', () => {
     expect(
-      restoredTab({ ...stored, readonly: true, lifecycle: {}, objectUrl: 'blob:old' })
+      editorCatalog().tabs.restoredTab({
+        ...stored,
+        readonly: true,
+        lifecycle: {},
+        objectUrl: 'blob:old'
+      })
     ).toEqual({ ...stored, mode: 'view', readonly: true })
-    expect(restoredTab({ ...stored, title: 1, preview: 'yes' })).toMatchObject({
-      title: 'Probe',
-      preview: false
-    })
+    expect(editorCatalog().tabs.restoredTab({ ...stored, title: 1, preview: 'yes' })).toMatchObject(
+      {
+        title: 'Probe',
+        preview: false
+      }
+    )
   })
 
   it('opens a file as a tab that edits its document', () => {
     expect(
-      restoredTab({ kind: 'file', id: 'saved', path: 'BP/demo.json', sourceDocument: true })
+      editorCatalog().tabs.restoredTab({
+        kind: 'file',
+        id: 'saved',
+        path: 'BP/demo.json',
+        sourceDocument: true
+      })
     ).toEqual({
       kind: 'file',
       id: 'saved',
@@ -87,33 +93,39 @@ describe('stored tabs', () => {
     ['no id', { id: '' }],
     ['a field that the editor refuses', { metadataPath: '../index.json' }]
   ])('opens nothing for %s', (_reason, change) => {
-    expect(restoredTab({ ...stored, ...change })).toBeNull()
+    expect(editorCatalog().tabs.restoredTab({ ...stored, ...change })).toBeNull()
   })
 
   it.each(['../secret', '/root/file', '\\server\\file', 'C:\\file', 'a/../b', 'a\0b', ''])(
     'opens nothing for the path %j',
     path => {
       expect(isRecoveryPath(path)).toBe(false)
-      expect(restoredTab({ ...stored, path })).toBeNull()
+      expect(editorCatalog().tabs.restoredTab({ ...stored, path })).toBeNull()
     }
   )
 
   it('allows an empty path only for tabs that never have a file', () => {
-    expect(restoredTab({ kind: 'create-feature', id: 'new', path: '' })).toMatchObject({ path: '' })
-    expect(restoredTab({ kind: 'file', id: 'new', path: '' })).toBeNull()
+    expect(
+      editorCatalog().tabs.restoredTab({ kind: 'create-feature', id: 'new', path: '' })
+    ).toMatchObject({ path: '' })
+    expect(editorCatalog().tabs.restoredTab({ kind: 'file', id: 'new', path: '' })).toBeNull()
   })
 
   it('keeps the place in a tab group only if it is valid', () => {
-    expect(restoredTab({ ...stored, groupMemberPath: 'a.json' })).toMatchObject({
+    expect(
+      editorCatalog().tabs.restoredTab({ ...stored, groupMemberPath: 'a.json' })
+    ).toMatchObject({
       groupMemberPath: 'a.json'
     })
     for (const groupMemberPath of [null, {}, [], '', '../outside', '/absolute'])
-      expect(restoredTab({ ...stored, groupMemberPath })).not.toHaveProperty('groupMemberPath')
+      expect(editorCatalog().tabs.restoredTab({ ...stored, groupMemberPath })).not.toHaveProperty(
+        'groupMemberPath'
+      )
   })
 
   it('keeps of a tab in a saved group what makes it this view', () => {
     const tab = createProbeTab({ id: 'a', path: stored.path, readonly: true })
-    expect(portableTab(tab)).toEqual({
+    expect(editorCatalog().tabs.portableTab(tab)).toEqual({
       mode: 'view',
       metadataPath: 'metadata/index.json',
       extra: 1,
@@ -122,9 +134,11 @@ describe('stored tabs', () => {
       readonly: true
     })
     const diff = createDiffTab({ path: 'a.txt', patch: '', staged: false })
-    expect(isRestorable(tab)).toBe(true)
-    expect(isRestorable(diff)).toBe(false)
-    expect(() => portableTab(diff)).toThrow('The diff view cannot be saved in a tab group.')
+    expect(editorCatalog().tabs.isRestorable(tab)).toBe(true)
+    expect(editorCatalog().tabs.isRestorable(diff)).toBe(false)
+    expect(() => editorCatalog().tabs.portableTab(diff)).toThrow(
+      'The diff view cannot be saved in a tab group.'
+    )
   })
 
   it('opens unsaved work without a tab in the first editor that takes it', () => {

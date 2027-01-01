@@ -122,14 +122,24 @@ pub(crate) async fn handle<H: Host>(
         LanguageRequest::PollDiagnostics(req) => service
             .state
             .languages
-            .poll(req.session_id, req.force.unwrap_or(false))
+            .messages(
+                &service.host,
+                req.session_id,
+                crate::lsp_sessions::MessagePoll::Once {
+                    force: req.force.unwrap_or(false),
+                },
+            )
             .await
             .map(LanguageResponse::Diagnostics),
         #[cfg(feature = "language")]
         LanguageRequest::AwaitMessages(req) => service
             .state
             .languages
-            .await_messages(&service.host, req.session_id)
+            .messages(
+                &service.host,
+                req.session_id,
+                crate::lsp_sessions::MessagePoll::Wait,
+            )
             .await
             .map(LanguageResponse::Messages),
         #[cfg(all(feature = "language", not(target_arch = "wasm32")))]

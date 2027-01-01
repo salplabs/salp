@@ -19,12 +19,9 @@ import {
   type IdeTab,
   type IdeSourceDocumentTab
 } from '~/workbench/tabs/ideTabs'
-import type { TabStateStore } from '~/workbench/tabs/tabState'
 import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
 import { studioFileMoves, type PathMove } from './studioFiles'
-import { createWindowEditors } from './windowEditors'
-import { TabHost } from './tabHost'
-import { followsFile } from '~/workbench/tabs/tabs'
+import type { TabHost } from './tabHost'
 import { flushResourceWork, hasRunningWorkNow } from '~/workbench/resources/resourcePendingWork'
 import { isUnsavedNow, type UnsavedScope } from '~/workbench/recovery/unsavedWork'
 
@@ -32,31 +29,22 @@ import { isUnsavedNow, type UnsavedScope } from '~/workbench/recovery/unsavedWor
 export type ProjectController = WorkspaceController<OpenedProject>
 
 export type EditorDocuments = Omit<
-  ReturnType<typeof useIdeWorkspace>,
+  ReturnType<typeof createEditorWorkspace>['documents'],
   'startProject' | 'disposeActivation'
 >
 
 type IdeWorkspaceOptions = {
   openedFiles?: Pick<OpenedFileStore, 'clear'>
   clearClipboards?(): void
-  tabState?: TabStateStore
-  tabHost?: TabHost
 }
 
 /**
  * Opens and closes files and their tabs. The registry (`resources`) owns the files, `groupStore`
  * the tabs and their order, and `tabHost` the editors of the tabs.
  */
-export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWorkspaceOptions) {
-  const { documents } = createEditorWorkspace(options)
-  if (initial) for (const input of initial) documents.open(input)
-  return documents
-}
-
-export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
-  const editors = createWindowEditors()
-  const tabHost = options?.tabHost ?? new TabHost({ state: options?.tabState, registry: editors })
-  const groups = new EditorGroupStore(tabHost)
+export function createEditorWorkspace(tabHost: TabHost, options?: IdeWorkspaceOptions) {
+  const { editors } = tabHost
+  const groups = new EditorGroupStore(editors.tabs, tabHost)
   tabHost.configureTabs(() => groups.listTabs(), groups)
   const tabState = tabHost.state
   const { resources, unsavedWork } = tabHost
@@ -272,7 +260,7 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     const isUndecided = (scope: UnsavedScope) =>
       unsavedWork.filesNow(scope).some(file => !discarded?.includes(file))
     for (const tab of groups.listTabs()) {
-      if (documentPathSuffix(tab.path, path) === null || !followsFile(tab)) continue
+      if (documentPathSuffix(tab.path, path) === null || !editors.tabs.followsFile(tab)) continue
       if (isUndecided({ paths: [tab.path] }) || isUndecided({ tabs: [tab.id] })) continue
       closeTab(tab.id, discarded)
     }
@@ -300,6 +288,13 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     groups.unpinTab(tabId)
   }
 
+  const moveListeners = new Set<(from: string, to: string) => void>()
+  /** Reports each renamed file or folder after the open files and tabs have moved. */
+  function subscribeMoves(listener: (from: string, to: string) => void): () => void {
+    moveListeners.add(listener)
+    return () => void moveListeners.delete(listener)
+  }
+
   function remapPath(
     from: string,
     to: string,
@@ -307,8 +302,9 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     adoptReadonly = false
   ) {
     const { sources } = activeProject.controller
-    tabHost.remapPaths(from, to, groups, sources, adoptReadonly)
-    for (const [source, target] of companions) tabHost.remapPaths(source, target, groups, sources)
+    tabHost.remapPaths(from, to, companions, groups, sources, adoptReadonly)
+    for (const listener of moveListeners)
+      for (const [source, target] of [[from, to] as const, ...companions]) listener(source, target)
   }
 
   /**
@@ -369,6 +365,7 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     canCreateGroupBeside: groups.canCreateGroupBeside.bind(groups),
     moveTab: groups.moveTab.bind(groups),
     remapPath,
+    subscribeMoves,
     adoptExternalPath,
     tabGroups: groups.tabGroups,
     snapshot: () => groups.snapshot(),

@@ -8,11 +8,7 @@ import type {
   DocumentResource
 } from '~/workbench/resources/editorResources'
 import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
-import {
-  isRecoveryPath,
-  isRestorable,
-  type SerializedEditorTab
-} from '~/workbench/tabs/editorTabRecovery'
+import { isRecoveryPath, type SerializedEditorTab } from '~/workbench/tabs/editorTabRecovery'
 import { isSourceDocumentTab } from '~/workbench/tabs/ideTabs'
 import { storableSource } from '~/workbench/editor/sourceText'
 import type { SerializedTabState } from '~/workbench/tabs/tabState'
@@ -78,7 +74,10 @@ function captureLayout({ groupStore, tabGroups, tabHost }: IdeDocuments): Recove
     focusedGroupId: groupStore.getFocusedGroupId(),
     tabs: groupStore
       .listTabs()
-      .filter(tab => isRestorable(tab) && tabHost.sourcePaths(tab).every(isProjectPath))
+      .filter(
+        tab =>
+          tabHost.editors.tabs.isRestorable(tab) && tabHost.sourcePaths(tab).every(isProjectPath)
+      )
       .map(tab => ({ ...tab })),
     documents: [...new Set(texts.map(tab => tab.path))]
   }

@@ -3,9 +3,8 @@
 //!
 //! [`salp_editor_types::editor_wire`] describes its layout.
 
-use super::{
-    inserted_text, opens_completion_slot, property_tail, trigger_suggest_command, CompletionReply,
-};
+use super::{property_tail, trigger_suggest_command, CompletionReply, MenuItem};
+#[cfg(test)]
 use crate::Language;
 use lsp_types::{CompletionItem, CompletionTextEdit, TextEdit};
 use salp_analysis::{CompletionItems, PropertyMenu};
@@ -149,9 +148,34 @@ impl CompletionReply {
     pub(crate) fn pack(&self, id: u32) -> Vec<u8> {
         let mut menu = Menu::new(self.items.len());
         let sorted = match &self.items {
-            CompletionItems::Properties(properties) => pack_properties(properties, &mut menu),
-            CompletionItems::Items(items) => pack_items(items, self.language, &mut menu),
+            CompletionItems::Properties(menu) => is_sorted(menu.sort_keys()),
+            CompletionItems::Items(items) => is_sorted(
+                items
+                    .iter()
+                    .map(|item| item.sort_text.as_deref().unwrap_or(&item.label)),
+            ),
         };
+        let mut shapes = Shapes {
+            sorted,
+            properties: Vec::new(),
+            providers: Vec::with_capacity(if matches!(self.items, CompletionItems::Items(_)) {
+                KNOWN_SHAPES
+            } else {
+                0
+            }),
+            oldest: 0,
+        };
+        for row in self.rows() {
+            match row {
+                MenuItem::Property {
+                    menu: properties,
+                    suggestion,
+                } => shapes.property(properties, suggestion, &mut menu),
+                MenuItem::Provider { item, text, opens } => {
+                    shapes.provider(item, text, opens, &mut menu)
+                }
+            }
+        }
         let mut flags = 0;
         if self.is_incomplete {
             flags |= EDITOR_MENU_INCOMPLETE;
@@ -163,11 +187,32 @@ impl CompletionReply {
     }
 }
 
-/// Whether the properties were in order. Their sort texts are left out then.
-fn pack_properties<'a>(properties: &'a PropertyMenu, menu: &mut Menu<'a>) -> bool {
-    let sorted = is_sorted(properties.sort_keys());
-    let mut known = Vec::<(&str, Option<bool>, Option<&str>, u32)>::new();
-    for property in properties.iter() {
+type PropertyShape<'a> = (&'a str, Option<bool>, Option<&'a str>, u32);
+
+struct Known<'a> {
+    item: &'a CompletionItem,
+    text: Option<Around<'a>>,
+    filter: Option<Around<'a>>,
+    opens: bool,
+    shape: u32,
+}
+
+struct Shapes<'a> {
+    sorted: bool,
+    properties: Vec<PropertyShape<'a>>,
+    providers: Vec<Known<'a>>,
+    oldest: usize,
+}
+
+impl<'a> Shapes<'a> {
+    fn property(
+        &mut self,
+        properties: &PropertyMenu,
+        property: salp_analysis::PropertySuggestion<'a>,
+        menu: &mut Menu<'a>,
+    ) {
+        let known = &mut self.properties;
+        let sorted = self.sorted;
         let key = property.key;
         let value = property.value;
         let sort_text = property.sort_text.filter(|_| !sorted);
@@ -211,30 +256,19 @@ fn pack_properties<'a>(properties: &'a PropertyMenu, menu: &mut Menu<'a>) -> boo
         };
         menu.push(shape, property.label, property.detail);
     }
-    sorted
-}
 
-/// Whether the items were in order. Their sort texts are left out then.
-fn pack_items<'a>(items: &'a [CompletionItem], language: Language, menu: &mut Menu<'a>) -> bool {
-    struct Known<'a> {
+    fn provider(
+        &mut self,
         item: &'a CompletionItem,
-        text: Option<Around<'a>>,
-        filter: Option<Around<'a>>,
+        text: Option<&'a str>,
         opens: bool,
-        shape: u32,
-    }
-    let sorted = is_sorted(
-        items
-            .iter()
-            .map(|item| item.sort_text.as_deref().unwrap_or(&item.label)),
-    );
-    let mut known = Vec::<Known<'_>>::with_capacity(KNOWN_SHAPES);
-    let mut oldest = 0;
-    for item in items {
+        menu: &mut Menu<'a>,
+    ) {
+        let known = &mut self.providers;
+        let sorted = self.sorted;
         let around = |text| Around::new(text, &item.label);
-        let text = inserted_text(item).map(around);
+        let text = text.map(around);
         let filter = item.filter_text.as_deref().map(around);
-        let opens = opens_completion_slot(language, item);
         let same = known.iter().find(|known| {
             known.opens == opens
                 && known.text == text
@@ -276,14 +310,13 @@ fn pack_items<'a>(items: &'a [CompletionItem], language: Language, menu: &mut Me
             if known.len() < KNOWN_SHAPES {
                 known.push(new);
             } else {
-                known[oldest] = new;
-                oldest = (oldest + 1) % KNOWN_SHAPES;
+                known[self.oldest] = new;
+                self.oldest = (self.oldest + 1) % KNOWN_SHAPES;
             }
             shape
         };
         menu.push(shape, &item.label, item.detail.as_deref());
     }
-    sorted
 }
 
 /// Whether everything is the same that a [`Shape`] has beside its texts.

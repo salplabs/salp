@@ -3,7 +3,7 @@ import { workspaceActions, workspaceDefaults } from '../../../test/editorWorkspa
 import { mountOwner } from '../../../test/owner'
 
 import { expect, it } from 'vitest'
-import { useIdeWorkspace } from './useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { useSalpEditorWorkspace } from './useSalpEditorWorkspace'
 
 it('closes every member of a collapsed feature tab, each of them once', async () => {

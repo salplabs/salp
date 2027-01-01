@@ -36,12 +36,6 @@ export interface SessionDefinition<Tab extends IdeTab = IdeTab> {
   controls?(): readonly ControlGroup[]
 }
 
-export type EditorDefinitionRegistry = {
-  ensure?(kind: IdeTab['kind']): Promise<void>
-  get(kind: IdeTab['kind']): SessionDefinition
-  list(): readonly SessionDefinition[]
-}
-
 export type EditorSessionFactoryContext<Tab extends IdeTab = IdeTab> = {
   tab: Tab
   /** Also has the services of the project. */

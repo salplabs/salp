@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{normalize_slashes, FileId, FsError, FsMetadata, PathKey, ProjectFs};
+use salp_fs::{normalize_slashes, FileId, FsError, FsMetadata, PathKey, PathMapExt, ProjectFs};
 
 use crate::cache::BuildCache;
 use crate::queries::SourceCapture;
@@ -63,11 +63,11 @@ pub(crate) struct LoadInput<'a> {
     pub(crate) prepared: salp_pipeline::PreparedLoad,
 }
 
-pub(crate) struct VirtualWork {
-    pub(crate) producer: Utf8PathBuf,
-    pub(crate) root: Utf8PathBuf,
-    pub(crate) path: String,
-    pub(crate) bytes: Vec<u8>,
+struct VirtualWork {
+    producer: Utf8PathBuf,
+    root: Utf8PathBuf,
+    path: Utf8PathBuf,
+    bytes: Vec<u8>,
 }
 
 pub(super) async fn build_exclusions(
@@ -627,336 +627,376 @@ pub(crate) fn is_builtin_transformer(name: &str, registry: &salp_pipeline::Plugi
     registry.builtin_transformer(name).is_some()
 }
 
-pub(crate) fn insert_loaded(
-    graph: &mut ModuleGraph,
-    path: Utf8PathBuf,
-    loader_name: &str,
-    loaded: LoadOutput,
-) -> FileId {
-    insert_loaded_owned(graph, path, loader_name, loaded, None)
+/// Reads and outputs from a single invocation. A pure load has no reads.
+pub(super) struct LoadedModule<'a> {
+    pub name: &'a str,
+    pub output: LoadOutput,
+    pub reads: Option<&'a salp_pipeline::PreparedLoad>,
 }
 
-/// [`insert_loaded`] for a source whose id the graph already has.
-pub(crate) fn insert_loaded_at(
-    graph: &mut ModuleGraph,
-    id: FileId,
-    path: Utf8PathBuf,
-    loader_name: &str,
-    loaded: LoadOutput,
-) {
-    insert_loaded_node(graph, Some(id), path, loader_name, loaded, None);
+pub(super) enum Origin<'a> {
+    Source(Option<FileId>),
+    Generated(&'a Utf8Path),
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn process_virtual_inputs(
-    queue: &mut VecDeque<VirtualWork>,
-    capture: &mut SourceCapture,
-    source_fs: &dyn ProjectFs,
-    config: &ProjectConfig,
-    loaders: &[PreparedLoader],
-    pipeline: &dyn BuildPipeline,
-    mode: BuildMode,
-    files: &salp_pipeline::TransformerReads<'_>,
-    graph: &mut ModuleGraph,
-    virtual_backups: &mut BTreeMap<PathKey, ModuleNode>,
-    virtual_writers: &mut BTreeMap<PathKey, BTreeSet<PathKey>>,
-    warnings: &mut Vec<String>,
-    mut txn: Option<&mut RebuildTransaction>,
-) -> Result<(), BuildError> {
-    let mut seen = BTreeSet::new();
-    let mut bundled_sources = BTreeSet::new();
-    let mut left_out = BTreeMap::<_, Vec<_>>::new();
-    // How many writes of each `(producer, path)` are queued, so the last one
-    // wins without scanning the queue for every file.
-    let mut pending: HashMap<(Utf8PathBuf, Utf8PathBuf), usize> = HashMap::new();
-    for work in queue.iter() {
-        *pending
-            .entry((
-                work.producer.clone(),
-                resolve_virtual_path(&work.producer, &work.path),
-            ))
-            .or_default() += 1;
-    }
-    while let Some(work) = queue.pop_front() {
-        let path = resolve_virtual_path(&work.producer, &work.path);
-        let later = pending
-            .get_mut(&(work.producer.clone(), path.clone()))
-            .map(|count| {
-                *count -= 1;
-                *count
-            })
-            .unwrap_or_default();
-        let (loader, overlap) = match_loader(&path, loaders)?;
-        if let Some(message) = overlap {
-            warnings.push(message);
-        }
+#[derive(Default)]
+pub(super) struct LoadQueue {
+    files: VecDeque<VirtualWork>,
+    // Count writes by producer and resolved path so aliases use the last write.
+    pending: HashMap<(Utf8PathBuf, Utf8PathBuf), usize>,
+}
 
-        let Some(loader) = loader else {
-            insert_virtual_node(
-                graph,
-                path.clone(),
-                "passthrough",
-                LoadOutput {
-                    content: ModuleContent::bytes(work.bytes),
-                    transformers: vec![],
-                    output_path: path.clone(),
-                    passthrough: true,
-                    omit: false,
-                    children: vec![],
-                    virtual_files: vec![],
-                    format: None,
-                    generator_profile: None,
-                },
-                &work.root,
-                virtual_backups,
-                virtual_writers,
-                warnings,
-                &mut txn,
-            );
-            continue;
+pub(super) struct LoadGraph<'a> {
+    pub pipeline: &'a dyn BuildPipeline,
+    pub graph: &'a mut ModuleGraph,
+    pub capture: &'a mut SourceCapture,
+    pub source_fs: &'a dyn ProjectFs,
+    pub generated: &'a mut GeneratedFiles,
+    pub warnings: &'a mut Vec<String>,
+    pub txn: Option<&'a mut RebuildTransaction>,
+    pub queue: &'a mut LoadQueue,
+}
+
+#[derive(Default)]
+pub(super) struct GeneratedFiles {
+    pub backups: BTreeMap<PathKey, ModuleNode>,
+}
+
+impl GeneratedFiles {
+    pub(super) fn retire(
+        &mut self,
+        graph: &mut ModuleGraph,
+        generator: &Utf8Path,
+        txn: &mut RebuildTransaction,
+    ) {
+        let Some(root) = graph.file_id(generator) else {
+            return;
         };
-
-        // Multiple files created by one hook use last-writer-wins semantics.
-        // Discard superseded writes before cycle registration so duplicate
-        // Collection aliases cannot report a false generation cycle.
-        if later > 0 {
-            continue;
+        let mut children = graph.children_of(root).collect::<Vec<_>>();
+        // A nested writer can win after a later root has already written.
+        // If it retired first, the last writer must restore the covered file
+        // even though the winning node is gone.
+        if !self.backups.is_empty() {
+            children.extend(
+                graph
+                    .written_by(root)
+                    .filter(|&id| graph.node_at(id).is_none()),
+            );
         }
-
-        let key = (
-            work.root.clone(),
-            work.producer.clone(),
-            path.clone(),
-            loader.name.clone(),
-        );
-        if !seen.insert(key) {
-            return Err(BuildError::Other(format!(
-                "virtual file generation cycle at `{path}` through loader `{}`",
-                loader.name
-            )));
+        graph.retire_writes(root);
+        for id in children {
+            graph.remove_at(id);
+            if graph.writers_of(id).next().is_none() {
+                let child = graph.path_of(id);
+                if let Some(original) = txn.take_backup(&mut self.backups, child) {
+                    graph.insert(original);
+                }
+            }
         }
+    }
+}
 
-        // Generated text loads like authored text: through a pure builtin,
-        // from an input that keeps its text, so an unchanged file is not
-        // parsed again.
-        let text = std::str::from_utf8(&work.bytes)
-            .ok()
-            .filter(|_| query_builtin(pipeline.registry(), Some(loader)).is_some());
-        if let Some(text) = text {
-            let revision = capture.generated_source(path.as_str(), text);
-            let loaded = query_load(
-                capture,
+impl LoadGraph<'_> {
+    pub(super) async fn apply(
+        &mut self,
+        path: Utf8PathBuf,
+        origin: Origin<'_>,
+        module: LoadedModule<'_>,
+    ) -> Result<FileId, BuildError> {
+        let LoadedModule {
+            name,
+            mut output,
+            reads,
+        } = module;
+        let root = match origin {
+            Origin::Generated(root) => root,
+            _ => &path,
+        };
+        let has_children = !output.virtual_files.is_empty();
+        for file in std::mem::take(&mut output.virtual_files) {
+            let child = resolve_virtual_path(&path, file.path.as_str());
+            *self
+                .queue
+                .pending
+                .entry((path.clone(), child.clone()))
+                .or_default() += 1;
+            self.queue.files.push_back(VirtualWork {
+                producer: path.clone(),
+                root: root.to_owned(),
+                path: child,
+                bytes: file.bytes,
+            });
+        }
+        let id = match origin {
+            Origin::Generated(root) => {
+                self.insert_virtual_node(path, name, output, root, has_children)
+            }
+            Origin::Source(id) => {
+                if let Some(txn) = self.txn.as_deref_mut() {
+                    self.generated.retire(self.graph, &path, txn);
+                }
+                insert_loaded_node(self.graph, id, path, name, output, None)
+            }
+        };
+        if let Some(reads) = reads {
+            // The script bundler keeps its own import graph.
+            if (!reads.imports.is_empty()
+                || !reads.absent.is_empty()
+                || matches!(origin, Origin::Generated(_)))
+                && self.pipeline.registry().builtin_loader(name) != Some(BuiltinLoader::Script)
+            {
+                self.graph.set_imports_at(id, reads);
+            }
+            if !reads.imports.is_empty() {
+                self.capture_imports(id, reads).await?;
+            }
+        }
+        Ok(id)
+    }
+
+    pub(super) async fn process_virtual_inputs(
+        &mut self,
+        config: &ProjectConfig,
+        loaders: &[PreparedLoader],
+        mode: BuildMode,
+        files: &salp_pipeline::TransformerReads<'_>,
+    ) -> Result<(), BuildError> {
+        let pipeline = self.pipeline;
+        let mut seen = BTreeSet::new();
+        let mut bundled_sources = BTreeSet::new();
+        let mut left_out = BTreeMap::<_, Vec<_>>::new();
+        while let Some(work) = self.queue.files.pop_front() {
+            let path = work.path;
+            let count = self
+                .queue
+                .pending
+                .get_mut(&(work.producer.clone(), path.clone()))
+                .expect("queued write");
+            *count -= 1;
+            let later = *count;
+            let (loader, overlap) = match_loader(&path, loaders)?;
+            if let Some(message) = overlap {
+                self.warnings.push(message);
+            }
+
+            let Some(loader) = loader else {
+                let output =
+                    LoadOutput::plain(ModuleContent::bytes(work.bytes), vec![], path.clone(), true);
+                self.apply(
+                    path,
+                    Origin::Generated(&work.root),
+                    LoadedModule {
+                        name: "passthrough",
+                        output,
+                        reads: None,
+                    },
+                )
+                .await?;
+                continue;
+            };
+
+            // Multiple files created by one hook use last-writer-wins semantics.
+            // Discard superseded writes before cycle registration so duplicate
+            // Collection aliases cannot report a false generation cycle.
+            if later > 0 {
+                continue;
+            }
+
+            let key = (
+                work.root.clone(),
+                work.producer.clone(),
+                path.clone(),
+                loader.name.clone(),
+            );
+            if !seen.insert(key) {
+                return Err(BuildError::Other(format!(
+                    "virtual file generation cycle at `{path}` through loader `{}`",
+                    loader.name
+                )));
+            }
+
+            // Generated text loads like authored text: through a pure builtin,
+            // from an input that keeps its text, so an unchanged file is not
+            // parsed again.
+            let text = std::str::from_utf8(&work.bytes)
+                .ok()
+                .filter(|_| query_builtin(pipeline.registry(), Some(loader)).is_some());
+            if let Some(text) = text {
+                let revision = self.capture.generated_source(path.as_str(), text);
+                let loaded = query_load(
+                    self.capture,
+                    pipeline.registry(),
+                    loader,
+                    &path,
+                    Some(&revision),
+                    mode,
+                    files,
+                )?
+                .expect("a pure builtin loads every input");
+                self.apply(
+                    path,
+                    Origin::Generated(&work.root),
+                    LoadedModule {
+                        name: &loader.name,
+                        output: loaded,
+                        reads: None,
+                    },
+                )
+                .await?;
+                continue;
+            }
+
+            let prepared = {
+                let session = (pipeline.registry().builtin_loader(&loader.name)
+                    == Some(BuiltinLoader::Generator))
+                .then(|| crate::queries::ScriptSession::new(self.capture));
+                let mut context =
+                    PrepareContext::new().with_load(mode, loader.options.as_ref(), None);
+                if let Some(session) = &session {
+                    context = context.with_compiler(session);
+                }
+                let prepared = pipeline
+                    .prepare_load(self.source_fs, &loader.name, &path, &work.bytes, &context)
+                    .await?;
+                if let Some(session) = session {
+                    session.finish(&path);
+                }
+                prepared
+            };
+            bundled_sources.extend(prepared.bundled_sources.iter().map(PathKey::from));
+            if let Some(manifest) = prepared.no_script_module.clone() {
+                left_out.entry(manifest).or_default().push(path.clone());
+            }
+            let mut loaded = prepared.finish(
+                pipeline.registry(),
+                &loader.name,
+                &path,
+                &work.bytes,
+                mode,
+                &loader.options.clone().unwrap_or_default(),
+            )?;
+            finish_load(
                 pipeline.registry(),
                 loader,
                 &path,
-                Some(&revision),
-                mode,
+                salp_pipeline::TransformerSource::Bytes(&work.bytes),
                 files,
-            )?
-            .expect("a pure builtin loads every input");
-            insert_virtual_node(
-                graph,
+                &mut loaded,
+            )?;
+            self.apply(
                 path,
-                &loader.name,
-                loaded,
-                &work.root,
-                virtual_backups,
-                virtual_writers,
-                warnings,
-                &mut txn,
-            );
-            continue;
-        }
-
-        let prepared = {
-            let session =
-                (loader.name == "generator").then(|| crate::queries::ScriptSession::new(capture));
-            let mut context = PrepareContext::new().with_load(mode, loader.options.as_ref(), None);
-            if let Some(session) = &session {
-                context = context.with_compiler(session);
-            }
-            let prepared = pipeline
-                .prepare_load(source_fs, &loader.name, &path, &work.bytes, &context)
-                .await?;
-            if let Some(session) = session {
-                session.finish(&path);
-            }
-            prepared
-        };
-        bundled_sources.extend(prepared.bundled_sources.iter().map(PathKey::from));
-        if let Some(manifest) = prepared.no_script_module.clone() {
-            left_out.entry(manifest).or_default().push(path.clone());
-        }
-        let mut loaded = prepared.finish(
-            pipeline.registry(),
-            &loader.name,
-            &path,
-            &work.bytes,
-            mode,
-            &loader.options.clone().unwrap_or_default(),
-        )?;
-        finish_load(
-            pipeline.registry(),
-            loader,
-            &path,
-            salp_pipeline::TransformerSource::Bytes(&work.bytes),
-            files,
-            &mut loaded,
-        )?;
-        let virtual_files = loaded.virtual_files.clone();
-        insert_virtual_node(
-            graph,
-            path.clone(),
-            &loader.name,
-            loaded,
-            &work.root,
-            virtual_backups,
-            virtual_writers,
-            warnings,
-            &mut txn,
-        );
-        if matches!(loader.name.as_str(), "generator" | "script") {
-            let id = graph.file_id(&path).expect("inserted virtual module");
-            record_script_imports(
-                graph,
-                id,
-                &prepared.imports,
-                &prepared.absent,
-                source_fs,
-                capture,
-                txn.as_deref_mut(),
+                Origin::Generated(&work.root),
+                LoadedModule {
+                    name: &loader.name,
+                    output: loaded,
+                    reads: Some(&prepared),
+                },
             )
             .await?;
         }
-        for file in virtual_files {
-            let work = VirtualWork {
-                producer: path.clone(),
-                root: work.root.clone(),
-                path: file.path.to_string(),
-                bytes: file.bytes,
-            };
-            *pending
-                .entry((path.clone(), resolve_virtual_path(&path, &work.path)))
-                .or_default() += 1;
-            queue.push_back(work);
-        }
+        self.warnings
+            .extend(left_out_scripts(config, left_out, &bundled_sources));
+        omit_bundled_sources(self.graph, &bundled_sources, config);
+        // Drop the text of files that no generator creates any more.
+        self.capture.release_generated(|path| {
+            self.graph
+                .get(Utf8Path::new(path))
+                .is_some_and(|node| node.generated_by.is_some())
+        });
+        Ok(())
     }
-    warnings.extend(left_out_scripts(config, left_out, &bundled_sources));
-    omit_bundled_sources(graph, &bundled_sources, config);
-    // Drop the text of files that no generator creates any more.
-    capture.release_generated(|path| {
-        graph
-            .get(Utf8Path::new(path))
-            .is_some_and(|node| node.generated_by.is_some())
-    });
-    Ok(())
-}
 
-/// Record the imports of the generator or script at `id`. An import that no
-/// loader builds gets a dependency-only node and is added to the captured
-/// sources, so that a change to it runs the importer again. Rebuilds pass `txn`
-/// to undo this if they fail.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn record_script_imports(
-    graph: &mut ModuleGraph,
-    id: FileId,
-    imports: &BTreeMap<Utf8PathBuf, Option<SourceContent>>,
-    absent: &BTreeSet<Utf8PathBuf>,
-    source_fs: &dyn ProjectFs,
-    capture: &mut SourceCapture,
-    mut txn: Option<&mut RebuildTransaction>,
-) -> Result<(), BuildError> {
-    // An edge to a file that isn't there runs the script again once it is.
-    let edges = imports.keys().chain(absent);
-    graph.set_imports_at(id, edges.map(PathKey::from).collect());
-    for (dependency, read) in imports {
-        if graph.get(dependency).is_some() {
-            continue;
-        }
-        let source = if let Some(known) = capture.view.content(dependency) {
-            known.clone()
-        } else {
-            // Use the contents that were bundled, because the file may have
-            // been saved again since.
-            let bundled = || capture.script_graph(graph.path_of(id))?.input(dependency);
-            let source = match read.clone().or_else(bundled) {
-                Some(source) => source,
-                // A generated script has no graph to take the contents from.
-                None if !source_fs.exists(dependency).await? => continue,
-                None => read_source(source_fs, dependency).await?,
-            };
-            if let Some(txn) = txn.as_deref_mut() {
-                txn.record_source(capture, dependency);
+    /// Keep imports outside the packs with the exact contents the loader read.
+    async fn capture_imports(
+        &mut self,
+        id: FileId,
+        reads: &salp_pipeline::PreparedLoad,
+    ) -> Result<(), BuildError> {
+        let graph = &mut self.graph;
+        let capture = &mut self.capture;
+        for (dependency, read) in &reads.imports {
+            if graph.get(dependency).is_some() {
+                continue;
             }
-            capture.add_import(dependency, source.clone());
-            source
-        };
-        graph.insert(ModuleNode::script_dependency(dependency.clone(), source));
+            let source = if let Some(known) = capture.view.content(dependency) {
+                known.clone()
+            } else {
+                // Use the contents that were bundled, because the file may have
+                // been saved again since.
+                let bundled = || capture.script_graph(graph.path_of(id))?.input(dependency);
+                let source = match read.clone().or_else(bundled) {
+                    Some(source) => source,
+                    // A generated script has no graph to take the contents from.
+                    None if !self.source_fs.exists(dependency).await? => continue,
+                    None => read_source(self.source_fs, dependency).await?,
+                };
+                if let Some(txn) = self.txn.as_deref_mut() {
+                    txn.record_source(capture, dependency);
+                }
+                capture.add_import(dependency, source.clone());
+                source
+            };
+            graph.insert(ModuleNode::script_dependency(dependency.clone(), source));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
-pub(crate) fn resolve_virtual_path(producer: &Utf8Path, path: &str) -> Utf8PathBuf {
+fn resolve_virtual_path(producer: &Utf8Path, path: &str) -> Utf8PathBuf {
     let path = normalize_slashes(path);
     let path = path.trim_start_matches('/');
     resolve_relative(producer, path).unwrap_or_else(|| Utf8PathBuf::from(path))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn insert_virtual_node(
-    graph: &mut ModuleGraph,
-    path: Utf8PathBuf,
-    loader_name: &str,
-    loaded: LoadOutput,
-    root: &Utf8Path,
-    virtual_backups: &mut BTreeMap<PathKey, ModuleNode>,
-    virtual_writers: &mut BTreeMap<PathKey, BTreeSet<PathKey>>,
-    warnings: &mut Vec<String>,
-    txn: &mut Option<&mut RebuildTransaction>,
-) {
-    if let Some(existing) = graph.get(&path).cloned() {
-        if existing.generated_by.is_none() {
-            RebuildTransaction::backups(txn.as_deref_mut(), virtual_backups)
-                .entry(path.clone())
-                .or_insert(existing);
+impl LoadGraph<'_> {
+    fn insert_virtual_node(
+        &mut self,
+        path: Utf8PathBuf,
+        loader_name: &str,
+        loaded: LoadOutput,
+        root: &Utf8Path,
+        has_children: bool,
+    ) -> FileId {
+        let graph = &mut *self.graph;
+        let virtual_backups = &mut self.generated.backups;
+        let warnings = &mut self.warnings;
+        let txn = &mut self.txn;
+        if let Some(existing) = graph.get(&path).filter(|node| node.generated_by.is_none()) {
+            RebuildTransaction::cover(txn.as_deref_mut(), virtual_backups, existing);
         }
+        let output = graph.register_write(root, &path);
+        if graph.writers_of(output).nth(1).is_some() {
+            let mut writers = graph
+                .writers_of(output)
+                .map(|id| graph.path_of(id))
+                .collect::<Vec<_>>();
+            writers.sort_unstable();
+            let producers = writers
+                .iter()
+                .map(|writer| format!("`{writer}`"))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            warnings.push(format!(
+                "`{path}` is generated by {producers}; the last one to run wins"
+            ));
+        }
+        if virtual_backups.contains_path(&path) {
+            warnings.push(format!(
+                "`{path}` generated by `{root}` replaces the authored file at that path"
+            ));
+        }
+        // A rerun generator emits mostly what it emitted before. Its previous
+        // node, transformed content and all, stays when the file loads the same,
+        // so the rebuild neither transforms nor encodes it again.
+        if let Some(prior) = graph
+            .rebuild_prior(&path)
+            .filter(|prior| !has_children && emits_same(prior, root, loader_name, &loaded))
+            .cloned()
+        {
+            return graph.insert(prior);
+        }
+        insert_loaded_node(graph, None, path, loader_name, loaded, Some(root))
     }
-    RebuildTransaction::writers(txn.as_deref_mut(), virtual_writers)
-        .entry(path.clone())
-        .or_default()
-        .insert(PathKey::from(root.to_owned()));
-    // Collisions are diagnosed, not silent: strict mode makes them errors.
-    let writers = virtual_writers
-        .get(&PathKey::from(path.clone()))
-        .cloned()
-        .unwrap_or_default();
-    if writers.len() > 1 {
-        let producers = writers
-            .iter()
-            .map(|writer| format!("`{writer}`"))
-            .collect::<Vec<_>>()
-            .join(" and ");
-        warnings.push(format!(
-            "`{path}` is generated by {producers}; the last one to run wins"
-        ));
-    }
-    if virtual_backups.contains_key(&PathKey::from(path.clone())) {
-        warnings.push(format!(
-            "`{path}` generated by `{root}` replaces the authored file at that path"
-        ));
-    }
-    // A rerun generator emits mostly what it emitted before. Its previous
-    // node, transformed content and all, stays when the file loads the same,
-    // so the rebuild neither transforms nor encodes it again.
-    if let Some(prior) = graph
-        .rebuild_prior(&path)
-        .filter(|prior| emits_same(prior, root, loader_name, &loaded))
-        .cloned()
-    {
-        graph.insert(prior);
-        return;
-    }
-    insert_loaded_owned(graph, path, loader_name, loaded, Some(root));
 }
 
 /// Whether `loaded` is what `prior` was loaded from, by `root` and `loader`.
@@ -968,18 +1008,7 @@ fn emits_same(prior: &ModuleNode, root: &Utf8Path, loader: &str, loaded: &LoadOu
         && prior.transformers == loaded.transformers
         && prior.source_omitted == loaded.omit
         && loaded.children.is_empty()
-        && loaded.virtual_files.is_empty()
         && (!prior.transformers.is_empty() || prior.passthrough == loaded.passthrough)
-}
-
-pub(crate) fn insert_loaded_owned(
-    graph: &mut ModuleGraph,
-    path: Utf8PathBuf,
-    loader_name: &str,
-    loaded: LoadOutput,
-    generated_by: Option<&Utf8Path>,
-) -> FileId {
-    insert_loaded_node(graph, None, path, loader_name, loaded, generated_by)
 }
 
 fn insert_loaded_node(
@@ -1011,8 +1040,9 @@ fn insert_loaded_node(
         None => graph.insert(node),
     };
     for (child_path, child) in loaded.children {
-        insert_loaded_owned(
+        insert_loaded_node(
             graph,
+            None,
             child_path,
             loader_name,
             child,

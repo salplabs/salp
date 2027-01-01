@@ -48,7 +48,7 @@ describe('one canonical notification queue with native presentation', () => {
     const install = vi.fn(async () => {
       throw new Error('Installer unavailable')
     })
-    const prepareRestart = vi.fn(async () => true)
+    const prepareRestart = vi.fn((install: () => Promise<boolean>) => install())
     const updater = createNativeUpdater({
       check: async () => update,
       checkVersion: async () => update,

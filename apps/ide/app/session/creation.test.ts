@@ -2,7 +2,7 @@ import { createProjectLifetime } from '~/project/projectOperation'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { createCreation } from './creation'
 import { trackLifetimes } from '../../test/lifetimes'
 

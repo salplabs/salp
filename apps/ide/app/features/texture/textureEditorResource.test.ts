@@ -20,7 +20,7 @@ import {
 import { createEditorDefinitionRegistry, fileEditorStub } from '../../../test/editorRegistry'
 import { createFileTab } from '~/workbench/tabs/ideTabs'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
 import type { PreviewAssetStore } from '~/workbench/preview/assetStore'
@@ -713,7 +713,7 @@ describe('Texture Studio resource', () => {
         ]
       })
     })
-    const host = new TabHost({ registry, resources })
+    const host = new TabHost(registry, { resources })
     const tabs = [texturePath, sidecarPath].map(path => createFileTab({ id: path, path }))
     host.configureTabs(() => tabs)
     const texture = host.acquire(tabs[0]!)!.resources[0] as TextureResource

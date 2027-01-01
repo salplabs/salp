@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { editorCatalog } from '../../test/editors'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import { afterEach, expect, it, vi } from 'vitest'
 import { opfsEntry } from '../../test/projectCatalog'
@@ -85,7 +86,7 @@ async function openFirst() {
   const one = project('one')
   const two = project('two')
   const scope = createLifetime()
-  const session = scope.run(createSession)
+  const session = scope.run(() => createSession(editorCatalog().definitions))
   const { workspace } = session.library
   const { documents } = session.editor
   closers.push(async () => {

@@ -2,7 +2,7 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createMemo } from '@solidjs/signals'
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { openingEditor, replaceEditors } from '../../test/editors'
 import { jsonFormFileOpeners } from '~/features/json-form/jsonFormFileOpeners'

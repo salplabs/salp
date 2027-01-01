@@ -9,15 +9,16 @@ import {
 import { createLifetime } from '~/shared/owner'
 import { packFolder } from '~/vanillaPacks/vanillaPackPaths'
 import { IMAGE_EXTENSIONS } from '@salplabs/ide-runtime/protocol'
-import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
+import type { ProjectReader } from './projectFileServices'
 import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
 import type { TexturePreviewResolver } from '~/workbench/codeEditor/texturePreviewKey'
+
+type Reader = Pick<ProjectReader, 'exists' | 'readBytes'>
 const MAX_CACHED_PREVIEWS = 64
 
 /** Demand-loaded texture reads belong to the project, never the pane requesting them. */
 export function useTexturePreviews(options: {
-  project: Accessor<OpenedProject | null>
-  projectNow?: () => OpenedProject | null
+  project: Accessor<Reader | null>
   packRoots: Accessor<Record<string, string>>
 }): TexturePreviewResolver {
   const lifetime = createLifetime()
@@ -25,7 +26,7 @@ export function useTexturePreviews(options: {
     string,
     { promise: Promise<string | null>; pending: boolean; dispose(): void }
   >()
-  let activeProject: OpenedProject | null = null
+  let activeProject: Reader | null = null
   function clear() {
     for (const entry of cache.values()) entry.dispose()
     cache.clear()
@@ -38,7 +39,7 @@ export function useTexturePreviews(options: {
   })
   onCleanup(clear)
   return texture => {
-    const project = options.projectNow ? options.projectNow() : untrack(options.project)
+    const project = untrack(options.project)
     if (project !== activeProject) {
       clear()
       activeProject = project
@@ -70,12 +71,12 @@ export function useTexturePreviews(options: {
         async () => {
           abort.signal.throwIfAborted()
           const matches = await Promise.all(
-            candidates.map(path => project.fs.exists(path).catch(() => false))
+            candidates.map(path => project.exists(path).catch(() => false))
           )
           abort.signal.throwIfAborted()
           const path = candidates.find((_, index) => matches[index])
           if (!path) return { url: null }
-          const bytes = await project.fs.readBytes(path)
+          const bytes = await project.readBytes(path)
           abort.signal.throwIfAborted()
           const next = await imageBytesToPreviewUrl(path, bytes)
           if (abort.signal.aborted) {

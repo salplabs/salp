@@ -4,7 +4,7 @@ import { createEffect, createRoot, createSignal } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import type { IdeFileTab } from './ideTabs'
 import { TabHost } from '~/workbench/editor/tabHost'
 import {
@@ -35,12 +35,12 @@ function setup(
   ])
 ) {
   const documents = useIdeWorkspace([], {
-    tabHost: new TabHost({
-      registry: createEditorDefinitionRegistry([
+    tabHost: new TabHost(
+      createEditorDefinitionRegistry([
         ...workbenchSessionDefinitions,
         featureCompositeProbeDefinition
       ])
-    })
+    )
   })
   let currentOwner: object | null = {}
   let currentKey: string | null = 'native:/project'

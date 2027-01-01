@@ -909,10 +909,10 @@ impl LanguageSessions {
                         next = actor
                             .call(move |state| {
                                 Box::pin(async move {
-                                    if generation != state.type_inputs_generation {
+                                    if !state.install_types(generation, changes, report.diagnostics)
+                                    {
                                         return reservation.capture_types(state);
                                     }
-                                    state.install_types(generation, changes, report.diagnostics);
                                     state.finish_type_acquisition();
                                     reservation.complete();
                                     None
@@ -925,47 +925,57 @@ impl LanguageSessions {
         )
     }
 
-    pub(crate) async fn poll(
-        &self,
-        session_id: String,
-        force: bool,
-    ) -> Result<LspMessageBatch, HostError> {
-        self.call_session(&session_id, "deferred diagnostics", move |state| {
-            Box::pin(async move { state.poll(force) })
-        })
-        .await?
-    }
-
-    /// Hold the request until background analysis has messages, nothing is
-    /// pending any more, or the await limit passes. Clients keep exactly one
-    /// of these outstanding instead of polling on timers.
-    pub(crate) async fn await_messages<H: Host + ?Sized>(
+    /// Poll once in request order or wait in the background until the
+    /// session has messages, finishes its work or reaches the await limit.
+    pub(crate) async fn messages<H: Host + ?Sized>(
         &self,
         host: &H,
         session_id: String,
+        mode: super::MessagePoll,
     ) -> Result<LspMessageBatch, HostError> {
+        let once = match mode {
+            super::MessagePoll::Once { force } => Some(force),
+            super::MessagePoll::Wait => None,
+        };
         let started = web_time::Instant::now();
         let limit = std::time::Duration::from_millis(LSP_AWAIT_LIMIT_MILLIS);
         loop {
-            let (batch, until_due, mut wake) = self
+            let actor = self.lookup_actor(&session_id)?;
+            let owner = actor.clone();
+            let (mut batch, until_due, mut wake, reservation) = self
                 .call_actor(
-                    &self.lookup_actor(&session_id)?,
+                    &actor,
                     &session_id,
                     "deferred diagnostics",
-                    Turn::Background,
-                    |state| {
+                    if once.is_some() {
+                        Turn::Ordered
+                    } else {
+                        Turn::Background
+                    },
+                    move |state| {
                         Box::pin(async move {
                             // Arm before polling. A wake while waiting in the queue
                             // is already accounted for by this turn.
                             let cursor = state.server.background_wake().subscribe();
                             let start = web_time::Instant::now();
-                            let batch = state.poll(false)?;
+                            let reservation = if state.check_script_imports() {
+                                WorkerReservation::reserve_types(owner, state)
+                            } else {
+                                None
+                            };
+                            let batch = state.poll(once.unwrap_or(false))?;
                             let due = state.until_next_wake(start.elapsed());
-                            Ok::<_, HostError>((batch, due, cursor))
+                            Ok::<_, HostError>((batch, due, cursor, reservation))
                         })
                     },
                 )
                 .await??;
+            if let Some(reservation) = reservation {
+                Self::start_reserved_acquisition(host, actor, reservation, &mut batch);
+            }
+            if once.is_some() {
+                return Ok(batch);
+            }
             let remaining = limit.saturating_sub(started.elapsed());
             if !batch.messages.is_empty() || !batch.pending || remaining.is_zero() {
                 if !batch.pending {

@@ -42,11 +42,21 @@ function createEntry(): Entry {
     iconRegistrations: [],
     stopped: false,
     lifetime: createApplicationLifetime<Owner>(async () => {
-      const { createWorkbenchHost, mountWorkbenchSession, createShellOutlets, createUiExtensions } =
-        await loadWorkbench()
+      const {
+        editors,
+        createWorkbenchHost,
+        mountWorkbenchSession,
+        createShellOutlets,
+        createUiExtensions
+      } = await loadWorkbench()
       markStartup(STARTUP_MARKS.contributionsInstalled)
       const outlets = createShellOutlets()
-      return { outlets, ...createWorkbenchHost(createUiExtensions(), mountWorkbenchSession) }
+      return {
+        outlets,
+        ...createWorkbenchHost(createUiExtensions(), extensions =>
+          mountWorkbenchSession(extensions, editors)
+        )
+      }
     })
   }
 }

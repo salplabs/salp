@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 use salp_fs::ProjectFs;
-use salp_project::{BuildChange, BuildOptions, ProjectBuildHost};
+use salp_project::{BuildChange, BuildOptions, PreparedBuild, ProjectBuildHost};
 use salp_project_config::{
     parse_project_config, BuildMode, OverwriteRule, ProjectConfig, TargetEntry, TargetPlan,
     TargetResolver, DEV_PROFILE, RELEASE_PROFILE,
@@ -39,7 +39,7 @@ pub use export::{
     resolve_exports, version_groups, ExportBuild, ExportContents, ExportFiles, ExportPack,
     ExportPlan,
 };
-use publication::{Phase, Prepared, Publication};
+use publication::Phase;
 
 #[derive(Default)]
 struct NextBuild {
@@ -69,7 +69,7 @@ impl Refresh {
 struct BuildSession {
     session: ProjectBuildHost,
     pipeline: BuiltinPipeline,
-    publication: Publication,
+    phase: Arc<Mutex<Phase>>,
     closed: bool,
     sources: Arc<salp_workspace::WorkspaceSources>,
     /// The root's parse store; prepared outputs are published to it.
@@ -114,7 +114,7 @@ impl BuildSession {
     }
 
     /// Reconcile watcher reports even when preparation failed.
-    async fn prepare(&mut self) -> Result<Prepared, HostError> {
+    async fn prepare(&mut self) -> Result<PreparedBuild, HostError> {
         let next = std::mem::take(&mut self.next_build);
         let prepared = self.prepare_build(next).await;
         #[cfg(not(target_arch = "wasm32"))]
@@ -140,7 +140,7 @@ impl BuildSession {
                 changed: Vec::new(),
             });
         }
-        if self.publication.blocks_source_refresh() {
+        if self.blocks_source_refresh() {
             return Err(invalid(
                 "Cannot apply source changes while output commit is in progress",
             ));
@@ -199,12 +199,12 @@ impl BuildSession {
         let owner = self.session.output_session_id();
         if let Some(compiled) = compiled {
             self.sources.set_overlays(owner, self.overlays());
+            if !compiled.is_empty() {
+                self.session.checking_sources();
+            }
             delta.changed.extend(compiled);
         } else {
             self.session.share_overlays(&self.sources, owner);
-        }
-        if !delta.changed.is_empty() {
-            self.publication.mark_graph_stale();
         }
         Ok(SourceDelta::from(delta))
     }
@@ -260,7 +260,7 @@ impl BuildSession {
             }
             if !changed.is_empty() {
                 self.refresh = Refresh::Unread;
-                self.publication.mark_graph_stale();
+                self.session.checking_sources();
             }
             return Ok(SourceDelta {
                 revision: self.session.revision(),
@@ -286,7 +286,7 @@ impl BuildSession {
             // The next build reads everything and reports what is still wrong.
             Err(_) => {
                 self.refresh = Refresh::Unread;
-                self.publication.mark_graph_stale();
+                self.session.checking_sources();
                 Ok(SourceDelta {
                     revision: self.session.revision(),
                     changed: news
@@ -305,8 +305,7 @@ impl BuildSession {
     }
 
     /// `stats` with the warnings of every stage.
-    fn report(&self, stats: &salp_project::BuildStats) -> BuildStats {
-        let mut stats = salp_project::build_stats_wire(stats);
+    fn with_dash_warnings(&self, mut stats: BuildStats) -> BuildStats {
         if let Some(dash) = &self.dash {
             dash.add_warnings(&mut stats.warnings);
         }
@@ -331,9 +330,13 @@ impl BuildSession {
         Ok(published.then_some(ticket))
     }
 
-    fn publish_effective_outputs(&mut self, ticket: Option<u64>) {
+    fn publish_effective_outputs(
+        &mut self,
+        ticket: Option<u64>,
+        prepared: &PreparedBuild,
+    ) -> Result<(), HostError> {
         let Some(ticket) = ticket else {
-            return;
+            return Ok(());
         };
         if self
             .sources
@@ -341,11 +344,14 @@ impl BuildSession {
             .as_ref()
             != Some(&self.config_source)
         {
-            return;
+            return Ok(());
         }
-        let outputs = self.session.effective_outputs(
-            salp_std::BuildPipeline::registry(&self.pipeline).has_project_global_hooks(),
-        );
+        let outputs = prepared
+            .editor_outputs(
+                &mut self.session,
+                salp_std::BuildPipeline::registry(&self.pipeline).has_project_global_hooks(),
+            )
+            .map_err(error::build)?;
         let outputs = match &self.dash {
             Some(dash) => dash
                 .effective_outputs(&outputs, |path| self.sources.saved_revision(path))
@@ -360,6 +366,7 @@ impl BuildSession {
             },
             outputs,
         );
+        Ok(())
     }
 }
 
@@ -425,7 +432,8 @@ pub(crate) struct BuildSessions {
 
 /// Let the games running from what a build published pick it up.
 #[cfg(not(target_arch = "wasm32"))]
-fn after_commit(root_path: &str, published: &[salp_project::PublishedDestination]) {
+fn after_commit(root_path: &str, build: &salp_project::CommittedBuild) {
+    let published = build.published();
     // A draft plays in the games of its project.
     let root_path = crate::drafts::project_root(root_path);
     #[cfg(feature = "bds")]
@@ -735,7 +743,7 @@ impl BuildSessions {
                     BuildSession {
                         session,
                         pipeline,
-                        publication: Publication::new(phase_for_init),
+                        phase: phase_for_init,
                         closed: false,
                         sources,
                         artifacts,
@@ -864,7 +872,7 @@ impl BuildSessions {
                     if entry.closed {
                         return Err(closed_session(&session_id));
                     }
-                    if entry.publication.blocks_source_refresh() {
+                    if entry.blocks_source_refresh() {
                         return Err(invalid(
                             "Cannot refresh saved sources while output commit is in progress",
                         ));
@@ -903,18 +911,14 @@ impl BuildSessions {
                             entry.next_build.uncached = true;
                         }
                         entry.config_source = config_source;
-                        entry.publication.mark_graph_stale();
                     } else if let Some(dash) = entry.dash.as_mut().filter(|_| reread) {
                         dash.reread();
                     } else if reread {
-                        let delta = entry
+                        entry
                             .session
                             .refresh_saved_sources()
                             .await
                             .map_err(error::build)?;
-                        if !delta.changed.is_empty() {
-                            entry.publication.mark_graph_stale();
-                        }
                     }
                     // A config-only read can race a new request to rescan the packs.
                     if reread {
@@ -933,7 +937,7 @@ impl BuildSessions {
             .call(|entry| {
                 Box::pin(async move {
                     entry.cancel.store(false, Ordering::Release);
-                    entry.publication.mark_graph_stale();
+                    entry.session.checking_sources();
                 })
             })
             .await
@@ -951,18 +955,7 @@ impl BuildSessions {
                     if entry.closed {
                         return Err(closed_session(&id));
                     }
-                    let current = entry.publication.graph_is_current();
-                    let mut nodes = if current {
-                        entry.session.dependency_nodes()
-                    } else {
-                        Vec::new()
-                    };
-                    nodes.sort_by(|left, right| left.path.cmp(&right.path));
-                    Ok(salp_protocol::BuildDependencyGraph {
-                        current,
-                        built: entry.publication.graph_is_built(),
-                        nodes,
-                    })
+                    Ok(entry.session.dependency_graph())
                 })
             })
             .await?
@@ -1220,9 +1213,9 @@ impl BuildSessions {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     _operation.ignore_outputs(entry);
-                    let permit = entry.prepare().await?.permit;
+                    let permit = entry.prepare().await?.into_permit();
                     if entry.closed {
-                        entry.publication.cancel_permit();
+                        entry.cancel_permit();
                         return Err(error::build(salp_project::BuildError::Cancelled));
                     }
                     entry.commit(permit, _operation.admitted.root_path()).await
@@ -1247,8 +1240,11 @@ impl BuildSessions {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     _operation.ignore_outputs(entry);
-                    let Prepared { stats, permit } = entry.prepare().await?;
-                    Ok((entry.report(&stats), permit))
+                    let prepared = entry.prepare().await?;
+                    Ok((
+                        entry.with_dash_warnings(prepared.report()),
+                        prepared.into_permit(),
+                    ))
                 })
             })
             .await?
@@ -1271,7 +1267,7 @@ impl BuildSessions {
                     if entry.closed {
                         return Err(closed_session(&session_id));
                     }
-                    entry.publication.cancel_permit();
+                    entry.cancel_permit();
                     Ok(())
                 })
             })
@@ -1339,7 +1335,7 @@ impl BuildSessions {
                     if entry.closed {
                         return Err(closed_session(&id));
                     }
-                    if entry.publication.blocks_source_refresh() {
+                    if entry.blocks_source_refresh() {
                         return Err(invalid(
                             "Cannot change build options while output commit is in progress",
                         ));
@@ -1360,7 +1356,6 @@ impl BuildSessions {
                     entry.session.set_targets(build_opts.targets, output_fs);
                     entry.session.set_strict(build_opts.strict);
                     entry.session.set_overwrite(build_opts.overwrite);
-                    entry.publication.mark_graph_stale();
                     // Replacing is for the next publication only; reopening must not repeat it.
                     let mut options = options;
                     options.overwrite = None;
@@ -2039,11 +2034,18 @@ mod tests {
             .open_session(&host, "project".into(), None, options)
             .await
             .unwrap();
-        let built = sessions
-            .handle(&host, BuildRequest::BuildSession(id.clone().into()))
+        let BuildResponse::Prepared {
+            stats: preview,
+            permit,
+        } = sessions
+            .handle(&host, BuildRequest::PrepareSession(id.clone().into()))
             .await
-            .unwrap();
-        assert!(matches!(built, BuildResponse::Stats(_)));
+            .unwrap()
+        else {
+            panic!("expected prepared build");
+        };
+        assert!(preview.published.is_empty());
+        assert!(!sessions.dependency_graph(&id).await.unwrap().current);
         let source_id = host.admit_project("project").unwrap().source_id;
         let artifacts = sessions.artifacts.get(&source_id).unwrap();
         let outputs = artifacts.outputs();
@@ -2066,6 +2068,10 @@ mod tests {
             .find(|(path, _)| path == "BP/entities/base.json")
             .expect("the extended base is an input");
         assert!(base.1.contains("demo:base"));
+        let committed = sessions.commit_session(&id, permit).await.unwrap();
+        assert!(!committed.published.is_empty());
+        assert!(sessions.dependency_graph(&id).await.unwrap().current);
+        assert!(Arc::ptr_eq(&outputs, &artifacts.outputs()));
 
         sessions
             .set_mode(&host, &id, salp_protocol::BuildMode::Production)
@@ -2814,13 +2820,19 @@ mod tests {
 
         sessions.abandon_prepared(&id).await.unwrap();
         sessions.abandon_prepared(&id).await.unwrap(); // idempotent
-        let rejected = sessions.commit_session(&id, abandoned).await.unwrap_err();
+        let rejected = sessions
+            .commit_session(&id, abandoned.clone())
+            .await
+            .unwrap_err();
         assert_code(rejected, ErrorCode::InvalidInput);
         sessions
             .apply_changes(&id, edit("math.cos(2)"))
             .await
             .unwrap();
         let (_, permit) = sessions.prepare_session(&id).await.unwrap();
+        // An old permit leaves the current one valid.
+        let stale = sessions.commit_session(&id, abandoned).await.unwrap_err();
+        assert_code(stale, ErrorCode::StaleRevision);
         let stats = sessions.commit_session(&id, permit).await.unwrap();
         assert!(stats.files_written >= 1);
         sessions.dispose_session(&id).await.unwrap();

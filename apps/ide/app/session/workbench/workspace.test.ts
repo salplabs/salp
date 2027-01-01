@@ -19,7 +19,7 @@ import {
   openWorkspace
 } from './workspace.fixture'
 import { TextEditorPane } from '~/workbench/codeEditor/ui/TextEditorPane'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { followChanges } from '../../../test/testState'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { dragOnto } from '~/workbench/editor/dndTesting'

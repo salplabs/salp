@@ -3,7 +3,6 @@ import type { IdeDocuments } from './useIdeDocuments'
 import { whenSettled } from '~/shared/settled'
 import type { EditorPlacement } from './fileOpeners'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
-import { tabGroupMemberPath } from '~/workbench/tabs/tabs'
 import {
   canActivateExisting,
   reuseAcrossGroups,
@@ -145,7 +144,11 @@ export function createEditorPlacement(
     }
     const scoped = Object.create(documents) as typeof documents
     scoped.openEditorTab = (candidate, reuse, placement) => {
-      activateExisting(tabGroupMemberPath(candidate), openOptions, candidate.kind)
+      activateExisting(
+        documents.editors.tabs.tabGroupMemberPath(candidate),
+        openOptions,
+        candidate.kind
+      )
       return admitted(
         admitRequestedEditor(openOptions, () =>
           documents.openEditorTab(candidate, reuse, {

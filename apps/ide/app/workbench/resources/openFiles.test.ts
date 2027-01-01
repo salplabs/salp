@@ -41,6 +41,17 @@ it('moves both files when one is renamed to the path of another', () => {
   expect([renamed.file.path, opened.file.path]).toEqual(['c', 'c'])
 })
 
+it('finds the moved file once the deleted one at its path has closed', () => {
+  const files = new OpenFiles()
+  const deleted = files.use('a')
+  const moved = files.use('b')
+  files.move('b', 'a')
+  expect(files.at('a')).toBe(deleted.file)
+  deleted.release()
+  expect(files.at('a')).toBe(moved.file)
+  expect(files.use('a').file).toBe(moved.file)
+})
+
 it('releases read-only views independently, also after adopting a writable copy', () => {
   const files = new OpenFiles()
   const first = files.use('a', true)

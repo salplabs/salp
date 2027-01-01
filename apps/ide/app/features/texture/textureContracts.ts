@@ -1,3 +1,9 @@
+import type { PreviewInputs } from '~/files/useIdePreviewServices'
+import { parseTextureSet } from '@salplabs/ide-runtime/browser'
+import {
+  createTexturePaletteStore,
+  TEXTURE_PALETTE_FILE
+} from '~/workbench/creation/texturePalettes'
 import type { TextureSetupRequest } from '~/workbench/creation/textureCreation'
 import type { ImageEditContext } from '~/workbench/preview/previewContext'
 import type { ToolId } from '@salplabs/editor-texture/sprite'
@@ -82,12 +88,21 @@ declare module '~/workbench/resources/editorServices' {
 
 /** The actions do nothing once `isCurrent` is false, also if the editor waited for something. */
 export function createTextureHostContext(
-  context: ImageEditContext,
+  { shared, project }: PreviewInputs,
   actions: TextureHostActions,
   isCurrent: () => boolean
 ): TextureEditorContext {
   return {
-    ...context,
+    ...shared,
+    parseTextureSet,
+    ...project?.shared,
+    ...project?.entities,
+    ...project?.blocks,
+    ...(project && {
+      paletteStore: createTexturePaletteStore(
+        project.metadata(TEXTURE_PALETTE_FILE, 'texture-palette')
+      )
+    }),
     actions: {
       requestSetup: payload => {
         if (isCurrent()) actions.requestSetup(payload)

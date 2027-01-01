@@ -440,7 +440,11 @@ async fn a_server_keeps_its_version_until_its_clients_need_a_new_one() {
         .apply_changes(&[BuildChange::Upsert("BP/entities/0.json".into())])
         .await
         .unwrap();
-    let (_, permit) = session.prepare_build(&pipeline).await.unwrap();
+    let permit = session
+        .prepare_build(&pipeline)
+        .await
+        .unwrap()
+        .into_permit();
     session.commit_build(permit, &pipeline).await.unwrap();
     assert_eq!(project.name(SERVER_RP), "pack.title [dev]");
     assert_ne!(version(), first);

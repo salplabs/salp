@@ -66,7 +66,10 @@ export function useProjectCatalog({
   isNative,
   initialProjectId
 }: {
-  openProject: Pick<ActiveProject, 'projectNow' | 'subscribeProjectChange' | 'change' | 'rename'>
+  openProject: Pick<
+    ActiveProject,
+    'projectNow' | 'subscribeProjectChange' | 'change' | 'rename' | 'remove'
+  >
   isNative: boolean
   initialProjectId?: string | null
 }) {
@@ -405,19 +408,18 @@ export function useProjectCatalog({
   async function removeFromCatalog(id: string, deleteFiles = false) {
     const entry = findProject(id)
     if (entry?.origin === 'fsa-library' || entry?.libraryId) return
-    // Saving must finish before the catalog can delete the project's files.
-    if (projectNow()?.id === id && !(await openProject.change({ close: 'catalog' }))) return
-    if (isNative) {
-      await (await loadDesktopRuntime()).removeNativeRecentProject(id)
-    } else {
+    await openProject.remove(id, async () => {
+      if (isNative) {
+        await (await loadDesktopRuntime()).removeNativeRecentProject(id)
+        return
+      }
       setError(null)
       try {
         await removeCatalogProject(id, deleteFiles)
       } catch (cause) {
         setError(messageOf(cause))
-        return
       }
-    }
+    })
   }
 
   async function renameInCatalog(id: string, name: string) {

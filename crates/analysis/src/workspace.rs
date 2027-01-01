@@ -531,10 +531,7 @@ pub(crate) fn normalize_root_uri(root_uri: &str) -> String {
 }
 
 fn uri_path_segments(uri: &str) -> (bool, impl Iterator<Item = std::borrow::Cow<'_, str>>) {
-    let (unc, path) = match uri.strip_prefix("file://") {
-        Some(path) => crate::documents::file_uri_components(path),
-        None => (false, uri.strip_prefix("file:").unwrap_or(uri)),
-    };
+    let (unc, path) = crate::documents::file_uri_components(uri);
     let segments = path.split('/').filter(|part| !part.is_empty()).map(|part| {
         if part.contains('%') {
             std::borrow::Cow::Owned(crate::documents::percent_decode(part))

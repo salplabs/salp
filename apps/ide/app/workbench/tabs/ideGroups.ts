@@ -1,3 +1,4 @@
+import type { PathMove } from '~/workbench/editor/studioFiles'
 import {
   createTabId,
   type IdeFileTab,
@@ -6,7 +7,7 @@ import {
   isSourceDocumentTab
 } from './ideTabs'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
-import { definitionOf, moveTabPaths, tabIdentity, tabSourcePaths } from './tabs'
+import type { TabDescriptions } from './tabs'
 import { Cell } from '~/shared/cell'
 import { TabGroups, type SerializedTabGroup } from './tabGroups'
 import { keepUnchanged, sameContents } from '~/shared/publication'
@@ -61,6 +62,7 @@ export function groupsWith(groups: readonly EditorGroup[], tabs: readonly IdeTab
 
 export class EditorGroupStore {
   constructor(
+    readonly descriptions: TabDescriptions,
     private readonly options: {
       admit?: (tab: IdeTab) => void
       release?: (id: string) => void
@@ -308,7 +310,7 @@ export class EditorGroupStore {
         const tab = this.tabs.get(tabId)
         if (
           tab &&
-          (this.options.sourcePaths?.(tab) ?? tabSourcePaths(tab)).some(source =>
+          (this.options.sourcePaths?.(tab) ?? this.descriptions.tabSourcePaths(tab)).some(source =>
             sameDocumentPath(source, path)
           )
         )
@@ -329,7 +331,7 @@ export class EditorGroupStore {
       source?: 'focused' | 'workspace'
     }
   ): { tab: T; replaced: IdeTab[]; groupId: string } {
-    const definition = definitionOf(candidate)
+    const definition = this.descriptions.definitionOf(candidate)
     const focused = this.getFocusedGroup()
     const activate = options?.activate !== false
     const workspace = definition.reuse === 'workspace'
@@ -346,7 +348,11 @@ export class EditorGroupStore {
           const tab = this.tabs.get(id)
           if (tab?.kind !== candidate.kind) continue
           if (!workspace && !sameDocumentPath(tab.path, candidate.path)) continue
-          if (matchView && tabIdentity(tab) !== tabIdentity(candidate)) continue
+          if (
+            matchView &&
+            this.descriptions.tabIdentity(tab) !== this.descriptions.tabIdentity(candidate)
+          )
+            continue
           const existing = tab as T
           if (reuse?.(existing) === false) continue
           definition.refresh?.(existing, candidate)
@@ -454,12 +460,24 @@ export class EditorGroupStore {
   }
 
   /** Remap tab paths after a file/folder rename (exact match or under `from/`). */
-  remapPath(from: string, to: string, adoptReadonly = false): void {
+  remapPath(
+    from: string,
+    to: string,
+    adoptReadonly = false,
+    companions: readonly PathMove[] = []
+  ): void {
     try {
       const tabs = this.listTabs()
       if (adoptReadonly)
         for (const tab of tabs) if (sameDocumentPath(tab.path, from)) tab.readonly = false
-      const changed = tabs.filter(tab => moveTabPaths(tab, from, to)).map(tab => tab.id)
+      const changed = tabs
+        .filter(tab => {
+          let moved = this.descriptions.moveTabPaths(tab, from, to)
+          for (const [source, target] of companions)
+            if (this.descriptions.moveTabPaths(tab, source, target)) moved = true
+          return moved
+        })
+        .map(tab => tab.id)
       this.tabGroups.didRemapPaths(changed)
     } finally {
       this.publish()

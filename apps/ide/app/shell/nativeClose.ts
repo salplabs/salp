@@ -1,7 +1,7 @@
 /** Save/discard decisions and draining finish before the native process exits. */
 export function createNativeCloseHandler(ports: {
   flush(): Promise<void>
-  confirm(): Promise<boolean>
+  confirm(quit: () => Promise<boolean>): Promise<boolean>
   /** Hides the window once quitting is confirmed; shows it again if draining fails. */
   setVisible(visible: boolean): Promise<void>
   close(): Promise<void>
@@ -16,13 +16,13 @@ export function createNativeCloseHandler(ports: {
         let hidden = false
         try {
           await ports.flush()
-          if (await ports.confirm()) {
+          allowExit = await ports.confirm(async () => {
             // The window goes away at once; draining continues behind it.
             await ports.setVisible(false).catch(() => undefined)
             hidden = true
             await ports.close()
-            allowExit = true
-          }
+            return true
+          })
         } catch (error) {
           if (hidden) await ports.setVisible(true).catch(() => undefined)
           ports.reportError(error)

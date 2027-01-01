@@ -16,7 +16,6 @@ import { useEditorSessionBinding } from './editorSessionContext'
 import type { EditorGroupActions, EditorGroupInput, MountedGroup } from './groupInput'
 import { createHistoryController } from './history'
 import { isSourceDocumentTab, type IdeTab } from '~/workbench/tabs/ideTabs'
-import { isReloadableTab, usesLanguageServer } from '~/workbench/tabs/tabs'
 import { externalImportGroups } from './localActionSources'
 import { claimFocus } from './openingFocus'
 import type { EditorGroupElements } from './paneInput'
@@ -160,7 +159,8 @@ export function createEditorGroup(
   })
   const paneServices = createMemo<EditorPaneServices>(() => {
     const tab = activeTab()
-    const hasSource = isSourceDocumentTab(tab) || (!!tab && usesLanguageServer(tab))
+    const hasSource =
+      isSourceDocumentTab(tab) || (!!tab && tabHost.editors.tabs.usesLanguageServer(tab))
     return {
       readonly: !!tab && isReadonlyTab(tab),
       lspClient: props.lspClient,
@@ -255,7 +255,7 @@ export function createEditorGroup(
     else wait({ reveal: { line, column, isCurrent } })
   }
   function reload(tab: IdeTab, session = tabHost.get(tab.id, tab)) {
-    if (!isReloadableTab(tab) || activeTabNow() !== tab) return
+    if (!tabHost.editors.tabs.isReloadableTab(tab) || activeTabNow() !== tab) return
     if (session && session !== sessionNow()) return
     const current = handleNow()
     if (current) void current.reload?.()

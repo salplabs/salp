@@ -1,21 +1,16 @@
+import type { EditorCatalog } from './editorCatalog'
+import type { PathMove } from './studioFiles'
 import type { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import type { PaneCommands, EditorPaneHandle } from './editorRegistry'
-import { createEffect, createSignal, runWithOwner, untrack } from '@solidjs/signals'
+import { createEffect, untrack } from '@solidjs/signals'
 import { createLifetime } from '~/shared/owner'
 import type { EditorGroupStore } from '~/workbench/tabs/ideGroups'
 import { isSourceDocumentTab, type IdeTab } from '~/workbench/tabs/ideTabs'
-import type { EditorDefinitionRegistry, EditorSession } from './editorDefinitions'
+import type { EditorSession } from './editorDefinitions'
 import { editorPanelWorkspaceKey } from '~/workbench/editorPanels/editorPanelLayoutCache'
 import { normalizeDocumentPath } from './documentIdentity'
 import { TabStateStore } from '~/workbench/tabs/tabState'
 import { isUnsavedNow, UnsavedWork } from '~/workbench/recovery/unsavedWork'
-import {
-  editsFiles,
-  isEditableTab,
-  keepsSessionOnRename,
-  tabIdentity,
-  tabSourcePaths
-} from '~/workbench/tabs/tabs'
 import {
   EditorResourceRegistry,
   type EditorResourceHandle
@@ -47,12 +42,7 @@ export class TabHost {
   readonly state: TabStateStore
   readonly resources: EditorResourceRegistry
   readonly unsavedWork: UnsavedWork
-  private registry: EditorDefinitionRegistry | null
-  private readonly definitionState = createSignal(0)
-  readonly definitionRevision = this.definitionState[0]
-  private registryGeneration = 0
-  private pathRemapDepth = 0
-  private adoptingReadonly = false
+  private workspaceGeneration = 0
   private tabs: () => readonly IdeTab[] = () => []
   private pinConfiguredTab?: (tabId: string) => void
   private readonly panes = new Map<string, PaneCommands>()
@@ -80,18 +70,19 @@ export class TabHost {
   /** Closed tabs whose files still finish their work. */
   private readonly closing = new Map<string, Promise<void>>()
 
-  constructor(options?: {
-    registry?: EditorDefinitionRegistry
-    state?: TabStateStore
-    resources?: EditorResourceRegistry
-  }) {
-    this.registry = options?.registry ?? null
+  constructor(
+    readonly editors: EditorCatalog,
+    options?: {
+      state?: TabStateStore
+      resources?: EditorResourceRegistry
+    }
+  ) {
     this.state = options?.state ?? new TabStateStore()
     this.resources = options?.resources ?? new EditorResourceRegistry()
     this.unsavedWork = new UnsavedWork(this.resources, {
       list: () => this.tabs(),
       find: id => this.tab(id),
-      isEditable: isEditableTab,
+      isEditable: this.editors.tabs.isEditableTab,
       sessionResources: tab => this.sessionOf(tab.id)?.resources,
       sourcePaths: tab => this.sourcePaths(tab)
     })
@@ -152,56 +143,49 @@ export class TabHost {
   }
 
   private pinViewOf(tab: IdeTab, resource: AnyEditorResource): void {
-    if (!isEditableTab(tab) || !this.resourcesOf(tab).includes(resource)) return
+    if (!this.editors.tabs.isEditableTab(tab) || !this.resourcesOf(tab).includes(resource)) return
     // Before the flag changes, so that the layout notices.
     this.pinConfiguredTab?.(tab.id)
     tab.preview = false
   }
 
-  configureRegistry(registry: EditorDefinitionRegistry): void {
-    this.registry = registry
-    this.registryGeneration++
-    runWithOwner(null, () => this.definitionState[1](this.registryGeneration))
-  }
-
   hasDefinition(kind: IdeTab['kind']): boolean {
-    return this.registry?.list().some(definition => definition.kind === kind) ?? false
+    return this.editors.list().some(definition => definition.kind === kind)
   }
 
   async prepare(tab: IdeTab): Promise<() => boolean> {
-    const registry = this.registry
-    const generation = this.registryGeneration
+    const generation = this.workspaceGeneration
     const slot = this.slot(tab.id)
-    if (!registry) throw new Error('Editor registry is not configured.')
-    await registry.ensure?.(tab.kind)
-    if (generation !== this.registryGeneration)
+    await this.editors.ensure(tab.kind)
+    if (generation !== this.workspaceGeneration)
       throw new Error('Editor workspace changed while loading.')
     if (this.slots.get(tab.id) !== slot) throw new Error('Editor tab closed while loading.')
-    registry.get(tab.kind)
+    this.editors.get(tab.kind)
     // Recheck at session creation too: close can run between promise resolution
     // and the pane's continuation, after the checks above have completed.
-    return () => generation === this.registryGeneration && this.slots.get(tab.id) === slot
+    return () => generation === this.workspaceGeneration && this.slots.get(tab.id) === slot
   }
 
   sourcePaths(tab: IdeTab): readonly string[] {
-    const known = tabSourcePaths(tab)
+    const known = this.editors.tabs.tabSourcePaths(tab)
     if (!known.length) return []
     const paths =
       this.sessionOf(tab.id)?.resources.flatMap(resource => resource.sourcePaths ?? []) ?? []
     return [...new Set([tab.path, ...(paths.length ? paths : known)])]
   }
 
-  /** Before the session opens, only the tab knows its files. A resource can add more. */
+  /**
+   * Keeps the files of a tab open until it closes. Its session can open some of them later, like the
+   * animation of a model, and a resource can add more.
+   */
   admit(tab: IdeTab): void {
     const slot = this.slot(tab.id)
     const previous = slot.files
-    const editable = editsFiles(tab)
-    const paths = slot.session
-      ? slot.session.instance.resources.flatMap(resource =>
-          resource.kind === 'binary' ? (resource.sourcePaths ?? []) : []
-        )
-      : tabSourcePaths(tab)
-    slot.files = paths.map(path => this.resources.leaseFile(path, editable))
+    const editable = this.editors.tabs.editsFiles(tab)
+    const paths = new Set(this.editors.tabs.tabSourcePaths(tab))
+    for (const resource of slot.session?.instance.resources ?? [])
+      if (resource.kind === 'binary') for (const path of resource.sourcePaths ?? []) paths.add(path)
+    slot.files = [...paths].map(path => this.resources.leaseFile(path, editable))
     if (previous) releaseAll(previous)
   }
 
@@ -212,9 +196,12 @@ export class TabHost {
       []
     return [
       ...new Set(
-        [...this.sourcePaths(tab), ...tabSourcePaths(tab), ...related, tab.groupMemberPath].filter(
-          (path): path is string => !!path
-        )
+        [
+          ...this.sourcePaths(tab),
+          ...this.editors.tabs.tabSourcePaths(tab),
+          ...related,
+          tab.groupMemberPath
+        ].filter((path): path is string => !!path)
       )
     ]
   }
@@ -223,31 +210,21 @@ export class TabHost {
   remapPaths(
     from: string,
     to: string,
+    companions: readonly PathMove[],
     groups: EditorGroupStore,
     sources: WorkspaceSources,
     adoptReadonly = false
   ): void {
-    this.pathRemapDepth++
-    this.adoptingReadonly = adoptReadonly
-    try {
-      this.resources.moveFiles(from, to, adoptReadonly)
-      groups.remapPath(from, to, adoptReadonly)
-      this.state.movePlaces(from, to)
-      for (const session of this.sessions()) {
-        if (adoptReadonly || keepsSessionOnRename(session.tab))
-          session.identity = tabIdentity(session.tab)
-      }
-    } finally {
-      this.pathRemapDepth--
-      this.adoptingReadonly = false
+    this.resources.moveFiles(from, to, adoptReadonly, companions)
+    groups.remapPath(from, to, adoptReadonly, companions)
+    for (const session of this.sessions()) {
+      if (adoptReadonly || this.editors.tabs.keepsSessionOnRename(session.tab))
+        session.identity = this.editors.tabs.tabIdentity(session.tab)
     }
-    sources.remap(from, to)
-  }
-
-  private retainsDuringRename(tab: IdeTab): boolean {
-    // Synchronous pane watchers see each reactive path write before the group store
-    // returns. Keep opted-in sessions until their final identity is installed.
-    return this.pathRemapDepth > 0 && (this.adoptingReadonly || keepsSessionOnRename(tab))
+    for (const [source, target] of [[from, to] as const, ...companions]) {
+      this.state.movePlaces(source, target)
+      sources.remap(source, target)
+    }
   }
 
   /** A renamed file keeps its state for the next session. Anything else starts afresh. */
@@ -259,13 +236,13 @@ export class TabHost {
   }
 
   identity(tab: IdeTab): string {
-    return tabIdentity(tab)
+    return this.editors.tabs.tabIdentity(tab)
   }
 
   acquire(tab: IdeTab): EditorSession {
     const slot = this.slot(tab.id)
     const existing = slot.session?.instance
-    const identity = tabIdentity(tab)
+    const identity = this.editors.tabs.tabIdentity(tab)
     // Reactive callers may supply a new proxy for the same logical tab. Object
     // identity is therefore not a safe lifetime boundary. Conversely, the
     // same id can be reused for a different document or editor kind, which
@@ -275,13 +252,7 @@ export class TabHost {
       if (this.isDirtyNow(tab.id)) tab.preview = false
       return existing
     }
-    const definitionRegistry = this.registry
-    if (!definitionRegistry) {
-      throw new Error(
-        'TabHost must be configured with an editor definition registry before acquiring a tab.'
-      )
-    }
-    const definition = definitionRegistry.get(tab.kind)
+    const definition = this.editors.get(tab.kind)
     // Acquire replacement source ownership before releasing the old session.
     // Features may share canonical documents across different composite inputs.
     const owner = this.lifetime.run(() => createLifetime())
@@ -319,7 +290,7 @@ export class TabHost {
     const snapshotViewState = this.state.snapshotReader<EditorSession['viewState']>(tab.id)
     const resourceHandles = setup.resources
     const resources = resourceHandles.map(handle => handle.resource)
-    const history = editsFiles(tab)
+    const history = this.editors.tabs.editsFiles(tab)
       ? historyControllerFor(
           resources.find(
             resource => 'history' in resource || 'undo' in resource || 'redo' in resource
@@ -370,7 +341,7 @@ export class TabHost {
 
   private editableResources(tabId: string): readonly AnyEditorResource[] {
     const tab = this.tab(tabId)
-    return tab && isEditableTab(tab) ? this.resourcesOf(tab) : []
+    return tab && this.editors.tabs.isEditableTab(tab) ? this.resourcesOf(tab) : []
   }
 
   /** Whether a file of the tab has unsaved changes, for commands. */
@@ -393,14 +364,14 @@ export class TabHost {
     read()
     const instance = this.sessionOf(tabId)
     const tab = this.tab(tabId)
-    if (!tab || !isEditableTab(tab)) return false
+    if (!tab || !this.editors.tabs.isEditableTab(tab)) return false
     return instance
       ? instance.resources.some(resource => unsaved().has(resource))
       : this.sourcePaths(tab).some(path => unsavedPaths[normalizeDocumentPath(path)])
   }
 
   private isFor(instance: EditorSession, tab: IdeTab): boolean {
-    return instance.identity === tabIdentity(tab) || this.retainsDuringRename(tab)
+    return instance.identity === this.editors.tabs.tabIdentity(tab)
   }
 
   /** The session of a tab. With `tab`, only if it belongs to what that shows now. */
@@ -448,7 +419,7 @@ export class TabHost {
     if (slot?.files) releaseAll(slot.files)
     const before = this.closing.get(tabId)
     if (!session) return before ?? Promise.resolve()
-    if (editsFiles(session.instance.tab)) {
+    if (this.editors.tabs.editsFiles(session.instance.tab)) {
       for (const resource of session.instance.resources) this.resources.releaseBackground(resource)
     }
     const closing = Promise.all([before, this.closeSession(session)])
@@ -495,7 +466,7 @@ export class TabHost {
   }
 
   async clear(): Promise<void> {
-    this.registryGeneration++
+    this.workspaceGeneration++
     const failures: unknown[] = []
     const closing = [...new Set([...this.slots.keys(), ...this.closing.keys()])].map(id =>
       this.closeSessionOf(id)

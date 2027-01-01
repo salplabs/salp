@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../test/editors'
 import { editorServices } from '../../test/editorServices'
 import { createDocumentServices } from '../../test/documentServices'
 import { savesText } from '../../test/savedFiles'
@@ -7,7 +8,7 @@ import { Lifetime, createLifetime } from '~/shared/owner'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createOpenedFileStore } from '~/files/openedFiles'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../test/workspace'
 
 const fixtures: Array<{ documents: ReturnType<typeof useIdeWorkspace>; scope: Lifetime }> = []
 const toastAdd = vi.hoisted(() => vi.fn())
@@ -25,7 +26,7 @@ function setup(count = 1) {
   const documents = useIdeWorkspace()
   const scope = createLifetime()
   fixtures.push({ documents, scope })
-  const files = createOpenedFileStore()
+  const files = createOpenedFileStore(editorCatalog().tabs)
   const hosts = Array.from({ length: count }, (_, index) => {
     let disk = JSON.stringify({ saved: index })
     const read = vi.fn(async () => new TextEncoder().encode(disk))

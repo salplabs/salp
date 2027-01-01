@@ -334,7 +334,7 @@ export type DocumentResourceOptions = DocumentStart & {
   ) => void | Promise<void>
   /** Optional initial project read, owned and cancelled with the document graph. */
   initialRead?: (signal: AbortSignal) => Promise<DiskRead<string>>
-  save?: (text: string) => Promise<SaveResult>
+  save?: (text: string) => SaveResult
   revert?: () => Promise<DiskRead<string>>
 }
 

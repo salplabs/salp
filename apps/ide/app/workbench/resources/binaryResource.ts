@@ -529,12 +529,16 @@ function createOwnedBinaryResource<T>(
     throw failure
   }
 
-  async function write(
-    bytes: Uint8Array,
-    hasNewerEdits: () => boolean
-  ): Promise<SaveResult<Uint8Array>> {
-    await options.save!(bytes, { checkDisk, hasNewerEdits })
-    return { kind: 'written', published: (async () => options.afterSave?.())() }
+  function write(bytes: Uint8Array, hasNewerEdits: () => boolean): SaveResult<Uint8Array> {
+    const onDisk = Promise.resolve(options.save!(bytes, { checkDisk, hasNewerEdits })).then(
+      () => ({ kind: 'written' }) as const
+    )
+    const published = onDisk.then(async result => {
+      await options.afterSave?.()
+      return result
+    })
+    void published.catch(() => {})
+    return { onDisk, published }
   }
 
   function load(bytesValue: Uint8Array): Promise<boolean> {

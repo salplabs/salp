@@ -11,46 +11,30 @@ import {
   requestFeatureGroup,
   requestFeatureGroups,
   requestFileReferences,
-  requestInstalledVanillaCatalog,
   requestUnusedFiles,
   requestModelAssets,
-  requestFeatureVisual,
   includeBuildDependencies,
   requestLightningCacheData,
-  requestMaterials,
-  requestSchemaValues,
   requestLightningFind,
   requestLightningFindMultiple,
   requestBiomeTints,
   requestBlockTextures,
-  requestTextureFiles,
   requestWorldBlocks,
   parseJsonc,
-  parseTextureSet,
   vanillaQueries,
-  type BlockTextureBatch,
-  type OpenedProject
+  type BlockTextureBatch
 } from '@salplabs/ide-runtime/browser'
 import { IMAGE_EXTENSIONS, type LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { AssetChangeListener } from '@salplabs/asset-source'
 import { isOpenedFilePath, type OpenedFileStore } from './openedFiles'
 
 import {
-  noFeatureVisual,
   noModelAssets,
-  type ModelPreviewContext,
-  type ParticlePreviewContext,
-  type ImageEditContext
+  type EntityQueries,
+  type PreviewContextBase
 } from '~/workbench/preview/previewContext'
-import {
-  createTexturePaletteStore,
-  TEXTURE_PALETTE_FILE
-} from '~/workbench/creation/texturePalettes'
 import { PreviewAssetStore } from '~/workbench/preview/assetStore'
-import {
-  parseVanillaResourcePath,
-  vanillaResourcePath
-} from '@salplabs/ide-runtime/vanilla-resource'
+import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import type { IdeDocuments } from './useIdeDocuments'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { ProjectFiles } from './useProjectFiles'
@@ -82,7 +66,7 @@ function batchImageFilter(batch: BlockTextureBatch): (path: string) => boolean {
 }
 
 type LanguageService = ReturnType<typeof useLanguageService>
-type StudioFiles = FileServices & Pick<EditorServices, 'listFiles'>
+type StudioFiles = FileServices & Pick<EditorServices, 'listFiles' | 'reader'>
 
 type IdePreviewServicesOptions = {
   build: Parameters<typeof createProjectQueries>[0]['build']
@@ -102,6 +86,7 @@ type IdePreviewServicesOptions = {
   fileCreated(): void
 }
 
+export type PreviewInputs = ReturnType<PreviewServices['createInputs']>
 export type PreviewServices = ReturnType<typeof useIdePreviewServices>
 
 /** What previews and studios read, and what the index knows about the files of the project. */
@@ -120,8 +105,8 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     })
   )
   /** What only a project can answer. Everything fails once `controller` ends. */
-  function projectContexts(
-    project: OpenedProject,
+  function projectInputs(
+    reader: NonNullable<StudioFiles['reader']>,
     controller: ProjectController,
     files: StudioFiles
   ) {
@@ -141,11 +126,11 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
           ? Promise.resolve(empty())
           : layered(connection => request(connection, path))
     const query = async <T>(
-      capture: typeof queries.index,
+      capture: 'index' | 'indexed',
       request: (connection: LanguageServerConnection) => Promise<T>
     ) => {
       operation.assertCurrent()
-      const index = capture(controller)
+      const index = queries[capture](controller)
       if (!index) throw new Error('Project language analysis is not ready.')
       return index.run(() => request(index.connection))
     }
@@ -182,7 +167,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       requestModelAssets: unlessOpened(noModelAssets, async (connection, path) =>
         requestModelAssets(connection, path, await releaseFor(path))
       )
-    } satisfies Partial<ModelPreviewContext>
+    } satisfies EntityQueries
     const blocks = {
       requestBlockTextures: (batch: BlockTextureBatch) =>
         layered(async connection =>
@@ -200,7 +185,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     const preview = {
       packRoots: options.packRoots,
       requestLightningCacheData: async (
-        params: Parameters<ModelPreviewContext['requestLightningCacheData']>[0]
+        params: Parameters<PreviewContextBase['requestLightningCacheData']>[0]
       ) =>
         params.path && isOpenedFilePath(params.path)
           ? {}
@@ -214,73 +199,27 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       writeBytes: write
     }
     return {
-      model: {
-        ...shared,
-        ...preview,
-        ...entities,
-        ...blocks,
-        requestSchemaValues: reference =>
-          query(queries.indexed, connection => requestSchemaValues(connection, reference)),
-        requestMaterials: () => query(queries.indexed, requestMaterials),
-        requestFeatureGroup: unlessOpened<{ seedIdentifier?: string | null }>(
-          () => ({}),
-          (connection, path) =>
-            requestFeatureGroup(connection, path, parseVanillaResourcePath(path)?.version)
-        ),
-        requestFeatureVisual: unlessOpened(noFeatureVisual, async (connection, path) =>
-          requestFeatureVisual(connection, path, await releaseFor(path))
-        ),
-        requestTextureFiles: references =>
-          layered(async connection =>
-            requestTextureFiles(connection, references, await releaseFor(undefined))
-          ),
-        requestRenamePlan: (path, position, newName) =>
-          query(queries.index, async connection => {
-            const reply = await connection.query({ type: 'renamePlan', path, position, newName })
-            if (reply.type !== 'renamePlan')
-              throw new Error('The language service cannot rename here.')
-            if (reply.plan.resources.length) throw new Error('This rename moves files.')
-            return reply.plan.changes
-          }),
-        readProjectText: path =>
-          run(() => controller.readText(path, path => project.fs.readText(path))),
-        readProjectBytes: path =>
-          run(() => sources.readBytes(path, path => project.fs.readBytes(path))),
+      shared,
+      preview,
+      entities,
+      blocks,
+      layered,
+      unlessOpened,
+      query,
+      run,
+      metadata: (file: string, label: string) =>
+        projectMetadataIo(operation, file, label, options.refreshGitStatus),
+      files: {
+        readProjectText: (path: string) => run(() => reader.readText(path)),
+        readProjectBytes: (path: string) => run(() => reader.readBytes(path)),
         settleEdits: () => run(options.settleEdits),
         removeFile: files.deleteFile
-      } satisfies Partial<ModelPreviewContext>,
-      image: {
-        ...shared,
-        ...entities,
-        ...blocks,
-        paletteStore: createTexturePaletteStore(
-          projectMetadataIo(
-            operation,
-            TEXTURE_PALETTE_FILE,
-            'texture-palette',
-            options.refreshGitStatus
-          )
-        )
-      } satisfies Partial<ImageEditContext>,
-      particle: {
-        ...shared,
-        ...preview,
-        listVanilla: folder =>
-          run(async () => {
-            const version = await releaseFor(undefined)
-            if (!version) return []
-            const { files } = await requestInstalledVanillaCatalog(version)
-            return files
-              .filter(file => file.path.startsWith(`${folder}/`))
-              .map(file => vanillaResourcePath(version, file.path))
-          }),
-        entities
-      } satisfies Partial<ParticlePreviewContext>
+      }
     }
   }
 
   /** What the studios of a project read, or those of the files without one. */
-  function createContexts(controller: ProjectController, files: StudioFiles) {
+  function createInputs(controller: ProjectController, files: StudioFiles) {
     const assetStore = markRaw(
       new PreviewAssetStore({
         sources: controller.sources,
@@ -305,25 +244,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       parseJsonc,
       assetStore
     }
-    const { project } = controller
-    const own = project && projectContexts(project, controller, files)
-    return {
-      model: {
-        ...shared,
-        requestLightningCacheData: async () => ({}),
-        requestLightningFind: async () => [],
-        requestLightningFindMultiple: async () => [],
-        requestModelAssets: async () => noModelAssets(),
-        requestFeatureVisual: async () => noFeatureVisual(),
-        ...own?.model
-      } satisfies ModelPreviewContext,
-      image: { ...shared, parseTextureSet, ...own?.image } satisfies ImageEditContext,
-      particle: {
-        ...shared,
-        requestLightningCacheData: async () => ({}),
-        ...own?.particle
-      } satisfies ParticlePreviewContext
-    }
+    return { shared, project: files.reader && projectInputs(files.reader, controller, files) }
   }
 
   async function requestFeatureGroupsFor() {
@@ -439,7 +360,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     featureImportsState,
     queries,
     unusedRevision: () => (languageService.indexReady() ? queries.unused.revision() : null),
-    createContexts,
+    createInputs,
     requestFeatureGroups: requestFeatureGroupsFor,
     requestFeatureGroup: requestFeatureGroupFor,
     extensionFeatureGroups,

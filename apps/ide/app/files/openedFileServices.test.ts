@@ -1,4 +1,3 @@
-import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { flush } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -496,7 +495,7 @@ it('does not write or publish a text conflict when its disk check finishes after
       finish = resolve
     })
   )
-  const saving = f.editors().saveText(resource, resource.source.value)
+  const saving = f.editors().saveText(resource, resource.source.value).published
   await vi.waitFor(() => expect(f.read).toHaveBeenCalledOnce())
   f.documents.startProject(null)
   finish(new TextEncoder().encode('{"otherAppEdit":true}'))
@@ -782,7 +781,6 @@ it('keeps a read-only tab protected after a folder move without locking another 
   const second = fixture().documents
   const path = 'folder/readme.txt'
   const { tab, active } = first.open({ path, content: 'first', readonly: true })
-  first.tabHost.configureRegistry(createEditorDefinitionRegistry())
   first.tabHost.acquire(tab)
   const write = vi.fn(async () => {})
   await expect(first.controller.write(path, write)).rejects.toThrow('read only')

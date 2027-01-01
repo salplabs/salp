@@ -7,7 +7,7 @@ import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { createExplorer } from '~/workbench/explorer/explorer'
 import { createLifetime } from '~/shared/owner'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import { testSidebar } from './testSidebar'
 
 it('clears Explorer unsaved state when a recovered canonical document is saved', async () => {

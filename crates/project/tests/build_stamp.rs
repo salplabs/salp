@@ -90,7 +90,7 @@ async fn a_build_never_stamps_another_builds_output_as_its_own() {
         ProjectBuildHost::open(source.clone(), output.clone(), &config(false), options())
             .await
             .unwrap();
-    let (_, permit) = first.prepare_build(&pipeline).await.unwrap();
+    let permit = first.prepare_build(&pipeline).await.unwrap().into_permit();
 
     // The first build already verified y and will only write x.
     source.write(y, br#"{"other":true}"#).await.unwrap();

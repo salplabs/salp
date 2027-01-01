@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../test/editors'
 import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
 import { createOpenedFileStore, PROJECT_ARCHIVE, type OpenedFile } from './openedFiles'
@@ -13,7 +14,7 @@ function file(id: string, name = 'cow.json', source = '{"name":"Café"}'): Opene
 
 describe('opened file ownership', () => {
   it('deduplicates host identities while keeping equal filenames independent', async () => {
-    const files = createOpenedFileStore()
+    const files = createOpenedFileStore(editorCatalog().tabs)
     const first = files.add(file('first'))
     const second = files.add(file('second'))
     expect(first).not.toBe(second)
@@ -25,7 +26,7 @@ describe('opened file ownership', () => {
   })
 
   it('uses only the original basename and gives structures a confined editor path', () => {
-    const files = createOpenedFileStore()
+    const files = createOpenedFileStore(editorCatalog().tabs)
     expect(files.add(file('windows', 'C:\\Downloads\\cow.json'))).toMatch(/\/cow\.json$/)
     expect(files.add(file('unix', '/Downloads/cow.json'))).toMatch(/\/cow\.json$/)
     expect(files.add(file('structure', 'tower.MCSTRUCTURE'))).toMatch(
@@ -34,7 +35,7 @@ describe('opened file ownership', () => {
   })
 
   it('reads fresh original bytes and preserves Unicode when saving source text', async () => {
-    const files = createOpenedFileStore()
+    const files = createOpenedFileStore(editorCatalog().tabs)
     const opened = file('first')
     const path = files.add(opened)
     expect(await files.owner.fs.exists(path)).toBe(true)
@@ -49,7 +50,7 @@ describe('opened file ownership', () => {
   })
 
   it('keeps a byte order mark, and refuses to read bytes that are not UTF-8 as text', async () => {
-    const files = createOpenedFileStore()
+    const files = createOpenedFileStore(editorCatalog().tabs)
     const opened = file('first', 'en_US.lang', '\uFEFFa=b')
     const path = files.add(opened)
     await files.writeText(path, await files.readText(path))
@@ -59,7 +60,7 @@ describe('opened file ownership', () => {
   })
 
   it('propagates host read and save failures to the caller', async () => {
-    const files = createOpenedFileStore()
+    const files = createOpenedFileStore(editorCatalog().tabs)
     const opened = file('first')
     const path = files.add(opened)
     const denied = new Error('Permission denied')
@@ -70,7 +71,7 @@ describe('opened file ownership', () => {
   })
 
   it('releases all original handles on clear and admits a fresh activation', async () => {
-    const files = createOpenedFileStore()
+    const files = createOpenedFileStore(editorCatalog().tabs)
     const opened = file('same-id')
     const old = files.add(opened)
     const snapshot = files.list()
@@ -108,7 +109,7 @@ it('recognizes project archives case-insensitively without claiming ordinary fil
 
 describe('loose file lifetime', () => {
   it('releases a registration once its last tab closes, never before its first tab', async () => {
-    const files = createOpenedFileStore()
+    const files = createOpenedFileStore(editorCatalog().tabs)
     const path = files.add(file('licenses', 'THIRD-PARTY-NOTICES.txt'))
     files.retainShown(new Set())
     expect(files.isLoose(path)).toBe(true)

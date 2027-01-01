@@ -5,7 +5,7 @@ import type { JigsawGraph, McStructurePreview } from '@salplabs/ide-runtime/prot
 import { createEditorDefinitionRegistry } from '../../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../../test/workspace'
 import { createStructureTab } from '../structureContracts'
 import { structureSessionDefinition } from '../structureSessionDefinition'
 import type { JigsawAssembly, StructureResource } from '../structureResource'
@@ -137,8 +137,7 @@ describe('Jigsaw navigation representation', () => {
   it('publishes assembly navigation through the canonical TabHost while save ownership remains the seed alone', async () => {
     const snapshot = assembly(),
       saveText = vi.fn(async () => {})
-    const host = new TabHost({
-      registry: createEditorDefinitionRegistry([structureSessionDefinition]),
+    const host = new TabHost(createEditorDefinitionRegistry([structureSessionDefinition]), {
       resources: new EditorResourceRegistry(
         editorServices({
           readText: async () => '{}',

@@ -13,7 +13,7 @@ function setup() {
   const write = vi.fn(async () => {})
   const applyChanges = vi.fn(async (changes: BuildChange[]) => {
     calls.push(changes)
-    return { revision: 1, changed: [] }
+    return { revision: 1, changed: [] as string[] }
   })
   const build = vi.fn(async (_progress?: unknown, options?: { tracked?: boolean }) => {
     calls.push(options?.tracked ? 'tracked' : 'full')
@@ -27,7 +27,7 @@ function setup() {
       rename: write,
       copy: write
     },
-    session: { applyChanges, build }
+    session: { applyChanges, build, cancel: vi.fn() }
   } as unknown as OpenedProject
   trackProjectWrites(opened)
   return { opened, calls, write, applyChanges, build }
@@ -115,4 +115,53 @@ it('scans for ambiguous pack writes after a configuration error, even after canc
   await opened.session.build(undefined, { tracked: true })
   await opened.session.build(undefined, { tracked: true })
   expect(calls).toEqual(['full', 'tracked'])
+})
+
+it('keeps a newer draft when the next tracked build catches up on a save', async () => {
+  const { opened, calls } = setup()
+  await opened.fs.writeText('a.json', 'saved')
+  await opened.session.applyChanges([{ kind: 'overlay', path: 'a.json', source: 'newer' }])
+  await opened.session.build(undefined, { tracked: true })
+  expect(calls).toEqual([
+    [
+      { kind: 'upsert', path: 'a.json' },
+      { kind: 'overlay', path: 'a.json', source: 'newer' }
+    ],
+    'tracked'
+  ])
+})
+
+it('waits for an admitted change before starting the build', async () => {
+  const { opened, build, applyChanges } = setup()
+  const gate = Promise.withResolvers<{ revision: number; changed: string[] }>()
+  applyChanges.mockReturnValueOnce(gate.promise)
+  const applying = opened.session.applyChanges(['a.json'])
+  const building = opened.session.build()
+  expect(build).not.toHaveBeenCalled()
+  gate.resolve({ revision: 2, changed: [] })
+  await Promise.all([applying, building])
+  expect(build).toHaveBeenCalledOnce()
+})
+
+it('builds although the change it waited for has failed', async () => {
+  const { opened, build, applyChanges } = setup()
+  applyChanges.mockRejectedValueOnce(new Error('busy'))
+  const applying = opened.session.applyChanges(['a.json'])
+  const building = opened.session.build()
+  await expect(applying).rejects.toThrow('busy')
+  await building
+  expect(build).toHaveBeenCalledOnce()
+})
+
+it('cancels a build still waiting for a change', async () => {
+  const { opened, build, applyChanges } = setup()
+  const gate = Promise.withResolvers<{ revision: number; changed: string[] }>()
+  applyChanges.mockReturnValueOnce(gate.promise)
+  const applying = opened.session.applyChanges(['a.json'])
+  const building = opened.session.build()
+  opened.session.cancel()
+  gate.resolve({ revision: 2, changed: [] })
+  await applying
+  await expect(building).rejects.toMatchObject({ name: 'AbortError' })
+  expect(build).not.toHaveBeenCalled()
 })

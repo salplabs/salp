@@ -1,7 +1,4 @@
-import type { IdeTab } from './ideTabs'
 import type { TabGroupRecord } from './tabGroups'
-import { portableTab } from './editorTabRecovery'
-import { tabGroupMemberPath } from './tabs'
 import { createVersionedJsonFile, type ProjectMetadataIo } from '~/project/projectMetadata'
 import { isRecoveryPath, portableEditorTab } from './editorTabRecovery'
 import type { SavedTabView } from './savedTabViews'
@@ -25,11 +22,6 @@ export type SavedLayout = Pick<
   SavedTabGroup,
   'label' | 'featureKey' | 'expanded' | 'members' | 'activeMember' | 'recentMembers'
 >
-export const savedView = (tab: IdeTab): SavedTabView => ({
-  memberPath: tabGroupMemberPath(tab),
-  descriptor: portableTab(tab)
-})
-
 export function sameMembership(saved: SavedTabGroup | undefined, layout: SavedLayout): boolean {
   return (
     !!saved &&

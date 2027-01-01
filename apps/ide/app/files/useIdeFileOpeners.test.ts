@@ -4,7 +4,7 @@ import { createEffect, createMemo, createRoot, createSignal } from '@solidjs/sig
 
 import { expect, it, vi } from 'vite-plus/test'
 import { editorCatalog, openingEditor, replaceEditors } from '../../test/editors'
-import { createIdeDocuments } from './useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { useIdeFileOpeners, type IdeFileOpenersOptions } from './useIdeFileOpeners'
 import { bindUiFileContributions } from '~/extensions/uiFileContributions'
 import { createPreferenceStore } from '~/settings/idePreferences'

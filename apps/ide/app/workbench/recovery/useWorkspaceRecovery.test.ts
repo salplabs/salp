@@ -3,14 +3,7 @@ import { recoveryFixture as fixture } from '../../../test/recoveryFixture'
 import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi, onTestFinished } from 'vitest'
 
-import {
-  createFeatureCompositeProbe,
-  featureCompositeProbeDefinition
-} from '~/workbench/editor/featureTabTestFixtures'
-import {
-  createEditorDefinitionRegistry,
-  workbenchSessionDefinitions
-} from '../../../test/editorRegistry'
+import { createFeatureCompositeProbe } from '~/workbench/editor/featureTabTestFixtures'
 import { createJsonFormTab } from '~/features/json-form/jsonFormContracts'
 import { jsonFormSessionDefinition } from '~/features/json-form/jsonFormSessionDefinition'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
@@ -211,13 +204,7 @@ describe('workspace recovery', () => {
     const first = fixture()
     let restarted: ReturnType<typeof fixture> | undefined
     let missing: ReturnType<typeof fixture> | undefined
-    const registry = () =>
-      createEditorDefinitionRegistry([
-        ...workbenchSessionDefinitions,
-        featureCompositeProbeDefinition
-      ])
     try {
-      first.documents.tabHost.configureRegistry(registry())
       await first.recovery.open(first.project.projectNow()!)
       const a = createFeatureCompositeProbe({ path: 'model.json', memberSource: 'walk.json' })
       const b = createFeatureCompositeProbe({ path: 'model.json', memberSource: 'run.json' })
@@ -233,7 +220,6 @@ describe('workspace recovery', () => {
         load: async () => structuredClone(stored),
         save: vi.fn(async () => true)
       })
-      restarted.documents.tabHost.configureRegistry(registry())
       await restarted.recovery.open(restarted.project.projectNow()!)
       expect(restarted.documents.tabs()).toMatchObject([
         { path: 'model.json', memberSource: 'walk.json' },
@@ -247,7 +233,6 @@ describe('workspace recovery', () => {
         load: async () => structuredClone(stored),
         save: vi.fn(async () => true)
       })
-      missing.documents.tabHost.configureRegistry(registry())
       await missing.recovery.open(missing.project.projectNow()!)
       expect(missing.documents.tabGroups.list()).toEqual([])
       expect(missing.documents.tabs()[0]?.groupMemberPath).toBeUndefined()

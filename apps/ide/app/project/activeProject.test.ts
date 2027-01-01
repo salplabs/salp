@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { resolveBedrockFileType } from '~/files/bedrockFileTypes'
 
 vi.mock('@salplabs/ide-runtime/browser', () => ({
@@ -38,8 +38,8 @@ function askBeforeOpening(
 ) {
   selection.setClosing(() => ({
     before: () => true,
-    confirm: next => (typeof next === 'string' ? Promise.resolve(true) : confirm(next)),
-    readyNow: () => true,
+    confirm: async (next, commit) =>
+      (typeof next === 'string' || (await confirm(next))) && commit(),
     reportCleanup: vi.fn(),
     release: async () => {}
   }))
@@ -362,4 +362,42 @@ it('waits for the old session when a close listener opens another project', asyn
   expect(current()).toBe(next)
   stop()
   await selection.close()
+})
+
+it('keeps the previous request when the picker is cancelled', async () => {
+  const { selection, current } = setup()
+  const ready = Promise.withResolvers<OpenedProject>()
+  const opening = selection.change({ prepare: () => ready.promise })
+  expect(await selection.change({ choose: async () => null })).toBe(false)
+  const next = project('next')
+  ready.resolve(next)
+  expect(await opening).toBe(true)
+  expect(current()).toBe(next)
+  await selection.close()
+})
+
+it('reports both a failed confirmation and a failed candidate disposal once', async () => {
+  const { selection } = setup()
+  const failure = new Error('cannot ask')
+  const disposal = new Error('cannot release')
+  const next = project('next', async () => {
+    throw disposal
+  })
+  askBeforeOpening(selection, async () => {
+    throw failure
+  })
+  await expect(open(selection, next)).rejects.toMatchObject({ errors: [failure, disposal] })
+  expect(next.session.dispose).toHaveBeenCalledOnce()
+})
+
+it('does not open a folder picked after the window closed', async () => {
+  const { selection, current } = setup()
+  const prepare = vi.fn(() => project('late'))
+  const picked = Promise.withResolvers<typeof prepare>()
+  const opening = selection.change({ choose: () => picked.promise })
+  await selection.close()
+  picked.resolve(prepare)
+  expect(await opening).toBe(false)
+  expect(prepare).not.toHaveBeenCalled()
+  expect(current()).toBeNull()
 })

@@ -114,7 +114,7 @@ export function createEditorServices(options: {
       project: project ?? { id: 'opened-files', fs: openedFiles.owner.fs },
       contexts: {
         ...featureContexts({
-          ...options.previewServices.createContexts(controller, files),
+          previews: options.previewServices.createInputs(controller, files),
           textureActions: {
             requestSetup: options.requestSetup
           },
@@ -164,7 +164,7 @@ export function createEditorServices(options: {
 }
 
 export function provideEditorPreviews(
-  workspace: ProjectServices['workspace'],
+  { workspace, documents }: ProjectServices,
   git: ReturnType<typeof useIdeGitStatus>,
   { packRoots }: ProjectConfig
 ) {
@@ -180,7 +180,16 @@ export function provideEditorPreviews(
     })
   )
   // Hovering a texture path in a JSON editor previews the image.
-  setContext(TexturePreviewKey, useTexturePreviews({ project: workspace.project, packRoots }))
+  setContext(
+    TexturePreviewKey,
+    useTexturePreviews({
+      project: () => {
+        documents.activationRevision()
+        return documents.resources.services.reader
+      },
+      packRoots
+    })
+  )
 }
 
 /** The getters keep the inputs of the editor workspace reactive. */

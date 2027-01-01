@@ -155,7 +155,11 @@ async fn pack_appearing_after_prepare_blocks_commit_and_keeps_prepared_outputs()
     let mut session = ProjectBuildHost::open(source(), output.clone(), &config(), options())
         .await
         .unwrap();
-    let (_, permit) = session.prepare_build(&pipeline).await.unwrap();
+    let permit = session
+        .prepare_build(&pipeline)
+        .await
+        .unwrap()
+        .into_permit();
     output
         .write(Utf8Path::new("out/BP/manifest.json"), b"new foreign pack")
         .await
@@ -170,7 +174,11 @@ async fn pack_appearing_after_prepare_blocks_commit_and_keeps_prepared_outputs()
         .remove_file(Utf8Path::new("out/BP/manifest.json"))
         .await
         .unwrap();
-    let (_, permit) = session.prepare_build(&pipeline).await.unwrap();
+    let permit = session
+        .prepare_build(&pipeline)
+        .await
+        .unwrap()
+        .into_permit();
     session.commit_build(permit, &pipeline).await.unwrap();
 }
 
@@ -581,7 +589,7 @@ async fn withdrawing_a_prepared_addition_does_not_remove_an_unpublished_path() {
         .apply_changes(&[BuildChange::Upsert(new.into())])
         .await
         .unwrap();
-    let (stats, _) = session.prepare_build(&pipeline).await.unwrap();
+    let stats = session.prepare_build(&pipeline).await.unwrap().report();
     assert_eq!(stats.files_written, 1);
     assert!(!output.exists(destination).await.unwrap());
     output.write(destination, b"unrelated file").await.unwrap();

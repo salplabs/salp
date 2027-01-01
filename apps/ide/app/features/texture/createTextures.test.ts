@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import { captureProjectOperation } from '~/project/projectOperation'
 import { createTexture, createTextureSet } from './createTextures'
 

@@ -1,16 +1,14 @@
+import { editorCatalog } from '../../test/editors'
 import { expect, it, vi } from 'vitest'
 import { createUiExtensionHost, useTabs } from '@salplabs/ide-extension-api'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../test/workspace'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { isReloadableTab } from '~/workbench/tabs/tabs'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import { createExtensionTabs, extensionSessionDefinition } from './uiExtensionTabs'
 
 it('reuses a file view per contribution and closes only the owning extension’s tabs', async () => {
   const path = 'BP/entities/beetle.json'
-  const tabHost = new TabHost({
-    registry: createEditorDefinitionRegistry([extensionSessionDefinition])
-  })
+  const tabHost = new TabHost(createEditorDefinitionRegistry([extensionSessionDefinition]))
   const documents = useIdeWorkspace([], { tabHost })
   const runtime = createUiExtensionHost()
   const unbind = runtime.bind({
@@ -47,7 +45,7 @@ it('reuses a file view per contribution and closes only the owning extension’s
     .createGroups({ session: tabHost.acquire(initialTab), onReloadPreview }, null)
     .flatMap(group => group.actions)
   expect(localActions.map(action => action.title)).toEqual(['Reload'])
-  expect(isReloadableTab(initialTab)).toBe(true)
+  expect(editorCatalog().tabs.isReloadableTab(initialTab)).toBe(true)
   await localActions[0]?.run?.()
   expect(onReloadPreview).toHaveBeenCalledOnce()
   expect(first()).toBe(true)

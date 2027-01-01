@@ -1260,7 +1260,7 @@ fn a_due_membership_write_always_supersedes_its_readers() {
     // becomes due between editor polls.
     let later = Instant::now() + Duration::from_secs(60);
     for i in 0..512 {
-        analysis.write_document_input(&probe_uri(i), "{}".into(), None, later, true);
+        analysis.write_document_input(&probe_uri(i), "{}".into(), None, later);
     }
     fn probe_uri(i: usize) -> String {
         format!("file:///workspace/BP/entities/{i}.json")
@@ -1271,7 +1271,6 @@ fn a_due_membership_write_always_supersedes_its_readers() {
             "{}".into(),
             None,
             Instant::now() + Duration::from_millis(2),
-            true,
         );
         let stop = analysis.db.stop_on_write();
         while !analysis.commit_project() {

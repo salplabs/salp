@@ -12,7 +12,7 @@ import { createTabLabels } from './tabLabels'
 import { createTabMenu } from './tabMenu'
 
 it('places group close actions before the group controls', async () => {
-  const host = new TabHost({ registry: createEditorDefinitionRegistry([]) })
+  const host = new TabHost(createEditorDefinitionRegistry([]))
   const first = createFileTab({ id: 'first', path: 'a.json' })
   const second = createFileTab({ id: 'second', path: 'b.json' })
   const record = {

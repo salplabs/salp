@@ -22,7 +22,6 @@ pub(crate) const LSP_AWAIT_FALLBACK: Duration = Duration::from_millis(250);
 /// under client request watchdogs.
 pub(crate) const LSP_AWAIT_LIMIT_MILLIS: u64 = 5_000;
 
-mod open_documents;
 #[cfg(not(target_arch = "wasm32"))]
 mod outside;
 mod queries;
@@ -32,6 +31,11 @@ mod session;
 pub(crate) use queries::answer_without_session;
 pub(crate) use registry::{is_extension_path, LanguageSessions};
 pub use salp_protocol::LspMessageBatch;
+
+pub(crate) enum MessagePoll {
+    Once { force: bool },
+    Wait,
+}
 
 pub(crate) fn closed_lsp_session() -> HostError {
     HostError::new(ErrorCode::Closed, "LSP session not found")

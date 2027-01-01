@@ -1,4 +1,5 @@
-import { createProjectLifetime, turnsOf } from '~/project/projectOperation'
+import { projectChanges } from './projectChanges'
+import { createProjectLifetime } from '~/project/projectOperation'
 import { listFiles } from '../../test/listFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
@@ -161,6 +162,16 @@ describe('shared file mutations', () => {
     expect(fs.createFile).not.toHaveBeenCalled()
   })
 
+  it('finishes a copy whose text cannot be read', async () => {
+    const f = fixture()
+    f.readText.mockRejectedValue(new Error('The file is not UTF-8'))
+    await f.applyExplorerMutation({ kind: 'copy', path: 'BP/old.json', to: 'BP/copy.json' })
+    expect(f.markProjectIndexDirty).toHaveBeenCalledOnce()
+    expect(f.toast.add).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ description: expect.stringContaining('not UTF-8') })
+    )
+  })
+
   it('publishes unsaved source when Explorer renames an open file', async () => {
     const f = fixture()
     await f.applyExplorerMutation({
@@ -181,7 +192,10 @@ describe('shared file mutations', () => {
     const f = fixture()
     const other = Promise.withResolvers<void>()
     const { session } = f.project.projectNow()!
-    const turn = turnsOf(session).enqueue(() => other.promise)
+    const turn = projectChanges(session).publish(
+      { fs: {} as never, notifyLsp: () => other.promise },
+      [{ kind: 'add', path: 'hold.png' }]
+    )
     const renaming = f.applyExplorerMutation({
       kind: 'rename',
       path: 'BP/folder/live.json',
@@ -189,7 +203,7 @@ describe('shared file mutations', () => {
     })
     await vi.waitFor(() => expect(f.live.path).toBe('BP/folder/new.json'))
     await new Promise(resolve => setTimeout(resolve))
-    f.live.source = 'typed during the rename'
+    Object.assign(f.live, { source: 'typed during the rename', dirty: true })
     expect(f.applyChanges).not.toHaveBeenCalled()
     other.resolve()
     await Promise.all([turn, renaming])
@@ -222,6 +236,7 @@ describe('shared file mutations', () => {
     Object.assign(f.project.projectNow()!.fs, {
       list: async (folder: string) => listFiles(all, folder)
     })
+    f.live.dirty = true
     await f.applyExplorerMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
     expect(f.notifyWorkspaceFileChange.mock.calls).toEqual([
       ['BP/folder/live.json', null],
@@ -333,9 +348,12 @@ describe('shared file mutations', () => {
   it('updates the references when the file moved and only the workspace update failed', async () => {
     const f = fixture()
     f.applyChanges.mockRejectedValueOnce(new Error('index unavailable'))
-    await expect(
-      f.applyUserMutation({ kind: 'rename', path: 'BP/old.json', to: 'BP/new.json' })
-    ).rejects.toThrow('Filesystem rename succeeded')
+    await f.applyUserMutation({ kind: 'rename', path: 'BP/old.json', to: 'BP/new.json' })
+    expect(f.toast.add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: expect.stringMatching(/Filesystem rename succeeded.*index unavailable/)
+      })
+    )
     expect(f.updateReferences).toHaveBeenCalledOnce()
   })
 
@@ -539,10 +557,117 @@ it('indexes readable siblings and reports a permanently locked folder after a mo
       return listFiles(['BP/folder/live.json', 'BP/moved/sub/x.json', 'BP/moved/y.json'], folder)
     }
   })
-  await expect(
-    f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
-  ).rejects.toThrow(/Filesystem rename succeeded.*Locked/)
+  await f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+  expect(f.toast.add).toHaveBeenCalledWith(
+    expect.objectContaining({
+      description: expect.stringMatching(/Filesystem rename succeeded.*Locked/)
+    })
+  )
   expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/moved/y.json', 'saved source')
   expect(f.updateReferences).toHaveBeenCalledOnce()
   expect(f.live.path).toBe('BP/moved/live.json')
+})
+
+it('refreshes the explorer and reports a locked subtree after a committed cut', async () => {
+  const f = fixture()
+  Object.assign(f.project.projectNow()!.fs, {
+    list: async (folder: string) => {
+      if (folder === 'BP/moved/sub') throw new Error('Locked')
+      return listFiles(['BP/folder/live.json', 'BP/moved/sub/x.json'], folder)
+    }
+  })
+  await f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+  expect(f.markProjectIndexDirty).toHaveBeenCalledOnce()
+  expect(f.toast.add).toHaveBeenCalledWith(
+    expect.objectContaining({ description: expect.stringContaining('Locked') })
+  )
+  expect(f.updateReferences).toHaveBeenCalledOnce()
+})
+
+it('retries a moved text file without announcing an empty source', async () => {
+  const f = fixture()
+  f.readText.mockRejectedValueOnce(new Error('Busy'))
+  await f.applyUserMutation({ kind: 'rename', path: 'BP/old.json', to: 'BP/new.json' })
+  expect(f.readText).toHaveBeenCalledTimes(2)
+  expect(f.notifyWorkspaceFileChange.mock.calls).toEqual([
+    ['BP/old.json', null],
+    ['BP/new.json', 'saved source']
+  ])
+})
+
+it('keeps unknown binary paths and omits locked text while indexing a moved folder', async () => {
+  const f = fixture()
+  Object.assign(f.project.projectNow()!.fs, {
+    list: async (folder: string) =>
+      listFiles(['BP/folder/live.json', 'BP/moved/x.json', 'BP/moved/y.raw'], folder)
+  })
+  f.readText.mockRejectedValue(new Error('Unreadable'))
+  await f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+  expect(f.readText).toHaveBeenCalledTimes(3)
+  expect(f.notifyWorkspaceFileChange).not.toHaveBeenCalledWith('BP/moved/x.json', '')
+  expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/moved/y.raw', '')
+  expect(f.toast.add).toHaveBeenCalledOnce()
+})
+
+it('removes the old name without inventing text for a persistently locked file', async () => {
+  const f = fixture()
+  f.readText.mockRejectedValue(new Error('Locked'))
+  await f.applyUserMutation({ kind: 'rename', path: 'BP/old.json', to: 'BP/new.json' })
+  expect(f.readText).toHaveBeenCalledTimes(2)
+  expect(f.notifyWorkspaceFileChange.mock.calls).toEqual([['BP/old.json', null]])
+  expect(f.toast.add).toHaveBeenCalledOnce()
+})
+
+it('retries a locked folder even if a sibling text file stays unreadable', async () => {
+  const f = fixture()
+  let attempts = 0
+  Object.assign(f.project.projectNow()!.fs, {
+    list: async (folder: string) => {
+      if (folder === 'BP/moved/sub' && !attempts++) throw new Error('Busy')
+      return listFiles(
+        ['BP/folder/live.json', 'BP/moved/busy.json', 'BP/moved/sub/readable.json'],
+        folder
+      )
+    }
+  })
+  f.readText.mockRejectedValueOnce(new Error('Busy')).mockRejectedValueOnce(new Error('Busy'))
+  await f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+  expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith(
+    'BP/moved/sub/readable.json',
+    'saved source'
+  )
+  expect(f.toast.add).toHaveBeenCalledOnce()
+})
+
+it('finishes the explorer and references if a remap observer throws after commit', async () => {
+  const f = fixture()
+  f.remapPath.mockImplementationOnce(() => {
+    throw new Error('Observer failed')
+  })
+  await f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+  expect(f.rename).toHaveBeenCalledOnce()
+  expect(f.markProjectIndexDirty).toHaveBeenCalledOnce()
+  expect(f.updateReferences).toHaveBeenCalledOnce()
+  expect(f.toast.add).toHaveBeenCalledWith(
+    expect.objectContaining({ description: expect.stringContaining('Observer failed') })
+  )
+})
+
+it('indexes the latest editor text after a slower sibling finishes reading', async () => {
+  const f = fixture()
+  const gate = Promise.withResolvers<string>()
+  const flushed = Promise.withResolvers<void>()
+  f.live.flushEdits = async () => flushed.resolve()
+  Object.assign(f.project.projectNow()!.fs, {
+    list: async (folder: string) =>
+      listFiles(['BP/folder/live.json', 'BP/folder/slow.json'], folder),
+    readText: async (path: string) => (path.endsWith('slow.json') ? gate.promise : 'disk')
+  })
+  const scan = f.applyExplorerMutation({ kind: 'rescan', path: 'BP/folder' })
+  await flushed.promise
+  await new Promise(resolve => setTimeout(resolve))
+  f.live.source = 'latest'
+  gate.resolve('sibling')
+  await scan
+  expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith(f.live.path, 'latest')
 })

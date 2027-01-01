@@ -1,16 +1,10 @@
+import { editorCatalog } from '../../../test/editors'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { describe, expect, it } from 'vitest'
 import { createModelEditTab, createModelPreviewTab, reuseModelEditTab } from './modelContracts'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
 import { TabHost } from '~/workbench/editor/tabHost'
-import {
-  editsFiles,
-  isReloadableTab,
-  tabGroupMemberPath,
-  tabIdentity,
-  tabSourcePaths
-} from '~/workbench/tabs/tabs'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 
 describe('Model feature tab ownership', () => {
@@ -80,7 +74,7 @@ describe('Model feature tab ownership', () => {
     expect(workspace.snapshot().tabs.some(tab => tab.kind === 'file')).toBe(true)
   })
   it('remaps a model edit tab’s linked animation path independently', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const opened = groups.openTab(
       createModelEditTab({
         path: 'RP/models/cow.geo.json',
@@ -101,10 +95,13 @@ describe('Model feature tab ownership', () => {
       path: 'RP/entity/cow.json',
       animationPath: 'RP/animations/shared.json'
     })
-    expect(tabGroupMemberPath(tab)).toBe('RP/animations/shared.json')
-    expect(tabSourcePaths(tab)).toEqual(['RP/entity/cow.json', 'RP/animations/shared.json'])
+    expect(editorCatalog().tabs.tabGroupMemberPath(tab)).toBe('RP/animations/shared.json')
+    expect(editorCatalog().tabs.tabSourcePaths(tab)).toEqual([
+      'RP/entity/cow.json',
+      'RP/animations/shared.json'
+    ])
     reuseModelEditTab(tab, { path: tab.path, animationPath: null })
-    expect(tabGroupMemberPath(tab)).toBe('RP/entity/cow.json')
+    expect(editorCatalog().tabs.tabGroupMemberPath(tab)).toBe('RP/entity/cow.json')
   })
 
   it('reopens animation mode while preserving omitted associations and clearing explicit null', () => {
@@ -126,14 +123,16 @@ describe('Model feature tab ownership', () => {
   })
 
   it('owns preview identity and recreates edit sessions when the explicit animation association changes', () => {
-    const host = new TabHost({ registry: createEditorDefinitionRegistry() })
+    const host = new TabHost(createEditorDefinitionRegistry())
     const tab = createModelEditTab({ path: 'RP/models/cow.geo.json' })
     const first = host.acquire(tab)
     tab.animationPath = 'RP/animations/cow.json'
     expect(host.acquire(tab)).not.toBe(first)
     const preview = createModelPreviewTab({ path: 'RP/entity/cow.json', seedIdentifier: 'cow' })
-    expect(editsFiles(preview)).toBe(false)
-    expect(isReloadableTab(preview)).toBe(true)
-    expect(tabIdentity({ ...preview, seedIdentifier: 'pig' })).not.toBe(tabIdentity(preview))
+    expect(editorCatalog().tabs.editsFiles(preview)).toBe(false)
+    expect(editorCatalog().tabs.isReloadableTab(preview)).toBe(true)
+    expect(editorCatalog().tabs.tabIdentity({ ...preview, seedIdentifier: 'pig' })).not.toBe(
+      editorCatalog().tabs.tabIdentity(preview)
+    )
   })
 })

@@ -137,7 +137,7 @@ mod native {
             module
                 .bundles
                 .extend(bundled(host, &node.source_path).map(str::to_owned));
-            module.imports.extend(node.imports.iter().map(|path| {
+            module.imports.extend(node.imports().map(|path| {
                 owners
                     .get(path.as_str())
                     .map_or(path.as_str(), |owner| owner.as_str())
@@ -405,7 +405,7 @@ mod native {
             };
             host.graph
                 .node_at(id)
-                .is_some_and(|node| node.imports.iter().any(unloaded))
+                .is_some_and(|node| node.imports().any(unloaded))
                 || host
                     .graph
                     .references_of(id)

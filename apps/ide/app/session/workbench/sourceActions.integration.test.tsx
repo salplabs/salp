@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { useIdePrefs } from '~/settings/useIdePrefs'
 import { useEditorPrefs } from '~/settings/useEditorPrefs'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import { installIdeEditors } from '../../../test/editors'
 import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { installFeatureTabProject } from '../../../test/featureTabProject'

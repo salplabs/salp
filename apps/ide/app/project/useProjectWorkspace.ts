@@ -310,30 +310,38 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
   async function openNativeEntry(id: string): Promise<OpenedProject> {
     const entry = findProject(id)
     if (!entry) throw new Error('Project not found')
-    const { name, locationKey: path, createdAt } = entry
+    const path = entry.locationKey
     // The catalog can be stale: the folder may have been moved or deleted since the last scan.
     if (!catalog.takeVerifiedFolder(path) && (await nativeFolderExists(path)) === false) {
       catalog.markProjectMissing(id)
       throw new Error(missingFolderMessage(entry))
     }
-    const [opened, desktop] = await Promise.all([openNativeSession(path), loadDesktopRuntime()])
-    // Update recents metadata in the background so project activation is not stalled by disk I/O.
-    void desktop
-      .saveNativeRecentProject({ id, name, path, lastOpenedAt: Date.now(), createdAt })
-      .catch(cause => {
-        console.warn('[salp] Failed to update recent native project timestamp.', cause)
-      })
-    return nativeProject(path, entry, opened)
+    return nativeProject(path, entry, await openNativeSession(path))
+  }
+
+  async function saveOpenTime(id: string) {
+    try {
+      const desktop = await loadDesktopRuntime()
+      // The project may have been removed from the catalog by now.
+      const entry = findProject(id)
+      if (!entry) return
+      const { name, locationKey: path, createdAt } = entry
+      await desktop.saveNativeRecentProject({ id, name, path, lastOpenedAt: Date.now(), createdAt })
+    } catch (cause) {
+      console.warn('[salp] Failed to update recent native project timestamp.', cause)
+    }
   }
 
   function openFromCatalog(id: string, checked?: CheckedWebProject): Promise<void> {
     checkWindow()
     return load(async () => {
       try {
-        await openProject.change({
+        const opened = await openProject.change({
+          catalogId: id,
           prepare: () =>
             isNative ? openNativeEntry(id) : openCatalogProject(id, { mode: modeNow() }, checked)
         })
+        if (opened && isNative) void saveOpenTime(id)
       } catch (cause) {
         setError(messageOf(cause))
       }

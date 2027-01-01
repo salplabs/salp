@@ -134,7 +134,7 @@ export function createFileOpeners({
   /** What the studios read, if there is a file to open. */
   const contextsNow = () =>
     workspace.hasProject() || openedFiles.count() ? documents.resources.services.contexts : null
-  return useIdeFileOpeners({
+  const fileOpeners = useIdeFileOpeners({
     ...options,
     workspace,
     documents,
@@ -147,6 +147,8 @@ export function createFileOpeners({
       openForFile: savedTabGroups.openForFile
     }
   })
+  onCleanup(documents.subscribeMoves(fileOpeners.navigation.move))
+  return fileOpeners
 }
 
 export function createFileCommands(options: {

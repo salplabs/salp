@@ -7,7 +7,7 @@ import { useTabSession } from '~/workbench/editor/useTabSession'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { createModelEditTab } from './modelContracts'
 import type { ModelResource } from './modelEditorResource'
 import {
@@ -61,8 +61,7 @@ async function fixture(seedPath = geometryPath, launchAnimationPath?: string | n
       disk.set(path, source)
     })
   }
-  const host = new TabHost({
-    registry: createEditorDefinitionRegistry(),
+  const host = new TabHost(createEditorDefinitionRegistry(), {
     resources: new EditorResourceRegistry(editorServices(services))
   })
   const workspace = useIdeWorkspace([], { tabHost: host })
@@ -328,6 +327,28 @@ describe('Model live resource ownership', () => {
     expect(originalAnimation.dirty.value).toBe(true)
   })
 
+  it('keeps the undo history of an animation until its pane has mounted', async () => {
+    const services = editorServices({ saveText: savesText(async () => {}) })
+    const host = new TabHost(createEditorDefinitionRegistry(), {
+      resources: new EditorResourceRegistry(services)
+    })
+    const workspace = useIdeWorkspace([], { tabHost: host })
+    activeWorkspaces.push(workspace)
+    workspace.resources.bindServices(services)
+    const document = workspace.openInBackground({ path: animationPath, content: animationSource })
+    await document.commit(animationSource.replace('[0,0,0]', '[1,2,3]'))
+    await document.save()
+    expect(document.dirty.value).toBe(false)
+    const { tab } = workspace.openEditorTab(
+      createModelEditTab({ path: geometryPath, animationPath, preview: false })
+    )
+    host.acquire(tab)
+    await settledTick()
+    expect(workspace.resources.documentAt(animationPath)).toBe(document)
+    expect(await document.undo()).toBe(true)
+    expect(document.source.value).toBe(animationSource)
+  })
+
   it('leaves resource state, revision and history untouched by an unrelated rename', async () => {
     const f = await fixture()
     await editModel(f)
@@ -538,12 +559,14 @@ describe('Model live resource ownership', () => {
       finish = resolve
     })
     const saveText = f.host.resources.services.saveText!
-    f.host.resources.services.saveText = async (document, source) => {
-      if (document.path === geometryPath) {
-        writing()
-        await gate
+    f.host.resources.services.saveText = (document, source) => {
+      if (document.path !== geometryPath) return saveText(document, source)
+      writing()
+      const save = gate.then(() => saveText(document, source))
+      return {
+        onDisk: save.then(result => result.onDisk),
+        published: save.then(result => result.published)
       }
-      return saveText(document, source)
     }
     const saving = f.model.save()
     await writeStarted

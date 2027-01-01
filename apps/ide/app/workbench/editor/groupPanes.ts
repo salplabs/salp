@@ -83,6 +83,7 @@ export function createGroupPanes(input: GroupPanesInput) {
     })
     const setView = input.keptStudios.track({
       isShown,
+      isConnected: () => editor.handle() !== null,
       handleNow: editor.handleNow,
       keep: () => input.editors.paneLifetime(tab()?.kind ?? '') === 'keep',
       close: () => setKept(kept => kept.filter(other => other !== id))

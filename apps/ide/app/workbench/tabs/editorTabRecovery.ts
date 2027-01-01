@@ -1,4 +1,3 @@
-import { tabDefinition } from '~/workbench/editor/windowEditors'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
 import { mediaKindForPath } from '~/workbench/editor/mediaKinds'
 
@@ -72,49 +71,6 @@ export function isRecoveryPath(path: unknown): path is string {
 
 /** What all stored tabs have, checked. */
 export type RestoredTabInput = { id: string; path: string; title?: string; preview?: boolean }
-
-/** Whether the tab opens again after a restart. */
-export const isRestorable = (tab: IdeTab): boolean => !!tabDefinition(tab.kind)?.restore
-
-/** Creates a stored tab again. Its editor doesn't have to be loaded. */
-export function restoredTab(stored: SerializedEditorTab): IdeTab | null {
-  const { kind, id, path, title, preview } = stored
-  const definition = typeof kind === 'string' ? tabDefinition(kind) : undefined
-  const isPathless = definition?.keepsFile === false && path === ''
-  if (!definition?.restore || typeof id !== 'string' || !id) return null
-  if (!isPathless && !isRecoveryPath(path)) return null
-  const tab: IdeTab | null = definition.restore(
-    {
-      id,
-      path: path as string,
-      ...(typeof title === 'string' ? { title } : {}),
-      ...(typeof preview === 'boolean' ? { preview } : {})
-    },
-    stored
-  )
-  if (!tab) return null
-  if (stored.readonly === true) tab.readonly = true
-  if (isRecoveryPath(stored.groupMemberPath)) tab.groupMemberPath = stored.groupMemberPath
-  return tab
-}
-
-/** What a saved group keeps of a tab, for every window and without unsaved work. */
-export function portableTab(tab: IdeTab): PortableEditorTab {
-  const definition = tabDefinition(tab.kind)
-  if (!definition?.restore) throw new Error(`The ${tab.kind} view cannot be saved in a tab group.`)
-  const { view = [], paths = [], saved } = definition
-  const fields = tab as unknown as SerializedEditorTab
-  const descriptor = portableEditorTab({
-    ...Object.fromEntries([...view, ...paths].map(field => [field, fields[field] ?? null])),
-    ...saved?.(tab),
-    kind: tab.kind,
-    path: tab.path,
-    ...(tab.readonly ? { readonly: true } : {}),
-    ...(isSourceDocumentTab(tab) ? { sourceDocument: true } : {})
-  })
-  if (!descriptor) throw new Error(`The ${tab.kind} view has data that cannot be saved.`)
-  return descriptor
-}
 
 /** Whether a tab is of no use without its file. Other editors say what is missing. */
 export const needsFile = (tab: IdeTab): boolean =>

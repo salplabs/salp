@@ -1,6 +1,6 @@
+import { editorCatalog, replaceEditors } from '../../../test/editors'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { tabGroupMemberPath } from '~/workbench/tabs/tabs'
-import { useIdeWorkspace } from './useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
 import { createFileTab } from '~/workbench/tabs/ideTabs'
 import { createFeatureCompositeProbe, reuseFeatureCompositeProbe } from './featureTabTestFixtures'
@@ -94,7 +94,7 @@ describe('feature tab slots', () => {
       'RP/animations/walk.json'
     )
     const walking = (workspace.groupStore.getActiveTab() ?? null)!
-    expect(tabGroupMemberPath(walking)).toBe('RP/animations/walk.json')
+    expect(editorCatalog().tabs.tabGroupMemberPath(walking)).toBe('RP/animations/walk.json')
     await slots.switchMember(
       walking.id,
       () => openAnimation('RP/animations/idle.json'),
@@ -270,7 +270,7 @@ describe('feature tab slots', () => {
   })
 
   it('restores one selected representative and isolates cross-group recovery records', () => {
-    const store = new EditorGroupStore()
+    const store = new EditorGroupStore(editorCatalog().tabs)
     const first = createFileTab({ id: 'first', path: 'a.json' })
     const child = createFileTab({ id: 'child', path: 'b.json' })
     const foreign = createFileTab({ id: 'foreign', path: 'c.json' })
@@ -299,4 +299,18 @@ describe('feature tab slots', () => {
     expect(store.getTab('foreign')?.groupMemberPath).toBeUndefined()
     expect(store.tabGroups.visibleTabs('right').map(tab => tab.id)).toEqual(['foreign'])
   })
+})
+
+it('keeps the file ownership rules of the window that created a tab', () => {
+  const { workspace, first } = setup()
+  const file = workspace.editors.definitions.find(editor => editor.kind === 'file')!
+  const restore = replaceEditors([{ ...file, tab: { ...file.tab, keepsFile: false } }])
+  try {
+    const other = useIdeWorkspace()
+    workspaces.push(other)
+    expect(other.tabHost.sourcePaths(first)).toEqual([])
+    expect(workspace.tabHost.sourcePaths(first)).toEqual([first.path])
+  } finally {
+    restore()
+  }
 })

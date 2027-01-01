@@ -135,9 +135,8 @@ export function acquireLinkedFiles(
             isExpected: (disk: string | null) => disk === null,
             snapshot: () => ({ source: content })
           }
-          const result = await services.saveText(file, content)
+          const result = await services.saveText(file, content).published
           if (result.kind === 'conflict') throw new Error(`${path} already exists.`)
-          await result.published
           // A buffer that still shows this text has nothing left to save.
           const open = context.resources.documentAt(path)
           if (open?.snapshot().source === content) open.markClean()

@@ -1,4 +1,3 @@
-import { editorCatalog } from '../../../test/editors'
 import { editorServices } from '../../../test/editorServices'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 // @vitest-environment jsdom
@@ -9,12 +8,11 @@ import { mountOwner, flushPromises } from '../../../test/owner'
 
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import { useWorkspaceRecovery } from './useWorkspaceRecovery'
 
 it('preserves the last durable drafts when child teardown races a queued checkpoint', async () => {
   const documents = createIdeDocuments()
-  documents.tabHost.configureRegistry(editorCatalog())
   const readText = async () => 'original project source'
   documents.resources.bindServices(editorServices({ readText, readExternalText: readText }))
   const workspace = createTestProjectWorkspace({

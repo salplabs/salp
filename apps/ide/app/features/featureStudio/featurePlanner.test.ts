@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { FeatureCatalogEntry, FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { encode, decode, featureProject, boxTemplate } from '../../../test/featureFixtures'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import { createLateFeaturePlanner } from './lateFeaturePlanner'
 import {
   featureFileRole,

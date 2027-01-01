@@ -1,4 +1,4 @@
-import { turnsOf } from '~/project/projectOperation'
+import { projectChanges } from './projectChanges'
 import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { describe, expect, it, vi } from 'vitest'
 import type { ProjectFileSystem, ProjectSession } from '@salplabs/ide-runtime/protocol'
@@ -195,7 +195,10 @@ it('does not schedule watch or index work after a notification outlives its proj
 it('waits for the previous session change before publishing a studio write', async () => {
   const project = fakeProject()
   const hold = Promise.withResolvers<void>()
-  const earlier = turnsOf(project.session).enqueue(() => hold.promise)
+  const earlier = projectChanges(project.session).publish(
+    { fs: {} as never, notifyLsp: () => hold.promise },
+    [{ kind: 'add', path: 'hold.png' }]
+  )
   const writing = writeProjectAsset({
     ...project,
     path: 'a.txt',

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { createFileTab, createMediaTab } from './ideTabs'
 
 const workspaces: ReturnType<typeof useIdeWorkspace>[] = []

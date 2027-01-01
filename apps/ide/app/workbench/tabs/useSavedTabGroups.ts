@@ -13,7 +13,6 @@ import {
 import type { EditorDocuments } from '~/workbench/editor/useIdeWorkspace'
 import {
   createSavedTabGroupStore,
-  savedView,
   layoutOf,
   sameMembership,
   type SavedLayout,
@@ -21,7 +20,7 @@ import {
   type SavedTabGroupIo
 } from './savedTabGroups'
 import type { TabGroupMembershipChange } from './tabGroups'
-import { tabGroupMemberPath } from './tabs'
+import type { IdeTab } from './ideTabs'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import {
   preferredSavedGroupsForFile,
@@ -45,6 +44,11 @@ type SavedTabGroupsOptions = {
 
 /** Per-project saved groups are metadata bookmarks, separate from automatic working-copy recovery. */
 export function useSavedTabGroups(options: SavedTabGroupsOptions) {
+  const savedView = (tab: IdeTab): SavedTabView => ({
+    memberPath: options.documents.editors.tabs.tabGroupMemberPath(tab),
+    descriptor: options.documents.editors.tabs.portableTab(tab)
+  })
+
   let store: ReturnType<typeof createSavedTabGroupStore> | null = null
   const savedGroups = new Cell<SavedTabGroup[]>([])
   const [loading, setLoading] = createSignal(false)
@@ -425,7 +429,10 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
       if (!byFile) return result
       if (!result || !current()) return null
       const active = options.documents.groupStore.getActiveTab()
-      return active && sameDocumentPath(tabGroupMemberPath(active), path) ? active.id : null
+      return active &&
+        sameDocumentPath(options.documents.editors.tabs.tabGroupMemberPath(active), path)
+        ? active.id
+        : null
     } catch (cause) {
       if (current()) fail(cause)
       return null

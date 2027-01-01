@@ -13,7 +13,7 @@ import { createProjectLifetime, type ProjectSelection } from './projectOperation
 
 /** Runs one step after the other, also if one fails. */
 async function runAll(
-  scope: 'project' | 'documents',
+  scope: 'project' | 'documents' | 'change',
   steps: ReadonlyArray<() => void | Promise<void>>
 ) {
   const errors: unknown[] = []
@@ -28,12 +28,17 @@ async function runAll(
   if (!errors.length) return
   if (scope === 'project') throw new AggregateError(errors, 'Could not close project')
   if (errors.length === 1) throw errors[0]
-  throw new AggregateError(errors, 'Could not dispose workspace activation')
+  throw new AggregateError(
+    errors,
+    scope === 'change'
+      ? 'Could not open or release project'
+      : 'Could not dispose workspace activation'
+  )
 }
 
 type Prepare = () => Promise<OpenedProject> | OpenedProject
 type Change =
-  | { prepare: Prepare }
+  | { prepare: Prepare; catalogId?: string }
   | { choose: () => Promise<Prepare | null> }
   | { close: 'missing' | 'catalog' }
 
@@ -41,8 +46,7 @@ type Target = OpenedProject | 'missing' | 'catalog'
 
 type ProjectDecision = {
   before(): true | Promise<boolean>
-  confirm(target: Target): Promise<boolean>
-  readyNow(): boolean
+  confirm(target: Target, commit: () => Promise<boolean>): Promise<boolean>
   release(): Promise<void>
   reportCleanup(error: unknown): void
 }
@@ -164,7 +168,6 @@ export function createActiveProject(
   )
 
   let createDecision: (() => ProjectDecision) | undefined
-  let latestRequest = 0
   let closing: Promise<void> | null = null
 
   function retire(next?: OpenedProject, checked?: ProjectDecision): Promise<void> {
@@ -189,66 +192,111 @@ export function createActiveProject(
     return pending
   }
 
-  /** A cancelled picker leaves an earlier request in charge of the selection. */
-  async function change(plan: Change): Promise<boolean> {
-    const owner = controller
-    let decision = createDecision?.()
-    let candidate: OpenedProject | undefined
+  const removing = new Set<string>()
+  const requests = new Set<ProjectChange>()
+
+  async function remove(id: string, removeEntry: () => Promise<void>) {
+    if (removing.has(id)) return
+    removing.add(id)
     try {
-      let request: number
+      for (const request of requests) if (request.catalogId === id) request.cancel()
+      // An ended controller is already invisible while its writes and session drain.
+      if (closing) await closing.catch(() => {})
+      if (projectNow()?.id === id && !(await change({ close: 'catalog' }))) return
+      await removeEntry()
+    } finally {
+      removing.delete(id)
+    }
+  }
+
+  class ProjectChange {
+    private decision = createDecision?.()
+    private candidate?: OpenedProject
+    claimed = false
+    private released?: Promise<void>
+
+    constructor(readonly catalogId?: string) {}
+
+    cancel() {
+      if (requests.delete(this)) this.released = this.decision?.release()
+    }
+
+    /** A cancelled picker leaves an earlier request in charge of the selection. */
+    private claim() {
+      for (const other of requests) if (other.claimed) other.cancel()
+      this.claimed = true
+    }
+
+    async run(plan: Change): Promise<boolean> {
+      requests.add(this)
+      let opened = false
+      await runAll('change', [
+        async () => {
+          opened = await this.select(plan)
+        },
+        () => {
+          this.cancel()
+          return this.candidate?.session.dispose()
+        },
+        () => this.released
+      ])
+      return opened
+    }
+
+    private async select(plan: Change): Promise<boolean> {
+      const owner = controller
       let target: Target
       if ('close' in plan) {
-        request = ++latestRequest
+        this.claim()
         target = plan.close
       } else {
-        const allowed = decision?.before() ?? true
+        const allowed = this.decision?.before() ?? true
         if (allowed !== true && !(await allowed)) return false
+        if (!requests.has(this)) return false
         const prepare = 'choose' in plan ? await plan.choose() : plan.prepare
-        if (!prepare) return false
-        request = ++latestRequest
+        if (!prepare || !requests.has(this)) return false
+        this.claim()
         const prepared = prepare()
-        candidate = prepared instanceof Promise ? await prepared : prepared
-        trackProjectWrites(candidate)
-        target = candidate
+        this.candidate = prepared instanceof Promise ? await prepared : prepared
+        if (!requests.has(this)) return false
+        trackProjectWrites(this.candidate)
+        target = this.candidate
       }
 
-      // An earlier change may already be closing its session. New loose files get their own question.
       if (closing) await closing.catch(() => {})
-      if (request !== latestRequest) return false
-      if (owner !== controller) decision = createDecision?.()
-      if (decision) {
-        do {
-          if (!(await decision.confirm(target)) || request !== latestRequest) return false
-        } while (!decision.readyNow())
+      if (!requests.has(this)) return false
+      // Loose files opened during retirement need their own decision.
+      if (owner !== controller) {
+        const old = this.decision
+        this.decision = createDecision?.()
+        await old?.release()
+        if (!requests.has(this)) return false
       }
-      // No await between the last check and retiring the controller.
+      return this.decision ? this.decision.confirm(target, () => this.commit()) : this.commit()
+    }
+
+    private async commit() {
+      if (!requests.has(this)) return false
       try {
-        await retire(candidate, decision)
+        await retire(this.candidate, this.decision)
       } catch (error) {
         // Retirement cannot be undone. Every cleanup step has run.
         console.error(error)
-        decision?.reportCleanup(error)
+        this.decision?.reportCleanup(error)
       }
-      if (!candidate) return true
-      if (request !== latestRequest) return false
-      const opened = candidate
-      candidate = undefined
+      if (!this.candidate) return true
+      if (!requests.has(this)) return false
+      const opened = this.candidate
+      this.candidate = undefined
       startProject(opened)
       return true
-    } catch (error) {
-      if (candidate) {
-        const rejected = candidate
-        candidate = undefined
-        try {
-          await rejected.session.dispose()
-        } catch (releaseError) {
-          throw new AggregateError([error, releaseError], 'Could not open or release project')
-        }
-      }
-      throw error
-    } finally {
-      await Promise.all([decision?.release(), candidate?.session.dispose()])
     }
+  }
+
+  function change(plan: Change): Promise<boolean> {
+    const id = 'prepare' in plan ? plan.catalogId : undefined
+    if (id !== undefined && removing.has(id)) return Promise.resolve(false)
+    return new ProjectChange(id).run(plan)
   }
 
   return {
@@ -274,12 +322,13 @@ export function createActiveProject(
     projectNow,
     subscribeProjectChange,
     change,
+    remove,
     setClosing(factory: () => ProjectDecision) {
       createDecision = factory
     },
     /** Window disposal and native shutdown after confirmation. */
     close(): Promise<void> {
-      latestRequest++
+      for (const request of requests) request.cancel()
       return retire()
     },
     /** Its documents, session and running work stay. */

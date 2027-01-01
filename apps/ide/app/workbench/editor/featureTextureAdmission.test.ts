@@ -1,9 +1,10 @@
+import { editorCatalog } from '../../../test/editors'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { createLifetime } from '~/shared/owner'
 import { createEffect, createMemo, createRoot, setContext } from '@solidjs/signals'
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { textureFileOpeners } from '~/features/texture/textureFileOpener'
 import { openingEditor, replaceEditors } from '../../../test/editors'
@@ -110,6 +111,7 @@ it.each([
         createMemo(() => documents.tabGroups)
       )
       navigation = useFeatureTabNavigation({
+        descriptions: editorCatalog().tabs,
         tabs: () => documents.tabs(),
         tabsNow: () => documents.groupStore.listTabs(),
         groupId: () => paneId,

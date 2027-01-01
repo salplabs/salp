@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, SystemTime};
@@ -48,7 +49,7 @@ struct Shared {
     /// Notified when [`Server::Stopping`] ends.
     stopped: Condvar,
     logs: Mutex<LogBuffer>,
-    listeners: Mutex<Vec<LogSink>>,
+    listeners: Mutex<Arc<Vec<LogSink>>>,
 }
 
 #[derive(Default)]
@@ -116,14 +117,28 @@ impl Server {
     }
 }
 
+type Command = Box<dyn FnOnce(&BdsManager) + Send>;
+
+#[derive(Clone, Copy)]
+enum Request {
+    Start,
+    Restart,
+    Repin,
+    HostSettings,
+    Properties,
+}
+
 #[derive(Default)]
 struct Inner {
+    commands: Option<VecDeque<Command>>,
     project: Option<PathBuf>,
     server: Server,
     /// The owner file belongs to this project until its last write finishes,
     /// even if a different project has already queued a start.
     owned: Option<PathBuf>,
     world: Option<String>,
+    /// The settings can already name the port of the next start.
+    port: Option<u16>,
     /// Version the running or starting server uses.
     version: Option<String>,
     /// Bumped by stop requests so an in-flight start can notice cancellation.
@@ -180,6 +195,19 @@ impl Inner {
         self.needs_restart = false;
         self.world = Some(world.to_owned());
     }
+
+    /// Show that `project` starts next. A live process stays associated with
+    /// its actual project, also while it starts or restarts: start() stops it
+    /// before claiming the next project.
+    fn queue_start(&mut self, project: &Path) {
+        if let Server::Stopping { queued } = &mut self.server {
+            *queued = true;
+            self.project = Some(project.to_path_buf());
+        } else if !self.server.busy() || matches!(self.server, Server::Queued) {
+            self.project = Some(project.to_path_buf());
+            self.server = Server::Queued;
+        }
+    }
 }
 
 /// Whether two paths lead to the same project, as for their server instance.
@@ -218,7 +246,7 @@ impl BdsManager {
                 applying: Mutex::new(()),
                 stopped: Condvar::new(),
                 logs: Mutex::new(LogBuffer::default()),
-                listeners: Mutex::new(Vec::new()),
+                listeners: Mutex::default(),
             }),
         }
     }
@@ -228,7 +256,7 @@ impl BdsManager {
     }
 
     pub fn add_listener(&self, listener: LogSink) {
-        self.shared.listeners.lock().unwrap().push(listener);
+        Arc::make_mut(&mut self.shared.listeners.lock().unwrap()).push(listener);
     }
 
     pub fn instance(&self, project: &Path) -> Instance {
@@ -274,45 +302,37 @@ impl BdsManager {
         let instance = self.instance(project);
         let previous = settings::load(&instance.root);
         self.save_settings(&instance, &next)?;
-        // A server that is still starting may have read the previous settings.
-        let up = {
-            let inner = self.inner();
-            inner.is_for(project) && inner.server.is_up()
-        };
-        if !up || previous == next {
+        let Some(restart) = settings::restart_for(&previous, &next) else {
             return Ok(next);
-        }
-        let host_changed = previous.edition != next.edition
-            || previous.version != next.version
-            || previous.port != next.port
-            || previous.vm_memory_gib != next.vm_memory_gib
-            || previous.vm_cpus != next.vm_cpus;
-        let properties_changed = previous.world != next.world
-            || previous.game_mode != next.game_mode
-            || previous.difficulty != next.difficulty
-            || previous.allow_cheats != next.allow_cheats
-            || previous.operator_by_default != next.operator_by_default
-            || previous.allow_list != next.allow_list;
-        // Restarts can download a new server version; run them in the
-        // background so the request returns and status reports progress.
-        let manager = self.clone();
-        let project = project.to_path_buf();
-        if host_changed {
-            self.log("Server settings changed; restarting the server…");
-            std::thread::spawn(move || {
-                if let Err(error) = manager.stop() {
-                    manager.fail(&project, &error);
-                    return;
-                }
-                manager.start_background(&project);
-            });
-        } else if properties_changed {
-            self.log("Server settings changed; restarting the server process…");
-            std::thread::spawn(move || {
-                // A failure is logged and shown already.
-                let _ = manager.restart_running(&project);
-            });
-        }
+        };
+        let (request, message) = match restart {
+            settings::Restart::Host => (
+                Request::HostSettings,
+                "Server settings changed; restarting the server…",
+            ),
+            settings::Restart::Process => (
+                Request::Properties,
+                "Server settings changed; restarting the server process…",
+            ),
+        };
+        let (request, generation) = {
+            let mut inner = self.inner();
+            if !inner.is_for(project) || !inner.server.is_up() {
+                return Ok(next);
+            }
+            // A start that isn't done can have read the old settings. Replace
+            // it, so the server doesn't start twice.
+            let starting = !matches!(inner.server, Server::Running { .. } | Server::Restarting);
+            if starting && matches!(request, Request::HostSettings) {
+                Self::cancel(&mut inner);
+                inner.queue_start(project);
+                (Request::Start, inner.generation)
+            } else {
+                (request, inner.generation)
+            }
+        };
+        self.log(message);
+        self.schedule(project, request, generation);
         Ok(next)
     }
 
@@ -451,7 +471,7 @@ impl BdsManager {
             moving: false,
             world,
             addresses: if state == BdsServerState::Running {
-                lan_addresses(settings.port)
+                lan_addresses(inner.port.filter(|_| active).unwrap_or(settings.port))
             } else {
                 Vec::new()
             },
@@ -554,26 +574,37 @@ impl BdsManager {
         inner.edition.is_some_and(|running| running != edition) || inner.pinned != version
     }
 
-    /// Move a running or starting server to the build its profile pins now,
-    /// in the background: a pinned build may have to download first.
-    fn repin_in_background(&self, project: &Path) {
+    /// Exactly one worker drains background commands. Stop interrupts the
+    /// active command directly, even while a download or guest boot is blocked.
+    fn enqueue(&self, command: Command) {
+        let mut inner = self.inner();
+        if let Some(queue) = &mut inner.commands {
+            queue.push_back(command);
+            return;
+        }
+        inner.commands = Some(VecDeque::from([command]));
         let manager = self.clone();
-        let project = project.to_path_buf();
-        std::thread::spawn(move || {
-            // Waits for a start in progress, which holds the lock.
-            let applying = manager.applying();
-            let settings = settings::load(&manager.instance(&project).root);
-            let (running, generation) = manager.running(&project);
-            if !running || !manager.pin_changed(&project, &settings) {
-                return;
-            }
-            manager.log("The profile pins another server build; moving the server to it…");
-            let moved = manager.start_again(&project, generation);
-            drop(applying);
-            if let Err(error) = moved {
+        std::thread::spawn(move || loop {
+            let command = {
+                let mut inner = manager.inner();
+                let Some(command) = inner.commands.as_mut().and_then(VecDeque::pop_front) else {
+                    inner.commands = None;
+                    return;
+                };
+                command
+            };
+            // Callers pass callbacks. Later commands run even if one panics.
+            let _ = catch_unwind(AssertUnwindSafe(|| command(&manager)));
+        });
+    }
+
+    fn schedule(&self, project: &Path, request: Request, generation: u64) {
+        let project = project.to_owned();
+        self.enqueue(Box::new(move |manager| {
+            if let Err(error) = manager.execute(&project, request, generation) {
                 manager.fail(&project, &error);
             }
-        });
+        }));
     }
 
     /// Start in the background; progress and failures surface through status and logs.
@@ -588,33 +619,20 @@ impl BdsManager {
             if busy {
                 // Another profile may pin another build; start doesn't restart
                 // a server that already runs it.
+                let generation = inner.generation;
                 drop(inner);
                 let settings = settings::load(&self.instance(project).root);
                 let moving = self.pin_changed(project, &settings);
-                self.repin_in_background(project);
+                self.schedule(project, Request::Repin, generation);
                 return BdsStatus {
                     moving,
                     ..self.status(project)
                 };
             }
-            // Keep a live process associated with its actual project, also
-            // while it starts or restarts. start() stops that process
-            // before claiming the next project.
-            if let Server::Stopping { queued } = &mut inner.server {
-                *queued = true;
-                inner.project = Some(project.to_path_buf());
-            } else if !inner.server.busy() || matches!(inner.server, Server::Queued) {
-                inner.project = Some(project.to_path_buf());
-                inner.server = Server::Queued;
-            }
-            let manager = self.clone();
-            let project = project.to_path_buf();
+            inner.queue_start(project);
             let generation = inner.generation;
-            std::thread::spawn(move || {
-                if let Err(error) = manager.start_queued(&project, generation) {
-                    manager.fail(&project, &error);
-                }
-            });
+            drop(inner);
+            self.schedule(project, Request::Start, generation);
         }
         self.status(project)
     }
@@ -641,21 +659,45 @@ impl BdsManager {
     /// Install, deploy and launch the server for `project`; returns once it runs.
     pub fn start(&self, project: &Path) -> Result<BdsStatus> {
         let generation = self.inner().generation;
-        self.start_queued(project, generation)
+        self.execute(project, Request::Start, generation)
     }
 
-    /// [`Self::start`] asked for at `generation`: a stop requested while it
-    /// waited for a build's apply cancels it.
-    fn start_queued(&self, project: &Path, generation: u64) -> Result<BdsStatus> {
-        // A build's apply edits the same world files and level.dat.
+    /// Check the target after waiting for earlier writes. A settings change
+    /// during startup still applies if that start failed.
+    fn execute(&self, project: &Path, request: Request, generation: u64) -> Result<BdsStatus> {
         let _applying = self.applying();
-        if self.wait_stopped().generation != generation {
+        let inner = self.wait_stopped();
+        let current = inner.is_for(project);
+        let cancelled = inner.generation != generation;
+        drop(inner);
+        if cancelled || !current && !matches!(request, Request::Start | Request::Restart) {
             return Ok(self.status(project));
         }
-        let launched = !self.is_running_for(project);
-        self.start_applying(project, generation)?;
-        if launched && self.is_running_for(project) {
-            self.inner().launched_before_build = Some(project.to_path_buf());
+        let running = self.is_running_for(project);
+        match request {
+            Request::Start => {
+                if self.start_applying(project, generation)? && !running {
+                    self.inner().launched_before_build = Some(project.to_owned());
+                }
+            }
+            Request::HostSettings => {
+                if self.start_again(project, generation)? {
+                    self.inner().launched_before_build = Some(project.to_owned());
+                }
+            }
+            Request::Repin if running => {
+                if self.pin_changed(project, &self.settings(project)) {
+                    self.log("The profile pins another server build; moving the server to it…");
+                    self.start_again(project, generation)?;
+                }
+            }
+            Request::Restart | Request::Properties if running => {
+                self.restart_world(project, generation)?;
+            }
+            Request::Restart => {
+                self.start_applying(project, generation)?;
+            }
+            Request::Properties | Request::Repin => {}
         }
         Ok(self.status(project))
     }
@@ -663,7 +705,7 @@ impl BdsManager {
     /// [`Self::start`] for a caller that holds [`Shared::applying`]. Returns
     /// whether the server runs; it doesn't if a stop since `generation`
     /// cancelled the start.
-    fn start_applying(&self, project: &Path, mut generation: u64) -> Result<bool> {
+    fn start_applying(&self, project: &Path, generation: u64) -> Result<bool> {
         let (kind, note) = host_runtime();
         if kind == BdsRuntimeKind::Unsupported {
             return Err(BdsError::Unsupported(note.unwrap_or_default()));
@@ -678,14 +720,9 @@ impl BdsManager {
         if self.is_running_for(project) {
             return Ok(true);
         }
-        let previous = {
-            let inner = self.inner();
-            inner.server.process().is_some().then_some(inner.generation)
-        };
-        if previous.is_some() {
+        if self.inner().server.process().is_some() {
             self.log("Stopping the server of the previously opened project…");
-            // A stop since then cancels this start as well.
-            generation = self.stop_now(previous)?.unwrap_or(generation);
+            self.stop_now(Some(generation))?;
         }
         {
             let mut inner = self.wait_stopped();
@@ -787,6 +824,7 @@ impl BdsManager {
                 message: format!("Starting {version} with world `{world}`…"),
             };
             inner.world = Some(world.clone());
+            inner.port = Some(settings.port);
         }
         let launched = runtime::launch(Launch {
             data_root: &self.root,
@@ -829,6 +867,7 @@ impl BdsManager {
         match launched {
             Ok(process) => inner.set_running(process, world),
             Err(error) => {
+                inner.world = None;
                 inner.server = Server::Failed(error.to_string());
                 return Err(error);
             }
@@ -853,9 +892,14 @@ impl BdsManager {
         }
     }
 
+    /// Stop, and cancel what was requested so far.
+    fn cancel(inner: &mut Inner) -> Option<Box<dyn ServerProcess>> {
+        inner.generation = inner.generation.wrapping_add(1);
+        Self::begin_stop_transition(inner)
+    }
+
     /// A launch or restart that has the handle finishes the stop itself.
     fn begin_stop_transition(inner: &mut Inner) -> Option<Box<dyn ServerProcess>> {
-        inner.generation = inner.generation.wrapping_add(1);
         match std::mem::replace(&mut inner.server, Server::Stopping { queued: false }) {
             Server::Running { process, .. } => Some(process),
             Server::Restarting
@@ -909,25 +953,27 @@ impl BdsManager {
     /// for a caller that holds [`Shared::applying`]. Returns whether it runs; it
     /// doesn't if a stop cancelled this.
     fn start_again(&self, project: &Path, generation: u64) -> Result<bool> {
-        match self.stop_now(Some(generation))? {
-            Some(generation) => self.start_applying(project, generation),
-            None => {
-                self.log_cancelled("restart", None);
-                Ok(false)
-            }
+        if self.stop_now(Some(generation))? {
+            self.start_applying(project, generation)
+        } else {
+            self.log_cancelled("restart", None);
+            Ok(false)
         }
     }
 
-    /// [`Self::stop`] for a caller that starts a server next: returns the
-    /// generation such a start belongs to, or `None` if there has been another
-    /// stop since `seen`, which that start would undo.
-    fn stop_now(&self, seen: Option<u64>) -> Result<Option<u64>> {
-        let (process, generation) = {
+    /// A restart must yield to any user stop since it was requested.
+    fn stop_now(&self, seen: Option<u64>) -> Result<bool> {
+        let process = {
             let mut inner = self.inner();
             if seen.is_some_and(|seen| seen != inner.generation) {
-                return Ok(None);
+                return Ok(false);
             }
-            (Self::begin_stop_transition(&mut inner), inner.generation)
+            // Only an explicit stop cancels later commands in the queue.
+            if seen.is_none() {
+                Self::cancel(&mut inner)
+            } else {
+                Self::begin_stop_transition(&mut inner)
+            }
         };
         if process.is_some() {
             self.log("Stopping the server…");
@@ -936,7 +982,7 @@ impl BdsManager {
         } else {
             drop(self.wait_stopped());
         }
-        Ok(Some(generation))
+        Ok(true)
     }
 
     /// Let other processes use the instance this one claimed.
@@ -962,50 +1008,35 @@ impl BdsManager {
     }
 
     pub fn restart(&self, project: &Path) -> Result<BdsStatus> {
-        self.restart_locked(project, true)
-            .inspect_err(|error| self.fail(project, error))
-    }
-
-    /// [`Self::restart`], but not of a server that has stopped since.
-    fn restart_running(&self, project: &Path) -> Result<BdsStatus> {
-        self.restart_locked(project, false)
-            .inspect_err(|error| self.fail(project, error))
-    }
-
-    /// [`Self::restart`]; a failed start shows as failed, not as still installing.
-    fn restart_locked(&self, project: &Path, start: bool) -> Result<BdsStatus> {
         let generation = self.inner().generation;
-        let _applying = self.applying();
-        let (running, seen) = self.running(project);
-        if !running {
-            if start {
-                self.start_applying(project, generation)?;
-            }
-            return Ok(self.status(project));
-        }
+        self.execute(project, Request::Restart, generation)
+            .inspect_err(|error| self.fail(project, error))
+    }
+
+    fn restart_world(&self, project: &Path, generation: u64) -> Result<()> {
         let instance = self.instance(project);
         let mut settings = settings::load(&instance.root);
         if self.pin_changed(project, &settings) {
             // Another profile pins another server build, which may download
             // first: move to it in the background, as a start does.
-            drop(_applying);
-            self.repin_in_background(project);
-            return Ok(self.status(project));
+            self.schedule(project, Request::Repin, generation);
+            return Ok(());
         }
         let world = self.ensure_world(&instance, &mut settings)?;
         let (_, experiments_changed) = self.activate_world(project, &instance, &world)?;
         if experiments_changed {
             // BDS saves level.dat on exit; edit it only after that save.
-            self.start_again(project, seen)?;
-            return Ok(self.status(project));
+            self.start_again(project, generation)?;
+            return Ok(());
         }
         let advertised = cfg!(target_os = "macos")
             .then(runtime::primary_lan_address)
             .flatten()
             .map(|address| address.to_string());
         instance.write_properties(&settings, &world, advertised.as_deref())?;
+        self.inner().port = Some(settings.port);
         self.restart_process(&world)?;
-        Ok(self.status(project))
+        Ok(())
     }
 
     /// Returns whether the server runs; it doesn't if a stop cancelled this.
@@ -1127,13 +1158,12 @@ impl BdsManager {
         policy: impl FnOnce(Option<ReloadPolicy>) -> ReloadPolicy + Send + 'static,
         done: impl FnOnce(BdsDeployAction) + Send + 'static,
     ) {
-        let manager = self.clone();
-        std::thread::spawn(
-            move || match manager.apply(&project, &written, &removed, policy) {
+        self.enqueue(Box::new(move |manager| {
+            match manager.apply(&project, &written, &removed, policy) {
                 Ok(result) => done(result.action),
                 Err(error) => manager.log(format!("Could not update the server: {error}")),
-            },
-        );
+            }
+        }));
     }
 
     /// Whether the server this process runs opened the TCP connection from `peer`.
@@ -1282,8 +1312,13 @@ impl BdsManager {
             }
         };
         if settings.world.as_deref() != Some(world.as_str()) {
+            // The settings can have changed while the server was downloaded.
+            let mut saved = settings::load(&instance.root);
+            if saved.world == settings.world {
+                saved.world = Some(world.clone());
+                self.save_settings(instance, &saved)?;
+            }
             settings.world = Some(world.clone());
-            self.save_settings(instance, settings)?;
         }
         Ok(world)
     }
@@ -1444,7 +1479,8 @@ fn log_to(shared: &Shared, text: String) {
         }
         line
     };
-    for listener in shared.listeners.lock().unwrap().iter() {
+    let listeners = Arc::clone(&shared.listeners.lock().unwrap());
+    for listener in listeners.iter() {
         listener(&line);
     }
 }
@@ -1484,6 +1520,7 @@ fn monitor(shared: Weak<Shared>, root: PathBuf) {
         let control = instance.state_dir().join(CONTROL_FILE);
         if control.is_file() {
             let _ = std::fs::remove_file(&control);
+            inner.generation = inner.generation.wrapping_add(1);
             let process = BdsManager::begin_stop_transition(&mut inner);
             drop(inner);
             manager.log("Another Salp process asked this server to stop.");
@@ -1625,6 +1662,64 @@ mod tests {
     }
 
     #[test]
+    fn listener_can_register_another_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = BdsManager::new(dir.path());
+        let shared = Arc::downgrade(&manager.shared);
+        let (sent, received) = std::sync::mpsc::channel();
+        manager.add_listener(Arc::new(move |line| {
+            if line.seq == 0 {
+                let shared = shared.upgrade().unwrap();
+                drop(shared.listeners.try_lock().expect("listener lock released"));
+                let sent = sent.clone();
+                let manager = BdsManager {
+                    root: PathBuf::new(),
+                    shared,
+                };
+                manager.add_listener(Arc::new(move |line| sent.send(line.seq).unwrap()));
+            }
+        }));
+        manager.log("first");
+        manager.log("second");
+        assert_eq!(received.try_recv().unwrap(), 1);
+    }
+
+    #[test]
+    fn settings_restart_leaves_a_new_project_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = BdsManager::new(dir.path().join("data"));
+        let first = project(dir.path());
+        let next = dir.path().join("next");
+        let (stopped, received) = std::sync::mpsc::channel();
+        {
+            let mut inner = manager.inner();
+            inner.project = Some(first.clone());
+            inner.set_running(
+                Box::new(StopProbe {
+                    stopped,
+                    world: None,
+                }),
+                DEFAULT_WORLD,
+            );
+        }
+        let shared = Arc::downgrade(&manager.shared);
+        let other = next.clone();
+        manager.add_listener(Arc::new(move |line| {
+            if line.text.starts_with("Server settings changed") {
+                shared.upgrade().unwrap().inner.lock().unwrap().project = Some(other.clone());
+            }
+        }));
+        let settings = BdsSettings {
+            port: 19999,
+            ..manager.settings(&first)
+        };
+        manager.update_settings(&first, settings).unwrap();
+        wait_until(|| manager.inner().commands.is_none());
+        assert!(received.try_recv().is_err());
+        assert!(manager.runs(&next));
+    }
+
+    #[test]
     fn background_project_switch_stops_the_previous_projects_process() {
         let dir = tempfile::tempdir().unwrap();
         let manager = BdsManager::new(dir.path().join("data"));
@@ -1762,7 +1857,6 @@ mod tests {
         manager.add_listener(Arc::new(move |line| {
             // Said while the restart prepares the world.
             if line.text.starts_with("No development build") {
-                // Listeners can't log, so another thread stops the server.
                 let stop = stopping.clone();
                 std::thread::spawn(move || stop.stop().unwrap());
                 wait_until(|| stopping.inner().server.process().is_none());
@@ -2267,7 +2361,6 @@ mod tests {
                 if line.text.starts_with("Installed")
                     && !changed.swap(true, std::sync::atomic::Ordering::SeqCst)
                 {
-                    // Listeners can't log, so another thread changes them.
                     let (changing, path, next) = (changing.clone(), path.clone(), next.clone());
                     std::thread::spawn(move || changing.update_settings(&path, next).unwrap());
                     std::thread::sleep(Duration::from_millis(300));
@@ -2277,6 +2370,7 @@ mod tests {
             wait_until(|| logged(&manager, "Server settings changed; restarting"));
             // Another port needs another start, which ends like the first one.
             if port_changes {
+                wait_until(|| logged(&manager, "Server start cancelled."));
                 wait_until(|| logged(&manager, "Error: "));
             }
         }
@@ -2361,6 +2455,45 @@ mod tests {
         assert_eq!(status.message, Some(error));
         manager.wait();
         manager.remove_download(&download_id()).unwrap();
+    }
+
+    #[test]
+    fn a_failed_launch_shows_the_world_of_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = project(dir.path());
+        let manager = BdsManager::new(dir.path().join("data"));
+        let generation = {
+            let mut inner = manager.inner();
+            inner.project = Some(project.clone());
+            inner.world = Some("old".into());
+            inner.generation
+        };
+        let failed = Err(BdsError::InvalidInput("test".into()));
+        manager.adopt(failed, "old", generation).unwrap_err();
+        let settings = BdsSettings {
+            world: Some("next".into()),
+            ..BdsSettings::default()
+        };
+        settings::save(&manager.instance(&project).root, &settings).unwrap();
+        let world = manager.status(&project).world;
+        assert_eq!(world.as_deref(), Some("next"));
+    }
+
+    #[test]
+    fn choosing_the_first_world_keeps_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = BdsManager::new(dir.path().join("data"));
+        let instance = manager.instance(&project(dir.path()));
+        // A start has read these, and the port changes during its download.
+        let mut read = settings::load(&instance.root);
+        let changed = BdsSettings {
+            port: 19150,
+            ..read.clone()
+        };
+        settings::save(&instance.root, &changed).unwrap();
+        let world = manager.ensure_world(&instance, &mut read).unwrap();
+        let saved = settings::load(&instance.root);
+        assert_eq!((saved.port, saved.world), (19150, Some(world)));
     }
 
     #[test]
@@ -2591,6 +2724,9 @@ mod tests {
                 DEFAULT_WORLD,
             );
         }
+        manager.inner().port = Some(19140);
+        let addresses = manager.status(&project).addresses;
+        assert!(addresses.iter().all(|address| address.ends_with(":19140")));
         // It already runs the newest Stable build this profile pins.
         manager.use_profile(&project, "stable", None);
         assert!(!manager.start_background(&project).moving);
@@ -2605,6 +2741,57 @@ mod tests {
         assert!(manager.start_background(&project).moving);
         received.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(!manager.status(&project).moving);
+    }
+
+    #[test]
+    fn background_updates_finish_in_submission_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = BdsManager::new(dir.path().join("data"));
+        let project = project(dir.path());
+        manager
+            .create_world(&project, DEFAULT_WORLD, BdsWorldKind::Void)
+            .unwrap();
+        let (entered, waiting) = std::sync::mpsc::channel();
+        let (resume, paused) = std::sync::mpsc::channel();
+        let (finished, results) = std::sync::mpsc::channel();
+        let first = finished.clone();
+        manager.apply_in_background(
+            project.clone(),
+            vec![],
+            vec![],
+            |_| ReloadPolicy::Smart,
+            move |_| {
+                entered.send(()).unwrap();
+                paused.recv().unwrap();
+                first.send(1).unwrap();
+            },
+        );
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        manager.apply_in_background(
+            project,
+            vec![],
+            vec![],
+            |_| ReloadPolicy::Smart,
+            move |_| {
+                finished.send(2).unwrap();
+            },
+        );
+        let early = results.recv_timeout(Duration::from_millis(300));
+        resume.send(()).unwrap();
+        assert!(early.is_err());
+        assert_eq!(results.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
+        assert_eq!(results.recv_timeout(Duration::from_secs(5)).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_panicking_callback_keeps_the_command_queue_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = BdsManager::new(dir.path().join("data"));
+        let (finished, result) = std::sync::mpsc::channel();
+        manager.enqueue(Box::new(|_| panic!("callback")));
+        manager.enqueue(Box::new(move |_| finished.send(()).unwrap()));
+        result.recv_timeout(Duration::from_secs(5)).unwrap();
+        wait_until(|| manager.inner().commands.is_none());
     }
 
     #[test]

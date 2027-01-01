@@ -35,6 +35,16 @@ describe('explicit location history', () => {
     scope = 'two'
     expect(history.canGo(1)).toBe(false)
   })
+  it('goes back to a file under its new name', async () => {
+    const open = vi.fn(async () => true)
+    const history = createLocationHistory({ scope: () => 'project', open })
+    history.record(location('BP/old/a.json', 2), location('BP/older.json'))
+    history.move('BP/old', 'BP/new')
+    expect(await history.go(-1)).toBe(true)
+    expect(open).toHaveBeenLastCalledWith(location('BP/new/a.json', 2), expect.any(Function))
+    expect(await history.go(1)).toBe(true)
+    expect(open).toHaveBeenLastCalledWith(location('BP/older.json'), expect.any(Function))
+  })
   it('captures the current cursor before traversing in either direction', async () => {
     let current = location('b', 7, 4)
     const open = vi.fn(async (target: DocumentLocation) => {

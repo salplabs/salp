@@ -1,17 +1,14 @@
+import { editorCatalog } from '../../test/editors'
 import { editorServices } from '../../test/editorServices'
 import { savesText } from '../../test/savedFiles'
 import { createProjectLifetime } from '~/project/projectOperation'
 import { expect, it, vi } from 'vitest'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { useVanillaResources } from './useVanillaResources'
 import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { readVanillaFile } from './vanillaSource'
 import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
-import {
-  createEditorDefinitionRegistry,
-  workbenchSessionDefinitions
-} from '../../test/editorRegistry'
 import { createOpenedFileStore } from '~/files/openedFiles'
 
 vi.mock('./vanillaSource', async original => ({
@@ -21,7 +18,7 @@ vi.mock('./vanillaSource', async original => ({
 const version = { edition: 'stable' as const, version: '1.26.60.5', revision: 'a'.repeat(40) }
 
 it('keeps installed vanilla catalogs out of the loose-file count and navigation', () => {
-  const files = createOpenedFileStore()
+  const files = createOpenedFileStore(editorCatalog().tabs)
   files.registerVanillaCatalog({ version, files: [{ path: 'resource_pack/blocks.json' }] })
   expect(files.count()).toBe(0)
   expect(files.list()).toEqual([])
@@ -57,7 +54,6 @@ function fixture(extra: Partial<Parameters<typeof useVanillaResources>[0]> = {})
   }
   const workspace = createTestProjectWorkspace(project as never)
   const documents = createIdeDocuments()
-  documents.tabHost.configureRegistry(createEditorDefinitionRegistry(workbenchSessionDefinitions))
   const imported = vi.fn()
   const resources = useVanillaResources({
     lifetime: createProjectLifetime(workspace, documents),

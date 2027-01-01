@@ -9,12 +9,11 @@ import {
 
 import { Cell } from '~/shared/cell'
 import type { FeatureGroupView } from './featureGroups'
-import { createFeatureTabChoices, available, type FeatureTabList } from './featureTabChoices'
+import { createFeatureTabChoices, type FeatureTabList } from './featureTabChoices'
 import { viewRepresentsPath, viewMatchesEditor } from '~/workbench/editor/featureViewMembership'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { FeatureTabProjectKey } from './featureTabProject'
 import { indexGroups, TabGroupsKey } from './tabGroups'
-import { tabGroupMemberPath as path } from './tabs'
 import type { IdeTab } from './ideTabs'
 /** Picker navigation owns views locally; focusing an existing foreign view is explicit. */
 export function useFeatureTabNavigation(
@@ -56,13 +55,13 @@ export function useFeatureTabNavigation(
   const tab = createMemo(() => options.tabs().find(item => item.id === openTabId()) ?? null)
   const tabsNow = options.tabsNow ?? options.tabs
   const commandTab = () => tabsNow().find(item => item.id === popup.now.tabId) ?? null
+  const choices = createFeatureTabChoices(project, options, readGroupForTab, anchored)
+  const { available, path, workspaceTabs, appearance, pathsOf } = choices
   const represents = (item: IdeTab, memberPath: string) =>
-    viewRepresentsPath(item, memberPath, project?.representedPaths)
+    viewRepresentsPath(options.descriptions, item, memberPath, project?.representedPaths)
   const matchesView = (item: IdeTab, id: string, memberPath: string) =>
     item.id === id && (path(item) === memberPath || represents(item, memberPath))
   const canBrowse = (item: IdeTab) => available(item) || !!state?.().groupForTab(item.id)
-  const choices = createFeatureTabChoices(project, options, readGroupForTab, anchored)
-  const { workspaceTabs, appearance, pathsOf } = choices
   const features = createMemo(() => project?.groups() ?? [])
   const featuresByKey = createMemo(() => new Map(features().map(feature => [feature.key, feature])))
   const featuresOf = (item: IdeTab): readonly FeatureGroupView[] => {

@@ -11,7 +11,6 @@ mod modules;
 mod script;
 mod script_output;
 
-pub(crate) use capture::BuildRecord;
 pub use capture::{SourceCapture, SourcesCheckpoint};
 pub use error::BuildQueryError;
 pub(crate) use modules::{load_text, LoaderOptions};

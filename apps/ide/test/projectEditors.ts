@@ -1,5 +1,6 @@
+import { editorCatalog } from './editors'
 import { createSignal } from '@solidjs/signals'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from './workspace'
 import { useIdePreviewServices } from '~/files/useIdePreviewServices'
 import { useOpenedFileConflicts } from '~/files/useOpenedFileConflicts'
 import { useProjectFiles } from '~/files/useProjectFiles'
@@ -23,7 +24,7 @@ type Workspace = Pick<
 export function provideProjectEditors({
   workspace = createTestProjectWorkspace<unknown>(null),
   documents = createIdeDocuments(),
-  openedFiles = createOpenedFileStore(),
+  openedFiles = createOpenedFileStore(editorCatalog().tabs),
   languageService = {},
   build = { state: () => ({ finishedAt: null }), snapshot: () => ({ finishedAt: null }) },
   captureWorkspaceFileChanges = () =>

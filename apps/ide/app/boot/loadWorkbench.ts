@@ -9,16 +9,17 @@ export async function loadWorkbench() {
     { createWorkbenchHost },
     { mountWorkbenchSession },
     { createShellOutlets },
-    { createUiExtensions }
+    { createUiExtensions },
+    { editors }
   ] = await Promise.all([
     import('~/shell/host'),
     import('~/shell/mount'),
     import('~/shell/ui/mountShell'),
     import('~/extensions/createUiExtensions'),
-    // Provides the editors before the session starts.
     import('~/features/editors')
   ])
   return {
+    editors,
     createWorkbenchHost,
     mountWorkbenchSession,
     createShellOutlets,

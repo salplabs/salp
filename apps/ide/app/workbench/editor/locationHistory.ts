@@ -1,5 +1,5 @@
 import { createSignal, runWithOwner } from '@solidjs/signals'
-import { normalizeDocumentPath } from './documentIdentity'
+import { documentPathSuffix, normalizeDocumentPath } from './documentIdentity'
 
 export type DocumentLocation = { path: string; line: number; column: number; tabId?: string }
 const same = (left: DocumentLocation | undefined, right: DocumentLocation) =>
@@ -56,6 +56,13 @@ export function createLocationHistory(
       entries = entries.slice(-Math.max(2, limit))
       cursor = entries.length - 1
       changed()
+    },
+    /** Going back to a renamed file opens it under its new name. */
+    move(from: string, to: string) {
+      for (const [index, entry] of entries.entries()) {
+        const suffix = documentPathSuffix(entry.path, from)
+        if (suffix !== null) entries[index] = normalize({ ...entry, path: to + suffix })
+      }
     },
     async go(direction: -1 | 1) {
       if (!this.canGo(direction)) return false

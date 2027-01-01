@@ -1,16 +1,15 @@
+import type { SessionDefinition } from '~/workbench/editor/editorDefinitions'
 import { beforeAll } from 'vitest'
 import type { FileOpenerDefinition } from '~/files/fileOpeners'
 import type { EditorDefinition, EditorParts } from '~/workbench/editor/defineEditor'
-import type { EditorCatalog } from '~/workbench/editor/editorCatalog'
-import { createWindowEditors, provideEditors } from '~/workbench/editor/windowEditors'
+import { EditorCatalog } from '~/workbench/editor/editorCatalog'
 import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { TabDefinition } from '~/workbench/editor/tabDefinition'
 
 let current: EditorCatalog
 export const editorCatalog = () => current
 export function installIdeEditors(definitions: readonly EditorDefinition[]): EditorCatalog {
-  provideEditors(definitions)
-  return (current = createWindowEditors())
+  return (current = new EditorCatalog(definitions))
 }
 
 /** Gives the app these editors in place of its openers. Returns what brings back those it had. */
@@ -26,9 +25,15 @@ export function replaceEditors(editors: readonly EditorDefinition[]) {
 /** Adds an editor to those of the app, for all tests of the file. Most need only its tabs. */
 export function installEditor<Kind extends IdeTab['kind']>(
   kind: Kind,
-  tab: TabDefinition<Extract<IdeTab, { kind: Kind }>>
+  tab: TabDefinition<Extract<IdeTab, { kind: Kind }>>,
+  session?: SessionDefinition
 ): void {
-  const editor: EditorDefinition = { kind, paneLifetime: 'shared', tab, parts: {} as EditorParts }
+  const editor: EditorDefinition = {
+    kind,
+    paneLifetime: 'shared',
+    tab,
+    parts: { session } as EditorParts
+  }
   beforeAll(async () => {
     const restore = replaceEditors([...editorCatalog().definitions, editor])
     const catalog = editorCatalog()
@@ -38,7 +43,7 @@ export function installEditor<Kind extends IdeTab['kind']>(
 }
 
 const tabOf = (kind: string): TabDefinition =>
-  editorCatalog().definitions.find(editor => editor.kind === kind)?.tab ?? { icon: 'test' }
+  editorCatalog().tabs.tabDefinition(kind) ?? { icon: 'test' }
 
 /** An editor that only opens files. */
 export function openingEditor(

@@ -4,11 +4,11 @@ use super::session::BuildHost;
 use crate::graph::ModuleNode;
 use crate::output_registry::OutputRegistry;
 use crate::queries::SourceCapture;
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8Path;
 use salp_cache::ProjectFileState;
 use salp_fs::{PathKey, PathMapExt};
 use salp_workspace::SourceContent;
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Only mutated paths are cloned. Graph mutations journal themselves; these
 /// views record source observations and virtual ownership at the mutation API.
@@ -19,60 +19,36 @@ pub(crate) struct RebuildTransaction {
     prior_disk: BTreeMap<PathKey, Option<SourceContent>>,
     pipeline_key: Option<String>,
     virtual_backups: BTreeMap<PathKey, Option<ModuleNode>>,
-    virtual_writers: BTreeMap<PathKey, Option<BTreeSet<PathKey>>>,
-}
-
-/// Read access is unrestricted; every mutable access records the original entry.
-/// No mutable map escape is exposed, including through `entry` or `get_mut`.
-pub(crate) struct MapEdits<'a, V> {
-    values: &'a mut BTreeMap<PathKey, V>,
-    journal: Option<&'a mut BTreeMap<PathKey, Option<V>>>,
-}
-
-impl<V: Clone> MapEdits<'_, V> {
-    fn record(&mut self, path: &Utf8Path) {
-        if let Some(journal) = &mut self.journal {
-            journal
-                .entry(PathKey::from(path.to_owned()))
-                .or_insert_with(|| self.values.get_path(path).cloned());
-        }
-    }
-
-    pub(crate) fn entry(&mut self, path: Utf8PathBuf) -> Entry<'_, PathKey, V> {
-        self.record(&path);
-        self.values.entry(PathKey::from(path))
-    }
-
-    pub(crate) fn get_mut(&mut self, path: &Utf8Path) -> Option<&mut V> {
-        self.record(path);
-        self.values.get_path_mut(path)
-    }
-
-    pub(crate) fn remove(&mut self, path: &Utf8Path) -> Option<V> {
-        self.record(path);
-        self.values.remove_path(path)
-    }
 }
 
 impl RebuildTransaction {
-    pub(crate) fn backups<'a>(
-        txn: Option<&'a mut Self>,
-        values: &'a mut BTreeMap<PathKey, ModuleNode>,
-    ) -> MapEdits<'a, ModuleNode> {
-        MapEdits {
-            values,
-            journal: txn.map(|txn| &mut txn.virtual_backups),
-        }
+    pub(super) fn take_backup(
+        &mut self,
+        backups: &mut BTreeMap<PathKey, ModuleNode>,
+        path: &Utf8Path,
+    ) -> Option<ModuleNode> {
+        let prior = backups.remove_path(path)?;
+        self.virtual_backups
+            .entry(PathKey::from(path))
+            .or_insert_with(|| Some(prior.clone()));
+        Some(prior)
     }
 
-    pub(crate) fn writers<'a>(
-        txn: Option<&'a mut Self>,
-        values: &'a mut BTreeMap<PathKey, BTreeSet<PathKey>>,
-    ) -> MapEdits<'a, BTreeSet<PathKey>> {
-        MapEdits {
-            values,
-            journal: txn.map(|txn| &mut txn.virtual_writers),
+    pub(super) fn cover(
+        txn: Option<&mut Self>,
+        backups: &mut BTreeMap<PathKey, ModuleNode>,
+        original: &ModuleNode,
+    ) {
+        let path = &original.source_path;
+        if backups.contains_path(path) {
+            return;
         }
+        if let Some(txn) = txn {
+            txn.virtual_backups
+                .entry(PathKey::from(path))
+                .or_insert(None);
+        }
+        backups.insert(PathKey::from(path), original.clone());
     }
 
     pub(crate) fn replace_pipeline_key(&mut self, key: &mut String, next: String) {
@@ -89,7 +65,7 @@ impl RebuildTransaction {
             .or_insert_with(|| sources.file_states().get(path).cloned());
     }
 
-    pub(super) fn rollback(&self, session: &mut BuildHost) {
+    pub(super) fn rollback(self, session: &mut BuildHost) {
         let sources = session.record.change_inputs();
         // Graph restoration uses insert/remove to maintain its reverse indexes.
         session.graph.finish_rebuild(true);
@@ -104,8 +80,13 @@ impl RebuildTransaction {
         if let Some(key) = &self.pipeline_key {
             session.pipeline_key = key.clone();
         }
-        restore_map(&mut session.virtual_backups, &self.virtual_backups);
-        restore_map(&mut session.virtual_writers, &self.virtual_writers);
+        for (path, prior) in self.virtual_backups {
+            if let Some(original) = prior {
+                session.generated.backups.insert(path, original);
+            } else {
+                session.generated.backups.remove(&path);
+            }
+        }
         // The registry is a projection of the graph. Rebuild it only on failure,
         // after graph restoration, instead of journaling its five indexes.
         session.output_registry =
@@ -117,28 +98,13 @@ impl RebuildTransaction {
     }
 }
 
-fn restore_map<V: Clone>(
-    values: &mut BTreeMap<PathKey, V>,
-    journal: &BTreeMap<PathKey, Option<V>>,
-) {
-    for (path, prior) in journal {
-        match prior {
-            Some(value) => {
-                values.insert(path.clone(), value.clone());
-            }
-            None => {
-                values.remove(path);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::graph::ModuleContent;
     use crate::BuildOptions;
     use salp_fs::MemFs;
+    use std::collections::BTreeSet;
     use std::sync::Arc;
 
     fn node(source: &str, output: &str, omitted: bool) -> ModuleNode {

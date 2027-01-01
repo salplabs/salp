@@ -57,6 +57,7 @@ type State =
   | { readonly name: 'idle'; readonly request?: undefined; readonly question?: undefined }
   | {
       readonly name: 'asking'
+      readonly decision: Decision
       readonly request: Request
       readonly question: UnsavedQuestion
       reply(answer: UnsavedAnswer): void
@@ -64,7 +65,7 @@ type State =
   | { readonly name: 'applying'; readonly request: Request; readonly question: UnsavedQuestion }
 
 /** What the user gave up, or null if everything was saved. */
-type Decision = { discarded: DiscardedEdits | null }
+type Decision = { discarded: DiscardedEdits | null; released?: boolean }
 
 /** Gets the edits that the user chose to discard. */
 type GuardedAction = (discarded?: DiscardedEdits) => void | Promise<void>
@@ -202,9 +203,9 @@ export function createClosing(options: ClosingOptions) {
       while (mustAsk || !undecided().isEmpty) {
         const question = questionOf(request, mustAsk)
         const { promise, resolve: reply } = Promise.withResolvers<UnsavedAnswer>()
-        setState({ name: 'asking', request, question, reply })
+        setState({ name: 'asking', request, decision, question, reply })
         const choice = await promise
-        if (choice === 'cancel') return null
+        if (choice === 'cancel' || decision.released) return null
         if (choice === 'save') {
           mustAsk = !(await request.save(() => undecided().files))
           if (!batch && (mustAsk || undecided().files.length)) return null
@@ -215,7 +216,7 @@ export function createClosing(options: ClosingOptions) {
           if (!batch && mustAsk) return null
           if (mustAsk) decision.discarded = null
         }
-        if (state.now.request !== request) return null
+        if (state.now.request !== request || decision.released) return null
       }
       await request.finish?.()
       return decision
@@ -405,9 +406,11 @@ export function createClosing(options: ClosingOptions) {
   function createDecision() {
     const { signal } = documents.controller
     const answer: Decision = { discarded: null }
+    const ended = () => signal.aborted || answer.released
     const readyNow = () => undecidedNow('everything', answer.discarded).isEmpty
 
     async function ask(request: Pick<Request, 'title' | 'description' | 'allowSave' | 'isTyping'>) {
+      if (ended()) return false
       const decision = await decide(
         {
           ...request,
@@ -429,10 +432,12 @@ export function createClosing(options: ClosingOptions) {
         },
         answer
       )
-      return !!decision && !signal.aborted
+      return !!decision && !ended()
     }
 
     async function release() {
+      answer.released = true
+      if (state.now.name === 'asking' && state.now.decision === answer) cancel()
       if (!exclusions.delete(answer)) return
       if (!signal.aborted && !exclusions.size && isDirtyNow()) {
         try {
@@ -445,16 +450,17 @@ export function createClosing(options: ClosingOptions) {
 
     async function before(typing: boolean, title: string, description: string, allowSave: boolean) {
       if (typing && !(await finishEdits())) return false
-      if (signal.aborted) return false
+      if (ended()) return false
       if (readyNow()) return true
       if (!(await ask({ title, description, allowSave }))) return false
       if (!answer.discarded) await storeBeforeLeaving()
       return true
     }
 
-    async function confirm(target: OpenedProject | 'missing' | 'catalog') {
-      if (hasUnfinishedEditsNow() && !(await finishEdits())) return false
-      if (signal.aborted) return false
+    async function confirm(
+      target: OpenedProject | 'missing' | 'catalog',
+      commit: () => Promise<boolean>
+    ) {
       const question =
         target === 'missing'
           ? {
@@ -471,12 +477,17 @@ export function createClosing(options: ClosingOptions) {
                   : 'You changed files while the other project was loading. Save them before continuing?',
               allowSave: true
             }
-      if (!(await ask(question))) return false
-      // Nothing can be written to a folder that is gone.
-      if (target === 'missing') return true
-      await storeBeforeLeaving()
-      if (signal.aborted) return false
-      return (await finishEdits(true)) && !signal.aborted
+      do {
+        if (hasUnfinishedEditsNow() && !(await finishEdits())) return false
+        if (!(await ask(question))) return false
+        // Nothing can be written to a folder that is gone.
+        if (target !== 'missing') {
+          await storeBeforeLeaving()
+          if (ended() || !(await finishEdits(true)) || ended()) return false
+        }
+      } while (!readyNow())
+      // Retirement starts before another edit can arrive.
+      return commit()
     }
 
     return {
@@ -567,6 +578,7 @@ export function createClosing(options: ClosingOptions) {
   async function confirmLeave(
     title: string,
     description: string,
+    leave: () => Promise<boolean>,
     flushLast = false
   ): Promise<boolean> {
     const decision = createDecision()
@@ -578,8 +590,8 @@ export function createClosing(options: ClosingOptions) {
         if (!decision.discarded) await storeBeforeLeaving()
         if (flushLast || hasUnfinishedEditsNow()) await flushEdits()
       } while (!decision.readyNow())
-      leaving = true
-      return true
+      leaving = await leave()
+      return leaving
     } finally {
       if (!leaving) await decision.release()
     }

@@ -4,7 +4,7 @@ import { createProbedServices } from '../../test/documentServices'
 import { isNotFound } from './notFound'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createBinaryResource } from '~/workbench/resources/binaryResource'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../test/workspace'
 import { createFlowSession } from '~/features/flow/flowSessionDefinition'
 import { createFlowTab } from '~/features/flow/flowContracts'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
@@ -374,7 +374,9 @@ it.each([
       isExpected: (disk: string | null) => disk === (observed ?? null),
       snapshot: () => ({ source: 'new' })
     }
-    const saved = await services.saves.saveText(document, 'new').catch((cause: unknown) => cause)
+    const saved = await services.saves
+      .saveText(document, 'new')
+      .published.catch((cause: unknown) => cause)
     if (allowed) expect(saved).toMatchObject({ kind: 'written' })
     else if (isNotFound(error)) expect(saved).toEqual({ kind: 'conflict', disk: null })
     else expect(saved).toBe(error)

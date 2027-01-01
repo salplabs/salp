@@ -6,7 +6,7 @@ import { workspaceActions, workspaceDefaults } from '../../../test/editorWorkspa
 import { createLifetime } from '~/shared/owner'
 import { flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
-import { useIdeWorkspace } from './useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { useSalpEditorWorkspace } from './useSalpEditorWorkspace'
 
 it('does not republish a pending canonical document after activation clear', async () => {

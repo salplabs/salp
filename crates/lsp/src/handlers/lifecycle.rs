@@ -36,7 +36,7 @@ impl Dispatcher {
         } else {
             responses.extend(self.publish_diagnostics_at(&uri, Some(item.version)));
         }
-        (responses, Some(DocumentEvent::Opened(item.uri)))
+        (responses, Some(DocumentEvent::Edited(item.uri)))
     }
 
     pub(crate) fn did_change(
@@ -70,7 +70,7 @@ impl Dispatcher {
         responses.extend(self.after_edit(uri, version));
         (
             responses,
-            Some(DocumentEvent::Changed(params.text_document.uri)),
+            Some(DocumentEvent::Edited(params.text_document.uri)),
         )
     }
 
@@ -100,7 +100,7 @@ impl Dispatcher {
         }
         (
             responses,
-            Some(DocumentEvent::Saved(params.text_document.uri)),
+            self.analysis.saved_event(params.text_document.uri),
         )
     }
 

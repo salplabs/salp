@@ -28,7 +28,6 @@ export function useTabSession(
       return {
         tab: currentTab,
         identity: currentTab && host.identity(currentTab),
-        definition: host.definitionRevision(),
         attempt: attempt()
       }
     },
@@ -36,7 +35,6 @@ export function useTabSession(
       equals: (before, next) =>
         before?.tab === next.tab &&
         before.identity === next.identity &&
-        before.definition === next.definition &&
         before.attempt === next.attempt
     }
   )

@@ -8,11 +8,10 @@ import {
 import { createLifetime } from '~/shared/owner'
 import { whenSettled as settledTick } from '~/shared/settled'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { createModelEditTab } from './modelContracts'
 import type { ModelResource } from './modelEditorResource'
-import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import type { FileOpenerHost, FileOpenRequest } from '~/files/fileOpeners'
 import { resolveBedrockFileType } from '~/files/bedrockFileTypes'
 import { modelFileOpeners } from './modelFileOpeners'
@@ -375,7 +374,6 @@ it.each([undefined, 'animation'])(
   async editorType => {
     const f = fixture()
     const documents = f.documents
-    documents.tabHost.configureRegistry(createEditorDefinitionRegistry())
     documents.resources.bindServices(
       editorServices({
         parseJsonc: JSON.parse,

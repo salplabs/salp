@@ -2,7 +2,7 @@ import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { IdeDocuments } from '~/files/useIdeDocuments'
 import { onDisk } from '~/files/notFound'
 import type { AnyEditorResource } from '~/workbench/resources/editorResources'
-import { needsFile, restoredTab } from '~/workbench/tabs/editorTabRecovery'
+import { needsFile } from '~/workbench/tabs/editorTabRecovery'
 import { groupsWith } from '~/workbench/tabs/ideGroups'
 import { isSourceDocumentTab, type IdeTab } from '~/workbench/tabs/ideTabs'
 import { isBinary, isExternalPath } from './recoveryCapture'
@@ -83,7 +83,7 @@ export function createRecoveryRestore(options: RestoreOptions) {
     missing: ReadonlySet<string>
   ): Promise<readonly IdeTab[]> {
     const restored = work.tabs.flatMap(stored => {
-      const tab = restoredTab(stored)
+      const tab = editors.tabs.restoredTab(stored)
       if (!tab || missing.has(tab.path)) return []
       if (isSourceDocumentTab(tab) && !documents.getResource(tab.path)) return []
       return tabHost.sourcePaths(tab).some(isExternalPath) ? [] : [tab]

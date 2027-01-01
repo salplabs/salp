@@ -15,7 +15,7 @@ use crate::outbound::{Encoding, Outbound};
 use crate::rpc::decode;
 use crate::rpc::{encoded_response, error_response, invalid_params, response, typed_response};
 use crate::schedulers::{DiagnosticScheduler, SemanticScheduler, WorkspaceDiagnosticScheduler};
-use crate::AnalysisError;
+use crate::{AnalysisError, DocumentEvent};
 use salp_analysis::WorkspaceSnapshot;
 use salp_analysis::{Analysis, CompletionOrigin, WorkspaceChanges};
 use salp_workspace::workspace_snapshot::{SnapshotFileDiagnostics, WorkspaceStartupSnapshot};
@@ -107,16 +107,6 @@ pub struct Dispatcher {
     pub(crate) pending_responses: Vec<Value>,
     pub(crate) defer_diagnostics: bool,
     pub(crate) exiting: bool,
-}
-
-/// A document notification that changed the session. A close retains the
-/// project spelling that was bound to the document before it disappeared.
-#[derive(Debug)]
-pub enum DocumentEvent {
-    Opened(lsp_types::Uri),
-    Changed(lsp_types::Uri),
-    Saved(lsp_types::Uri),
-    Closed(lsp_types::Uri, Option<String>),
 }
 
 impl Dispatcher {

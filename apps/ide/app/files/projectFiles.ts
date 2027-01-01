@@ -1,3 +1,4 @@
+import { projectChanges, type IndexEntry } from './projectChanges'
 import { FileChangedError, hasUnsavedResourceChangesNow } from '@salplabs/ide-core/workspace'
 import type { AssetKind } from '@salplabs/asset-source'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
@@ -10,12 +11,11 @@ import {
   type FileSteps,
   type PathMove
 } from '~/workbench/editor/studioFiles'
-import { dispatchWorkspaceMutations, type WorkspaceMutation } from './workspaceEvents'
+import type { WorkspaceMutation } from './workspaceEvents'
 import { isNotFound } from './notFound'
 import type { IdeDocuments } from './useIdeDocuments'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import {
-  turnsOf,
   type CaptureFileChangeNotifications,
   type ProjectOperation
 } from '~/project/projectOperation'
@@ -115,8 +115,8 @@ export function fileEvents(
   scheduleWatch?: () => void
 ) {
   const notify = capture(operation)
+  const owner = projectChanges(operation.project.session)
   const sinks = {
-    session: operation.project.session,
     fs: operation.fs,
     isCurrent: operation.isCurrent,
     notifyLsp: (path: string, source: string | null, revision?: number) =>
@@ -125,12 +125,8 @@ export function fileEvents(
     scheduleWatch
   }
   return {
-    notify,
-    /** Calls a function for the changes when the session gets them, so that it can read new texts. */
-    publish: (changes: WorkspaceMutation[] | (() => WorkspaceMutation[])) =>
-      turnsOf(operation.project.session).enqueue(() =>
-        dispatchWorkspaceMutations(sinks, typeof changes === 'function' ? changes() : changes)
-      )
+    index: (entries: IndexEntry[]) => owner.index(operation, notify, entries),
+    publish: (changes: WorkspaceMutation[]) => owner.publish(sinks, changes)
   }
 }
 

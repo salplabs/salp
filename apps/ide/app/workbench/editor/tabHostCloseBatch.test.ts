@@ -52,7 +52,7 @@ async function setup(outsideView: boolean | 'cold' | 'composite' = false) {
       }
     }
   })
-  const host = new TabHost({ registry, resources })
+  const host = new TabHost(registry, { resources })
   const composite = createFileTab({
     id: 'composite',
     path: 'composite.json'

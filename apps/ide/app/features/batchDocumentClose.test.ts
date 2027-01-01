@@ -7,7 +7,7 @@ import { whenSettled } from '~/shared/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../test/workspace'
 
 const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
 const owners: ReturnType<typeof createLifetime>[] = []

@@ -357,7 +357,11 @@ async fn discarding_a_partial_prepare_leaves_disk_intact_and_rebuilds_every_sour
         .await
         .unwrap();
     let pipeline = BuiltinPipeline::new();
-    let (_, permit) = session.prepare_build(&pipeline).await.unwrap();
+    let permit = session
+        .prepare_build(&pipeline)
+        .await
+        .unwrap()
+        .into_permit();
     session.discard_prepared_build();
     assert!(session.commit_build(permit, &pipeline).await.is_err());
     assert_eq!(output(root, path)["id"], 0);
@@ -392,8 +396,15 @@ async fn service_builds_also_build_partially_and_trust_only_intact_outputs() {
     .await
     .unwrap();
     let pipeline = BuiltinPipeline::new();
-    let (_, permit) = session.prepare_build(&pipeline).await.unwrap();
+    let permit = session
+        .prepare_build(&pipeline)
+        .await
+        .unwrap()
+        .into_permit();
     session.commit_build(permit, &pipeline).await.unwrap();
+    let graph = session.dependency_graph();
+    assert!(graph.built && !graph.current && graph.nodes.is_empty());
+    assert!(session.built_files().is_none());
     let reads = source.reads.lock().unwrap().clone();
     assert_eq!(
         reads

@@ -1,3 +1,4 @@
+import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { whenSettled } from '~/shared/settled'
 import { createLifetime } from '~/shared/owner'
 import { createEffect, createMemo, createSignal, flush, untrack } from '@solidjs/signals'
@@ -43,7 +44,7 @@ function createDefinition(): SessionDefinition {
 const services: EditorPaneServices = { readonly: false, fontSize: 13, tabSize: 4, onCursor() {} }
 const actions: EditorPaneActionBridge = { state: {}, emit() {} }
 function createHost(definition = createDefinition(), resources = new EditorResourceRegistry()) {
-  return new TabHost({ resources, registry: { get: () => definition, list: () => [definition] } })
+  return new TabHost(createEditorDefinitionRegistry([definition]), { resources })
 }
 
 /** Observe the canonical props and expose a native pane's handle. */

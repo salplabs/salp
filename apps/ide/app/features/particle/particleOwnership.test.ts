@@ -1,15 +1,16 @@
+import { editorCatalog } from '../../../test/editors'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { createDocumentResource } from '~/workbench/resources/editorResources'
 import {
   createServerEntityPreviewTab,
   createServerBlockPreviewTab
 } from '~/features/serverPreview/serverPreviewContracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import type { FileOpenerHost } from '~/files/fileOpeners'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
@@ -33,8 +34,7 @@ afterEach(() => vi.clearAllMocks())
 describe('Particle source ownership', () => {
   it('shares source history and preview runtime, retaining the source across rename and old-path recreation', async () => {
     const writes: Array<[string, string]> = []
-    const host = new TabHost({
-      registry: createEditorDefinitionRegistry(),
+    const host = new TabHost(createEditorDefinitionRegistry(), {
       resources: new EditorResourceRegistry(
         editorServices({
           parseJsonc: JSON.parse,
@@ -149,7 +149,7 @@ it.each(asyncOpeners)(
 
 describe('Particle and coordinate preview lifecycle', () => {
   it('reuses persistent Particle Studio tabs in the focused group', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const first = groups.openTab(createParticleEditTab({ path: 'RP/particles/flame.json' })).tab
     const second = groups.openTab(createParticleEditTab({ path: 'RP/particles/flame.json' })).tab
 
@@ -163,7 +163,7 @@ describe('Particle and coordinate preview lifecycle', () => {
   })
 
   it('opens particle preview tabs and remaps their paths', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const opened = groups.openTab(
       createParticlePreviewTab({ path: 'RP/particles/flame.json', preview: false })
     )
@@ -177,7 +177,7 @@ describe('Particle and coordinate preview lifecycle', () => {
   })
 
   it('replaces preview tabs when opening a server entity preview', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const particle = groups.openTab(
       createParticlePreviewTab({ path: 'RP/particles/flame.json', preview: true })
     ).tab
@@ -193,7 +193,7 @@ describe('Particle and coordinate preview lifecycle', () => {
   })
 
   it('opens and remaps server block preview tabs', () => {
-    const groups = new EditorGroupStore()
+    const groups = new EditorGroupStore(editorCatalog().tabs)
     const opened = groups.openTab(
       createServerBlockPreviewTab({ path: 'BP/blocks/custom_block.json', preview: true })
     )
@@ -245,7 +245,7 @@ describe('Particle and coordinate preview lifecycle', () => {
         ]
       })
     })
-    const host = new TabHost({ registry })
+    const host = new TabHost(registry)
     const session = host.acquire(createParticlePreviewTab({ path: 'RP/particles/demo.json' }))
     const document = session.resources[0] as DocumentResource
     await document.commit('{"edited":true}')

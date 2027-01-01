@@ -1,9 +1,10 @@
+import { projectChanges } from './projectChanges'
 import { editorServices } from '../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
 import { encode, decode, featureProject } from '../../test/featureFixtures'
 import { listFiles } from '../../test/listFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createIdeDocuments } from './useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { upsertLangEntries } from '@salplabs/ide-runtime/browser/shell'
 import {
   createBinaryResource,
@@ -12,7 +13,7 @@ import {
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createFilePlan, prepareDraft } from './filePlan'
 import { useIdeFileMutations } from './useIdeFileMutations'
-import { captureProjectOperation, createProjectLifetime, turnsOf } from '~/project/projectOperation'
+import { captureProjectOperation, createProjectLifetime } from '~/project/projectOperation'
 
 const LANG = 'RP/texts/en_US.lang'
 const ENTITY = 'BP/entities/mud_pig.json'
@@ -458,7 +459,10 @@ it('publishes a file plan after earlier session changes have settled', async () 
   const plan = await planned(test)
   const { session } = test.workspace.projectNow()
   const hold = Promise.withResolvers<void>()
-  const earlier = turnsOf(session as never).enqueue(() => hold.promise)
+  const earlier = projectChanges(session as never).publish(
+    { fs: {} as never, notifyLsp: () => hold.promise },
+    [{ kind: 'add', path: 'hold.png' }]
+  )
   const applying = plan.apply()
   try {
     await vi.waitFor(() => expect(test.files.has(ENTITY)).toBe(true))

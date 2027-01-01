@@ -5,11 +5,8 @@ import {
   isRecoveryPath,
   needsFile,
   portableEditorTab,
-  portableTab,
-  restoredTab,
   type PortableEditorTab
 } from './editorTabRecovery'
-import { tabGroupMemberPath } from './tabs'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 
 export type SavedTabView = { memberPath: string; descriptor: PortableEditorTab }
@@ -66,7 +63,7 @@ export async function prepareSavedTabView(
       ? documents.tabHost
           .representedPaths(tab)
           .some(path => sameDocumentPath(path, view.memberPath))
-      : sameDocumentPath(tabGroupMemberPath(tab), view.memberPath)
+      : sameDocumentPath(documents.editors.tabs.tabGroupMemberPath(tab), view.memberPath)
   const canReuse = (tabId: string) => {
     if (host.usedTabIds?.has(tabId)) return false
     const group = documents.tabGroups.groupForTab(tabId)
@@ -85,8 +82,10 @@ export async function prepareSavedTabView(
     if (!canReuse(tab.id) || tab.kind !== descriptor.kind || !matchesMember(tab)) continue
     const identity = documents.tabHost.identity(tab)
     if (
-      savedTabViewIdentity({ memberPath: view.memberPath, descriptor: portableTab(tab) }) !==
-      expected
+      savedTabViewIdentity({
+        memberPath: view.memberPath,
+        descriptor: documents.editors.tabs.portableTab(tab)
+      }) !== expected
     )
       continue
     const current = () =>
@@ -118,7 +117,7 @@ export async function prepareSavedTabView(
     operation.assertCurrent()
     documents.openInBackground({ path: descriptor.path, content: source })
   }
-  const tab = restoredTab(restored)
+  const tab = documents.editors.tabs.restoredTab(restored)
   if (!tab) return null
   if (
     needsFile(tab) &&
@@ -189,7 +188,7 @@ export async function openTabGroupView(
   const pane = documents.groupStore.getGroup(host.paneId)
   const targetGroup = documents.tabGroups.groupForTab(host.anchorTabId)
   if (!anchor || !source || !pane?.tabIds.includes(anchor.id)) return null
-  const path = memberPath ?? tabGroupMemberPath(source)
+  const path = memberPath ?? documents.editors.tabs.tabGroupMemberPath(source)
   if (
     !documents.tabHost
       .representedPaths(source)
@@ -217,6 +216,6 @@ export async function openTabGroupView(
       targetAnchorTabId: host.anchorTabId,
       activate: host.activate
     },
-    { memberPath: path, descriptor: portableTab(source) }
+    { memberPath: path, descriptor: documents.editors.tabs.portableTab(source) }
   )
 }

@@ -4,7 +4,7 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { flush } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { createLifetime } from '~/shared/owner'
 import { createConfigEditor } from './project'
 

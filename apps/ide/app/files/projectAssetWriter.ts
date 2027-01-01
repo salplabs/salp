@@ -1,9 +1,9 @@
+import { projectChanges } from './projectChanges'
 import type { AssetKind } from '@salplabs/asset-source'
 import type { ProjectFileSystem, ProjectSession } from '@salplabs/ide-runtime/protocol'
 import { projectFormatter } from './projectFormatting'
 import type { WorkspaceSources } from '@salplabs/ide-core/workspace'
-import { dispatchWorkspaceMutations } from './workspaceEvents'
-import { turnsOf, type FileChangeNotifications } from '~/project/projectOperation'
+import type { FileChangeNotifications } from '~/project/projectOperation'
 
 /** Of the files whose bytes editors change, which are images and structures. */
 export const assetKindOf = (path: string): AssetKind =>
@@ -71,21 +71,18 @@ export async function writeProjectAsset(options: ProjectAssetWriterOptions): Pro
   sources.setDocument(path, bytes, false)
   if (kind) options.emitAssetChange?.({ path, kind, content: bytes })
   try {
-    await turnsOf(options.session).enqueue(() =>
-      dispatchWorkspaceMutations(
-        {
-          session: options.session,
-          fs,
-          isCurrent: current,
-          notifyLsp: (path, source) =>
-            options.notifyWorkspaceFileChange(path, source, {
-              emitAssetChange: text !== null && !kind
-            }),
-          scheduleWatch: () => options.scheduleWatchBuild?.(path)
-        },
-        // A new text file is published as `save`, so that the build session reads it from disk.
-        [{ kind: created && text === null ? 'add' : 'save', path, content: text ?? '' }]
-      )
+    await projectChanges(options.session).publish(
+      {
+        fs,
+        isCurrent: current,
+        notifyLsp: (path, source) =>
+          options.notifyWorkspaceFileChange(path, source, {
+            emitAssetChange: text !== null && !kind
+          }),
+        scheduleWatch: () => options.scheduleWatchBuild?.(path)
+      },
+      // A new text file is published as `save`, so that the build session reads it from disk.
+      [{ kind: created && text === null ? 'add' : 'save', path, content: text ?? '' }]
     )
   } catch (error) {
     if (current()) throw error

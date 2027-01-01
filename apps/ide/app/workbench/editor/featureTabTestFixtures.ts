@@ -16,16 +16,28 @@ declare module '~/workbench/tabs/ideTabs' {
   }
 }
 
-installEditor('feature-composite-probe', {
-  icon: 'i-probe',
-  editable: true,
-  paths: ['memberSource'],
-  memberPath: 'memberSource',
-  restore: (input, { memberSource }) =>
-    isRecoveryPath(memberSource)
-      ? { ...createFeatureCompositeProbe({ ...input, memberSource }), id: input.id }
-      : null
-})
+/** Minimal contributed lifecycle for portable/restart tests without feature imports. */
+export const featureCompositeProbeDefinition: SessionDefinition = {
+  kind: 'feature-composite-probe',
+  createViewState: () => ({}),
+  createSession: () => ({ resources: [] }),
+  actionAdapter: { getState: () => ({}), writeState: () => {}, createGroups: () => [] }
+}
+
+installEditor(
+  'feature-composite-probe',
+  {
+    icon: 'i-probe',
+    editable: true,
+    paths: ['memberSource'],
+    memberPath: 'memberSource',
+    restore: (input, { memberSource }) =>
+      isRecoveryPath(memberSource)
+        ? { ...createFeatureCompositeProbe({ ...input, memberSource }), id: input.id }
+        : null
+  },
+  featureCompositeProbeDefinition
+)
 
 export function createFeatureCompositeProbe(input: {
   path: string
@@ -46,12 +58,4 @@ export function reuseFeatureCompositeProbe(
   input: { path: string; memberSource: string }
 ): void {
   tab.memberSource = input.memberSource
-}
-
-/** Minimal contributed lifecycle for portable/restart tests without feature imports. */
-export const featureCompositeProbeDefinition: SessionDefinition = {
-  kind: 'feature-composite-probe',
-  createViewState: () => ({}),
-  createSession: () => ({ resources: [] }),
-  actionAdapter: { getState: () => ({}), writeState: () => {}, createGroups: () => [] }
 }

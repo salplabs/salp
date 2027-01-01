@@ -82,23 +82,7 @@ export function noFeatureVisual(): FeatureVisual {
   return { type: 'none' }
 }
 
-/** Project IO + LSP hooks used by preview/edit panels. */
-export type ModelPreviewContext = PreviewContextBase & {
-  /**
-   * The language service's rename of the symbol at a position (0-based line,
-   * UTF-16 character): every file it changes, with the text it expects there.
-   * Rejects when the rename does not apply there.
-   */
-  requestRenamePlan?: (
-    path: string,
-    position: { line: number; character: number },
-    newName: string
-  ) => Promise<{ path: string; expectedSource: string | null; source: string }[]>
-  /** Write a texture file (a brush stroke on the model). */
-  writeBytes?: (path: string, bytes: Uint8Array) => Promise<void>
-  indexReady?: Accessor<boolean>
-  indexError?: Accessor<string | null>
-  requestFeatureGroup?: (path: string) => Promise<{ seedIdentifier?: string | null }>
+export type EntityQueries = {
   /** Model owners of a path and the geometries, textures and animations each binds. */
   requestModelAssets: (path: string) => Promise<ModelAssets>
   requestLightningFind: (params: {
@@ -113,32 +97,49 @@ export type ModelPreviewContext = PreviewContextBase & {
     matches: string[]
     fetchAll?: boolean
   }) => Promise<string[]>
-  /** Save a project file the preview owns, such as Play dock scenarios. */
-  writeText?: (path: string, text: string) => Promise<void>
-  /**
-   * Read the project's own file (an unsaved buffer first), rejecting when the
-   * project has none even where vanilla has one: for edits and existence checks.
-   */
-  readProjectText?: (path: string) => Promise<string>
-  readProjectBytes?: (path: string) => Promise<Uint8Array>
-  /**
-   * Delete a file the studio created, to undo that. Fails if the file has unsaved edits that aren't
-   * in `discarded`.
-   */
-  removeFile?: (path: string, discarded?: DiscardedEdits) => Promise<void>
-  /** Wait until the project index has read every unsaved edit made so far. */
-  settleEdits?: () => Promise<void>
-  /** The project's namespace (`demo` in `demo:pig`), for new identifiers. */
-  projectNamespace?: () => string | null
 }
+
+/** Project IO + LSP hooks used by preview/edit panels. */
+export type ModelPreviewContext = PreviewContextBase &
+  EntityQueries & {
+    /**
+     * The language service's rename of the symbol at a position (0-based line,
+     * UTF-16 character): every file it changes, with the text it expects there.
+     * Rejects when the rename does not apply there.
+     */
+    requestRenamePlan?: (
+      path: string,
+      position: { line: number; character: number },
+      newName: string
+    ) => Promise<{ path: string; expectedSource: string | null; source: string }[]>
+    /** Write a texture file (a brush stroke on the model). */
+    writeBytes?: (path: string, bytes: Uint8Array) => Promise<void>
+    indexReady?: Accessor<boolean>
+    indexError?: Accessor<string | null>
+    requestFeatureGroup?: (path: string) => Promise<{ seedIdentifier?: string | null }>
+    /** Save a project file the preview owns, such as Play dock scenarios. */
+    writeText?: (path: string, text: string) => Promise<void>
+    /**
+     * Read the project's own file (an unsaved buffer first), rejecting when the
+     * project has none even where vanilla has one: for edits and existence checks.
+     */
+    readProjectText?: (path: string) => Promise<string>
+    readProjectBytes?: (path: string) => Promise<Uint8Array>
+    /**
+     * Delete a file the studio created, to undo that. Fails if the file has unsaved edits that aren't
+     * in `discarded`.
+     */
+    removeFile?: (path: string, discarded?: DiscardedEdits) => Promise<void>
+    /** Wait until the project index has read every unsaved edit made so far. */
+    settleEdits?: () => Promise<void>
+    /** The project's namespace (`demo` in `demo:pig`), for new identifiers. */
+    projectNamespace?: () => string | null
+  }
 
 /** Project IO + LSP hooks used by the particle preview panel. */
 export type ParticlePreviewContext = PreviewContextBase & {
   /** Who uses the effect and what those entities look like, answered by the project index. */
-  entities?: Pick<
-    ModelPreviewContext,
-    'requestLightningFind' | 'requestLightningFindMultiple' | 'requestModelAssets'
-  >
+  entities?: EntityQueries
   /** The project's namespace (`demo` in `demo:smoke`), for new identifiers. */
   projectNamespace?: () => string | null
   /** Files of the chosen vanilla release below a pack folder, readable through `readText`. */
@@ -183,12 +184,6 @@ export type ImageEditContext = {
    * release). Structures and worlds read their block textures from it.
    */
   requestWorldBlocks?: () => Promise<WorldBlocks>
-  /** The entities, attachables and blocks that draw a texture, and their geometries. */
-  requestModelAssets?: (path: string) => Promise<ModelAssets>
-  requestLightningFind?: (params: {
-    fileType: string
-    cacheKey: string
-    matches: string[]
-    fetchAll?: boolean
-  }) => Promise<string[]>
+  requestModelAssets?: EntityQueries['requestModelAssets']
+  requestLightningFind?: EntityQueries['requestLightningFind']
 }

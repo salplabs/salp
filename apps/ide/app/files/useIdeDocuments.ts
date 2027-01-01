@@ -1,3 +1,5 @@
+import type { EditorCatalog } from '~/workbench/editor/editorCatalog'
+import { TabHost } from '~/workbench/editor/tabHost'
 import { createVoxelClipboardStore } from '~/workbench/editor/voxelClipboardModel'
 import { createExplorerClipboardStore } from '~/workbench/explorer/explorerClipboard'
 import { createEditorWorkspace } from '~/workbench/editor/useIdeWorkspace'
@@ -9,10 +11,13 @@ export type IdeDocuments = Omit<
 >
 
 /** The documents and tabs of a window. They start without a project. */
-export function createIdeDocuments(openedFiles?: Pick<OpenedFileStore, 'clear'>) {
+export function createIdeDocuments(
+  editors: EditorCatalog,
+  openedFiles?: Pick<OpenedFileStore, 'clear'>
+) {
   const explorerClipboard = createExplorerClipboardStore()
   const voxelClipboard = createVoxelClipboardStore()
-  const { documents, activeProject } = createEditorWorkspace({
+  const { documents, activeProject } = createEditorWorkspace(new TabHost(editors), {
     openedFiles,
     clearClipboards() {
       explorerClipboard.clear()

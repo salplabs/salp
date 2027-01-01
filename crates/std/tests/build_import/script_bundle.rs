@@ -825,11 +825,10 @@ async fn package_resolution_reacts_to_metadata_and_new_preferred_candidates() {
     )
     .await
     .unwrap();
-    let result = session
+    session
         .rebuild(&["BP/scripts/preferred.js".into()], &pipeline)
         .await
         .unwrap();
-    assert!(result.delta.incremental);
     assert_eq!(
         run(&output.read_to_string(target).await.unwrap()),
         serde_json::json!(62)

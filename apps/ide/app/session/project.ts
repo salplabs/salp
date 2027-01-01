@@ -1,3 +1,5 @@
+import type { EditorDefinition } from '~/workbench/editor/defineEditor'
+import { EditorCatalog } from '~/workbench/editor/editorCatalog'
 import { createEffect, createSignal, setContext, untrack } from '@solidjs/signals'
 import { parseIdeProjectConfig, parseJsonc } from '@salplabs/ide-runtime/browser'
 import { useFolderSetupPrompt } from '~/project/useFolderSetupPrompt'
@@ -29,9 +31,13 @@ export type ProjectServices = ReturnType<typeof createProject>
 type Workspace = ReturnType<typeof useProjectWorkspace>
 type Panels = ReturnType<typeof useIdePanels>
 
-export function createProject(persistentStorage: PersistentStorage | null) {
-  const openedFiles = createOpenedFileStore()
-  const documents = createIdeDocuments(openedFiles)
+export function createProject(
+  persistentStorage: PersistentStorage | null,
+  definitions: readonly EditorDefinition[]
+) {
+  const editors = new EditorCatalog(definitions)
+  const openedFiles = createOpenedFileStore(editors.tabs)
+  const documents = createIdeDocuments(editors, openedFiles)
   const { activeProject } = documents
   const lifetime: ProjectLifetime = activeProject
   setContext(IdeDocumentsKey, documents)

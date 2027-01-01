@@ -1,3 +1,5 @@
+import { projectReader } from './projectFileServices'
+import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
@@ -17,12 +19,16 @@ vi.mock('~/shared/image/imageCodec', () => ({
 }))
 
 function project(id: string, files: Record<string, number[]>) {
-  return {
+  const opened = {
     id,
     fs: {
       exists: vi.fn(async (path: string) => path in files),
       readBytes: vi.fn(async (path: string) => new Uint8Array(files[path]!))
     }
+  }
+  return {
+    ...opened,
+    ...projectReader(opened as never, { sources: new WorkspaceSources() } as never)
   }
 }
 
@@ -57,6 +63,21 @@ describe('useTexturePreviews', () => {
     await Promise.resolve()
     expect(revoke).toHaveBeenCalledWith('blob:resources/textures/blocks/stone.tga')
     expect(await resolve('textures/blocks/stone')).toBeNull()
+  })
+
+  it('shows unsaved texture edits even before the file exists on disk', async () => {
+    const path = 'RP/textures/gem.png'
+    const opened = project('a', { [path]: [1] })
+    const sources = new WorkspaceSources()
+    const reader = projectReader(opened as never, { sources } as never)
+    const options = { project: () => reader, packRoots: () => ({ resourcePack: 'RP' }) }
+    const resolve = useTexturePreviews(options)
+    sources.set(path, new Uint8Array([2]))
+    await resolve('textures/gem')
+    expect(imageBytesToPreviewUrl).toHaveBeenLastCalledWith(path, new Uint8Array([2]))
+    sources.set('RP/textures/new.png', new Uint8Array([3]))
+    expect(await resolve('textures/new')).toBe('blob:RP/textures/new.png')
+    expect(opened.fs.readBytes).not.toHaveBeenCalled()
   })
 
   it('finds an image added after the first hover', async () => {
@@ -123,7 +144,7 @@ describe('useTexturePreviews', () => {
       }
     }
     const resolve = useTexturePreviews({
-      project: createSignal<any>(opened)[0],
+      project: () => opened.fs,
       packRoots: createSignal({ resourcePack: 'resources' })[0]
     })
     expect(await resolve('textures/items/ruby')).toBe('blob:resources/textures/items/ruby.png')

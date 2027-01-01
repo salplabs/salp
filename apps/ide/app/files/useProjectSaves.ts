@@ -1,3 +1,4 @@
+import { projectChanges } from './projectChanges'
 import type { AssetChange } from '@salplabs/asset-source'
 import { isOperationRetired } from '@salplabs/ide-core/workspace'
 import {
@@ -14,12 +15,10 @@ import {
 } from './projectAssetWriter'
 import {
   StaleProjectOperation,
-  turnsOf,
   type CaptureFileChangeNotifications,
   type ProjectLifetime,
   type ProjectOperation
 } from '~/project/projectOperation'
-import { dispatchWorkspaceMutations } from './workspaceEvents'
 
 export type ProjectSavesOptions = {
   lifetime: ProjectLifetime
@@ -50,27 +49,21 @@ export function useProjectSaves(options: ProjectSavesOptions) {
     return { operation, notify: options.captureFileChangeNotifications(operation) }
   }
 
-  async function saveText(document: SavedDocument, text: string): Promise<SaveResult> {
+  function saveText(document: SavedDocument, text: string): SaveResult {
     const { operation, notify } = capture()
     const { controller, fs, project } = operation
 
     async function publish(path: string): Promise<void> {
-      await turnsOf(project.session).enqueue(() => {
-        // The session has the edits made since the save already, and has to keep them.
-        const { source } = document.snapshot()
-        const isSaved = source === text
-        return dispatchWorkspaceMutations(
-          {
-            session: project.session,
-            fs,
-            isCurrent: operation.isCurrent,
-            notifyLsp: (path, source, revision) =>
-              isSaved ? notify(path, source, { revision }) : notify(path, source),
-            scheduleWatch: () => options.scheduleWatchBuild(path)
-          },
-          [{ kind: isSaved ? 'save' : 'change', path, content: source }]
-        )
-      })
+      await projectChanges(project.session).publish(
+        {
+          fs,
+          isCurrent: operation.isCurrent,
+          notifyLsp: (path, source, revision) =>
+            source === text ? notify(path, source, { revision }) : notify(path, source),
+          scheduleWatch: () => options.scheduleWatchBuild(path)
+        },
+        [{ kind: 'save', path, content: text, document }]
+      )
       // After the write, and fresh: a read already in flight predates it. Editors'
       // change gutters switch a newly changed file's base to the index from this.
       void options.refreshGitStatus?.({ fresh: true })
@@ -79,18 +72,17 @@ export function useProjectSaves(options: ProjectSavesOptions) {
       options.markProjectIndexDirty()
     }
 
-    return whileOpen(operation, () =>
-      saveDocument(document, text, {
-        controller,
-        read: path => nullIfMissing(() => fs.readText(path)),
-        async write(path, text) {
+    return saveDocument(document, text, {
+      controller,
+      read: path => whileOpen(operation, () => nullIfMissing(() => fs.readText(path))),
+      write: (path, text) =>
+        whileOpen(operation, async () => {
           // A first save may target a folder that does not exist yet.
           await ensureProjectParentDirectories(fs, path)
           await fs.writeText(path, text)
-        },
-        publish: path => whileOpen(operation, () => publish(path))
-      })
-    )
+        }),
+      publish: path => whileOpen(operation, () => publish(path))
+    })
   }
 
   async function saveBytes(file: SavedBinary, bytes: Uint8Array): Promise<void> {
@@ -115,10 +107,9 @@ export function useProjectSaves(options: ProjectSavesOptions) {
           markProjectIndexDirty: options.markProjectIndexDirty,
           refreshGitStatus: options.refreshGitStatus
         })
-        await turnsOf(project.session).enqueue(async () => {
-          if (isCurrent() && !file.hasNewerEdits?.())
-            await project.session.applyChanges([{ path, kind: 'upsert' }])
-        })
+        await projectChanges(project.session).apply(() =>
+          isCurrent() && !file.hasNewerEdits?.() ? [{ path, kind: 'upsert' }] : []
+        )
         operation.assertCurrent()
       })
     )

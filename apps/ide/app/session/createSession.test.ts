@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { editorCatalog } from '../../test/editors'
 import { editorServices } from '../../test/editorServices'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
@@ -46,7 +47,7 @@ vi.mock('./workbench/workspace', async importOriginal => {
 it('constructs the empty IDE session before publishing its eager diagnostics and library projections', async () => {
   localStorage.clear()
   const scope = createLifetime()
-  const session = scope.run(createSession)
+  const session = scope.run(() => createSession(editorCatalog().definitions))
   try {
     await vi.waitFor(() => expect(session.library.visible()).toBe(true))
     expect(session.shell.hasProject()).toBe(false)
@@ -60,7 +61,9 @@ it('constructs the empty IDE session before publishing its eager diagnostics and
 
 it('runs the command palette and settings through the mounted window', async () => {
   localStorage.clear()
-  const owner = createWorkbenchHost(createUiExtensions(), mountWorkbenchSession)
+  const owner = createWorkbenchHost(createUiExtensions(), extensions =>
+    mountWorkbenchSession(extensions, editorCatalog().definitions)
+  )
   const { state, commands, windows } = owner.host
   try {
     await whenSettled()
@@ -85,7 +88,9 @@ it('runs the command palette and settings through the mounted window', async () 
 it('keeps one workspace for editors, with the agent and Create Feature of the window', async () => {
   localStorage.clear()
   installIdeEditors((await import('~/features/editors')).editors)
-  const owner = createWorkbenchHost(createUiExtensions(), mountWorkbenchSession)
+  const owner = createWorkbenchHost(createUiExtensions(), extensions =>
+    mountWorkbenchSession(extensions, editorCatalog().definitions)
+  )
   const session = owner.host.windows!.session as Session
   const { documents } = session.editor
   try {
@@ -117,7 +122,7 @@ it('keeps one workspace for editors, with the agent and Create Feature of the wi
 it('runs app chords from the session but not from form fields, and leaves editor chords to the editor', async () => {
   localStorage.clear()
   const scope = createLifetime()
-  const session = scope.run(createSession)
+  const session = scope.run(() => createSession(editorCatalog().definitions))
   const input = document.createElement('input')
   const editor = document.createElement('div')
   editor.className = 'pegea'
@@ -183,7 +188,7 @@ it('runs app chords from the session but not from form fields, and leaves editor
 
 it('opens the command bar from a form field, which keeps the keys that edit its text', async () => {
   const scope = createLifetime()
-  const session = scope.run(createSession)
+  const session = scope.run(() => createSession(editorCatalog().definitions))
   const input = document.createElement('input')
   document.body.append(input)
   const press = (key: string, init: KeyboardEventInit = {}) => {
@@ -219,7 +224,7 @@ it('opens the command bar from a form field, which keeps the keys that edit its 
 
 async function settingsProject() {
   const scope = createLifetime()
-  const session = scope.run(createSession)
+  const session = scope.run(() => createSession(editorCatalog().definitions))
   const { documents } = session.editor
   let disk = '{}'
   const project = {
@@ -337,7 +342,7 @@ it.each(['blur', 'leave'])(
   'saves the first keystroke before the dirty count updates on %s',
   async entry => {
     const scope = createLifetime()
-    const session = scope.run(createSession)
+    const session = scope.run(() => createSession(editorCatalog().definitions))
     const { documents } = session.editor
     const saveAll = vi.spyOn(documents, 'saveAll').mockResolvedValue(undefined)
     try {

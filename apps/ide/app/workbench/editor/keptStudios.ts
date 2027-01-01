@@ -3,6 +3,8 @@ import type { EditorPaneHandle } from './editorRegistry'
 
 type StudioPane = {
   isShown(): boolean
+  /** Whether the editor has loaded. */
+  isConnected(): boolean
   handleNow(): Pick<
     EditorPaneHandle,
     'flush' | 'hasPendingEdits' | 'persistTransientState' | 'heldBytes'
@@ -44,7 +46,7 @@ export type KeptStudios = ReturnType<typeof createKeptStudios>
 export function createKeptStudios(limit = LIMIT) {
   /** How to close each hidden studio, and its bytes. The one that showed last is at the end. */
   const hidden = new Map<() => void, number>()
-  function track({ isShown, handleNow, keep, close }: StudioPane) {
+  function track({ isShown, isConnected, handleNow, keep, close }: StudioPane) {
     let view: HTMLElement | undefined
     const pending = () => untrack(() => handleNow()?.hasPendingEdits?.())
     async function release() {
@@ -52,9 +54,11 @@ export function createKeptStudios(limit = LIMIT) {
       if (!untrack(isShown) && !pending()) close()
     }
     const drop = () => void release().catch(console.error)
-    createEffect(isShown, shown => {
+    // A studio can finish loading while it is hidden, and is only then as large as it gets.
+    const state = () => (isShown() ? 'shown' : isConnected() ? 'hidden' : 'loading')
+    createEffect(state, state => {
       // Save while the tab still exists, before focus leaves its fields.
-      if (shown) return () => void untrack(() => handleNow()?.persistTransientState?.())
+      if (state === 'shown') return () => void untrack(() => handleNow()?.persistTransientState?.())
       const focused = document.activeElement
       if (focused instanceof HTMLElement && view?.contains(focused)) focused.blur()
       const handle = handleNow()

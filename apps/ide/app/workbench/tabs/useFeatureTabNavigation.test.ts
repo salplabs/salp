@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../../test/editors'
 import { whenSettled } from '~/shared/settled'
 import { createMemo, createSignal, setContext } from '@solidjs/signals'
 import { testFeatureView } from '../../../test/featureView'
@@ -133,6 +134,7 @@ function setup(path = shared, currentId?: string) {
       createMemo(() => slots as unknown as TabGroups)
     )
     navigation = useFeatureTabNavigation({
+      descriptions: editorCatalog().tabs,
       tabs: () => tabs(),
       groupId: () => groupId(),
       ...(currentId === undefined ? {} : { activeTabId: () => activeTabId() })

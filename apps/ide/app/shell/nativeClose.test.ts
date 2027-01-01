@@ -43,9 +43,9 @@ describe('native close guard', () => {
       flush: async () => {
         order.push('flush')
       },
-      confirm: async () => {
+      confirm: async quit => {
         order.push('confirm')
-        return true
+        return quit()
       },
       setVisible: async visible => {
         order.push(visible ? 'show' : 'hide')
@@ -65,7 +65,7 @@ describe('native close guard', () => {
   })
 
   it('cancels without closing and permits a subsequent request', async () => {
-    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const confirm = vi.fn((quit: () => Promise<boolean>) => quit()).mockResolvedValueOnce(false)
     const close = vi.fn(async () => {})
     const reply = vi.fn(async (_allow: boolean) => {})
     const request = createNativeCloseHandler({
@@ -93,7 +93,7 @@ describe('native close guard', () => {
       flush: async () => {
         if (failure === 'flush') throw error
       },
-      confirm: async () => true,
+      confirm: quit => quit(),
       setVisible,
       close: async () => {
         if (failure === 'close') throw error

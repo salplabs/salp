@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../../test/editors'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
 import { savesBytes, savesText } from '../../../test/savedFiles'
@@ -9,9 +10,8 @@ import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { isEditableTab } from '~/workbench/tabs/tabs'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
 import { projectRelativeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
@@ -65,10 +65,12 @@ afterEach(async () => {
 })
 
 function fixture(services?: Parameters<typeof editorServices>[0]) {
-  const host = new TabHost({
-    registry: createEditorDefinitionRegistry([structureSessionDefinition, worldSessionDefinition]),
-    resources: new EditorResourceRegistry(editorServices(services))
-  })
+  const host = new TabHost(
+    createEditorDefinitionRegistry([structureSessionDefinition, worldSessionDefinition]),
+    {
+      resources: new EditorResourceRegistry(editorServices(services))
+    }
+  )
   const workspace = useIdeWorkspace([], { tabHost: host })
   workspaces.push(workspace)
   return { host, workspace }
@@ -114,8 +116,8 @@ describe('Spatial feature ownership', () => {
     expect(reopened.preview).toBe(false)
     expect(edit.id).not.toBe(first.id)
     expect(host.identity(first)).not.toBe(host.identity(edit))
-    expect(isEditableTab(first)).toBe(false)
-    expect(isEditableTab(edit)).toBe(true)
+    expect(editorCatalog().tabs.isEditableTab(first)).toBe(false)
+    expect(editorCatalog().tabs.isEditableTab(edit)).toBe(true)
     await whenSettled()
     expect(workspace.tabs()).toHaveLength(2)
   })
@@ -127,7 +129,7 @@ describe('Spatial feature ownership', () => {
     const first = workspace.openEditorTab(createWorldTab({ path })).tab
     const listed = projectRelativeDocumentPath(`${root}/${path}`, root)
     const second = workspace.openEditorTab(createWorldTab({ path: listed })).tab
-    expect(isEditableTab(first)).toBe(true)
+    expect(editorCatalog().tabs.isEditableTab(first)).toBe(true)
     expect(second.id).toBe(first.id)
     await whenSettled()
     expect(workspace.tabs()).toHaveLength(1)

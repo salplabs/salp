@@ -1,7 +1,6 @@
 import { editorCatalog } from '../../test/editors'
 import { describe, expect, it } from 'vitest'
-import { moveTabPaths } from '~/workbench/tabs/tabs'
-import { restoredTab, type SerializedEditorTab } from '~/workbench/tabs/editorTabRecovery'
+import { type SerializedEditorTab } from '~/workbench/tabs/editorTabRecovery'
 
 describe('feature-owned recovery tabs', () => {
   it('recreates the tabs of every editor from JSON metadata and preserves source associations', () => {
@@ -41,7 +40,7 @@ describe('feature-owned recovery tabs', () => {
           mime: 'invalid/persisted-mime'
         })
       ) as SerializedEditorTab
-      const tab = restoredTab(stored)
+      const tab = editorCatalog().tabs.restoredTab(stored)
       expect(tab, String(record.kind)).not.toBeNull()
       if (!tab) continue
       expect(tab.id).toBe(stored.id)
@@ -55,7 +54,7 @@ describe('feature-owned recovery tabs', () => {
       expect(tab).not.toHaveProperty('projectPath')
       if (tab.kind === 'model-edit') {
         expect(tab.animateLaunchId).toBe(4)
-        moveTabPaths(tab, 'RP/a.animation.json', 'RP/renamed.animation.json')
+        editorCatalog().tabs.moveTabPaths(tab, 'RP/a.animation.json', 'RP/renamed.animation.json')
         expect(tab.animationPath).toBe('RP/renamed.animation.json')
       }
     }

@@ -210,7 +210,7 @@ const contentsOf =
     return ''
   }
 
-/** Returns the files it copied, and the folders below `source` with each one behind its parent. */
+/** Returns the files it copied, and the folders in both places with each one behind its parent. */
 async function copyDirectoryRecursive(
   source: DirectoryEntriesHandle,
   dest: FileSystemDirectoryHandle,
@@ -218,13 +218,14 @@ async function copyDirectoryRecursive(
 ) {
   const pending: Array<[DirectoryEntriesHandle, FileSystemDirectoryHandle]> = [[source, dest]]
   const copied: CopiedFile[] = []
-  const folders: Array<{ parent: FileSystemDirectoryHandle; name: string }> = []
+  const folders: Array<Record<'parent' | 'target', FileSystemDirectoryHandle> & { name: string }> =
+    []
   while (pending.length) {
     const [directory, target] = pending.pop()!
     const files: Array<[string, FileSystemFileHandle]> = []
     for await (const [name, handle] of directory.entries()) {
       if (handle.kind === 'directory') {
-        folders.push({ parent: directory, name })
+        folders.push({ parent: directory, target, name })
         pending.push([
           handle as DirectoryEntriesHandle,
           await target.getDirectoryHandle(name, { create: true })
@@ -244,7 +245,8 @@ async function copyDirectoryRecursive(
 const digestOf = async (handle: FileSystemFileHandle) => digestFile(await handle.getFile())
 
 /** Removes the source of a copy. If it changed since, the new version is copied first. */
-async function removeCopied({ source, sourceParent, parent, name, copy }: CopiedFile) {
+async function removeCopied(file: CopiedFile) {
+  const { source, sourceParent, parent, name } = file
   for (let attempt = 0; attempt < 3; attempt++) {
     const target = await parent.getFileHandle(name)
     const destination = await digestOf(target)
@@ -252,15 +254,34 @@ async function removeCopied({ source, sourceParent, parent, name, copy }: Copied
     const original = await digestOf(source)
     if (original === destination) return sourceParent.removeEntry(source.name)
     const assertCopy = (found: string) => {
-      if (found !== copy)
+      if (found !== file.copy)
         throw new Error(`“${name}” changed in both places while it moved, so both files were kept.`)
     }
     assertCopy(destination)
-    copy = await writeFile(target, contentsOf(source, true), async () =>
+    file.copy = await writeFile(target, contentsOf(source, true), async () =>
       assertCopy(await digestOf(target))
     )
   }
   // Something keeps writing to it, so it stays where it is.
+}
+
+/** One file can't be removed from its old place, so all of them go back there. */
+async function returnCopied(copied: readonly CopiedFile[]) {
+  await mapConcurrent(copied, 8, async ({ source, sourceParent, parent, name, copy }) => {
+    try {
+      const target = await parent.getFileHandle(name)
+      // Another program has changed it, so it stays as well.
+      if ((await digestOf(target)) !== copy) return
+      const isGone = await sourceParent.getFileHandle(source.name).then(
+        () => false,
+        error => handleErrorName(error) === 'NotFoundError'
+      )
+      if (isGone) await writeNewFile(sourceParent, source.name, contentsOf(target, false))
+      await parent.removeEntry(name)
+    } catch {
+      // Keep the copy. The caller reports why the move has failed.
+    }
+  })
 }
 
 async function removeEmptyDirectory(parent: FileSystemDirectoryHandle, name: string) {
@@ -323,8 +344,12 @@ async function transferEntry(
   if (move && (await tryNativeMove(source, parent, name))) return
   if (source.kind === 'file') {
     const copy = await writeNewFile(parent, name, contentsOf(source, move), to)
-    if (move) await removeCopied({ source, sourceParent: fromParent, parent, name, copy })
-    return
+    if (!move) return
+    const file = { source, sourceParent: fromParent, parent, name, copy }
+    return removeCopied(file).catch(async error => {
+      await returnCopied([file])
+      throw error
+    })
   }
   const target = await parent.getDirectoryHandle(name, { create: true })
   const { copied, folders } = await copyDirectoryRecursive(
@@ -333,7 +358,15 @@ async function transferEntry(
     move
   )
   if (!move) return
-  await mapConcurrent(copied, 8, removeCopied)
+  try {
+    await mapConcurrent(copied, 8, removeCopied)
+  } catch (error) {
+    await returnCopied(copied)
+    const created = [...folders.reverse(), { target: parent, name }]
+    for (const folder of created)
+      await removeEmptyDirectory(folder.target, folder.name).catch(() => {})
+    throw error
+  }
   for (const folder of folders.reverse()) await removeEmptyDirectory(folder.parent, folder.name)
   await removeEmptyDirectory(fromParent, fromName)
 }

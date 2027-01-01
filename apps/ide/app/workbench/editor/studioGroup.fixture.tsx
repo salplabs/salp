@@ -13,7 +13,7 @@ import { editorCatalog } from '../../../test/editors'
 import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import { TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
-import { useIdeWorkspace } from './useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { FeatureEditorPane } from './ui/FeatureEditorPane'
 import { createKeptStudios } from './keptStudios'
@@ -102,7 +102,7 @@ export function openGroup(
       ...services
     } as never)
   )
-  const tabHost = new TabHost({ registry: editorCatalog(), resources: registry })
+  const tabHost = new TabHost(editorCatalog(), { resources: registry })
   const workspace = useIdeWorkspace([], { tabHost })
   const [tab, setTab] = createSignal<IdeTab | null>(null)
   const [tabs, setTabs] = createSignal<readonly IdeTab[]>([])

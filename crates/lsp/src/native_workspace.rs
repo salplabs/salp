@@ -518,13 +518,16 @@ async fn read_watched_source(
 
 impl NativeWorkspace {
     pub(crate) fn observe(&self, server: &Dispatcher, event: Option<crate::DocumentEvent>) {
-        if let (Some(root), Some(crate::DocumentEvent::Saved(uri))) = (&self.root_uri, event) {
-            let uri = uri.as_str();
-            if let Some((path, document)) = relative_path_from_workspace_uri(root, uri)
-                .zip(server.analysis().document_revision(uri))
-            {
-                let source = SourceContent::Text(document.clone());
-                self.sources.set_saved(path.into(), Some(source));
+        if let (Some(root), Some(crate::DocumentEvent::Saved { uri, path, text })) =
+            (&self.root_uri, event)
+        {
+            if let Some(path) = path.or_else(|| {
+                server
+                    .analysis()
+                    .workspace_relative_path(root, uri.as_str())
+            }) {
+                self.sources
+                    .set_saved(path.into(), Some(SourceContent::Text(text)));
             }
         }
     }

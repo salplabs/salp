@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import { captureProjectOperation } from '~/project/projectOperation'
 import { projectSavedTabGroupIo } from './projectSavedTabGroups'
 import { SAVED_TAB_GROUPS_FILE } from '~/workbench/tabs/savedTabGroups'

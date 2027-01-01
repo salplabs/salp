@@ -17,12 +17,15 @@ export type SavedBinary = {
   hasNewerEdits?(): boolean
 }
 
-/** How a save ended. One that failed rejects, before or after the text was written. */
-export type SaveResult<C = string> =
-  /** The file is on disk. `published` ends when the rest of the app knows about it. */
-  | { kind: 'written'; published: Promise<void> }
-  /** The file isn't what the document knows, and was left alone. Null if it is gone. */
-  | { kind: 'conflict'; disk: C | null }
+type DiskResult<C> = { kind: 'written' } | { kind: 'conflict'; disk: C | null }
+
+/** A save holds its path until publication. Only file sync needs the earlier disk result. */
+export type SaveResult<C = string> = {
+  /** Update the watcher's baseline even if publication subsequently fails. */
+  onDisk: Promise<DiskResult<C>>
+  /** All consumers have the change, or a conflict prevented the write. */
+  published: Promise<DiskResult<C>>
+}
 
 /** Where files are stored: in the open project, or where the user opened them without one. */
 type DocumentStorage = {
@@ -38,19 +41,20 @@ export function saveDocument(
   document: SavedDocument,
   text: string,
   storage: DocumentStorage
-): Promise<SaveResult> {
+): SaveResult {
   const { path } = document
-  const { promise, resolve, reject } = Promise.withResolvers<SaveResult>()
-  const turn = storage.controller.write(path, async () => {
-    // Another program can still write between this read and the write.
+  const diskResult = Promise.withResolvers<DiskResult<string>>()
+  const published = storage.controller.write<DiskResult<string>>(path, async () => {
     const disk = await storage.read(path)
-    if (!document.isExpected(disk) && disk !== text) return resolve({ kind: 'conflict', disk })
+    if (!document.isExpected(disk) && disk !== text) return { kind: 'conflict', disk }
     await storage.write(path, text)
-    const published = storage.publish(path, text)
-    resolve({ kind: 'written', published })
-    // The next write of this file, a rename and a deletion wait for it.
-    await published
+    const result = { kind: 'written' } as const
+    diskResult.resolve(result)
+    await storage.publish(path, text)
+    return result
   })
-  turn.catch(reject)
-  return promise
+  // Admission, read failures and conflicts end both stages together.
+  void published.then(diskResult.resolve, diskResult.reject)
+  void diskResult.promise.catch(() => {})
+  return { onDisk: diskResult.promise, published }
 }

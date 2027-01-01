@@ -5,7 +5,7 @@ import { documentPathSuffix } from './documentIdentity'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { installEditor } from '../../../test/editors'
 import { TabHost } from './tabHost'
-import { useIdeWorkspace } from './useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { createBinaryResource } from '~/workbench/resources/binaryResource'
 import type { BinaryResource } from '~/workbench/resources/editorResources'
 
@@ -51,7 +51,7 @@ it('hosts a second resource editor through its tab definition and shared binary 
       ]
     })
   })
-  const host = new TabHost({ registry })
+  const host = new TabHost(registry)
   const workspace = useIdeWorkspace([], { tabHost: host })
   const first = workspace.openEditorTab(makeTab('one')).tab
   const reused = workspace.openEditorTab(makeTab('ignored'), tab => {
@@ -123,7 +123,7 @@ it('reveals and retains dynamic secondary sources for an independent contributed
       ]
     })
   })
-  const host = new TabHost({ registry })
+  const host = new TabHost(registry)
   const workspace = useIdeWorkspace([], { tabHost: host })
   const first = workspace.openEditorTab({
     kind: 'binary-probe',

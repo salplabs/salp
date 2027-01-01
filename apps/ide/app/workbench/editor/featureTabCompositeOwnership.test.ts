@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../../test/editors'
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { whenSettled } from '~/shared/settled'
@@ -19,7 +20,7 @@ import {
 import { TabGroupsKey } from '~/workbench/tabs/tabGroups'
 import { TabHost } from './tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from './useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { useFeatureTabNavigation } from '~/workbench/tabs/useFeatureTabNavigation'
 
 vi.mock('~/files/bedrockFileTypes', () => ({
@@ -57,8 +58,7 @@ async function fixture() {
     readExternalText: async () => '{}',
     saveText: savesText(vi.fn(async () => {}))
   }
-  const host = new TabHost({
-    registry: createEditorDefinitionRegistry(),
+  const host = new TabHost(createEditorDefinitionRegistry(), {
     resources: new EditorResourceRegistry(editorServices(services))
   })
   const workspace = useIdeWorkspace([], { tabHost: host })
@@ -152,6 +152,7 @@ async function fixture() {
       createMemo(() => workspace.tabGroups)
     )
     navigation = useFeatureTabNavigation({
+      descriptions: editorCatalog().tabs,
       tabs: () => workspace.tabs(),
       tabsNow: () => workspace.groupStore.listTabs(),
       groupId: () => paneId,

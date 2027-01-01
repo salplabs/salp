@@ -2,7 +2,7 @@ import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
 import { IDE_TOOLS } from '@salplabs/agent-host/tools'
 import { agentToolkits } from '~/features/agentToolkits'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../../test/workspace'
 import { captureProjectOperation } from '~/project/projectOperation'
 import type {
   LanguageServerConnection,

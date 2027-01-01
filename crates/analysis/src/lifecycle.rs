@@ -259,13 +259,7 @@ impl Analysis {
         // One input per resource: inside the project this is the overlay of
         // the project's input, so the index and this view share its parse.
         // The document and the input share this version's one allocation.
-        let input = self.write_document_input(
-            &uri,
-            text.clone(),
-            base,
-            Self::overlay_due(defer),
-            previous.is_none(),
-        );
+        let input = self.write_document_input(&uri, text.clone(), base, Self::overlay_due(defer));
         // A JSON view whose tokens could not be updated in place takes them
         // from the revision's shared parse (a splice after most edits)
         // instead of lexing the text a second time.
@@ -287,8 +281,10 @@ impl Analysis {
                 }
             }
         }
-        let document =
+        let mut document =
             self.new_document(&uri, language_id, version, text, incremental, Some(input));
+        self.last_edit += 1;
+        document.edited = self.last_edit;
         // Analyze now unless it can wait for a pause: synchronous hosts and
         // Molang, whose parse is cheap enough that completion and signature
         // help never have to wait for it.

@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createClosing } from '~/files/closing'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { createLifetime } from '~/shared/owner'
+import { createNativeUpdater } from '~/shell/useNativeUpdate'
+import { createTaskProgress } from '~/shell/taskProgress'
+import { createToastQueue } from '~/shell/notifications/useToast'
 import { createDesktopClose } from './desktop'
 
 const disposers: Array<() => Promise<void>> = []
@@ -53,7 +56,9 @@ function fixture(pending = false) {
       recovery: {
         checkpoint: async () => {},
         discard: async () => {},
-        resumeDiscarded: async () => {},
+        resumeDiscarded: async () => {
+          events.push('resume')
+        },
         storeNow: async () => {}
       },
       flushOverlays: async () => {},
@@ -86,7 +91,7 @@ function fixture(pending = false) {
       }
     }
   )
-  return { ...close, events, typing, closing, saved: () => saved }
+  return { ...close, documents, events, typing, closing, saved: () => saved }
 }
 
 it('waits for pending typing in every tab before deciding whether quitting needs a save', async () => {
@@ -123,7 +128,7 @@ it('refuses to quit if a pane cannot finish typing', async () => {
 
 it('leaves the panes alone when an update is cancelled', async () => {
   const f = fixture(true)
-  const restart = f.prepareRestart()
+  const restart = f.prepareRestart(async () => true)
   expect(f.closing.questionNow()?.title).toBe('Update Salp IDE')
   void f.closing.answer('cancel')
   await expect(restart).resolves.toBe(false)
@@ -132,7 +137,7 @@ it('leaves the panes alone when an update is cancelled', async () => {
 
 it('asks before flushing for an update and waits for all edits before restarting', async () => {
   const f = fixture()
-  const restart = f.prepareRestart()
+  const restart = f.prepareRestart(async () => true)
   expect(f.events).toEqual(['ask'])
   f.typing.resolve('')
   await expect(restart).resolves.toBe(true)
@@ -141,10 +146,49 @@ it('asks before flushing for an update and waits for all edits before restarting
 
 it('asks again about edits that the panes hand over before an update', async () => {
   const f = fixture()
-  const restart = f.prepareRestart()
+  const restart = f.prepareRestart(async () => true)
   f.typing.resolve('typed')
   await vi.waitFor(() => expect(f.closing.questionNow()?.title).toBe('Update Salp IDE'))
   void f.closing.answer('save')
   await expect(restart).resolves.toBe(true)
   expect(f.saved()).toBe('typed')
 })
+
+it.each(['failure', 'changed release'])(
+  'resumes recovery after restart stops (%s)',
+  async reason => {
+    const f = fixture()
+    f.typing.resolve('')
+    await f.documents.getResource('two')!.commit('edited')
+    const install = vi.fn(async () => {
+      throw new Error('failed')
+    })
+    const updater = createNativeUpdater({
+      check: async channel => ({
+        version: channel === 'stable' ? '2' : '3',
+        currentVersion: '1',
+        channel,
+        notes: null,
+        downgrade: false
+      }),
+      checkVersion: vi.fn(),
+      download: async () => {},
+      install,
+      prepareRestart: f.prepareRestart,
+      toast: createToastQueue(),
+      tasks: createTaskProgress({ intervalMs: 0 })
+    })
+    await updater.check('stable')
+    await updater.download()
+    const restart = updater.restart()
+    if (reason === 'changed release') await updater.check('beta')
+    void f.closing.answer('discard')
+    await restart
+    expect(install).toHaveBeenCalledTimes(reason === 'failure' ? 1 : 0)
+    await f.documents.getResource('one')!.commit('later')
+    const cancelled = f.closing.withDirtyGuard(async () => {})
+    void f.closing.answer('discard')
+    await cancelled
+    expect(f.events.filter(event => event === 'resume')).toHaveLength(2)
+  }
+)

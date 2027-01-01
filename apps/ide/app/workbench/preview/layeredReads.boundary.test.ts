@@ -51,7 +51,7 @@ describe('layered preview reads', () => {
     expect(services.text).toContain(
       'queries.layered(controller, connection => request(connection ?? vanillaQueries))'
     )
-    expect(services.text).toMatch(
+    expect(files.find(file => file.path === 'app/features/model/modelContext.ts')!.text).toMatch(
       /requestFeatureVisual\(\s*connection,\s*path,\s*await releaseFor\(path\)\s*\)/
     )
   })
@@ -60,6 +60,8 @@ describe('layered preview reads', () => {
     for (const path of [
       'app/files/projectFileServices.ts',
       'app/files/useIdePreviewServices.ts',
+      'app/features/model/modelContext.ts',
+      'app/features/particle/particleContext.ts',
       'app/features/voxel-studio/engine/blockTextures.ts',
       'app/features/shared/worldBlocks.ts',
       'app/session/features.ts'

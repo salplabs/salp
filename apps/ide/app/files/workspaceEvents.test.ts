@@ -28,7 +28,29 @@ describe('workspace changes', () => {
       { path: 'a.json', kind: 'upsert' },
       { path: 'b.json', kind: 'remove' },
       { path: 'c.json', kind: 'remove' },
-      { path: 'd.json', kind: 'overlay', source: 'x' }
+      { path: 'd.json', kind: 'upsert' }
+    ])
+  })
+
+  // The build keeps an overlay after its file is deleted.
+  it('sends only unsaved text as an overlay', async () => {
+    const live = (dirty: boolean) => ({ snapshot: () => ({ source: 'typed', dirty }) })
+    expect(
+      await applied([
+        { kind: 'add', path: 'new.json', content: '{}' },
+        { kind: 'save', path: 'saved.json', content: 'typed', document: live(false) },
+        { kind: 'save', path: 'edited.json', content: '{}', document: live(true) },
+        { kind: 'rename', path: 'a.json', to: 'b.json', document: live(false) },
+        { kind: 'rename', path: 'c.json', to: 'd.json', document: live(true) }
+      ])
+    ).toEqual([
+      { path: 'new.json', kind: 'upsert' },
+      { path: 'saved.json', kind: 'upsert' },
+      { path: 'edited.json', kind: 'overlay', source: 'typed' },
+      { path: 'a.json', kind: 'remove' },
+      { path: 'b.json', kind: 'upsert' },
+      { path: 'c.json', kind: 'remove' },
+      { path: 'd.json', kind: 'overlay', source: 'typed' }
     ])
   })
 
@@ -73,9 +95,7 @@ describe('workspace changes', () => {
         { kind: 'add', path: './worlds/custom/levelname.txt', content: 'Custom' }
       ]
     )
-    expect(applyChanges).toHaveBeenCalledExactlyOnceWith([
-      { path, kind: 'overlay', source: 'say hello' }
-    ])
+    expect(applyChanges).toHaveBeenCalledExactlyOnceWith([{ path, kind: 'upsert' }])
     expect(notifyLspBatch).toHaveBeenCalledExactlyOnceWith([
       { path, source: 'say hello', revision: 3 },
       { path: image, source: '', revision: 3 }
@@ -126,7 +146,7 @@ describe('workspace changes', () => {
       { kind: 'add', path: 'maps/demo/world_icon.jpeg' },
       { kind: 'add', path, content: '[]' }
     ])
-    expect(applyChanges).toHaveBeenCalledExactlyOnceWith([{ path, kind: 'overlay', source: '[]' }])
+    expect(applyChanges).toHaveBeenCalledExactlyOnceWith([{ path, kind: 'upsert' }])
     expect(notifyLsp).toHaveBeenCalledExactlyOnceWith(path, '[]', undefined)
   })
 
@@ -143,7 +163,7 @@ describe('workspace changes', () => {
       ]
     )
     expect(applyChanges).toHaveBeenCalledExactlyOnceWith([
-      { path: pack, kind: 'overlay', source: '[]' },
+      { path: pack, kind: 'upsert' },
       { path: pack, kind: 'remove' }
     ])
     expect(notifyLspBatch).toHaveBeenCalledExactlyOnceWith([
@@ -199,7 +219,7 @@ describe('workspace changes', () => {
           lsp.push([path, source, revision])
         }
       },
-      [{ kind: 'change', path: 'BP/a.json', content: '{"ok":true}' }]
+      [{ kind: 'save', path: 'BP/a.json', content: '{"ok":true}' }]
     )
     expect(lsp).toEqual([['BP/a.json', '{"ok":true}', 17]])
   })

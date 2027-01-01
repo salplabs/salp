@@ -5,7 +5,7 @@ import { representedViewPaths, viewMatchesEditor } from '~/workbench/editor/feat
 import { normalizeDocumentPath, sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { FeatureTabProject } from './featureTabProject'
 import type { TabGroupRecord } from './tabGroups'
-import { tabGroupMemberPath as path, tabIcon } from './tabs'
+import type { TabDescriptions } from './tabs'
 import type { IdeTab } from './ideTabs'
 import type {
   FeatureTabEditorChoice,
@@ -14,13 +14,11 @@ import type {
 } from '~/workbench/editor/featureTabMenuTypes'
 
 export type FeatureTabList = {
+  descriptions: TabDescriptions
   tabs(): readonly IdeTab[]
   activeTabId?(): string | null
   resolveFileIcon?: (path: string) => { icon: string; color?: string }
 }
-
-export const available = (item: IdeTab) =>
-  item.kind !== 'agent' && item.kind !== 'diff' && !!path(item)
 
 export function createFeatureTabChoices(
   project: FeatureTabProject | null,
@@ -28,10 +26,16 @@ export function createFeatureTabChoices(
   readGroupForTab: (id: string) => TabGroupRecord | undefined,
   anchored: (item: IdeTab) => FeatureGroupView | undefined
 ) {
+  const { tabGroupMemberPath: path, tabIcon } = options.descriptions
+  const available = (item: IdeTab) => item.kind !== 'agent' && item.kind !== 'diff' && !!path(item)
   const workspaceTabs = () => project?.tabs?.() ?? options.tabs()
   /** Every path that a view stands for, in the form that `sameDocumentPath` compares. */
   const pathsOf = (item: IdeTab) =>
-    new Set(representedViewPaths(item, project?.representedPaths).map(normalizeDocumentPath))
+    new Set(
+      representedViewPaths(options.descriptions, item, project?.representedPaths).map(
+        normalizeDocumentPath
+      )
+    )
   /** The views that stand for each path, in the order of `items`. */
   const viewsByPath = (items: readonly IdeTab[]) => {
     const views = new Map<string, IdeTab[]>()
@@ -201,5 +205,15 @@ export function createFeatureTabChoices(
     return [...openTabs, ...result.values()]
   }
 
-  return { workspaceTabs, pathsOf, viewsByPath, appearance, editors, groups, sections }
+  return {
+    available,
+    path,
+    workspaceTabs,
+    pathsOf,
+    viewsByPath,
+    appearance,
+    editors,
+    groups,
+    sections
+  }
 }

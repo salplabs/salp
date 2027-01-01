@@ -51,8 +51,10 @@ pub struct OutputCommitPermit<'a> {
 
 /// Prepared output changes, which [`crate::ProjectBuildHost::commit_build`]
 /// writes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct PendingOutputCommit {
+    /// An edit revokes permission while preserving unpublished writes for the next build.
+    pub(super) permit: Option<CommitPermit>,
     pub stats: crate::build::types::BuildStats,
     pub writes: Vec<(Utf8PathBuf, SharedSource)>,
     /// Also write files that already hold these bytes.

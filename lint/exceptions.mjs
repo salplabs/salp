@@ -18,7 +18,6 @@ export default {
     'apps/ide/app/workbench/agent/tools/modelBatchIntegration.test.ts',
     'apps/ide/app/workbench/editor/editorSessionContext.test.ts',
     'apps/ide/app/workbench/editor/history.test.ts',
-    'apps/ide/app/workbench/editor/tabHost.ts',
     'apps/ide/app/workbench/resources/editorResourceStore.ts',
     'apps/ide/app/shell/menus/nativeMenu.ownership.test.ts',
     'apps/ide/app/session/workbench/state.test.ts'

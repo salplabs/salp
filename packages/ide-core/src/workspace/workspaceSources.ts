@@ -57,6 +57,10 @@ export class WorkspaceSources {
     return source ? { path: key, source: source.slice() } : undefined
   }
 
+  has(path: string): boolean {
+    return this.sources.has(pathKey(path))
+  }
+
   getBytes(path: string): Uint8Array | null {
     const source = this.sources.get(pathKey(path))?.source
     return source?.slice() ?? null

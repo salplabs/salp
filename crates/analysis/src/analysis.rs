@@ -92,6 +92,7 @@ pub struct Analysis {
     /// `salp.check.rules` severity overrides applied to every published diagnostic.
     pub(crate) rules: Arc<RuleSet>,
     functions: Mutex<FunctionIndex>,
+    pub(crate) last_edit: u64,
     pub(crate) documents: BTreeMap<String, Document>,
     pub(crate) scripts: crate::typescript::ScriptCache,
     /// Index warmup left for idle polls on threadless hosts.
@@ -154,6 +155,7 @@ impl Analysis {
             languages: Languages::bundled(),
             rules: Arc::default(),
             functions: Mutex::default(),
+            last_edit: 0,
             documents: BTreeMap::new(),
             scripts: Default::default(),
             index_warmup: None,
@@ -173,7 +175,6 @@ impl Analysis {
         content: salp_revision::Revision,
         base: Option<salp_source::ParseBase>,
         due: Instant,
-        opening: bool,
     ) -> DocumentInput {
         let db = self.db.write();
         if let Some(project) = self.project.as_mut() {
@@ -181,9 +182,6 @@ impl Analysis {
                 if let Some(file) = self.detached.remove(uri) {
                     file.set_revision(db, "".into());
                     salp_source::set_parse_base(db, file, None);
-                }
-                if opening {
-                    project.open_editor(&path, uri, &self.documents);
                 }
                 return DocumentInput {
                     file: project
@@ -276,17 +274,12 @@ impl Analysis {
         let root_uri = snapshot.root_uri.clone();
         // Editors of one file bind in turn: the one that wrote it goes last.
         let mut uris = self.documents.keys().cloned().collect::<Vec<_>>();
-        uris.sort_by_cached_key(|uri| {
-            let document = &self.documents[uri];
-            document
-                .input
-                .is_some_and(|input| input.file.revision(&self.db) == &document.text)
-        });
+        uris.sort_unstable_by_key(|uri| self.documents[uri].edited);
         let overlays = uris
             .iter()
             .filter_map(|uri| {
                 let path = relative_path_in(&root_uri, uri, self.case_insensitive_paths)?;
-                (!path.is_empty()).then(|| (path, uri.as_str(), self.documents[uri].text.clone()))
+                (!path.is_empty()).then(|| (path, self.documents[uri].text.clone()))
             })
             .collect::<Vec<_>>();
         let project = Project::new(
@@ -303,7 +296,7 @@ impl Analysis {
         let now = Instant::now();
         for uri in uris {
             let text = self.documents[&uri].text.clone();
-            let input = self.write_document_input(&uri, text, None, now, false);
+            let input = self.write_document_input(&uri, text, None, now);
             if let Some(document) = self.documents.get_mut(&uri) {
                 document.input = Some(input);
             }
@@ -461,19 +454,21 @@ impl Analysis {
             return false;
         };
         let path = input.file.path(&self.db);
+        let project = self.project.as_mut().expect("project input");
+        if !project.has_overlay(path) {
+            return false;
+        }
         let surviving = self
-            .project
-            .as_mut()
-            .expect("checked above")
-            .close_editor(path, &document.uri);
-        // Another editor of the same file wrote it last and keeps its text.
-        if input.file.revision(&self.db) != &document.text {
+            .documents
+            .values()
+            .filter(|other| other.input == Some(input))
+            .max_by_key(|other| other.edited);
+        if surviving.is_some_and(|other| other.edited > document.edited) {
             return false;
         }
         let path = path.clone();
         let db = self.db.write();
-        let project = self.project.as_mut().expect("checked above");
-        if let Some(other) = surviving.and_then(|uri| self.documents.get(&uri)) {
+        if let Some(other) = surviving {
             project.set_overlay(db, path, other.text.clone(), None, Instant::now());
         } else {
             project.remove_overlay(db, path);
@@ -1005,6 +1000,15 @@ impl Analysis {
         Some(file.revision(&self.db).clone())
     }
 
+    /// The source stamp is unique across snapshots. A watcher can report a
+    /// different disk revision while an editor still owns this input.
+    pub fn source_stamp(&self, path: &str, text: &salp_revision::Revision) -> Option<u64> {
+        let file = self.project.as_ref()?.file(path)?;
+        file.revision(&self.db)
+            .same(text)
+            .then(|| file.generation(&self.db))
+    }
+
     /// Saved text the project holds for `relative_path`, so a host installing
     /// a snapshot reuses it instead of copying equal text again.
     pub fn saved_project_source(&self, relative_path: &str) -> Option<salp_revision::Revision> {
@@ -1126,7 +1130,7 @@ impl Analysis {
                     })
                 });
                 if respelled {
-                    project.retire_editors(db, &relative);
+                    project.remove_overlay(db, relative.clone());
                 }
             }
         }
@@ -1309,6 +1313,7 @@ impl Analysis {
         document.input = input;
         document.path_definition = path_definition;
         if let Some(previous) = previous {
+            document.edited = previous.edited;
             document.lineage = Arc::clone(&previous.lineage);
         }
         document

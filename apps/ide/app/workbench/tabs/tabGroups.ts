@@ -2,7 +2,6 @@ import { createContext, type Accessor } from '@solidjs/signals'
 import { createTabId, type IdeTab } from './ideTabs'
 import type { EditorGroupStore } from './ideGroups'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
-import { tabGroupMemberPath, tabIdentity } from './tabs'
 
 export type TabGroupRecord = {
   id: string
@@ -135,7 +134,7 @@ export class TabGroups {
 
   memberPath(tabId: string): string {
     const tab = this.store.getTab(tabId)
-    return tab ? tabGroupMemberPath(tab) : ''
+    return tab ? this.store.descriptions.tabGroupMemberPath(tab) : ''
   }
 
   groupKey(tabId: string): string | null {
@@ -257,7 +256,7 @@ export class TabGroups {
           (options?.groupedOnly && !this.groupForTab(id))
         )
           continue
-        if (!sameDocumentPath(tabGroupMemberPath(tab), path)) continue
+        if (!sameDocumentPath(this.store.descriptions.tabGroupMemberPath(tab), path)) continue
         this.store.setActive(pane.id, tab.id)
         return tab.id
       }
@@ -395,8 +394,8 @@ export class TabGroups {
         if (!openedId || !current()) return false
         let member = this.store.getTab(openedId)
         if (!member || member.kind === 'diff' || member.kind === 'agent') return false
-        const memberPath = requestedPath ?? tabGroupMemberPath(member)
-        const identity = tabIdentity(member)
+        const memberPath = requestedPath ?? this.store.descriptions.tabGroupMemberPath(member)
+        const identity = this.store.descriptions.tabIdentity(member)
         const owningGroup = this.groupForTab(member.id)
         const currentGroup = this.groupForTab(tabId)
         if (owningGroup && owningGroup !== currentGroup)
@@ -408,8 +407,8 @@ export class TabGroups {
                 .map(id => this.store.getTab(id)!)
                 .find(
                   tab =>
-                    tabIdentity(tab) === identity &&
-                    sameDocumentPath(tabGroupMemberPath(tab), memberPath)
+                    this.store.descriptions.tabIdentity(tab) === identity &&
+                    sameDocumentPath(this.store.descriptions.tabGroupMemberPath(tab), memberPath)
                 )
         if (retained) member = retained
         else if (this.store.paneForTab(member.id)?.id !== pane.id)

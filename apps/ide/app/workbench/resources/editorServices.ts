@@ -5,6 +5,7 @@ import type {
   JigsawPreviewResult,
   McStructureSession
 } from '@salplabs/ide-runtime/protocol'
+import type { ProjectReader } from '~/files/projectFileServices'
 import type { SavedBinary, SavedDocument, SaveResult } from '~/files/documentWriter'
 import type { GitEditorContext } from '~/workbench/editor/gitDiffSelection'
 import type { DiscardedEdits } from './discardedEdits'
@@ -35,7 +36,7 @@ export type FileServices = {
     ownership?: 'shared'
   ): void | Promise<void>
   /** Writes the text of a document, which changes its own state with the result. */
-  saveText(document: SavedDocument, text: string): Promise<SaveResult>
+  saveText(document: SavedDocument, text: string): SaveResult
   /** Writes a binary file. Rejects if that fails. */
   saveBytes(file: SavedBinary, bytes: Uint8Array): Promise<void>
   /**
@@ -58,6 +59,7 @@ export type FileServices = {
 export type EditorServices = FileServices & {
   /** Null before the window has a workspace. Files without a project have no `locationKey`. */
   readonly project: (WorkspaceProjectIdentity & { readonly locationKey?: string }) | null
+  readonly reader: ProjectReader | null
   readonly contexts: EditorContexts
   /** Shows the unsaved text of a document in previews with the next frame. */
   previewEdit(path: string, document: Pick<DocumentResource, 'snapshot'>): void
@@ -100,10 +102,13 @@ export const noServices: EditorServices = {
   previewEdit() {},
   publishOverlay() {},
   publishBinaryOverlay() {},
-  saveText: ({ path }) => unavailable('Saving')(path),
+  saveText: ({ path }) => {
+    throw new Error(`Saving is not available for ${path}.`)
+  },
   saveBytes: ({ path }) => unavailable('Saving')(path),
   formatText: async (_path, source) => source,
   project: null,
+  reader: null,
   // No studio opens before there is a workspace.
   contexts: {} as EditorContexts,
   listFiles: async () => [],

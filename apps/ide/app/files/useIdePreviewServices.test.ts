@@ -1,9 +1,10 @@
+import { editorCatalog } from '../../test/editors'
 import { provideProjectEditors } from '../../test/projectEditors'
 import { whenSettled } from '~/shared/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createSignal, flush } from '@solidjs/signals'
 import { trackLifetimes } from '../../test/lifetimes'
-import { createIdeDocuments } from './useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { noFeatureVisual } from '~/workbench/preview/previewContext'
 import { createOpenedFileStore } from './openedFiles'
 import { captureProjectOperation } from '~/project/projectOperation'
@@ -319,7 +320,7 @@ it.each([false, true])(
 )
 
 it('asks the release about a vanilla file, but nobody about a file that was opened by itself', async () => {
-  const openedFiles = createOpenedFileStore()
+  const openedFiles = createOpenedFileStore(editorCatalog().tabs)
   openedFiles.registerVanillaCatalog({
     version: { edition: 'stable', version: '1.21.0', revision: 'a'.repeat(40) },
     files: [{ path: 'resource_pack/models/entity/cow.geo.json' }]
@@ -354,7 +355,7 @@ it('asks the release about a vanilla file, but nobody about a file that was open
 
 it('writes what a studio changes of a file that was opened by itself to that file', async () => {
   const opened = project('loose-write')
-  const openedFiles = createOpenedFileStore()
+  const openedFiles = createOpenedFileStore(editorCatalog().tabs)
   const write = vi.fn(async (_bytes: Uint8Array) => {})
   const loose = openedFiles.add({
     id: 'loose',

@@ -1,4 +1,5 @@
 /** Creates and replaces whole files. Load it on demand to keep it out of the startup code. */
+import { projectChanges } from './projectChanges'
 import { executeFilePlan, type FilePlanWrite } from '@salplabs/ide-core/file-plan'
 import { FileChangedError, hasUnsavedResourceChangesNow } from '@salplabs/ide-core/workspace'
 import type { AssetKind } from '@salplabs/asset-source'
@@ -9,7 +10,7 @@ import type { IdeDocuments } from './useIdeDocuments'
 import { captureFileInputs } from './fileInputs'
 import { writeProjectAsset } from './projectAssetWriter'
 import { fileEvents, readForEdit, type ProjectFilePublisher } from './projectFiles'
-import { turnsOf, type ProjectOperation } from '~/project/projectOperation'
+import type { ProjectOperation } from '~/project/projectOperation'
 
 const kindFor = (path: string): AssetKind =>
   /(?:^|\/)models\/|\.geo\.json$/i.test(path)
@@ -278,16 +279,18 @@ export function createFilePlan(
       },
       onProgress: options.onProgress,
       async publish(changes) {
-        await turnsOf(session).enqueue(() => {
-          assertCurrent()
-          assertLive()
-          const updates: BuildChange[] = changes.map(change => ({
-            path: change.path,
-            kind: 'upsert'
-          }))
-          for (const { path, source } of drafts) updates.push({ path, kind: 'overlay', source })
-          return run(() => session.applyChanges(updates))
-        })
+        await run(() =>
+          projectChanges(session).apply(() => {
+            assertCurrent()
+            assertLive()
+            const updates: BuildChange[] = changes.map(change => ({
+              path: change.path,
+              kind: 'upsert'
+            }))
+            for (const { path, source } of drafts) updates.push({ path, kind: 'overlay', source })
+            return updates
+          })
+        )
         options.onPublishProgress?.(0, changes.length)
         let published = 0
         if (notify.batch) {
@@ -351,19 +354,16 @@ export function createFilePlan(
         if (!operation.isCurrent() || options.isCurrent?.() === false) return
         for (const change of changes) operation.sources.invalidate(change.path)
         const affected = drafts.length ? [...changes, ...drafts] : changes
-        await turnsOf(session).enqueue(() => {
-          const textOverlays = affected.flatMap(({ path }) => {
-            const now = documents.getResource(path)?.snapshot()
-            return now?.dirty ? [{ path, kind: 'overlay' as const, source: now.source }] : []
+        await run(() =>
+          projectChanges(session).apply(() => {
+            assertCurrent()
+            const textOverlays = affected.flatMap(({ path }) => {
+              const now = documents.getResource(path)?.snapshot()
+              return now?.dirty ? [{ path, kind: 'overlay' as const, source: now.source }] : []
+            })
+            return [{ path: '', kind: 'rescan' }, ...operation.sources.capture(), ...textOverlays]
           })
-          return run(() =>
-            session.applyChanges([
-              { path: '', kind: 'rescan' },
-              ...operation.sources.capture(),
-              ...textOverlays
-            ])
-          )
-        })
+        )
         /** The current text in the editor or on disk. Null if the file doesn't exist. */
         const sourceOf = async (path: string) => {
           const open = documents.getResource(path)?.snapshot()

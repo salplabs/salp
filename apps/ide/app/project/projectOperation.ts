@@ -1,11 +1,6 @@
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { OperationRetiredError, type OperationRetirement } from '@salplabs/ide-core/workspace'
-import type {
-  OpenedProject,
-  ProjectFileSystem,
-  ProjectSession
-} from '@salplabs/ide-runtime/protocol'
-import { SerialQueue } from '@salplabs/task-queue'
+import type { OpenedProject, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import type { Accessor } from '@solidjs/signals'
 import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
 
@@ -30,18 +25,6 @@ export class StaleProjectOperation extends OperationRetiredError {
     super(retirement, 'Project operation is stale.')
     this.name = 'StaleProjectOperation'
   }
-}
-
-const sessionTurns = new WeakMap<ProjectSession, SerialQueue>()
-
-/**
- * The turns of a session. It gets one change after the other, because an edit and a save or move of
- * the same file would otherwise replace each other. Read the text to send when the turn starts.
- */
-export function turnsOf(session: ProjectSession): SerialQueue {
-  let turns = sessionTurns.get(session)
-  if (!turns) sessionTurns.set(session, (turns = new SerialQueue({ defer: true })))
-  return turns
 }
 
 type ProjectDocuments = {

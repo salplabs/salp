@@ -16,7 +16,7 @@ import {
   type DocumentResource
 } from '~/workbench/resources/editorResources'
 import { createProjectLifetime } from '~/project/projectOperation'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../test/workspace'
 import { createEditorFiles } from './editorFiles'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 

@@ -6,7 +6,7 @@ import { mountedGroup, workspaceActions, workspaceDefaults } from '../../../test
 import { flushPromises, mountOwner } from '../../../test/owner'
 import { createMemo } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
-import { useIdeWorkspace } from './useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { useSalpEditorWorkspace } from './useSalpEditorWorkspace'
 import { createEditorFiles } from '~/files/editorFiles'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'

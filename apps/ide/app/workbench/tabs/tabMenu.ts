@@ -9,7 +9,6 @@ import type { SerializedTabGroup } from './tabGroups'
 import type { FeatureTabMenuMember } from '~/workbench/editor/featureTabMenuTypes'
 import { createFileSearch } from '~/shell/commandBar/fileSearch'
 import type { IdeTab } from './ideTabs'
-import { isReloadableTab } from './tabs'
 import type { TabLabels } from './tabLabels'
 import type { EditorGroupActions, EditorGroupInput } from '~/workbench/editor/groupInput'
 
@@ -282,7 +281,7 @@ export function createTabMenu(
         run: () => (tab.preview ? actions.pin(id) : actions.unpin(id))
       }
     ]
-    if (isReloadableTab(tab))
+    if (props.tabHost.editors.tabs.isReloadableTab(tab))
       state.push({
         id: 'tab.reloadPreview',
         title: 'Reload Preview',

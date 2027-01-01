@@ -1,3 +1,4 @@
+import type { EditorDefinition } from '~/workbench/editor/defineEditor'
 import { createMemo, createSignal } from '@solidjs/signals'
 import { useToast } from '~/shell/notifications/useToast'
 import { useEditorPrefs } from '~/settings/useEditorPrefs'
@@ -59,14 +60,14 @@ export type Session = ReturnType<typeof createSession>
  * already. What happens later reaches it through an event of an earlier part, or a handler that it
  * accepts.
  */
-export function createSession() {
+export function createSession(definitions: readonly EditorDefinition[]) {
   const toast = useToast()
   const editorPrefs = useEditorPrefs()
   const idePrefs = useIdePrefs()
   const persistentStorage = browserStorage()
 
   // The open project and what shows on screen
-  const project = createProject(persistentStorage)
+  const project = createProject(persistentStorage, definitions)
   const { documents, openedFiles, initialProjectId, workspace, lifetime } = project
   const hasProject = workspace.hasProject
   const config = useProjectConfig(project)
@@ -293,7 +294,7 @@ export function createSession() {
   })
 
   // What the user sees: editors, sidebar, agent, menus and the bottom panel
-  provideEditorPreviews(workspace, git, config)
+  provideEditorPreviews(project, git, config)
   createEditorServices({
     project,
     config,

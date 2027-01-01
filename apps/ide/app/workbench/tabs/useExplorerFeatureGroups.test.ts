@@ -11,7 +11,7 @@ import {
   workbenchSessionDefinitions
 } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { useFeatureTabProject, type FeatureTabOpenScope } from './featureTabProject'
 import { useExplorerFeatureGroups } from './useExplorerFeatureGroups'
 import { openTabGroupView } from './savedTabViews'
@@ -37,7 +37,7 @@ const group = (name: string, shared = 'RP/textures/shared.png'): FeatureGroup =>
 function setup(groups: FeatureGroup[] = [group('cow')]) {
   const scope = createLifetime()
   const documents = useIdeWorkspace([], {
-    tabHost: new TabHost({ registry: createEditorDefinitionRegistry(workbenchSessionDefinitions) })
+    tabHost: new TabHost(createEditorDefinitionRegistry(workbenchSessionDefinitions))
   }) as IdeDocuments & ReturnType<typeof useIdeWorkspace>
   const readText = vi.fn(async () => '{}')
   const exists = vi.fn(async (_path: string) => true)

@@ -4,7 +4,7 @@ import { createProjectSearch, type SearchDocument } from '@salplabs/ide-runtime/
 import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
 import { createSearch } from './search'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import { testSidebar } from '~/shell/sidebar/testSidebar'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
