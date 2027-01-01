@@ -1,8 +1,8 @@
 # GPU
 
-The one connection to the graphics card that everything on a page shares. The code editor and the flow editor both draw with it, so opening one after the other doesn't start the GPU twice.
+The WebGPU device shared by all engines on a page, such as the code editor and the flow editor.
 
-- `connectGpu()` connects, or returns the connection there is. It resolves to null without WebGPU or with one that runs on the processor.
-- `takeScreen()` and `returnScreen()` hand out canvases. The last one that was closed is used again, because a new one starts empty.
+- `connectGpu()` creates the device or returns the existing one. It resolves to null without WebGPU or with a software adapter.
+- `takeScreen()` and `returnScreen()` lend out canvases. A returned canvas is reused, because a new one starts empty.
 
-An engine keeps its own programs, and lets them go when `device.lost` resolves. Listen to that **once per connection, not once per view**: the connection holds on to every listener, and with it to everything the listener knows.
+Engines own their GPU programs and release them when `device.lost` resolves. Listen to it once per device instead of once per view, because the device keeps every listener and what it references in memory.

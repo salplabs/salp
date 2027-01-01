@@ -27,12 +27,12 @@ Shape a mob, paint it, animate it, give it a mind and meet it in Minecraft.\
 
 The web app doesn't send your project to a build server, and the CLI isn't a cut-down version of the app. They all run the same Rust code, so a project builds the same and gets the same checks in each. [How Salp works](https://salp.app/docs/getting-started/how-salp-works) walks through the diagram.
 
-|                 | How to get it                                                                    | Best for                              |
-| --------------- | -------------------------------------------------------------------------------- | ------------------------------------- |
-| **Web app**     | [Open it](https://edit.salp.app), nothing to install                              | Trying Salp and quick edits           |
-| **Desktop app** | [Download an installer](https://github.com/salplabs/salp/releases/latest)        | Daily work and testing in Minecraft   |
-| **VS Code**     | [Package the extension](apps/vscode#development-and-packaging)                   | Building and playtesting in VS Code   |
-| **CLI**         | [Install it](https://salp.app/docs/getting-started/installation#install-the-cli) | Your own editor and scripts           |
+|                 | How to get it                                                                    | Best for                                                 |
+| --------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| **Web app**     | [Open it](https://edit.salp.app), nothing to install                             | Trying Salp and quick edits                              |
+| **Desktop app** | [Download an installer](https://github.com/salplabs/salp/releases/latest)        | Daily work and testing in Minecraft                      |
+| **VS Code**     | [Package the extension](apps/vscode#development-and-packaging)                   | Building and playtesting in VS Code                      |
+| **CLI**         | [Install it](https://salp.app/docs/getting-started/installation#install-the-cli) | Your own editor and scripts                              |
 | **CI**          | [Add the GitHub Action](https://salp.app/docs/cli/ci), or run `salp ci` anywhere | Minecraft downloads in one updating pull request comment |
 
 > [!NOTE]
@@ -162,22 +162,20 @@ A [mob](https://salp.app/guides/custom-mob) that is mostly teeth, a [lamp](https
 
 ## Under the hood
 
-| Part               | How it works                                                                                                        |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| **Incrementality** | Builds and language features share source revisions and update the affected parts of the project after an edit    |
-| **Scripts**        | [Oxc](https://oxc.rs) compiles TypeScript, and Salp's own bundler links it for the Script API                       |
-| **Type checking**  | [tsrs](https://github.com/oxc-project/tsrs), a TypeScript checker in Rust, runs in all three, including the browser |
-| **Extensions**     | [Extensions](https://salp.app/docs/extensions/overview) add build hooks, themes, app UI and whole languages         |
-| **Interface**      | [Solid](https://www.solidjs.com), shared by the web and desktop apps                                                |
+| Part              | How it works                                                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **Scripts**       | [Oxc](https://oxc.rs) compiles TypeScript, and Salp's own bundler links it for the Script API                       |
+| **Type checking** | [tsrs](https://github.com/oxc-project/tsrs), a TypeScript checker in Rust, runs in all three, including the browser |
+| **Interface**     | [Solid](https://www.solidjs.com), shared by the web and desktop apps                                                |
 
 The code is organized like this:
 
-| Folder                              | What's inside                                                  |
-| ----------------------------------- | -------------------------------------------------------------- |
-| [`apps/`](apps)                     | The IDE, its desktop shell, the VS Code extension and the website with the user docs |
-| [`crates/`](crates/README.md)       | The Rust engine, language server and CLI                       |
-| [`packages/`](packages)             | Shared editor, UI and protocol packages                        |
-| [`extensions/`](extensions)         | Extensions that ship with Salp                                 |
+| Folder                        | What's inside                                                                        |
+| ----------------------------- | ------------------------------------------------------------------------------------ |
+| [`apps/`](apps)               | The IDE, its desktop shell, the VS Code extension and the website with the user docs |
+| [`crates/`](crates/README.md) | The Rust engine, language server and CLI                                             |
+| [`packages/`](packages)       | Shared editor, UI and protocol packages                                              |
+| [`extensions/`](extensions)   | Extensions that ship with Salp                                                       |
 
 [Architecture](docs/architecture.md) shows how the parts fit together, and [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, development servers and tests. Please report security issues privately, as described in [SECURITY.md](SECURITY.md).
 

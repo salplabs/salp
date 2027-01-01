@@ -1,20 +1,6 @@
 # Salp website and public documentation
 
-This Astro application prerenders the landing page at `/` and documentation at
-`/docs`, guides at `/guides` and the blog at `/blog`. The landing page lives in `src/landing`: `page.ts`
-places its mobs as the page scrolls, and `src/scenes/modelStage.ts` draws them with
-`@salplabs/model-viewer`.
-Without WebGL or with reduced motion it reads as plain sections with stills.
-The docs search is a SolidJS v2 island built from `@salplabs/ui`; its icons are
-subset at build time (`solid-astro/siteIcons.mjs`). Link previews are drawn at build
-time from each page's title (`src/lib/ogCard.ts`, served from `/og`). The heroes
-and diagrams of the root README and `packages/actions` come from
-`scripts/draw-readme-art.mjs`; change their text there and run `pnpm -C apps/site art`.
-After changing a screenshot that a README shows too, run `pnpm -C apps/site art screenshots`
-for its copy with rounded corners. The
-site pins the workspace Vite+ catalog so islands share the IDE Vite core; Astro
-still owns `dev`/`build`/`check`. The Vite IDE in `apps/ide` is a separate build with
-its own deployment at `edit.salp.app`; links to it come from `src/lib/siteLinks.ts`.
+An Astro app with the landing page (`/`), docs (`/docs`), guides (`/guides`) and blog (`/blog`). The IDE at `edit.salp.app` is built and deployed separately.
 
 ```sh
 pnpm dev:site                 # http://localhost:3001
@@ -24,15 +10,13 @@ pnpm -C apps/site test
 pnpm exec vp check apps/site  # format and lint
 ```
 
-`content/docs` is the maintained public documentation source. Legacy user
-reference paths under the repository's `docs/` are short links to these pages;
-edit the content page once. In a page's front matter, `title` is its short
-name in the sidebar and search, and `headline` is its heading, browser title and
-link preview, worded the way people search. Internal architecture, performance evidence and
-integration guides stay under `docs/`.
+- **Docs:** user docs are in `content/docs`. In the front matter, `title` is the name in the sidebar, and `headline` the page heading and search title.
+- **Landing page:** `src/landing/page.ts` animates the mobs on scroll, and `src/scenes/modelStage.ts` renders them. Without WebGL or with reduced motion, the page shows images.
+- **Link previews** are generated from the page title (`src/lib/ogCard.ts`).
+- **README images:** `scripts/draw-readme-art.mjs` generates the heroes and diagrams. Change their text there and run `pnpm -C apps/site art`. After changing a screenshot that a README uses, run `pnpm -C apps/site art screenshots`.
+- **Links to the app** come from `src/lib/siteLinks.ts`.
 
-The static build writes pages as `x.html` so `/docs/x` matches its canonical address.
-See [web deployment](../../docs/web-deployment.md) for Cloudflare builds and previews.
+See [web deployment](../../docs/web-deployment.md) for previews and production.
 
 ## Blog
 

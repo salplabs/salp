@@ -3,7 +3,7 @@ import type { PreviewResource } from './editorResources'
 
 /**
  * Reactive adapter for preview resources passed through a reusable pane.
- * Renderers keep their local Three.js/WebGL projections, while generation,
+ * Renderers keep their own scenes, while generation,
  * replacement, and disposal always resolve against the current host resource.
  *
  * The host shows the next tab's session before this pane is gone. A tab without

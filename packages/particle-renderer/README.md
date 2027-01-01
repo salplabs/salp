@@ -1,26 +1,14 @@
-# @salplabs/particle-renderer
+# Particle renderer
 
-Bedrock particle simulation and packed billboard streams for Pyrosome.
+Simulates Bedrock particles and packs them for [Pyrosome](../pyrosome/README.md).
 
-## API
+- `@salplabs/particle-renderer/core` parses and validates particle files. `ParticleDrawList` draws finished batches.
+- `@salplabs/particle-renderer` adds the simulation, `ParticleRuntime`.
 
-- `@salplabs/particle-renderer/core` works without the simulation. It parses
-  particle documents, exports the schemas and diagnostics, and draws finished
-  batches with `ParticleDrawList`.
-- `@salplabs/particle-renderer` exports `ParticleRuntime`, attachments,
-  texture contracts, `ParticleDrawList`, and the shared unit-scale constant.
-  Each effect exposes a borrowed `billboardBatch` with 17 floats per live
-  particle. The texture is a decoded image or RGBA sprite. The caller must keep
-  borrowed pixels immutable and supply a new image identity on edits.
-  Draw it through Pyrosome. The runtime creates no meshes.
+## Rules
 
-Both particle and model rendering use the same raw Bedrock coordinate contract:
-+X east, +Y up, +Z south, with 16 rendered model units per Bedrock block.
-Particle definitions, world queries, attachment velocities, and emitted event
-positions remain authored in Bedrock blocks; live particle positions,
-velocities, and billboard sizes are exposed in model units.
-
-The host owns scheduling. Call `advance(deltaSeconds)` once with the same frame
-delta used by animation playback; the runtime does not create a RAF loop or read
-wall-clock time for simulation. Source and texture edits use `particleUpdated`
-and `textureUpdated` so the active runtime and playhead can be preserved.
+- Live particles use the coordinates of Bedrock models: +X east, +Y up, +Z south, 16 units per block. Files, world queries and events use blocks.
+- The host calls `advance(deltaSeconds)` once per frame, with the same time as its animations. The runtime doesn't request frames or read a clock.
+- `billboardBatch` is only valid during the frame.
+- Texture pixels are immutable. Pass a new image after an edit.
+- Use `particleUpdated` and `textureUpdated` for edits, which keep the state of a running effect.
