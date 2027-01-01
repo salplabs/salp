@@ -413,17 +413,22 @@ async function copyDirectoryRecursive(
   return { copied, folders }
 }
 
+const digestOf = async (handle: FileSystemFileHandle) => digestFile(await handle.getFile())
+
 /** Removes the source of a copy. If it changed since, the new version is copied first. */
 async function removeCopied({ source, sourceParent, parent, name, copy }: CopiedFile) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const target = await parent.getFileHandle(name)
-    const [original, destination] = await Promise.all(
-      [source, target].map(handle => handle.getFile().then(file => digestFile(file)))
-    )
+    const [original, destination] = await Promise.all([digestOf(source), digestOf(target)])
     if (original === destination) return sourceParent.removeEntry(source.name)
-    if (destination !== copy)
-      throw new Error(`“${name}” changed in both places while it moved, so both files were kept.`)
-    copy = await writeFile(target, contentsOf(source, true))
+    const assertCopy = (found: string) => {
+      if (found !== copy)
+        throw new Error(`“${name}” changed in both places while it moved, so both files were kept.`)
+    }
+    assertCopy(destination)
+    copy = await writeFile(target, contentsOf(source, true), async () =>
+      assertCopy(await digestOf(target))
+    )
   }
   // Something keeps writing to it, so it stays where it is.
 }

@@ -292,6 +292,27 @@ describe('File System Access filesystem copy', () => {
     expect(await fs.readText('to/a.txt')).toBe(other)
   })
 
+  it('keeps what another program writes to the copy while it is made again', async () => {
+    const edited = file('old')
+    const to = directory()
+    const root = directory({ from: directory({ 'a.txt': edited }) })
+    const moved = moveWhile(root, () => {
+      const copy = (root.children.get('to') as typeof to).children.get('a.txt') as typeof edited
+      let reads = 0
+      Object.defineProperty(edited, 'bytes', {
+        get() {
+          // Once to see that it changed, then to copy it.
+          if (++reads === 2) copy.bytes = new TextEncoder().encode('other')
+          return new TextEncoder().encode('new')
+        }
+      })
+    })
+    await expect(moved).rejects.toThrow('changed in both places')
+    const fs = createHandleFileSystem(testRoot(root))
+    expect(await fs.readText('from/a.txt')).toBe('new')
+    expect(await fs.readText('to/a.txt')).toBe('other')
+  })
+
   it('keeps a file that takes the place of a folder while it moves', async () => {
     const from = directory({ sub: directory(), 'a.txt': file('a') })
     const root = directory({ from })
