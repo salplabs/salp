@@ -1525,16 +1525,13 @@ mod tests {
 
     fn project(dir: &Path) -> PathBuf {
         let project = dir.join("project");
-        std::fs::create_dir_all(project.join("target/packs/BP")).unwrap();
+        std::fs::create_dir_all(project.join("BP")).unwrap();
         std::fs::write(
             project.join("config.json"),
             r#"{"name":"t","packs":{"behaviorPack":"BP"},"salp":{}}"#,
         )
         .unwrap();
         let manifest = r#"{"format_version":2,"header":{"uuid":"aaaaaaaa-0000-0000-0000-000000000001","version":[1,0,0]},"modules":[{"type":"data","uuid":"bbbbbbbb-0000-0000-0000-000000000001","version":[1,0,0]}]}"#;
-        std::fs::write(project.join("target/packs/BP/manifest.json"), manifest).unwrap();
-        // The source pack, whose UUID marks the built packs as the project's.
-        std::fs::create_dir_all(project.join("BP")).unwrap();
         std::fs::write(project.join("BP/manifest.json"), manifest).unwrap();
         project
     }
@@ -2522,10 +2519,8 @@ mod tests {
         manager
             .create_world(&project, DEFAULT_WORLD, BdsWorldKind::Void)
             .unwrap();
-        // What a build with the `server` target publishes.
+        deploy::tests::publish(&instance, 1);
         let manifest = instance.behavior_packs_dir().join("t_BP/manifest.json");
-        std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
-        std::fs::copy(project.join("target/packs/BP/manifest.json"), &manifest).unwrap();
         let result = manager
             .apply(&project, &[manifest], &[], |_| ReloadPolicy::Smart)
             .unwrap();

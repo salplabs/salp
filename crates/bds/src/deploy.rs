@@ -378,6 +378,9 @@ fn activate_packs(
         .into_iter()
         .map(|id| canonical_pack_id(&id))
         .collect();
+    if installed.channel.is_empty() && previous.is_empty() {
+        return Ok(false);
+    }
     let outputs = &installed.packs;
     let ids: BTreeSet<String> = outputs.iter().map(|pack| pack.uuid.clone()).collect();
     // A complete publication replaces every configured world pack, even
@@ -554,7 +557,7 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// [`super::activate`] where the warning doesn't matter.
@@ -593,7 +596,7 @@ mod tests {
 
     /// Packs as a build publishes them, with the server's channel identity
     /// and the receipt that names its channel.
-    fn publish(instance: &Instance, version: u32) {
+    pub(crate) fn publish(instance: &Instance, version: u32) {
         write(
             &instance.state_dir().join(crate::targets::RECEIPT),
             &serde_json::json!({"allocation": {
@@ -778,6 +781,7 @@ mod tests {
         let text = std::fs::read_to_string(&receipt).unwrap();
         write(&receipt, &text.replace(&CHANNEL[4..], &"f".repeat(32)));
         assert!(activate(&instance, &world, &authored).is_err());
+        write(&instance.state_dir().join(crate::targets::AUTHORITY), "{}");
         std::fs::remove_file(receipt).unwrap();
         assert!(activate(&instance, &world, &authored).is_err());
         assert_eq!(std::fs::read_to_string(path).unwrap(), newer);
@@ -1094,8 +1098,19 @@ mod tests {
         project(dir.path());
         let instance = Instance::new(dir.path().join("instance"));
         let (_, authored) = project_settings(dir.path()).unwrap();
-        write(&instance.behavior_packs_dir().join("copy/manifest.json"), BP);
+        let world = instance.worlds_dir().join("World");
+        let path = world.join("world_behavior_packs.json");
+        let pushed = serde_json::json!([{"pack_id":authored.first().unwrap(),"version":[1,0,0]}])
+            .to_string();
+        write(&path, &pushed);
+        write(
+            &instance.behavior_packs_dir().join("copy/manifest.json"),
+            BP,
+        );
         assert!(installed_packs(&instance, &authored).packs.is_empty());
+        assert!(!activate(&instance, &world, &authored).unwrap());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), pushed);
+        assert!(!world.join(MANAGED_PACKS_FILE).exists());
 
         publish(&instance, 1);
         std::fs::remove_dir_all(instance.behavior_packs_dir().join("t_BP")).unwrap();
