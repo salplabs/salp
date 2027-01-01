@@ -252,7 +252,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       panels: layout,
       capabilities: {
         texture: {
-          setTool: (next: string) => studio.commands.setTool(next),
+          setTool: studio.commands.setTool,
           selectAll: () => studio.commands.selectAll(),
           deselect: () => studio.commands.deselect(),
           invertSelection: () => studio.commands.invertSelection(),

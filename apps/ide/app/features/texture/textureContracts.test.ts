@@ -135,7 +135,7 @@ describe('Texture feature tab ownership', () => {
   it('owns complete settings actions and gates every runtime action on editor focus', () => {
     const settings = flattenActionGroups(textureActionAdapter.createSettingsGroups!())
     expect(settings.map(action => action.id)).toEqual(
-      expect.arrayContaining(['texture.tool.brush', 'texture.copy', 'texture.deleteSelection'])
+      expect.arrayContaining(['texture.tool.pencil', 'texture.copy', 'texture.deleteSelection'])
     )
     expect(settings.every(action => action.run === undefined)).toBe(true)
     const runtime = flattenActionGroups(

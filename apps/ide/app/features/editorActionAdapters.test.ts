@@ -182,13 +182,8 @@ describe('editor action adapters', () => {
     expect(viewState).not.toHaveProperty('textureActionState')
   })
 
-  it('reads tool ids stored before the studio redesign as studio tools', () => {
-    const viewState: EditorViewState = { textureView: { tool: 'brush' } }
-    expect(textureActionAdapter.getState(viewState).tool).toBe('pencil')
-  })
-
   it('exposes texture-set availability to the local panel actions', () => {
-    const viewState: EditorViewState = { textureView: { tool: 'brush' } }
+    const viewState: EditorViewState = { textureView: { tool: 'pencil' } }
     const current = session(viewState, 'binary', null, true)
     const state = textureActionAdapter.getState(viewState, current)
     expect(state.hasTextureSet).toBe(true)

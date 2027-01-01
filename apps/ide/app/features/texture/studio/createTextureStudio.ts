@@ -63,19 +63,6 @@ export const STUDIO_TOOL_KEYS: Readonly<Record<string, ToolId>> = {
   v: 'move'
 }
 
-/** Old Texture Studio tool names, still used by IDE commands and agents. */
-const LEGACY_TOOLS: Readonly<Record<string, ToolId>> = {
-  brush: 'pencil',
-  bucket: 'bucket',
-  pipette: 'pick',
-  eraser: 'eraser',
-  select: 'marquee',
-  wand: 'wand',
-  line: 'line',
-  rectangle: 'rectangle',
-  ellipse: 'ellipse'
-}
-
 /** Tools whose strokes paint with the pressed button's color, so it becomes a recent color. */
 const COLOR_TOOLS: ReadonlySet<ToolId> = new Set([
   'pencil',
@@ -629,12 +616,11 @@ export function createTextureStudio(options: TextureStudioOptions) {
     flipbook: studioDocument.flipbook,
     document: studioDocument.document,
     commands: {
-      setTool(next: ToolId | string) {
-        const resolved = (LEGACY_TOOLS[next] ?? next) as ToolId
+      setTool(next: ToolId) {
         // A shortcut pressed mid-drag keeps what the drag drew, as a release would.
         const button = tools.button
         if (button) committed(tools.up(), button)
-        setToolSignal(resolved)
+        setToolSignal(next)
       },
       /** Discard the press in progress (Escape) and redraw what it had painted. */
       cancelGesture() {

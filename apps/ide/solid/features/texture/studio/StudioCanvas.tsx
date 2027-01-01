@@ -499,7 +499,7 @@ export function StudioCanvas(props: {
         ariaLabel="Tools"
         tools={STUDIO_TOOLS}
         value={studio.tool()}
-        onValueChange={tool => studio.commands.setTool(tool)}
+        onValueChange={tool => studio.commands.setTool(tool as ToolId)}
       >
         <StudioToolOptions studio={studio} />
       </ViewportToolRail>

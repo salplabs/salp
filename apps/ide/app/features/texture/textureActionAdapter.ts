@@ -8,13 +8,6 @@ import { createTextureEditorActions, type TextureActionState } from './textureAc
 import { hasTextureClipboard } from '@salplabs/editor-texture'
 import { storedTgaView } from './studio/studioTgaView'
 
-/** Studio tool names for the tool ids sessions stored before the redesign. */
-const STORED_TOOLS: Readonly<Record<string, string>> = {
-  brush: 'pencil',
-  pipette: 'pick',
-  select: 'marquee'
-}
-
 export const textureActionAdapter: EditorActionAdapter<TextureActionState> = {
   getState: (viewState, session) => {
     const view = storedActionState(viewState, 'textureView')
@@ -23,9 +16,8 @@ export const textureActionAdapter: EditorActionAdapter<TextureActionState> = {
     ) as { isTextureSet?: boolean } | undefined
     const path = session?.tab.kind === 'image' ? session.tab.path : ''
     const blockTexture = !!path && textureCreateTargetForPath(path, 'file').mode === 'block'
-    const tool = typeof view.tool === 'string' ? view.tool : 'pencil'
     return {
-      tool: STORED_TOOLS[tool] ?? tool,
+      tool: typeof view.tool === 'string' ? view.tool : 'pencil',
       hasSelection: Boolean(view.hasSelection),
       clipboardReady: hasTextureClipboard(),
       showGrid: view.showGrid === undefined ? undefined : Boolean(view.showGrid),
