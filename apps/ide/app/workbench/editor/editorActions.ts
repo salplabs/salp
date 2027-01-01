@@ -1,5 +1,5 @@
 import type { IdeAction, IdeActionEntry, IdeActionGroup } from '~/utils/actions'
-import type { EditorPaneHandle } from './editorRegistry'
+import type { PaneCommands } from './editorRegistry'
 import type { IdeTab } from './ideTabs'
 
 /** Editor-facing aliases for the app-wide Action API. */
@@ -15,7 +15,7 @@ export type LocalActionContext = {
   supportsFileOpener?: (id: string, path: string) => boolean
   onOpenSource?: (path: string) => void | Promise<void>
   onOpenWith?: (request: { openerId: string; path: string }) => void | Promise<void>
-  pane?: EditorPaneHandle | null
+  pane?: PaneCommands
 }
 
 export function resolveEditorActionEntries(group: EditorActionGroup): EditorActionEntry[] {

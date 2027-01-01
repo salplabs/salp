@@ -1,19 +1,17 @@
 // @vitest-environment jsdom
 import { AssetChangeBus } from '@salplabs/asset-source'
+import { replaceJsoncValue, type Jsonc } from '@salplabs/json-source'
 import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createSignal, createStore as createShallowMutable } from '@solidjs/signals'
+import { createSignal, createStore as createShallowMutable, markRaw } from '@solidjs/signals'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { flushPromises, mountOwner } from '../../../test/owner'
 import { PreviewAssetStore } from '~/shared/preview/assetStore'
 import { linkedFilesFixture } from '~/workbench/editor/linkedFilesTestFixtures'
 import { createPreviewResource } from '~/workbench/resources/editorResources'
 import { resolveBuiltinBlockPreviewAssets, resolveGroupedPreviewAssets } from './previewAssets'
-import {
-  useModelPreviewPanel,
-  type ModelPreviewPanelInput,
-  type ViewerHandle
-} from './runtime/useModelPreviewPanel'
+import type { ModelPreviewPanelInput, ViewerHandle } from './runtime/preview/types'
+import { useModelPreviewPanel } from './runtime/useModelPreviewPanel'
 import { modelStateRuntime } from './modelStateRuntime.fixture'
 
 let viewerReady: Promise<void> = Promise.resolve()
@@ -176,13 +174,13 @@ function fixture(
   const preview = createPreviewResource<ViewerHandle>('preview:test', viewer => viewer.dispose())
   const [props, setProps] = createShallowMutable<ModelPreviewPanelInput>({
     path: options.path ?? 'RP/models/test.geo.json',
-    previewResource: preview,
+    previewResource: markRaw(preview),
     files: options.files,
-    context: {
+    context: markRaw({
       assetStore: store,
       parseJsonc: async source => JSON.parse(source),
       ...options.context
-    } as ModelPreviewPanelInput['context'],
+    } as NonNullable<ModelPreviewPanelInput['context']>),
     textureOverride: options.textureOverride ?? null,
     allowEmptyModel: options.allowEmptyModel,
     geometryOverride: grouped ? undefined : (geometry as ModelPreviewPanelInput['geometryOverride'])
@@ -947,6 +945,24 @@ describe('model texture lifecycle', () => {
     expect(passes).toHaveLength(26)
   })
 
+  it('draws no neighbours that load after Alone was picked', async () => {
+    const { f } = await lampFixture()
+    const stone = Promise.withResolvers<Uint8Array>()
+    const stonePath = 'RP/textures/blocks/stone.png'
+    f.readBytes.mockImplementation(async path =>
+      path === stonePath ? stone.promise : new Uint8Array([1])
+    )
+    await f.api.exposed.setBlockStateValues({})
+    const setGeometryPasses = vi.fn()
+    Object.assign(viewers[0]!, { setGeometryPasses })
+    const shown = f.api.exposed.setNeighbourhood('stone')
+    await vi.waitFor(() => expect(f.readBytes).toHaveBeenCalledWith(stonePath))
+    await f.api.exposed.setNeighbourhood('none')
+    stone.resolve(new Uint8Array([2]))
+    await shown
+    expect(setGeometryPasses).toHaveBeenLastCalledWith([])
+  })
+
   it('draws a block with its own materials from the moment it opens', async () => {
     const { f, file } = await lampFixture()
     expect(f.api.exposed.drawnMaterialInstances()).toEqual(['default', 'glow'])
@@ -1033,7 +1049,7 @@ it.each([true, false])(
     if (hit) await vi.waitFor(() => expect(show).toHaveBeenCalledOnce())
     f.setProps(draft => {
       draft.files = b.files
-      if (hit) draft.context = { ...draft.context! }
+      if (hit) draft.context = markRaw({ ...draft.context! })
     })
     await settledTick()
     window.dispatchEvent(new Event('pointermove'))
@@ -1042,6 +1058,150 @@ it.each([true, false])(
     expect(b.texture.commit).not.toHaveBeenCalled()
   }
 )
+
+it.each([false, true])(
+  'saves a stroke as one undo step unless the texture changed since (changed %s)',
+  async isChanged => {
+    const path = 'RP/textures/entity/test.png'
+    let pixels = new Uint8ClampedArray(1024)
+    const texture = {
+      ensureLoaded: async () => true,
+      snapshot: () => ({ value: { imageData: { width: 16, height: 16, data: pixels } } }),
+      transactionEntries: () => [],
+      commit: vi.fn(async (value: { imageData: ImageData }) => {
+        pixels = value.imageData.data as typeof pixels
+        return true
+      })
+    }
+    const files = {
+      opened: () => [],
+      link: () => texture
+    } as unknown as ModelPreviewPanelInput['files']
+    const f = fixture(false, { files, context: { writeText: async () => {} } })
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    f.setProps(draft => {
+      draft.textureOverride = path
+    })
+    await vi.waitFor(() => expect(f.reads.has(path)).toBe(true))
+    f.reads.get(path)!.resolve(new Uint8Array([1]))
+    await vi.waitFor(() => expect(f.api.exposed.canPaint()).toBe(true))
+    const show = vi.fn()
+    Object.assign(viewers[0]!, {
+      texelAt: () => ({ texel: [2, 0] }),
+      getModel: () => ({ setTextureImage: show })
+    })
+    f.api.exposed.setBrush({ color: [255, 0, 0, 255], size: 1 })
+    await settledTick()
+    f.api.onViewportPointerDown({
+      button: 0,
+      target: f.host.querySelector('canvas')!,
+      preventDefault() {},
+      stopPropagation() {}
+    } as unknown as PointerEvent)
+    await vi.waitFor(() => expect(show).toHaveBeenCalledOnce())
+    if (isChanged) pixels = new Uint8ClampedArray(1024).fill(7)
+    window.dispatchEvent(new Event('pointerup'))
+    if (isChanged) {
+      await vi.waitFor(() => expect(f.api.exposed.fileEditNotice()).toContain('changed since'))
+      expect(texture.commit).not.toHaveBeenCalled()
+      expect(pixels[8]).toBe(7)
+    } else {
+      await vi.waitFor(() => expect(texture.commit).toHaveBeenCalledOnce())
+      expect([...pixels.slice(4, 16)]).toEqual([0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0])
+    }
+  }
+)
+
+it('draws an edited entity again, and again after undo and redo', async () => {
+  const { api, project, path, entity } = await renameFixture()
+  const rename = (file: Jsonc) =>
+    replaceJsoncValue(file, '/minecraft:client_entity/description/identifier', 'demo:other')
+  const identifier = () =>
+    (api.exposed.entity()?.definition?.description as { identifier?: string } | undefined)
+      ?.identifier
+
+  expect(await api.exposed.editEntity(rename)).toBeNull()
+  expect(await project.live(path)).toContain('demo:other')
+  await vi.waitFor(() => expect(identifier()).toBe('demo:other'))
+
+  await api.exposed.undoFileEdit()
+  expect(await project.live(path)).toBe(entity)
+  await vi.waitFor(() => expect(identifier()).toBe('demo:test'))
+
+  await api.exposed.redoFileEdit()
+  expect(await project.live(path)).toContain('demo:other')
+  await vi.waitFor(() => expect(identifier()).toBe('demo:other'))
+  expect(api.exposed.fileEditNotice()).toBeNull()
+})
+
+it('draws the player who wears an attachable as soon as they are loaded', async () => {
+  const f = fixture(false, {
+    context: {
+      requestTextureFiles: async () => ['RP/textures/entity/steve.png'],
+      requestLightningFind: async () => ['RP/models/humanoid.geo.json']
+    },
+    geometryIds: ['geometry.humanoid.custom']
+  })
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  f.readBytes.mockImplementation(async () => new Uint8Array([1]))
+  const setGeometryPasses = vi.fn()
+  Object.assign(viewers[0]!, { setGeometryPasses })
+  await f.api.exposed.setWearerShown(true)
+  await settledTick()
+  expect(f.api.exposed.wearerShown()).toBe(true)
+  expect(setGeometryPasses).toHaveBeenLastCalledWith([
+    expect.objectContaining({ controller: '#wearer' })
+  ])
+  await f.api.exposed.setWearerShown(false)
+  expect(setGeometryPasses).toHaveBeenLastCalledWith([])
+})
+
+it('shows no wearer that is switched off while it loads', async () => {
+  const skin = Promise.withResolvers<string[]>()
+  const f = fixture(false, {
+    context: {
+      requestTextureFiles: () => skin.promise,
+      requestLightningFind: async () => ['RP/models/humanoid.geo.json']
+    },
+    geometryIds: ['geometry.humanoid.custom']
+  })
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  f.readBytes.mockImplementation(async () => new Uint8Array([1]))
+  const setGeometryPasses = vi.fn()
+  Object.assign(viewers[0]!, { setGeometryPasses })
+  const shown = f.api.exposed.setWearerShown(true)
+  await f.api.exposed.setWearerShown(false)
+  skin.resolve(['RP/textures/entity/steve.png'])
+  await shown
+  await settledTick()
+  expect(f.api.exposed.wearerShown()).toBe(false)
+  expect(setGeometryPasses).toHaveBeenLastCalledWith([])
+})
+
+it('keeps the chosen geometry and the camera for the next time the file opens', async () => {
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: ['geometry.a', 'geometry.b'].map(geometryId => ({
+      geometryId,
+      geometryPath: 'RP/models/test.geo.json',
+      texturePaths: []
+    }))
+  } as never)
+  const viewState: Record<string, unknown> = {}
+  const options = { geometryIds: ['geometry.a', 'geometry.b'], viewState }
+  const first = fixture(true, options)
+  await vi.waitFor(() => expect(first.api.exposed.isReady()).toBe(true))
+  await first.api.exposed.selectGeometry('geometry.b')
+  viewers[0]!.viewport = 'turned'
+  first.wrapper.unmount()
+
+  const second = fixture(true, options)
+  await vi.waitFor(() => expect(second.api.exposed.isReady()).toBe(true))
+  await flushPromises()
+  expect(second.onSelectionChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({ selectedGeometry: 'geometry.b' })
+  )
+  expect(viewers.at(-1)!.viewport).toBe('turned')
+})
 
 it.each(['explicit', 'fallback'])(
   'retires the viewer when a textured %s geometry switch fails',

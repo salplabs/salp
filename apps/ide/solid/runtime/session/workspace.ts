@@ -1,33 +1,19 @@
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
-import {
-  createEffect,
-  createMemo,
-  mapArray,
-  onCleanup,
-  runWithOwner,
-  untrack
-} from '@solidjs/signals'
+import { mapArray, onCleanup, runWithOwner } from '@solidjs/signals'
 import { parseJsonc } from '@salplabs/ide-runtime/browser/shell'
 import {
   useSalpEditorWorkspace,
   type SalpEditorWorkspaceInput
 } from '~/workbench/editor/useSalpEditorWorkspace'
-import {
-  useSalpEditorGroup,
-  type SalpEditorGroupInput,
-  type EditorGroupActions
-} from '~/workbench/editor/useSalpEditorGroup'
-import { createGroupPanes } from '../editor/groupPanes'
+import type { EditorGroupActions, EditorGroupInput } from '~/workbench/editor/groupInput'
 import { createKeptStudios } from '../editor/keptStudios'
 import { createEditorGroup, type EditorWorkspace } from '../editor/group'
-import type { IdeTab } from '~/workbench/editor/ideTabs'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
 
 /** Getter inputs retain one canonical controller while preferences and services change. */
 export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): EditorWorkspace {
   const { editor, command, status, runtime, setEditor } = session
   const input = {
-    readonly: false,
     documents: editor.documents,
     get fontSize() {
       return editor.prefs.fontSize()
@@ -67,7 +53,6 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
     get projectResourceServices() {
       return editor.resourceServices
     },
-    subscribeProjectChange: session.library?.workspace?.subscribeProjectChange,
     saveText: editor.saveText,
     saveBytes: editor.saveBytes,
     readExternalText: editor.readExternalText,
@@ -97,11 +82,8 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
     // Keep the departing group available to in-flight focus and navigation callbacks.
     let currentGroup = api.groups().find(group => group?.id === id)!
     const props = {
-      tabsNow: api.tabsNow,
-      groupNow: () => api.groupNow(id),
-      isFocusedGroup: () => api.focusedGroupIdNow() === id,
+      store: editor.documents.groupStore,
       preservesFocus: () => editor.preservesFocus?.() ?? false,
-      isCurrentTab: (tab: IdeTab) => api.isCurrentTab(id, tab),
       get group() {
         currentGroup = api.groups().find(group => group?.id === id) ?? currentGroup
         return currentGroup
@@ -112,7 +94,6 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
       get focused() {
         return api.focusedGroupId() === id
       },
-      readonly: input.readonly,
       get fontSize() {
         return input.fontSize
       },
@@ -141,7 +122,7 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
       get otherGroups() {
         return api.otherGroupsFor(id)
       }
-    } satisfies SalpEditorGroupInput
+    } satisfies EditorGroupInput
     const actions: EditorGroupActions = {
       focus: () => {
         const focus = () => api.onGroupFocus(id)
@@ -149,10 +130,9 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
         else focus()
       },
       activateTab: tabId => {
-        const select = () => api.activateTab(id, tabId)
-        if (editor.selectTab) editor.selectTab(select)
-        else select()
+        actions.selectTab(() => api.activateTab(id, tabId))
       },
+      selectTab: select => (editor.selectTab ? editor.selectTab(select) : select()),
       pin: api.onPinTab,
       unpin: api.onUnpinTab,
       requestClose: tabId => api.requestClose([tabId]),
@@ -170,43 +150,9 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
       openWith: editor.openWith,
       setHints: hints => api.onGroupFooterHintsChange(id, hints)
     }
-    const controller = useSalpEditorGroup(props, actions)
-    const group = createEditorGroup(props, controller, {
-      focus: actions.focus,
-      split: actions.splitRight,
-      selectTab: select => (editor.selectTab ? editor.selectTab(select) : select())
-    })
-    /** The pane lives as long as the group has elements to show it in. */
-    const pane = createMemo(() => {
-      if (!group.binding.elements()) return null
-      return untrack(() =>
-        createGroupPanes({
-          get tab() {
-            return controller.activeTab()
-          },
-          session: controller.tabSession,
-          get focused() {
-            return props.focused
-          },
-          get services() {
-            return controller.paneServices()
-          },
-          get actions() {
-            return controller.paneActions()
-          },
-          tabHost: api.tabHost,
-          tabIds: () => props.group.tabIds,
-          tabsNow: api.tabsNow,
-          isCurrentTab: props.isCurrentTab,
-          isOpenTab: tab => api.isOpenTab(id, tab),
-          keptStudios,
-          binding: group.binding
-        })
-      )
-    })
-    createEffect(() => pane()?.shown() ?? null, controller.bindPane)
-    onCleanup(api.bindGroup(id, controller, () => untrack(pane)?.hiddenNow()))
-    return group
+    const group = createEditorGroup(props, actions, keptStudios)
+    onCleanup(api.bindGroup(id, group.commands))
+    return group.view
   }
   const groups = mapArray(() => api.groups().flatMap(group => group?.id ?? []), createGroup)
   return {

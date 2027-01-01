@@ -13,7 +13,7 @@ import {
 import { useBiomeTintPreviewState } from '../biome'
 import type { ModelPreviewSelection } from '../../../app/features/model/types'
 import type { ModelRuntime } from '../../../app/features/model/runtime/runtime'
-import type { ModelPreviewPanelInput } from '../../../app/features/model/runtime/useModelPreviewPanel'
+import type { ModelPreviewPanelInput } from '../../../app/features/model/runtime/preview/types'
 import { useModelPreviewPanel } from '../../../app/features/model/runtime/useModelPreviewPanel'
 import type {
   ServerCoordinatePreviewData,
@@ -131,7 +131,7 @@ function CoordinateContent(props: { model: DocumentStudioModel<ServerCoordinateP
       return Reflect.get(input, key)
     }
   })
-  const ports: Omit<ModelRuntime, 'panels'> = {
+  const ports: Omit<ModelRuntime, 'panels' | 'ownsKey'> = {
     isShown: () => true,
     resource: () => null,
     viewState: feature.runtime.viewState,

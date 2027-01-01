@@ -4,7 +4,7 @@ import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import { nullIfMissing } from '~/utils/notFound'
 import type { OpenedFileStore } from '~/utils/openedFiles'
 import { saveDocument, type SavedBinary, type SavedDocument } from '~/utils/documentWriter'
-import { sameBytes } from '~/workbench/resources/binaryResource'
+import { sameBytes } from '~/utils/sameBytes'
 import type { IdeDocuments } from './useIdeDocuments'
 import { useOpenedFileConflicts } from './useOpenedFileConflicts'
 
@@ -56,11 +56,6 @@ export function useOpenedFileAccess(files: OpenedFileStore, documents: IdeDocume
       listFiles: () => operation.run(() => files.listResourceFiles()),
       saveText,
       saveBytes,
-      subscribeBytes: (path: string, listener: (bytes: Uint8Array) => void) =>
-        sources.subscribe(path, () => {
-          const bytes = sources.getBytes(path)
-          if (operation.isCurrent() && bytes) listener(bytes)
-        }),
       publishBinaryOverlay,
       publishOverlay: (path: string, source: DraftSource, dirty: boolean) =>
         publishBinaryOverlay(path, new TextEncoder().encode(source.toString()), dirty)

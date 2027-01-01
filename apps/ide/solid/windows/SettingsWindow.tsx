@@ -220,37 +220,44 @@ export function SettingsWindow(props: { settings: Settings }) {
     settings().server()?.manageWorlds()
   }
 
-  const fieldRow = (field: SettingsField, options: { breadcrumb?: string } = {}) =>
-    field.id === 'editorWorkflow' ? (
+  const FieldRow = (row: { field: SettingsField; breadcrumb?: string }) => (
+    <Show
+      when={row.field.id === 'editorWorkflow'}
+      fallback={
+        <SettingFieldRow
+          field={row.field}
+          onChange={change}
+          onReset={reset}
+          query={query()}
+          highlighted={highlighted() === row.field.id}
+          breadcrumb={row.breadcrumb ? <span>{row.breadcrumb}</span> : undefined}
+        />
+      }
+    >
       <SettingRow
-        data-setting={field.id}
-        label={field.label}
-        description={field.description}
+        data-setting={row.field.id}
+        label={row.field.label}
+        description={row.field.description}
         layout="stacked"
         query={query()}
-        highlighted={highlighted() === field.id}
-        breadcrumb={options.breadcrumb ? <span>{options.breadcrumb}</span> : undefined}
-        modified={isModified(field)}
-        onReset={() => reset(field.id)}
+        highlighted={highlighted() === row.field.id}
+        breadcrumb={row.breadcrumb ? <span>{row.breadcrumb}</span> : undefined}
+        modified={isModified(row.field)}
+        onReset={() => reset(row.field.id)}
       >
-        <WorkflowPicker value={String(field.value)} onChange={value => change(field.id, value)} />
+        <WorkflowPicker
+          value={String(row.field.value)}
+          onChange={value => change(row.field.id, value)}
+        />
       </SettingRow>
-    ) : (
-      <SettingFieldRow
-        field={field}
-        onChange={change}
-        onReset={reset}
-        query={query()}
-        highlighted={highlighted() === field.id}
-        breadcrumb={options.breadcrumb ? <span>{options.breadcrumb}</span> : undefined}
-      />
-    )
+    </Show>
+  )
   /** Search and the Modified page share one grouped result list. */
   const EntryList = (listProps: { entries: readonly SettingsEntry[] }) => (
     <div class="space-y-6">
-      <For each={groupBySection(listProps.entries)}>
+      <For each={groupBySection(listProps.entries)} keyed={group => group.section}>
         {group => {
-          const section = () => sectionOf(group.section)
+          const section = () => sectionOf(group().section)
           const groupLabel = (entry: SettingsEntry) =>
             section()?.groups?.find(item => item.id === entry.group)?.label
           return (
@@ -262,34 +269,34 @@ export function SettingsWindow(props: { settings: Settings }) {
                   size="xs"
                   variant="ghost"
                   trailingIcon="arrow-right"
-                  onClick={() => navigate(group.section)}
+                  onClick={() => navigate(group().section)}
                 >
                   Open page
                 </Button>
               }
             >
-              <For each={group.items}>
+              <For each={group().items} keyed={entry => entry.id}>
                 {entry => (
                   <Show
-                    when={entry.field}
+                    when={entry().field}
                     fallback={
                       <Show
-                        when={editorRow(entry.id)}
+                        when={editorRow(entry().id)}
                         fallback={
                           <SettingRow
-                            label={entry.label}
-                            description={entry.description}
+                            label={entry().label}
+                            description={entry().description}
                             query={query()}
                             breadcrumb={
-                              groupLabel(entry) ? <span>{groupLabel(entry)}</span> : undefined
+                              groupLabel(entry()) ? <span>{groupLabel(entry())}</span> : undefined
                             }
                           >
                             <Button
                               size="sm"
                               variant="outline"
                               trailingIcon="arrow-right"
-                              aria-label={`Show ${entry.label}`}
-                              onClick={() => reveal(entry)}
+                              aria-label={`Show ${entry().label}`}
+                              onClick={() => reveal(entry())}
                             >
                               Show
                             </Button>
@@ -307,7 +314,7 @@ export function SettingsWindow(props: { settings: Settings }) {
                       </Show>
                     }
                   >
-                    {field => fieldRow(field(), { breadcrumb: groupLabel(entry) })}
+                    {field => <FieldRow field={field()} breadcrumb={groupLabel(entry())} />}
                   </Show>
                 )}
               </For>
@@ -319,9 +326,9 @@ export function SettingsWindow(props: { settings: Settings }) {
   )
 
   /** Bespoke rows that belong to a registry group on a regular page. */
-  const extraRows = (section: string, group: string) => (
+  const ExtraRows = (page: { section: string; group: string }) => (
     <Switch>
-      <Match when={section === 'editors' && group === 'file-types'}>
+      <Match when={page.section === 'editors' && page.group === 'file-types'}>
         <For each={settings().editorDefaults()}>
           {(row: EditorDefaultRow) => (
             <EditorDefaultSettingRow
@@ -332,7 +339,7 @@ export function SettingsWindow(props: { settings: Settings }) {
           )}
         </For>
       </Match>
-      <Match when={section === 'build' && group === 'project' && settings().hasProject()}>
+      <Match when={page.section === 'build' && page.group === 'project' && settings().hasProject()}>
         <SettingRow
           data-setting="project-build-profile"
           label="Project build profile"
@@ -379,10 +386,10 @@ export function SettingsWindow(props: { settings: Settings }) {
           highlighted={highlighted()}
         />
       </Match>
-      <Match when={section === 'vanilla' && group === 'source'}>
+      <Match when={page.section === 'vanilla' && page.group === 'source'}>
         <VanillaInstalledRow vanilla={settings().vanilla} highlighted={highlighted()} />
       </Match>
-      <Match when={section === 'vanilla' && group === 'downloads'}>
+      <Match when={page.section === 'vanilla' && page.group === 'downloads'}>
         <DownloadsLinkRow
           id="vanilla-downloads"
           label="Storage"
@@ -391,7 +398,7 @@ export function SettingsWindow(props: { settings: Settings }) {
           highlighted={highlighted()}
         />
       </Match>
-      <Match when={section === 'updates' && group === 'status' && settings().updater()}>
+      <Match when={page.section === 'updates' && page.group === 'status' && settings().updater()}>
         {updater => (
           <UpdateStatusRow
             updater={updater()}
@@ -400,10 +407,10 @@ export function SettingsWindow(props: { settings: Settings }) {
           />
         )}
       </Match>
-      <Match when={section === 'updates' && group === 'advanced' && settings().updater()}>
+      <Match when={page.section === 'updates' && page.group === 'advanced' && settings().updater()}>
         {updater => <UpdateVersionRow updater={updater()} highlighted={highlighted()} />}
       </Match>
-      <Match when={section === 'files' && group === 'layout-memory'}>
+      <Match when={page.section === 'files' && page.group === 'layout-memory'}>
         <SettingRow
           data-setting="clear-editor-layouts"
           label="Forget remembered layouts"
@@ -457,17 +464,17 @@ export function SettingsWindow(props: { settings: Settings }) {
         <Show when={pageProps.section.id === 'appearance'}>
           <ThemeSettings settings={settings()} highlighted={highlighted()} />
         </Show>
-        <For each={groups()}>
+        <For each={groups()} keyed={group => group.id}>
           {group => (
             <SettingGroup
-              title={group.label}
-              description={group.description}
-              data-setting={group.id === 'file-types' ? 'editor-defaults' : undefined}
+              title={group().label}
+              description={group().description}
+              data-setting={group().id === 'file-types' ? 'editor-defaults' : undefined}
             >
-              <For each={group.fields} keyed={field => field.id}>
-                {field => fieldRow(field())}
+              <For each={group().fields} keyed={field => field.id}>
+                {field => <FieldRow field={field()} />}
               </For>
-              {extraRows(pageProps.section.id, group.id)}
+              <ExtraRows section={pageProps.section.id} group={group().id} />
             </SettingGroup>
           )}
         </For>

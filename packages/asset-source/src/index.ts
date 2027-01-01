@@ -16,6 +16,8 @@ export type AssetChange = {
   kind: AssetKind
   revision: AssetRevision
   content?: AssetContent
+  /** An editor shows this. The file on disk can hold something else. */
+  isOverlay?: boolean
   /** Shared, lazy JSONC snapshot for live document revisions. */
   parseDraft?: () => Promise<unknown>
 }

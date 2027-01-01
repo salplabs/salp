@@ -1,6 +1,6 @@
 import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorActions'
 import { PARTICLE_KEYBINDS } from './particleKeybinds'
-import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import type { PaneCommands } from '~/workbench/editor/editorRegistry'
 import type { ParticleDiagnostic } from '@salplabs/particle-renderer/core'
 import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
 import { PARTICLE_PANELS } from './particlePanels'
@@ -23,7 +23,7 @@ export type ParticleEditorActionState = {
 
 export function createParticleEditorActions(
   state: ParticleEditorActionState | null,
-  pane: EditorPaneHandle | null
+  pane: PaneCommands | null
 ): EditorActionGroup[] {
   const transport: EditorAction[] = [
     {
@@ -37,7 +37,7 @@ export function createParticleEditorActions(
       category: 'Particle Studio',
       surfaces: { tabBar: false },
       defaultKeybind: PARTICLE_KEYBINDS.togglePlayback,
-      run: () => pane?.capabilities?.playback?.toggle?.()
+      run: () => pane?.()?.capabilities?.playback?.toggle?.()
     },
     {
       id: 'particle.playback.reset',
@@ -48,8 +48,9 @@ export function createParticleEditorActions(
       category: 'Particle Studio',
       surfaces: { tabBar: false },
       run: () => {
-        if (pane?.capabilities?.playback?.reset) pane.capabilities.playback.reset()
-        else pane?.capabilities?.playback?.stop?.()
+        const playback = pane?.()?.capabilities?.playback
+        if (playback?.reset) playback.reset()
+        else playback?.stop?.()
       }
     },
     {
@@ -59,7 +60,7 @@ export function createParticleEditorActions(
       category: 'Particle Studio',
       surfaces: { tabBar: false },
       disabled: () => state?.ready === false,
-      run: () => pane?.capabilities?.playback?.stop?.()
+      run: () => pane?.()?.capabilities?.playback?.stop?.()
     },
     {
       id: 'particle.playback.step',
@@ -68,7 +69,7 @@ export function createParticleEditorActions(
       category: 'Particle Studio',
       surfaces: { tabBar: false },
       disabled: () => state?.ready === false,
-      run: () => pane?.capabilities?.playback?.step?.()
+      run: () => pane?.()?.capabilities?.playback?.step?.()
     },
     {
       id: 'particle.source.open',
@@ -76,7 +77,7 @@ export function createParticleEditorActions(
       icon: 'i-lucide-file-code-2',
       tooltip: 'Open particle JSON as text',
       category: 'Particle Studio',
-      run: () => pane?.capabilities?.assetLinks?.openSource?.()
+      run: () => pane?.()?.capabilities?.assetLinks?.openSource?.()
     },
     {
       id: 'particle.texture.edit',
@@ -85,7 +86,7 @@ export function createParticleEditorActions(
       tooltip: 'Open the linked texture in the Texture Studio',
       category: 'Particle Studio',
       disabled: () => !state?.texturePath,
-      run: () => pane?.capabilities?.assetLinks?.openTexture?.()
+      run: () => pane?.()?.capabilities?.assetLinks?.openTexture?.()
     },
     {
       id: 'particle.reload',
@@ -94,7 +95,7 @@ export function createParticleEditorActions(
       tooltip: 'Reload particle source and texture assets',
       category: 'Particle Studio',
       defaultKeybind: PARTICLE_KEYBINDS.reload,
-      run: () => pane?.reload?.()
+      run: () => pane?.()?.reload?.()
     }
   ]
 
@@ -142,7 +143,7 @@ export function createParticleEditorActions(
                     : '7',
             alt: view === 'back' || view === 'left' || view === 'bottom'
           },
-          run: () => pane?.capabilities?.viewport?.setCameraView?.(view)
+          run: () => pane?.()?.capabilities?.viewport?.setCameraView?.(view)
         })),
         {
           id: 'particle.camera.projection',
@@ -153,7 +154,7 @@ export function createParticleEditorActions(
           category: 'Particle Studio',
           surfaces: { tabBar: false },
           defaultKeybind: { key: '5' },
-          run: () => pane?.capabilities?.viewport?.toggleProjection?.()
+          run: () => pane?.()?.capabilities?.viewport?.toggleProjection?.()
         },
         {
           id: 'particle.camera.frameAll',
@@ -162,7 +163,7 @@ export function createParticleEditorActions(
           category: 'Particle Studio',
           surfaces: { tabBar: false },
           defaultKeybind: { key: 'home' },
-          run: () => pane?.capabilities?.viewport?.frameAll?.()
+          run: () => pane?.()?.capabilities?.viewport?.frameAll?.()
         },
         {
           id: 'particle.camera.frameSelection',
@@ -171,7 +172,7 @@ export function createParticleEditorActions(
           category: 'Particle Studio',
           surfaces: { tabBar: false },
           defaultKeybind: PARTICLE_KEYBINDS.focus,
-          run: () => pane?.capabilities?.viewport?.frameSelection?.()
+          run: () => pane?.()?.capabilities?.viewport?.frameSelection?.()
         }
       ]
     },

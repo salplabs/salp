@@ -285,7 +285,6 @@ const RESTORING: Omit<
   EditorGroup,
   'id' | 'activeTabId' | 'focused' | 'sections' | 'canSplit' | 'keepsToolbar'
 > = {
-  binding: { elements: none, showPane: nothing, showCode: nothing, showStudios: nothing },
   focus: nothing,
   split: nothing,
   fontSize: () => 13,

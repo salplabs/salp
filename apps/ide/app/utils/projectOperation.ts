@@ -16,8 +16,8 @@ export type ProjectSelection = {
   /** The project that is open right now. Reading it tracks nothing. */
   projectNow(): OpenedProject | null
   /**
-   * Calls `listener` before the change returns to its caller. A new name and a new build mode also
-   * replace the project object.
+   * Calls `listener` before the change returns to its caller. The project stays the same object when
+   * it gets another name, build mode or profile.
    */
   subscribeProjectChange(
     listener: (previous: OpenedProject | null, next: OpenedProject | null) => void
@@ -51,25 +51,9 @@ export function captureProjectOperation(
 ) {
   const opened = project()
   if (!opened) return null
-  const controller = documents.controller
-  if (controller.authoredProject && !controller.ownsAuthoredProject(opened)) return null
-  const authoredRevision = controller.revision,
-    authoredSources = controller.sources
-  // Stays true while the project is reopened for another build mode.
-  const isAuthoredCurrent = () => {
-    const current = project()
-    return (
-      documents.controller === controller &&
-      controller.revision === authoredRevision &&
-      controller.sources === authoredSources &&
-      authoredSources.active &&
-      !!current &&
-      controller.ownsAuthoredProject(current) &&
-      ownsRequest()
-    )
-  }
+  const { controller } = documents
   const operation = controller.captureOperation(
-    () => project() === opened && documents.controller === controller && ownsRequest(),
+    () => project() === opened && ownsRequest(),
     retirement => new StaleProjectOperation(retirement)
   )
   const { sources, isCurrent, assertCurrent, run, runWrite } = operation
@@ -112,20 +96,13 @@ export function captureProjectOperation(
     assertCurrent,
     run,
     readCanonicalText,
-    readText,
-    isAuthoredCurrent,
-    assertAuthoredCurrent: () => {
-      if (!isAuthoredCurrent()) throw new StaleProjectOperation()
-    }
+    readText
   })
 }
 
-/**
- * The time from opening a project until it is closed or replaced. Its documents, connections, builds
- * and operations end with it.
- */
+/** Operations of the open project, and what ends with it. */
 export function createProjectLifetime(
-  workspace: Omit<ProjectSelection, 'project'>,
+  workspace: Pick<ProjectSelection, 'projectNow'>,
   documents: Parameters<typeof captureProjectOperation>[1] &
     Pick<IdeDocuments, 'subscribeActivation'>
 ) {
@@ -136,15 +113,8 @@ export function createProjectLifetime(
      */
     capture: (ownsRequest?: () => boolean) =>
       captureProjectOperation(workspace.projectNow, documents, ownsRequest),
-    /** Calls `listener` when the project object changes and when its documents are released. */
-    onEnd(listener: () => void): () => void {
-      const stopProject = workspace.subscribeProjectChange(listener)
-      const stopDocuments = documents.subscribeActivation(listener)
-      return () => {
-        stopProject()
-        stopDocuments()
-      }
-    }
+    /** Calls `listener` when the project ends and when the next one starts. */
+    onEnd: documents.subscribeActivation
   }
 }
 

@@ -51,7 +51,7 @@ describe('useIdeWorkspace', () => {
       expect(states).toEqual([false, true, false])
     } finally {
       owner.dispose()
-      await workspace.clear()
+      await workspace.disposeActivation()
     }
   })
 
@@ -65,7 +65,7 @@ describe('useIdeWorkspace', () => {
     expect(workspace.getResource('a.txt')!.sourceError.value).toBeNull()
     workspace.remapPath('a.txt', 'b.json')
     expect(await workspace.getResource('b.json')!.commit('hello {')).toBe(false)
-    await workspace.clear()
+    await workspace.disposeActivation()
   })
 
   it('revokes the old activation and notifies service owners before asynchronous clear settles', async () => {
@@ -75,7 +75,7 @@ describe('useIdeWorkspace', () => {
     const operation = workspace.controller.captureOperation()
     const changed = vi.fn(() => expect(operation.isCurrent()).toBe(false))
     const stop = workspace.subscribeActivation(changed)
-    const clearing = workspace.clear()
+    const clearing = workspace.disposeActivation()
     expect(changed).toHaveBeenCalledOnce()
     expect(operation.isCurrent()).toBe(false)
     await clearing
@@ -110,7 +110,7 @@ describe('useIdeWorkspace', () => {
       expect(changed).not.toHaveBeenCalled()
     } finally {
       owner.dispose()
-      await workspace.clear()
+      await workspace.disposeActivation()
     }
   })
 
@@ -147,7 +147,7 @@ describe('useIdeWorkspace', () => {
       expect(changed).not.toHaveBeenCalled()
     } finally {
       owner.dispose()
-      await workspace.clear()
+      await workspace.disposeActivation()
     }
   })
 
@@ -189,7 +189,7 @@ describe('useIdeWorkspace', () => {
       expect(changed).not.toHaveBeenCalled()
     } finally {
       owner.dispose()
-      await workspace.clear()
+      await workspace.disposeActivation()
     }
   })
 
@@ -227,7 +227,7 @@ describe('useIdeWorkspace', () => {
       expect(changed).not.toHaveBeenCalled()
     } finally {
       owner.dispose()
-      await workspace.clear()
+      await workspace.disposeActivation()
     }
   })
 
@@ -253,7 +253,7 @@ describe('useIdeWorkspace', () => {
       expect(resource.revision.value).toBe(revision)
       expect(workspace.controller.canUndo).toBe(false)
     } finally {
-      await workspace.clear()
+      await workspace.disposeActivation()
     }
   })
 
@@ -293,7 +293,7 @@ describe('useIdeWorkspace', () => {
       } finally {
         await write
         await workspace.controller.flush().catch(() => undefined)
-        await workspace.clear()
+        await workspace.disposeActivation()
       }
     }
   )
@@ -321,7 +321,7 @@ describe('useIdeWorkspace', () => {
     } finally {
       await write
       await workspace.controller.flush().catch(() => undefined)
-      await workspace.clear()
+      await workspace.disposeActivation()
     }
   })
 
@@ -348,7 +348,7 @@ describe('useIdeWorkspace', () => {
     expect(resource.source.value).toBe('accepted edit')
     expect(resource.dirty.value).toBe(true)
     expect(hasPendingResourceWork(resource)).toBe(false)
-    await workspace.clear()
+    await workspace.disposeActivation()
   })
   it('uses the injected TabHost resource lifetime instead of creating a document store', () => {
     const resources = new EditorResourceRegistry()
@@ -528,7 +528,7 @@ describe('useIdeWorkspace', () => {
         path: 'RP/textures/cow.png'
       })
     )
-    await handle.resource.load('0', true)
+    await handle.resource.load('0')
     await handle.resource.commit('1')
 
     expect(workspace.dirtyCount()).toBe(1)
@@ -609,7 +609,7 @@ describe('useIdeWorkspace', () => {
           path: './RP\\textures\\cow.png'
         })
       )
-      await handle.resource.load('0', true)
+      await handle.resource.load('0')
       await handle.resource.commit('1')
       await settledTick()
       expect(state()).toEqual({ files: ['RP/textures/cow.png'], count: 1, tabs: [] })
@@ -702,7 +702,7 @@ describe('useIdeWorkspace', () => {
       const { workspace, tab } = openText('src/a.txt')
       workspace.remapPath(from, to)
       expect(workspace.tabHost.acquire(tab).snapshotViewState!()).toMatchObject(place)
-      await workspace.clear()
+      await workspace.disposeActivation()
     })
 
     it('stays when the tab is looked up before it is shown again', async () => {
@@ -710,7 +710,7 @@ describe('useIdeWorkspace', () => {
       workspace.remapPath('src/a.txt', 'src/b.txt')
       expect(workspace.tabHost.get(tab.id, tab)).toBeUndefined()
       expect(workspace.tabHost.acquire(tab).snapshotViewState!()).toMatchObject(place)
-      await workspace.clear()
+      await workspace.disposeActivation()
     })
 
     it('is found again when the file was closed', async () => {
@@ -720,7 +720,7 @@ describe('useIdeWorkspace', () => {
       workspace.remapPath('src', 'lib')
       const again = show('lib/a.txt', 'some long text')
       expect(workspace.tabHost.acquire(again).snapshotViewState!()).toMatchObject(place)
-      await workspace.clear()
+      await workspace.disposeActivation()
     })
 
     it('is not used for a new file with the old name', async () => {
@@ -729,7 +729,7 @@ describe('useIdeWorkspace', () => {
       workspace.tabHost.acquire(tab)
       const other = show('src/a.txt', 'new')
       expect(workspace.tabHost.acquire(other).snapshotViewState!()).not.toHaveProperty('textScroll')
-      await workspace.clear()
+      await workspace.disposeActivation()
     })
   })
 
@@ -865,7 +865,7 @@ describe('useIdeWorkspace', () => {
         externalSourceText: conflicts ? onDisk : null
       })
       studio.release()
-      await workspace.clear()
+      await workspace.disposeActivation()
     }
   })
 
@@ -892,7 +892,7 @@ describe('useIdeWorkspace', () => {
       externalSourceText: null
     })
     studio.release()
-    await workspace.clear()
+    await workspace.disposeActivation()
   })
 
   it('hydrates document metadata from a preview-created source resource', async () => {
@@ -1072,7 +1072,7 @@ describe('resource-owned Save All', () => {
     }
     const pending = workspace.saveAll()
     await vi.waitFor(() => expect(saveText).toHaveBeenCalledTimes(8))
-    workspace.controller.reset()
+    workspace.startProject(null)
     releases.splice(0).forEach(release => release())
     await expect(pending).rejects.toThrow('Workspace operation is stale')
     expect(saveText).toHaveBeenCalledTimes(8)

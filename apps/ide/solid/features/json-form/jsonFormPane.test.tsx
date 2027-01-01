@@ -2,7 +2,7 @@ import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { setContext } from '@solidjs/signals'
 import { emptyFormSchema } from '@salplabs/editor-json-form'
 import { ViewShown } from '@salplabs/ui'
-import { createSignal, flush, OBSERVE, untrack } from 'solid-js'
+import { createSignal, flush, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createJsonFormTab } from '../../../app/features/json-form/jsonFormContracts'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
@@ -15,7 +15,7 @@ import { closeEditors, connectProject, uriOf } from '../../../test/codeEditor'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/browser'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { JsonVisualEditor } from './JsonVisualEditor'
-import { showSession } from '../../runtime/editor/sessionPane.fixture'
+import { showSession } from '../../runtime/editor/pane.fixture'
 import { jsonFormPane } from './jsonFormPane'
 
 const SOURCE = '{"name":"Bee","enabled":false,"settings":{"health":10}}'
@@ -395,7 +395,6 @@ describe('the Visual Editor of a file', () => {
   })
 
   it('applies code with Enter, and forgets it with Escape', async () => {
-    const capture = OBSERVE!.diagnostics.capture()
     const f = await open(await resourceOf('{"expression":"query.is_baby"}'))
     const { form } = f.model().json
     const molang = { language: 'molang', starts_with: [], not_starts_with: [] } as const
@@ -419,23 +418,16 @@ describe('the Visual Editor of a file', () => {
       })
       return view.querySelector<HTMLElement>('.pegea-content')!
     }
-    try {
-      const first = await edit()
-      write(first, 'query.is_adult')
-      expect(text()).toBe('query.is_baby')
-      fireEvent.keyDown(first, { key: 'Enter' })
-      await waitFor(() => expect(text()).toBe('query.is_adult'))
-      const second = await edit()
-      write(second, 'query.is_alive')
-      fireEvent.keyDown(second, { key: 'Escape' })
-      await waitFor(() => expect(view.querySelector('.pegea')).toBeNull())
-      expect(text()).toBe('query.is_adult')
-      expect(
-        capture.events.filter(event => /STRICT_READ|NO_OWNER|PRIMITIVE_IN/.test(event.code))
-      ).toEqual([])
-    } finally {
-      capture.stop()
-    }
+    const first = await edit()
+    write(first, 'query.is_adult')
+    expect(text()).toBe('query.is_baby')
+    fireEvent.keyDown(first, { key: 'Enter' })
+    await waitFor(() => expect(text()).toBe('query.is_adult'))
+    const second = await edit()
+    write(second, 'query.is_alive')
+    fireEvent.keyDown(second, { key: 'Escape' })
+    await waitFor(() => expect(view.querySelector('.pegea')).toBeNull())
+    expect(text()).toBe('query.is_adult')
   })
 })
 

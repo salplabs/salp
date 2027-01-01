@@ -44,20 +44,21 @@ export function jsonFormPane(pane: SessionPane<IdeJsonFormTab>): PaneContent<Jso
       })
       createEffect(
         () => ({ ...pane.context(), isShown: isShown() }),
-        ({ isShown, readonly, lspConnection, lspClient, lspUri }) => {
-          if (!isShown) {
-            // This stores the state once more. A paused form doesn't follow the file, so later its
-            // rows can stand for other entries.
-            stopSaving?.()
-            stopSaving = undefined
-            return form.pause()
-          }
-          form.resume()
-          // Moving around in the form saves nothing. Whoever stores the tab asks for its state.
-          stopSaving ??= session.connectViewState?.(readState)
-          form.setReadonly(readonly)
-          form.connect({ connection: lspConnection, client: lspClient, uri: lspUri })
-        }
+        ({ isShown, readonly, lspConnection, lspClient, lspUri }) =>
+          untrack(() => {
+            if (!isShown) {
+              // This stores the state once more. A paused form doesn't follow the file, so later its
+              // rows can stand for other entries.
+              stopSaving?.()
+              stopSaving = undefined
+              return form.pause()
+            }
+            form.resume()
+            // Moving around in the form saves nothing. Whoever stores the tab asks for its state.
+            stopSaving ??= session.connectViewState?.(readState)
+            form.setReadonly(readonly)
+            form.connect({ connection: lspConnection, client: lspClient, uri: lspUri })
+          })
       )
       return form
     }

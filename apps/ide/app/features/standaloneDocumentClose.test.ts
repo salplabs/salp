@@ -14,7 +14,7 @@ vi.mock('~/composables/useToast', () => ({ useToast: () => ({ add: toastAdd }) }
 afterEach(async () => {
   for (const fixture of fixtures.splice(0)) {
     fixture.scope.dispose()
-    await fixture.documents.clear()
+    await fixture.documents.disposeActivation()
   }
   vi.unstubAllGlobals()
   toastAdd.mockClear()
@@ -174,7 +174,7 @@ describe('standalone unsaved file close', () => {
       const closing = decision === 'save' ? f.closing.answer('save') : f.closing.answer('discard')
       await vi.waitFor(() => expect(persist).toHaveBeenCalledOnce())
       // The operation must capture controller generation, not only project or tab identity.
-      f.documents.controller.reset()
+      f.documents.startProject(null)
       finish(true)
       await closing
       expect(f.closeFile).not.toHaveBeenCalled()

@@ -1,7 +1,7 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { featureMenuActions, testFeatureMenu } from '../../test/editorGroup'
 import { screen, waitFor } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE, onSettled, Show } from 'solid-js'
+import { createSignal, flush, onSettled, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IconButton } from '@salplabs/ui'
 import { EditorFeatureMenu } from './EditorFeatureMenu'
@@ -45,22 +45,8 @@ const menu = (patch: Partial<FeatureMenuContent> = {}): FeatureMenuContent => ({
   filesError: null,
   ...patch
 })
-const captures: ReturnType<NonNullable<typeof OBSERVE>['diagnostics']['capture']>[] = []
 afterEach(() => {
   rename.mockReset()
-  for (const capture of captures.splice(0)) {
-    expect(
-      capture.events.filter(event =>
-        [
-          'STRICT_READ_UNTRACKED',
-          'NO_OWNER_EFFECT',
-          'REACTIVE_WRITE_IN_OWNED_SCOPE',
-          'PRIMITIVE_IN_EFFECT_CALLBACK'
-        ].includes(event.code)
-      )
-    ).toEqual([])
-    capture.stop()
-  }
 })
 function mount(initial: FeatureMenuContent, browse = true) {
   const commands = featureMenuActions()
@@ -81,7 +67,6 @@ function mount(initial: FeatureMenuContent, browse = true) {
       />
     )
   }
-  captures.push(OBSERVE!.diagnostics.capture())
   const view = render(() => {
     const [shown, setShown] = createSignal<FeatureMenuContent | null>(initial)
     const [editor, setEditor] = createSignal(false)

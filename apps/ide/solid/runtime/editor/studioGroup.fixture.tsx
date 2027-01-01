@@ -7,7 +7,6 @@ import { OBSERVE } from 'solid-js'
 import { whenSettled } from '~/runtime/settled'
 import { PreviewAssetStore } from '~/shared/preview/assetStore'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
-import type { EditorPane } from '~/workbench/editor/editorPane'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { useTabSession } from '~/workbench/editor/useTabSession'
@@ -15,7 +14,7 @@ import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { FeatureEditorPane } from '../../editor/FeatureEditorPane'
 import { createKeptStudios } from './keptStudios'
-import { createGroupPanes, type GroupStudio } from './groupPanes'
+import { createGroupPanes } from './groupPanes'
 
 type Content = string | Uint8Array<ArrayBuffer>
 
@@ -103,17 +102,14 @@ export function openGroup(
   const [tab, setTab] = createSignal<IdeTab | null>(null)
   const [tabs, setTabs] = createSignal<readonly IdeTab[]>([])
   let open: readonly IdeTab[] = []
-  const [pane, setPane] = createSignal<EditorPane | null>(null, { ownedWrite: true })
-  const [studios, showStudios] = createSignal<readonly GroupStudio[]>([])
   const states: unknown[] = []
-  const { shown: active, hiddenNow } = createRoot(dispose => {
+  const { shared, studios, shown, hiddenNow } = createRoot(dispose => {
     stops.push(dispose)
     return createGroupPanes({
       get tab() {
         return tab()
       },
       session: useTabSession(tab, tabHost, tab => open.find(({ id }) => id === tab.id) ?? null),
-      focused: true,
       services: {
         readonly: false,
         fontSize: 13,
@@ -124,20 +120,15 @@ export function openGroup(
       actions: { state: {}, emit: event => void states.push(event) },
       tabHost,
       tabIds: () => tabs().map(tab => tab.id),
-      tabsNow: () => open,
       isCurrentTab: candidate => candidate === tab(),
-      isOpenTab: candidate => open.includes(candidate),
-      keptStudios,
-      binding: {
-        elements: () => null,
-        showPane: value => void setPane(value),
-        showCode() {},
-        showStudios: value => void showStudios(value)
-      }
+      openTabNow: id => open.find(tab => tab.id === id),
+      keptStudios
     })
   })
   const target = document.body.appendChild(document.createElement('div'))
-  const view = render(() => <FeatureEditorPane group={{ pane, studios }} target={target} />)
+  const view = render(() => (
+    <FeatureEditorPane group={{ pane: shared.pane, studios }} target={target} />
+  ))
   stops.push(
     () => void workspace.disposeActivation(),
     view.unmount,
@@ -154,7 +145,7 @@ export function openGroup(
     disk,
     registry,
     tabHost,
-    active,
+    shown,
     hiddenNow,
     requests,
     studios,

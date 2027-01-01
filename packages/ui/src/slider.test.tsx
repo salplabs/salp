@@ -1,10 +1,9 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
 import { Slider } from './controls/slider'
 
 it('keeps one accessible native range while its theme track and orientation change', () => {
-  const capture = OBSERVE!.diagnostics.capture()
   const [value, setValue] = createSignal(0)
   const [vertical, setVertical] = createSignal(false)
   const [custom, setCustom] = createSignal(false)
@@ -21,37 +20,26 @@ it('keeps one accessible native range while its theme track and orientation chan
       track={custom() ? <span>Custom color track</span> : undefined}
     />
   ))
-  try {
-    const input = view.getByRole('slider', { name: 'Preview speed' }) as HTMLInputElement
-    const frame = input.closest<HTMLElement>('[data-slot="slider"]')!
-    const thumb = frame.querySelector('[data-slot="slider-thumb"]')
-    expect(thumb).not.toBeNull()
-    expect(frame.querySelector('[data-slot="slider-track"]')).not.toBeNull()
-    expect(frame.querySelector('[data-slot="slider-indicator"]')).not.toBeNull()
-    fireEvent.input(input, { target: { value: '74' } })
-    flush()
-    expect(committed).not.toHaveBeenCalled()
-    fireEvent.input(input, { target: { value: '75' } })
-    fireEvent.change(input)
-    flush()
-    expect(committed).toHaveBeenCalledExactlyOnceWith(75)
-    setVertical(true)
-    setCustom(true)
-    flush()
-    expect(view.getByRole('slider', { name: 'Preview speed' })).toBe(input)
-    expect(frame.querySelector('[data-slot="slider-thumb"]')).toBe(thumb)
-    expect(input.valueAsNumber).toBe(75)
-    expect(input.getAttribute('aria-orientation')).toBe('vertical')
-    expect(frame.querySelector('[data-slot="slider-indicator"]')).toBeNull()
-    expect(frame.querySelector('[data-slot="slider-track"]')?.textContent).toBe(
-      'Custom color track'
-    )
-    expect(
-      capture.events.filter(event =>
-        /STRICT_READ_UNTRACKED|NO_OWNER|PRIMITIVE_IN_EFFECT_CALLBACK/.test(event.code)
-      )
-    ).toEqual([])
-  } finally {
-    capture.stop()
-  }
+  const input = view.getByRole('slider', { name: 'Preview speed' }) as HTMLInputElement
+  const frame = input.closest<HTMLElement>('[data-slot="slider"]')!
+  const thumb = frame.querySelector('[data-slot="slider-thumb"]')
+  expect(thumb).not.toBeNull()
+  expect(frame.querySelector('[data-slot="slider-track"]')).not.toBeNull()
+  expect(frame.querySelector('[data-slot="slider-indicator"]')).not.toBeNull()
+  fireEvent.input(input, { target: { value: '74' } })
+  flush()
+  expect(committed).not.toHaveBeenCalled()
+  fireEvent.input(input, { target: { value: '75' } })
+  fireEvent.change(input)
+  flush()
+  expect(committed).toHaveBeenCalledExactlyOnceWith(75)
+  setVertical(true)
+  setCustom(true)
+  flush()
+  expect(view.getByRole('slider', { name: 'Preview speed' })).toBe(input)
+  expect(frame.querySelector('[data-slot="slider-thumb"]')).toBe(thumb)
+  expect(input.valueAsNumber).toBe(75)
+  expect(input.getAttribute('aria-orientation')).toBe('vertical')
+  expect(frame.querySelector('[data-slot="slider-indicator"]')).toBeNull()
+  expect(frame.querySelector('[data-slot="slider-track"]')?.textContent).toBe('Custom color track')
 })

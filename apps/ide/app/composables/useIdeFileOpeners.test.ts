@@ -87,7 +87,7 @@ it.each([
         : openers.openExplorerFile('BP/test.probe')
     await loading
     if (change === 'project') project.select(() => ({ id: 'replacement' }))
-    else await documents.clear()
+    else await documents.disposeActivation()
     finish()
     await opening
     expect(open).not.toHaveBeenCalled()
@@ -126,7 +126,7 @@ it.each([
     await vi.waitFor(() => expect(kind === 'text' ? readText : readBytes).toHaveBeenCalled())
     if (change === 'project')
       project.select(() => ({ id: 'replacement', fs: { readText, readBytes } }))
-    else await documents.clear()
+    else await documents.disposeActivation()
     finish()
     await pending
     expect(opened).not.toHaveBeenCalled()

@@ -84,7 +84,7 @@ function DialogLayer(own: { dialog: DialogProps; open: () => boolean }) {
     // Focus that moved on since then stays where it is.
     const active = document.activeElement
     if (active && active !== document.body && !element.contains(active)) return
-    const target = props.returnFocus?.() ?? opener
+    const target = untrack(() => props.returnFocus?.()) ?? opener
     if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true })
   }
   const dismiss = (reason: string) => {

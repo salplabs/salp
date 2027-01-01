@@ -1,3 +1,4 @@
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { savesText } from '../../test/savedFiles'
 // @vitest-environment jsdom
 import { createProjectLifetime } from '~/utils/projectOperation'
@@ -58,9 +59,9 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
     locationKey: '/projects/demo',
     fs,
     session: { applyChanges: vi.fn(async () => ({ revision: 1 })) }
-  }
+  } as unknown as OpenedProject
   const project = createTestProjectWorkspace(hasProject ? opened : null)
-  if (hasProject) documents.controller.bindAuthoredProject(opened)
+  if (hasProject) documents.startProject(opened)
   const files = createOpenedFileStore()
   const workspace = {
     ...project,
@@ -174,15 +175,15 @@ it.each(['before restore', 'during restore'])(
     const ready = Promise.withResolvers<undefined>()
     const f = setup(false, ready.promise)
     const restored = { ...f.opened, id: 'restored' }
-    if (timing === 'during restore') f.documents.controller.reset()
+    if (timing === 'during restore') f.documents.startProject(null)
     const input = file('launched.json')
     const onLaunch = vi.mocked(listenFileLaunch).mock.calls[0]![0]
     const delivering = Promise.resolve(onLaunch([input]))
     await flushPromises()
     expect(f.open).not.toHaveBeenCalled()
     expect(f.files.count()).toBe(0)
-    f.documents.controller.reset()
-    f.documents.controller.bindAuthoredProject(restored)
+    f.documents.startProject(null)
+    f.documents.startProject(restored)
     f.workspace.select(() => restored)
     ready.resolve(undefined)
     await delivering
@@ -323,8 +324,8 @@ it('silently cancels an in-flight import after switching projects', async () => 
   await vi.waitFor(() => expect(input.read).toHaveBeenCalledOnce())
   const next = { ...f.opened, id: 'other' }
   f.workspace.select(() => next)
-  f.documents.controller.reset()
-  f.documents.controller.bindAuthoredProject(next)
+  f.documents.startProject(null)
+  f.documents.startProject(next)
   reading.resolve(new TextEncoder().encode('{}'))
   await pending
   expect(f.fs.writeBytes).not.toHaveBeenCalled()
@@ -452,12 +453,11 @@ it.each(['project switch', 'activation reset'])(
     if (reason === 'project switch') {
       const next = { ...f.opened, id: 'other' }
       f.workspace.select(() => next)
-      f.documents.controller.reset()
-      f.documents.controller.bindAuthoredProject(next)
+      f.documents.startProject(null)
+      f.documents.startProject(next)
     } else {
-      const clearing = f.documents.clear()
-      f.documents.controller.bindAuthoredProject(f.opened)
-      await clearing
+      await f.documents.disposeActivation()
+      f.documents.startProject(f.opened)
     }
     reading.resolve(new TextEncoder().encode('{}'))
     await Promise.all([first, queued])
@@ -477,7 +477,7 @@ it.each(['brproject', 'mcpack', 'mcaddon', 'mctemplate', 'mcworld', 'zip'])(
     const picking = f.intake.pick()
     await flushPromises()
     expect(pickOpenedFiles).toHaveBeenCalledOnce()
-    f.documents.controller.reset()
+    f.documents.startProject(null)
     ready.resolve(undefined)
     await flushPromises()
     picker.resolve([input])
@@ -501,7 +501,7 @@ it.each(['pick', 'pickImport'] as const)(
     const picking = method === 'pick' ? f.intake.pick() : f.intake.pickImport()
     await flushPromises()
     expect(pickOpenedFiles).toHaveBeenCalledOnce()
-    f.documents.controller.reset()
+    f.documents.startProject(null)
     ready.resolve(undefined)
     picker.resolve([input])
     await picking
@@ -519,8 +519,8 @@ it('keeps a deliberate file picker tied to the project that requested it', async
   const picking = f.intake.pickImport('original-project/folder')
   const next = { ...f.opened, id: 'other' }
   f.workspace.select(() => next)
-  f.documents.controller.reset()
-  f.documents.controller.bindAuthoredProject(next)
+  f.documents.startProject(null)
+  f.documents.startProject(next)
   const input = file('picked.json')
   picker.resolve([input])
   await picking
@@ -536,8 +536,8 @@ it('keeps a deliberate import when restore rebinds the same project during the p
   const input = file('picked.json', '{"minecraft:entity": {}}')
   const picking = f.intake.pickImport('original-project/folder')
   await flushPromises()
-  f.documents.controller.reset()
-  f.documents.controller.bindAuthoredProject(f.opened)
+  f.documents.startProject(null)
+  f.documents.startProject(f.opened)
   ready.resolve(undefined)
   picker.resolve([input])
   await picking
@@ -550,8 +550,8 @@ it('continues a batch across its own successful archive activations', async () =
   for (const id of ['first-import', 'second-import']) {
     f.workspace.importArchive.mockImplementationOnce(async () => {
       const next = { ...f.opened, id }
-      f.documents.controller.reset()
-      f.documents.controller.bindAuthoredProject(next)
+      f.documents.startProject(null)
+      f.documents.startProject(next)
       f.workspace.select(() => next)
       return next
     })
@@ -575,8 +575,8 @@ it('does not adopt an unrelated project when an archive activation is superseded
   await vi.waitFor(() => expect(f.workspace.importArchive).toHaveBeenCalledOnce())
   const next = { ...f.opened, id: 'unrelated' }
   f.workspace.select(() => next)
-  f.documents.controller.reset()
-  f.documents.controller.bindAuthoredProject(next)
+  f.documents.startProject(null)
+  f.documents.startProject(next)
   ready.resolve(null)
   await importing
   expect(remaining.read).not.toHaveBeenCalled()
@@ -637,8 +637,8 @@ it('keeps delayed drop handles tied to the project that received the drop', asyn
   surface.dispatchEvent(dropEvent())
   const next = { ...f.opened, id: 'other' }
   f.workspace.select(() => next)
-  f.documents.controller.reset()
-  f.documents.controller.bindAuthoredProject(next)
+  f.documents.startProject(null)
+  f.documents.startProject(next)
   const input = file('late-drop.json')
   handles.resolve([input])
   await flushPromises()

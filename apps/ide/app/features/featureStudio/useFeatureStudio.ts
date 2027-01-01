@@ -9,7 +9,7 @@ import { vanillaPacks } from '~/shared/vanillaPacks'
 import { readVanillaFile, vanillaFeatureGroup } from '~/shared/vanillaSource'
 import type { ProjectFilePublisher } from '~/utils/projectFiles'
 import { Cell } from '~/utils/cell'
-import type { useIdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
 import type {
   CreatedFeature,
@@ -24,12 +24,11 @@ import { createLateFeaturePlanner } from './lateFeaturePlanner'
 /** An Explorer duplicate; `name` is absent for kinds without a display name. */
 export type FeatureDuplicate = { identifier: string; name?: string; copyLinkedFiles: boolean }
 
-type Documents = ReturnType<typeof useIdeDocuments>
 type Workspace = ReturnType<typeof useProjectWorkspace>
 
 export type FeatureStudioOptions = {
   workspace: Workspace
-  documents: Documents
+  documents: IdeDocuments
   publisher: ProjectFilePublisher
   packRoots: Accessor<Record<string, string>>
   projectNamespace: Accessor<string | null>

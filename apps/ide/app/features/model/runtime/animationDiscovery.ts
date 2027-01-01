@@ -114,8 +114,6 @@ export function createAnimationDiscovery(bindings: Context) {
     const operation =
       source.context?.captureOperation?.(isCurrent) ??
       captureOwnedOperation({
-        owner: source.context ?? bindings,
-        generation: 0,
         isCurrent
       })
     operations.set(kind, operation)

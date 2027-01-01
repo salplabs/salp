@@ -1,5 +1,5 @@
 import type { EditorActionAdapter, EditorSession } from '~/workbench/editor/editorDefinitions'
-import type { EditorPaneHandle, EditorToolbarSelect } from '~/workbench/editor/editorRegistry'
+import type { EditorToolbarSelect, PaneCommands } from '~/workbench/editor/editorRegistry'
 import type { ModelPreviewSelection } from './types'
 import {
   createRuntimeLocalActionGroups,
@@ -37,7 +37,7 @@ export const modelPreviewActionAdapter: EditorActionAdapter<ModelPreviewSelectio
 /** Shared viewer composition reuses Model selectors without teaching the shell their meaning. */
 export function modelPreviewControls(
   session: EditorSession,
-  pane: EditorPaneHandle | null
+  pane: PaneCommands
 ): EditorToolbarSelect[] {
   const selection = modelPreviewActionAdapter.getState(session.viewState)
   if (!selection) return []
@@ -48,7 +48,7 @@ export function modelPreviewControls(
       label: 'Geometry',
       value: selection.selectedGeometry,
       items: selection.geometries.map(value => ({ label: value, value })),
-      select: value => pane?.capabilities?.model?.selectGeometry?.(value)
+      select: value => pane()?.capabilities?.model?.selectGeometry?.(value)
     })
   if (selection.textures.length > 1)
     controls.push({
@@ -56,7 +56,7 @@ export function modelPreviewControls(
       label: 'Texture',
       value: selection.selectedTexture,
       items: selection.textures.map(value => ({ label: value.split('/').pop() ?? value, value })),
-      select: value => pane?.capabilities?.model?.selectTexture?.(value)
+      select: value => pane()?.capabilities?.model?.selectTexture?.(value)
     })
   return controls
 }

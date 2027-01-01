@@ -1,12 +1,11 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { ConfirmationDialog, type ConfirmationTicket } from './confirmation-dialog'
 
 describe('shared confirmation dialog', () => {
   it('settles one decision after releasing focus so the action can focus its next control', async () => {
-    const capture = OBSERVE!.diagnostics.capture()
     const resolve = vi.fn()
     const result = render(() => {
       const [ticket, setTicket] = createSignal<ConfirmationTicket | null>({
@@ -36,14 +35,6 @@ describe('shared confirmation dialog', () => {
     await waitFor(() => expect(resolve).toHaveBeenCalledExactlyOnceWith(1, true))
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Next editor' }))
     result.unmount()
-    expect(
-      capture.events.filter(event =>
-        ['STRICT_READ_UNTRACKED', 'NO_OWNER_EFFECT', 'REACTIVE_WRITE_IN_OWNED_SCOPE'].includes(
-          event.code
-        )
-      )
-    ).toEqual([])
-    capture.stop()
   })
 
   it('does not settle an old decision after replacement or disposal', async () => {

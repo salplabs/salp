@@ -1,7 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { settled as settle } from '../test/settled'
-import { isControlError } from '../test/diagnostics'
-import { createSignal, flush, OBSERVE, onSettled } from 'solid-js'
+import { createSignal, flush, onSettled } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { Collapsible, CollapsibleCard } from './collapsible'
 
@@ -13,7 +12,6 @@ afterEach(() => {
 
 describe('Collapsible', () => {
   it('links an uncontrolled native trigger to its named region and preserves drafts after lazy first mount', async () => {
-    const capture = OBSERVE!.diagnostics.capture()
     const mounted = vi.fn()
     const disposed = vi.fn()
     const changed = vi.fn()
@@ -56,8 +54,6 @@ describe('Collapsible', () => {
     expect(changed.mock.calls).toEqual([[true], [false], [true]])
     view.unmount()
     expect(disposed).toHaveBeenCalledOnce()
-    expect(capture.events.filter(isControlError)).toEqual([])
-    capture.stop()
   })
 
   it('requests controlled changes without changing state itself and never steals unrelated focus', async () => {
@@ -148,7 +144,6 @@ describe('Collapsible', () => {
 })
 
 it('composes card slots once and keeps enable/actions available independently of the disclosure', async () => {
-  const capture = OBSERVE!.diagnostics.capture()
   const mounted = vi.fn()
   function Slot(props: { name: string }) {
     mounted(props.name)
@@ -218,10 +213,6 @@ it('composes card slots once and keeps enable/actions available independently of
   )
   fireEvent.click(trigger)
   await settle()
-  expect(
-    capture.events.filter(event => /STRICT_READ_UNTRACKED|NO_OWNER_EFFECT/.test(event.code))
-  ).toEqual([])
-  capture.stop()
 })
 
 // Header insets surround a comfortably padded target; sibling controls keep

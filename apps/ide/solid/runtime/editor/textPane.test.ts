@@ -8,7 +8,7 @@ import type { EditorSession } from '../../../app/workbench/editor/editorDefiniti
 import type { CodeEditorHost } from '../../../app/workbench/codeEditor/types'
 import type { EditorPane } from '~/workbench/editor/editorPane'
 import { followChanges } from '../../testState'
-import { showSession } from './sessionPane.fixture'
+import { showSession } from './pane.fixture'
 import { textPane } from './textPane'
 
 const sessionOf = (path: string, resources: EditorSession['resources'] = []) =>
@@ -17,15 +17,13 @@ const showText = (session: EditorSession, options?: Parameters<typeof showSessio
   showSession({ createText: pane => textPane(pane) }, session, options)
 
 it('follows its file, and lets go of the editor when the group shows another tab', async () => {
-  const showCode = vi.fn()
   const released = vi.fn()
   const resource = createDocumentResource({ identity: 'text', initialSource: 'before' })
   await resource.flush()
   const session = sessionOf('text.txt', [resource])
   const other = sessionOf('other.txt', [resource])
   const shown = showText(session, {
-    services: () => ({ readonly: resource.read().source === 'after' }),
-    showCode
+    services: () => ({ readonly: resource.read().source === 'after' })
   })
   const seen: EditorPane[] = []
   shown.run(() =>
@@ -33,6 +31,8 @@ it('follows its file, and lets go of the editor when the group shows another tab
       if (pane) seen.push(pane)
     })
   )
+  const codes: unknown[] = []
+  shown.run(() => createEffect(shown.code, code => void codes.push(code)))
   try {
     await whenSettled()
     const first = untrack(shown.pane)
@@ -59,17 +59,18 @@ it('follows its file, and lets go of the editor when the group shows another tab
     expect(editor.subscribe).toHaveBeenCalledOnce()
     await whenSettled()
     expect(released).toHaveBeenCalledOnce()
-    expect(showCode).toHaveBeenLastCalledWith(null)
-    const calls = showCode.mock.calls.length
+    expect(codes.at(-1)).toBeNull()
+    const count = codes.length
     expect(untrack(shown.handle)).toBeNull()
     detach()
-    expect(showCode).toHaveBeenCalledTimes(calls)
+    await whenSettled()
+    expect(codes).toHaveLength(count)
     const next = untrack(shown.pane)
     if (next?.type !== 'text') throw new Error('Expected the other text')
     next.connect(editor)()
     await whenSettled()
     expect(untrack(shown.handle)).toBeNull()
-    expect(showCode).toHaveBeenLastCalledWith(null)
+    expect(codes.at(-1)).toBeNull()
   } finally {
     shown.dispose()
     resource.dispose()

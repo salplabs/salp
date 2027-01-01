@@ -26,7 +26,7 @@ export function flowPane(pane: SessionPane<IdeFlowTab>): PaneContent<FlowPaneMod
       })
       pane.connect(flow.handle)
       onCleanup(() => {
-        void flow.flush().catch(() => undefined)
+        void flow.files.flush().catch(() => undefined)
         flow.dispose()
       })
       createEffect(pane.context, ({ readonly, lspConnection, lspClient, lspUri }) => {

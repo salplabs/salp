@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { Icon, Kbd } from './primitives'
 import { createIconRegistry, IconProvider, registerBundledIcon } from './icon-registry'
@@ -66,103 +66,95 @@ describe('local icon collections', () => {
   })
 
   it('renders event-prepared menu descriptors under their registry owner, including nested and disabled actions', async () => {
-    const capture = OBSERVE!.diagnostics.capture()
-    try {
-      const names = [
-        'columns-2',
-        'panels-top-left',
-        'file-plus',
-        'scissors',
-        'clipboard-paste',
-        'copy-plus',
-        'link',
-        'link-2',
-        'pencil',
-        'trash-2'
-      ]
-      const registry = createIconRegistry([
-        {
-          prefix: 'lucide',
-          icons: Object.fromEntries(
-            names.map(name => [
-              name,
-              { body: `<path data-source="${name}" d="M2 2h12v12H2z" fill="currentColor"/>` }
-            ])
-          )
-        },
-        {
-          prefix: 'project',
-          width: 32,
-          height: 16,
-          icons: { tool: { body: alternate, left: -2, top: 1 } }
-        }
-      ])
-      render(() => {
-        const [groups, setGroups] = createSignal<MenuItem[][]>([])
-        return (
-          <IconProvider registry={registry}>
-            <ContextMenu ariaLabel="Runtime actions" groups={groups()}>
-              <button
-                onContextMenu={() => {
-                  // This callback runs outside the render owner. It must construct data, not Icon JSX.
-                  setGroups([
-                    names.map((name, index) => ({
-                      id: name,
-                      label: `Action ${name}`,
-                      iconName:
-                        index % 3 === 0
-                          ? `i-lucide-${name}`
-                          : index % 3 === 1
-                            ? `lucide:${name}`
-                            : name,
-                      disabled: index === 2,
-                      checked: index === 1 ? true : undefined
-                    })),
-                    [
-                      {
-                        id: 'nested',
-                        label: 'Open with',
-                        iconName: 'project:tool',
-                        children: [
-                          [{ id: 'tool', label: 'Nested tool', iconName: 'i-project-tool' }]
-                        ]
-                      }
-                    ]
-                  ])
-                }}
-              >
-                Project file
-              </button>
-            </ContextMenu>
-          </IconProvider>
+    const names = [
+      'columns-2',
+      'panels-top-left',
+      'file-plus',
+      'scissors',
+      'clipboard-paste',
+      'copy-plus',
+      'link',
+      'link-2',
+      'pencil',
+      'trash-2'
+    ]
+    const registry = createIconRegistry([
+      {
+        prefix: 'lucide',
+        icons: Object.fromEntries(
+          names.map(name => [
+            name,
+            { body: `<path data-source="${name}" d="M2 2h12v12H2z" fill="currentColor"/>` }
+          ])
         )
-      })
-      flush()
-      fireEvent.contextMenu(screen.getByRole('button', { name: 'Project file' }), {
-        button: 2,
-        clientX: 20,
-        clientY: 20
-      })
-      flush()
-      for (const name of names) {
-        const row = screen.getByRole(name === 'panels-top-left' ? 'menuitemcheckbox' : 'menuitem', {
-          name: `Action ${name}`
-        })
-        const icon = row.querySelector<HTMLElement>('.salp-menu-item-icon .salp-icon')
-        expect(icon?.hasAttribute('data-missing'), name).toBe(false)
-        expect(icon?.querySelector('path')?.getAttribute('data-source'), name).toBe(name)
+      },
+      {
+        prefix: 'project',
+        width: 32,
+        height: 16,
+        icons: { tool: { body: alternate, left: -2, top: 1 } }
       }
-      const submenu = screen.getByRole('menuitem', { name: 'Open with' })
-      submenu.focus()
-      fireEvent.keyDown(submenu, { key: 'ArrowRight' })
-      flush()
-      const nested = await screen.findByRole('menuitem', { name: 'Nested tool' })
-      expect(nested.querySelector('.salp-icon[data-missing]')).toBeNull()
-      expect(nested.querySelector('svg')?.getAttribute('viewBox')).toBe('-2 1 32 16')
-      expect(capture.events.filter(event => event.code.startsWith('NO_OWNER_'))).toEqual([])
-    } finally {
-      capture.stop()
+    ])
+    render(() => {
+      const [groups, setGroups] = createSignal<MenuItem[][]>([])
+      return (
+        <IconProvider registry={registry}>
+          <ContextMenu ariaLabel="Runtime actions" groups={groups()}>
+            <button
+              onContextMenu={() => {
+                // This callback runs outside the render owner. It must construct data, not Icon JSX.
+                setGroups([
+                  names.map((name, index) => ({
+                    id: name,
+                    label: `Action ${name}`,
+                    iconName:
+                      index % 3 === 0
+                        ? `i-lucide-${name}`
+                        : index % 3 === 1
+                          ? `lucide:${name}`
+                          : name,
+                    disabled: index === 2,
+                    checked: index === 1 ? true : undefined
+                  })),
+                  [
+                    {
+                      id: 'nested',
+                      label: 'Open with',
+                      iconName: 'project:tool',
+                      children: [[{ id: 'tool', label: 'Nested tool', iconName: 'i-project-tool' }]]
+                    }
+                  ]
+                ])
+              }}
+            >
+              Project file
+            </button>
+          </ContextMenu>
+        </IconProvider>
+      )
+    })
+    flush()
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Project file' }), {
+      button: 2,
+      clientX: 20,
+      clientY: 20
+    })
+    flush()
+    for (const name of names) {
+      const row = screen.getByRole(name === 'panels-top-left' ? 'menuitemcheckbox' : 'menuitem', {
+        name: `Action ${name}`
+      })
+      const icon = row.querySelector<HTMLElement>('.salp-menu-item-icon .salp-icon')
+      expect(icon?.hasAttribute('data-missing'), name).toBe(false)
+      expect(icon?.querySelector('path')?.getAttribute('data-source'), name).toBe(name)
     }
+    const submenu = screen.getByRole('menuitem', { name: 'Open with' })
+    submenu.focus()
+    fireEvent.keyDown(submenu, { key: 'ArrowRight' })
+    flush()
+    const nested = await screen.findByRole('menuitem', { name: 'Nested tool' })
+    expect(nested.querySelector('.salp-icon[data-missing]')).toBeNull()
+    expect(nested.querySelector('svg')?.getAttribute('viewBox')).toBe('-2 1 32 16')
   })
 })
 

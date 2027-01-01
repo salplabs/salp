@@ -42,7 +42,7 @@ it.each([createDialogueTab, createJsonFormTab, createFlowTab])(
     expect(host.get(visual.tab.id)).toBeUndefined()
     workspace.closeTab(visual.tab.id)
     expect(workspace.getResource(text.active.path)).toBeUndefined()
-    await workspace.clear()
+    await workspace.disposeActivation()
   }
 )
 
@@ -69,7 +69,7 @@ it.each([createModelEditTab, createParticleEditTab])(
     workspace.closeTab(studio.tab.id)
     expect(workspace.getResource(source.active.path)).toBeUndefined()
     expect(host.resources.list()).toEqual([])
-    await workspace.clear()
+    await workspace.disposeActivation()
   }
 )
 
@@ -114,7 +114,7 @@ it.each(['model-edit', 'image'] as const)(
     expect(host.get(studio.tab.id)).toBeUndefined()
     workspace.closeTab(studio.tab.id)
     expect(workspace.getResource(secondary.active.path)).toBeUndefined()
-    await workspace.clear()
+    await workspace.disposeActivation()
   }
 )
 
@@ -130,7 +130,7 @@ it('pins a cold studio against preview replacement when its shared source become
   expect(studio.tab.preview).toBe(false)
   expect(workspace.getResource(source.path)).toBe(resource)
   expect(host.get(studio.tab.id)).toBeUndefined()
-  await workspace.clear()
+  await workspace.disposeActivation()
 })
 
 it('does not retire an independent dirty background source when a read-only preview closes', async () => {
@@ -142,5 +142,5 @@ it('does not retire an independent dirty background source when a read-only prev
   workspace.closeTab(preview.tab.id)
   expect(workspace.getResource(document.path)).toBe(resource)
   expect(resource.source.value).toBe('{"changed":true}')
-  await workspace.clear()
+  await workspace.disposeActivation()
 })

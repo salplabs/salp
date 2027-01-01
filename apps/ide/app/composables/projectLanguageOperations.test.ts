@@ -162,7 +162,7 @@ it('asks before quitting with a closed draft, then releases it on project switch
     guard.requestNow()!.resolve('cancel')
     expect(await quitting).toBe(false)
     expect(dispose).not.toHaveBeenCalled()
-    await documents.disposeActivation({ id: 'next', fs: {} })
+    await documents.disposeActivation()
     expect(dispose).toHaveBeenCalledOnce()
     expect(documents.resources.list()).toEqual([])
     expect(documents.hasUnsavedChangesNow()).toBe(false)

@@ -576,7 +576,7 @@ it.each(['project', 'controller'] as const)(
     const pending = f.commands.duplicate(file('a.json'))
     await vi.waitFor(() => expect(f.fs.copy).toHaveBeenCalledOnce())
     if (replacement === 'project') f.project.select(() => ({ ...f.opened }))
-    else f.controller.reset()
+    else f.controller.end()
     copy.resolve(undefined)
     await pending
     expect(f.notify).not.toHaveBeenCalled()
@@ -625,7 +625,7 @@ it('awaits an admitted deletion and reports its actual failure after retirement 
       finished = true
     })
     expect(f.applied).toHaveBeenCalledOnce()
-    f.controller.reset()
+    f.controller.end()
     f.project.select(() => ({ ...f.opened }))
     await whenSettled()
     await new Promise(resolve => setTimeout(resolve, 0))
@@ -711,7 +711,7 @@ it.each(['rename', 'move', 'paste'] as const)(
       finished = true
     })
     await vi.waitFor(() => expect(f.applied).toHaveBeenCalledOnce())
-    f.controller.reset()
+    f.controller.end()
     f.project.select(() => ({ ...f.opened }))
     await whenSettled()
     await new Promise(resolve => setTimeout(resolve, 0))

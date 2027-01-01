@@ -200,6 +200,50 @@ it('closes Settings before navigating to server worlds', async () => {
   }
 })
 
+it.each(['on its page', 'in search results'])(
+  'keeps a control and its focus while its setting changes %s',
+  async place => {
+    const [value, setValue] = createSignal('Example')
+    const field = (): SettingsField => ({
+      id: 'name',
+      section: 'editor',
+      kind: 'text',
+      label: 'Display name',
+      value: value(),
+      default: 'Example'
+    })
+    const settings = testSettings(
+      () => ({
+        initialSection: 'editor',
+        sections: [{ id: 'editor', label: 'Editor' }],
+        fields: [field()]
+      }),
+      { change: (_id: string, next: unknown) => void setValue(next as string) }
+    )
+    const view = render(() => <SettingsWindow settings={settings} />)
+    try {
+      flush()
+      if (place === 'in search results') {
+        fireEvent.input(screen.getByRole('textbox', { name: 'Search settings…' }), {
+          target: { value: 'display' }
+        })
+        flush()
+      }
+      const name = screen.getByRole('textbox', { name: 'Display name' })
+      name.focus()
+      fireEvent.input(name, { target: { value: 'Renamed' } })
+      flush()
+      expect(document.activeElement).toBe(name)
+      setValue('Changed elsewhere')
+      flush()
+      expect(name).toHaveProperty('value', 'Changed elsewhere')
+      expect(name.isConnected).toBe(true)
+    } finally {
+      view.unmount()
+    }
+  }
+)
+
 it('searches every page, shows live controls in results and reveals bespoke settings on their page', async () => {
   const preference = vi.fn()
   const fields: SettingsField[] = [

@@ -11,12 +11,12 @@ export function FlowOverlay(props: {
 }) {
   const { pane } = props
   let overlay!: HTMLDivElement
-  onCleanup(() => pane.releaseOverlay(overlay))
+  onCleanup(() => pane.overlays.release(overlay))
   return (
     <div
       ref={element => {
         overlay = element
-        pane.bindOverlay(element)
+        pane.overlays.bind(element)
       }}
       role="dialog"
       aria-label={props.label}
@@ -26,7 +26,7 @@ export function FlowOverlay(props: {
         event.stopPropagation()
         if (event.key !== 'Escape' || event.defaultPrevented) return
         event.preventDefault()
-        pane.close()
+        pane.overlays.close()
       }}
     >
       {props.children}

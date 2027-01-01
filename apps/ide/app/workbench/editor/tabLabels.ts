@@ -1,12 +1,12 @@
 import { createMemo } from '@solidjs/signals'
-import { isReadonlyResourcePath } from '../resources/resourceAccess'
+import { isReadonlyTab } from '../resources/resourceAccess'
 import type { SerializedTabGroup, TabGroupSection } from './tabGroups'
 import { keepUnchanged } from '~/utils/publication'
 import type { IdeTab } from './ideTabs'
 import { normalizeDocumentPath } from './documentIdentity'
 import { isEditableTab } from './tabHost'
 import { useFeatureTabNavigation } from './useFeatureTabNavigation'
-import type { SalpEditorGroupInput } from './useSalpEditorGroup'
+import type { EditorGroupInput } from './groupInput'
 
 /** Tab icons for editors that aren't text editors and don't set their own icon. */
 const EDITOR_TAB_KIND_ICONS: Partial<Record<IdeTab['kind'], string>> = {
@@ -16,10 +16,10 @@ const EDITOR_TAB_KIND_ICONS: Partial<Record<IdeTab['kind'], string>> = {
 /** Kind labels for tabs that are titled `Kind · name` and don't set a `titlePrefix`. */
 const EDITOR_TAB_KIND_TAGS: Partial<Record<IdeTab['kind'], string>> = { diff: 'Diff' }
 
-export function createTabLabels(props: SalpEditorGroupInput) {
+export function createTabLabels(props: EditorGroupInput) {
   const featureNavigation = useFeatureTabNavigation({
     tabs: () => props.tabs,
-    tabsNow: props.tabsNow,
+    tabsNow: () => props.store.listTabs(),
     groupId: () => props.group.id,
     activeTabId: () => props.group.activeTabId,
     resolveFileIcon: path => props.resolveFileIcon?.(path) ?? fileIcon(path)
@@ -64,7 +64,7 @@ export function createTabLabels(props: SalpEditorGroupInput) {
 
   /** The icon of a tab, from its file type or editor kind. */
   function tabIcon(tab: IdeTab): { name: string; color?: string } {
-    if (tab.readonly || isReadonlyResourcePath(tab.path)) return { name: 'i-lucide-lock-keyhole' }
+    if (isReadonlyTab(tab)) return { name: 'i-lucide-lock-keyhole' }
     if (featureNavigation.available(tab)) {
       const { icon, color } =
         featureNavigation.appearance(tab) ?? fileIcon(featureNavigation.path(tab))

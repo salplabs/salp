@@ -29,7 +29,8 @@ export function createSessionState(context: SessionContext): WorkbenchState {
   const { session, commandBar, explorer, workflows, panels, editorWorkspace, savedPlan, safely } =
     context
   const { shell, library, layout, sidebarLayout, editor, status, output } = session
-  const project = createMemo(() => library.workspace.project())
+  // Without a memo, because a renamed project is still the same object.
+  const project = () => library.workspace.project()
   const projectInfo = createMemo(() => {
     const current = project()
     return current

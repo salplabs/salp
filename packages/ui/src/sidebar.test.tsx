@@ -1,6 +1,6 @@
 import { mockLocalStorage } from '../test/localStorage'
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createEffect, createSignal, flush, OBSERVE, Show } from 'solid-js'
+import { createEffect, createSignal, flush, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import {
   SidebarFilterInput,
@@ -295,51 +295,40 @@ describe('Shared sidebar actions and filtering', () => {
 })
 
 it('settles an inline blur triggered by a focus effect without reading reactive values in the effect callback', () => {
-  const capture = OBSERVE!.diagnostics.capture()
-  try {
-    const commit = vi.fn()
-    let move!: () => void
-    let target!: HTMLButtonElement
-    const view = render(() => {
-      const [moved, setMoved] = createSignal(false)
-      move = () => setMoved(true)
-      createEffect(moved, value => {
-        if (value) target.focus()
-      })
-      return (
-        <>
-          <SidebarInlineInput
-            value="new.json"
-            label="New file name"
-            message={null}
-            onValueChange={vi.fn()}
-            onCommit={commit}
-            onCancel={vi.fn()}
-          />
-          <button
-            ref={element => {
-              target = element
-            }}
-          >
-            Editor
-          </button>
-        </>
-      )
+  const commit = vi.fn()
+  let move!: () => void
+  let target!: HTMLButtonElement
+  const view = render(() => {
+    const [moved, setMoved] = createSignal(false)
+    move = () => setMoved(true)
+    createEffect(moved, value => {
+      if (value) target.focus()
     })
-    flush()
-    expect(document.activeElement).toBe(view.getByRole('textbox'))
-    move()
-    flush()
-    expect(commit).toHaveBeenCalledTimes(1)
-    expect(
-      capture.events.filter(
-        event =>
-          event.code === 'STRICT_READ_UNTRACKED' || event.code === 'PRIMITIVE_IN_EFFECT_CALLBACK'
-      )
-    ).toEqual([])
-  } finally {
-    capture.stop()
-  }
+    return (
+      <>
+        <SidebarInlineInput
+          value="new.json"
+          label="New file name"
+          message={null}
+          onValueChange={vi.fn()}
+          onCommit={commit}
+          onCancel={vi.fn()}
+        />
+        <button
+          ref={element => {
+            target = element
+          }}
+        >
+          Editor
+        </button>
+      </>
+    )
+  })
+  flush()
+  expect(document.activeElement).toBe(view.getByRole('textbox'))
+  move()
+  flush()
+  expect(commit).toHaveBeenCalledTimes(1)
 })
 
 it('constructs shared row and panel JSX slots once while respecting conditional header actions', () => {

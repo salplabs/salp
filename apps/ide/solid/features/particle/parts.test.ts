@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { createParticleEditTab } from '../../../app/features/particle/particleContracts'
 import type { EditorSession } from '../../../app/workbench/editor/editorDefinitions'
-import { showSession } from '../../runtime/editor/sessionPane.fixture'
+import { showSession } from '../../runtime/editor/pane.fixture'
 import type { DocumentStudioModel } from '../studio/documentStudio'
 import { particleEditParts } from './parts'
 

@@ -59,7 +59,7 @@ describe('EditorResourceRegistry', () => {
         path: 'a.json',
         save: savesWith(save)
       })
-      await independent.load('old', true)
+      await independent.load('old')
       await independent.commit('saved', { allowInvalid: true })
       const saving = store.save([independent])
       await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())

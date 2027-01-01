@@ -128,7 +128,8 @@ export function createVoxelStudio(options: {
 
   const textures = createBlockTextureStore({
     context: options.textureContext,
-    library: () => options.library(),
+    // Icons and textures are drawn again when the library changes, so they take it as it is now.
+    library: () => untrack(options.library),
     libraryReady: options.libraryReady
   })
   const icons: BlockIconCache = createBlockIconCache(textures)

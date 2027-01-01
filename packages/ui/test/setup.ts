@@ -41,3 +41,6 @@ document.head.append(
 )
 
 window.scrollTo = () => {}
+window.scrollBy = () => {}
+// jsdom has no canvas. It returns null as well, but writes an error each time.
+HTMLCanvasElement.prototype.getContext = () => null

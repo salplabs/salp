@@ -8,20 +8,16 @@ import { WorkspaceController } from './workspaceController'
 
 function capture() {
   let current = true
-  const owner = {}
-  const operation = captureOwnedOperation({ owner, generation: 4, isCurrent: () => current })
+  const operation = captureOwnedOperation({ isCurrent: () => current })
   return {
     operation,
-    owner,
     replace() {
       current = false
     }
   }
 }
-it('captures owner/generation and classifies supersession separately from real failures', async () => {
+it('classifies supersession separately from real failures', async () => {
   const f = capture()
-  expect(f.operation.owner).toBe(f.owner)
-  expect(f.operation.generation).toBe(4)
   const disk = new Error('disk read failed')
   await expect(
     f.operation.run(() => {
@@ -91,14 +87,14 @@ function emptyWorkspace() {
   })
 }
 
-it('retires owned work immediately on activation reset even if its transport never settles', async () => {
+it('retires owned work immediately when its project ends even if its transport never settles', async () => {
   const workspace = emptyWorkspace()
   const operation = workspace.captureOperation()
   const cleanup = vi.fn()
   operation.own(cleanup)
   const read = operation.run(() => new Promise<string>(() => {}))
   const rejected = expect(read).rejects.toThrow('Workspace operation is stale')
-  workspace.reset()
+  workspace.end()
   await rejected
   expect(operation.signal.aborted).toBe(true)
   expect(operation.retirement).toBe('superseded')
@@ -106,7 +102,7 @@ it('retires owned work immediately on activation reset even if its transport nev
   workspace.close()
 })
 it.each([
-  { action: 'reset', retirement: 'superseded' },
+  { action: 'end', retirement: 'superseded' },
   { action: 'close', retirement: 'disposed' },
   { action: 'cancel', retirement: 'cancelled' },
   { action: 'dispose', retirement: 'disposed' },
@@ -118,8 +114,6 @@ it.each([
     const consumer = new AbortController()
     const operation = workspace.captureOperation(undefined, undefined, { signal: consumer.signal })
     const follower = captureOwnedOperation({
-      owner: operation.owner,
-      generation: operation.generation,
       isCurrent: () => true,
       signal: operation.signal
     })
@@ -130,7 +124,7 @@ it.each([
       message: 'Workspace operation is stale'
     })
     const rejectedFollower = expect(following).rejects.toMatchObject({ retirement })
-    if (action === 'reset' || action === 'close') workspace[action]()
+    if (action === 'end' || action === 'close') workspace[action]()
     else if (action === 'consumer abort') consumer.abort()
     else operation[action]()
     await Promise.all([rejected, rejectedFollower])
@@ -175,14 +169,10 @@ it('allows the consumer signal to retire reads without retiring another consumer
   const parent = new AbortController(),
     consumer = new AbortController()
   const first = captureOwnedOperation({
-    owner: parent,
-    generation: 1,
     isCurrent: () => true,
     signal: AbortSignal.any([parent.signal, consumer.signal])
   })
   const sibling = captureOwnedOperation({
-    owner: parent,
-    generation: 1,
     isCurrent: () => true,
     signal: parent.signal
   })
@@ -222,8 +212,6 @@ it.each(['dispose', 'external abort'] as const)(
     const parent = new AbortController()
     const report = vi.fn()
     const operation = captureOwnedOperation({
-      owner: parent,
-      generation: 1,
       isCurrent: () => true,
       signal: parent.signal,
       onCleanupError: report

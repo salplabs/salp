@@ -5,7 +5,7 @@ import type {
   TextureResource,
   TextureSetResource
 } from '../../../app/features/texture/textureEditorResource'
-import { showSession } from '../../runtime/editor/sessionPane.fixture'
+import { showSession } from '../../runtime/editor/pane.fixture'
 import type { TexturePaneModel } from './contracts'
 import { texturePane } from './texturePane'
 

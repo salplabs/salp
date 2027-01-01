@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, waitFor } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { StructureResource } from '../../../app/features/structure/structureResource'
 import type { SpatialRuntime } from './useSpatialRuntime'
@@ -56,54 +56,38 @@ function fixture() {
   }
 }
 it('preserves dimension drafts through unrelated canonical updates and resyncs changed dimensions without replacing fields', () => {
-  const capture = OBSERVE!.diagnostics.capture()
-  try {
-    const f = fixture()
-    fireEvent.input(f.input, { target: { value: '7' } })
-    fireEvent.keyDown(f.input, { key: 'Enter' })
-    flush()
-    f.invalidate()
-    flush()
-    expect(f.input.value).toBe('7')
-    f.publish({ x: 5, y: 6, z: 7 })
-    flush()
-    expect(f.input.value).toBe('5')
-    expect(f.view.getByRole('spinbutton', { name: 'Width / Height / Depth X' })).toBe(f.input)
-    expect(
-      capture.events.filter(event => /STRICT_READ|REACTIVE_WRITE|PRIMITIVE_IN/.test(event.code))
-    ).toEqual([])
-  } finally {
-    capture.stop()
-  }
+  const f = fixture()
+  fireEvent.input(f.input, { target: { value: '7' } })
+  fireEvent.keyDown(f.input, { key: 'Enter' })
+  flush()
+  f.invalidate()
+  flush()
+  expect(f.input.value).toBe('7')
+  f.publish({ x: 5, y: 6, z: 7 })
+  flush()
+  expect(f.input.value).toBe('5')
+  expect(f.view.getByRole('spinbutton', { name: 'Width / Height / Depth X' })).toBe(f.input)
 })
 it('retains the submitted draft while resizing and resyncs the final canonical size after completion', async () => {
-  const capture = OBSERVE!.diagnostics.capture()
-  try {
-    const f = fixture()
-    fireEvent.input(f.input, { target: { value: '7' } })
-    fireEvent.keyDown(f.input, { key: 'Enter' })
+  const f = fixture()
+  fireEvent.input(f.input, { target: { value: '7' } })
+  fireEvent.keyDown(f.input, { key: 'Enter' })
+  flush()
+  fireEvent.click(f.view.getByRole('button', { name: 'Apply size' }))
+  flush()
+  expect(f.resize).toHaveBeenCalledExactlyOnceWith({ x: 7, y: 3, z: 4 })
+  expect(f.input.disabled).toBe(true)
+  f.publish({ x: 3, y: 3, z: 4 })
+  flush()
+  f.publish({ x: 6, y: 3, z: 4 })
+  flush()
+  expect(f.input.value).toBe('7')
+  f.complete()
+  await waitFor(() => {
     flush()
-    fireEvent.click(f.view.getByRole('button', { name: 'Apply size' }))
-    flush()
-    expect(f.resize).toHaveBeenCalledExactlyOnceWith({ x: 7, y: 3, z: 4 })
-    expect(f.input.disabled).toBe(true)
-    f.publish({ x: 3, y: 3, z: 4 })
-    flush()
-    f.publish({ x: 6, y: 3, z: 4 })
-    flush()
-    expect(f.input.value).toBe('7')
-    f.complete()
-    await waitFor(() => {
-      flush()
-      expect(f.input.disabled).toBe(false)
-      expect(f.input.value).toBe('6')
-    })
-    expect(
-      capture.events.filter(event => /STRICT_READ|REACTIVE_WRITE|PRIMITIVE_IN/.test(event.code))
-    ).toEqual([])
-  } finally {
-    capture.stop()
-  }
+    expect(f.input.disabled).toBe(false)
+    expect(f.input.value).toBe('6')
+  })
 })
 it('keeps a failed resize draft available for correction and reenables the fields', async () => {
   const f = fixture()

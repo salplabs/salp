@@ -74,13 +74,9 @@ export function createDebugger(options: {
         await operation.run(() => native.revealNativePath(absolute))
       },
       build: async () => {
-        const owner = lifetime.capture()
-        if (!owner) throw new StaleProjectOperation()
+        const operation = lifetime.capture()
+        if (!operation) throw new StaleProjectOperation()
         await ensureDevelopmentProfile()
-        // Changing the profile replaces the build session, so only check that the project is still
-        // the same.
-        owner.assertAuthoredCurrent()
-        const operation = lifetime.capture()!
         await operation.run(() => build.runBuild())
         if (build.state().phase !== 'success')
           throw new Error('Development build failed. Check the Build panel before debugging.')

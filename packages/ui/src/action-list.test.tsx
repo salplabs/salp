@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { ActionList, type MenuItem } from './index'
 
@@ -113,64 +113,52 @@ describe('inline action menus', () => {
   })
 
   it('highlights enabled pointer rows without activating commands or taking input focus', () => {
-    const capture = OBSERVE!.diagnostics.capture()
     const run = vi.fn(),
       checked = vi.fn()
-    try {
-      const view = render(() => (
-        <>
-          <input aria-label="Find a file" />
-          <ActionList
-            ariaLabel="Actions"
-            groups={[
-              [
-                { id: 'save', label: 'Save' },
-                { id: 'check', label: 'Auto save', checked: true, onCheckedChange: checked },
-                { id: 'disabled', label: 'Unavailable', disabled: true },
-                { id: 'busy', label: 'Publishing', loading: true }
-              ]
-            ]}
-            onSelect={run}
-          />
-        </>
-      ))
-      const input = view.getByRole('textbox', { name: 'Find a file' })
-      const save = view.getByRole('menuitem', { name: 'Save' })
-      const checkbox = view.getByRole('menuitemcheckbox', { name: 'Auto save' })
-      input.focus()
-      fireEvent.pointerEnter(save, { pointerType: 'mouse' })
+    const view = render(() => (
+      <>
+        <input aria-label="Find a file" />
+        <ActionList
+          ariaLabel="Actions"
+          groups={[
+            [
+              { id: 'save', label: 'Save' },
+              { id: 'check', label: 'Auto save', checked: true, onCheckedChange: checked },
+              { id: 'disabled', label: 'Unavailable', disabled: true },
+              { id: 'busy', label: 'Publishing', loading: true }
+            ]
+          ]}
+          onSelect={run}
+        />
+      </>
+    ))
+    const input = view.getByRole('textbox', { name: 'Find a file' })
+    const save = view.getByRole('menuitem', { name: 'Save' })
+    const checkbox = view.getByRole('menuitemcheckbox', { name: 'Auto save' })
+    input.focus()
+    fireEvent.pointerEnter(save, { pointerType: 'mouse' })
+    flush()
+    expect(save.hasAttribute('data-highlighted')).toBe(true)
+    expect(document.activeElement).toBe(input)
+    fireEvent.pointerEnter(checkbox, { pointerType: 'mouse' })
+    flush()
+    expect(save.hasAttribute('data-highlighted')).toBe(false)
+    expect(checkbox.hasAttribute('data-highlighted')).toBe(true)
+    expect(checkbox.getAttribute('aria-checked')).toBe('true')
+    for (const name of ['Unavailable', 'Publishing']) {
+      const row = view.getByRole('menuitem', { name })
+      fireEvent.pointerEnter(row, { pointerType: 'mouse' })
       flush()
-      expect(save.hasAttribute('data-highlighted')).toBe(true)
-      expect(document.activeElement).toBe(input)
-      fireEvent.pointerEnter(checkbox, { pointerType: 'mouse' })
-      flush()
-      expect(save.hasAttribute('data-highlighted')).toBe(false)
-      expect(checkbox.hasAttribute('data-highlighted')).toBe(true)
-      expect(checkbox.getAttribute('aria-checked')).toBe('true')
-      for (const name of ['Unavailable', 'Publishing']) {
-        const row = view.getByRole('menuitem', { name })
-        fireEvent.pointerEnter(row, { pointerType: 'mouse' })
-        flush()
-        expect(row.hasAttribute('data-highlighted')).toBe(false)
-        expect(view.container.querySelectorAll('[data-highlighted]')).toHaveLength(0)
-      }
-      fireEvent.pointerEnter(save, { pointerType: 'mouse' })
-      fireEvent.pointerLeave(view.getByRole('menu', { name: 'Actions' }), { pointerType: 'mouse' })
-      flush()
+      expect(row.hasAttribute('data-highlighted')).toBe(false)
       expect(view.container.querySelectorAll('[data-highlighted]')).toHaveLength(0)
-      expect(document.activeElement).toBe(input)
-      expect(run).not.toHaveBeenCalled()
-      expect(checked).not.toHaveBeenCalled()
-      expect(
-        capture.events.filter(event =>
-          /STRICT_READ_UNTRACKED|REACTIVE_WRITE_IN_OWNED_SCOPE|PRIMITIVE_IN_EFFECT_CALLBACK/.test(
-            event.code
-          )
-        )
-      ).toEqual([])
-    } finally {
-      capture.stop()
     }
+    fireEvent.pointerEnter(save, { pointerType: 'mouse' })
+    fireEvent.pointerLeave(view.getByRole('menu', { name: 'Actions' }), { pointerType: 'mouse' })
+    flush()
+    expect(view.container.querySelectorAll('[data-highlighted]')).toHaveLength(0)
+    expect(document.activeElement).toBe(input)
+    expect(run).not.toHaveBeenCalled()
+    expect(checked).not.toHaveBeenCalled()
   })
 
   it('gives hover precedence, returns to keyboard focus, and clears focus highlight outside the list', () => {

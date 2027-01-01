@@ -127,7 +127,7 @@ it('rejects stale queued batches before their first filesystem effect', async ()
   await vi.waitFor(() => expect(release).toBeTypeOf('function'))
   const pending = f.run()
   const results = Promise.allSettled([prior, pending])
-  f.controller.reset()
+  f.controller.close()
   release()
   const [completed, retired] = await results
   expect(completed.status).toBe('fulfilled')

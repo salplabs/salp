@@ -887,14 +887,13 @@ async function openFromHandle(
 }
 
 /**
- * A dropped handle replaces the picker; permission is requested from the caller's user activation.
- * A folder of packs that is no project yet becomes one if `confirmSetup` agrees.
+ * Asks for a folder unless one was dropped, and for its permission, which needs a recent click. A
+ * folder of packs that is no project yet becomes one if `confirmSetup` agrees.
  */
-export async function openDirectFolder(
-  options?: BuildOptions,
+export async function chooseProjectFolder(
   dropped?: FileSystemDirectoryHandle,
   confirmSetup?: ConfirmFolderSetup
-): Promise<OpenedProject> {
+): Promise<FileSystemDirectoryHandle> {
   const handle = dropped ?? (await pickProjectDirectory())
   await requireHandlePermission(handle)
   if (!(await directoryHasConfig(handle))) {
@@ -906,6 +905,13 @@ export async function openDirectFolder(
       confirm: confirmSetup
     })
   }
+  return handle
+}
+
+export function openDirectFolder(
+  handle: FileSystemDirectoryHandle,
+  options?: BuildOptions
+): Promise<OpenedProject> {
   return openFromHandle(
     handle,
     {

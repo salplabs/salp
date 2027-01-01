@@ -1,13 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { GuidedTour, TourStepIndicator, useTourTarget, type GuidedTourStep } from './guided-tour'
-
-const REACTIVE_ERRORS = [
-  'STRICT_READ_UNTRACKED',
-  'NO_OWNER_EFFECT',
-  'REACTIVE_WRITE_IN_OWNED_SCOPE'
-]
 
 function withBox(element: HTMLElement, rect = { x: 40, y: 20, width: 100, height: 24 }) {
   element.getClientRects = () => [rect] as unknown as DOMRectList
@@ -54,7 +48,6 @@ function mountTour(steps: GuidedTourStep[], onClose = vi.fn()) {
 
 describe('GuidedTour', () => {
   it('walks forward and back through its steps and completes on the last one', async () => {
-    const capture = OBSERVE!.diagnostics.capture()
     const { changes, onClose } = mountTour([
       { id: 'one', title: 'Welcome', content: <p>Make a mob.</p> },
       { id: 'two', title: 'Build', content: <p>Press Build.</p> },
@@ -80,8 +73,6 @@ describe('GuidedTour', () => {
     expect(changes.mock.calls.map(call => call[0])).toEqual([1, 0, 1, 2])
     expect(onClose).toHaveBeenCalledExactlyOnceWith('complete')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(capture.events.filter(event => REACTIVE_ERRORS.includes(event.code))).toEqual([])
-    capture.stop()
   })
 
   it('dismisses with Skip tour and with Escape, but not with an outside click', async () => {

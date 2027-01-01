@@ -1,6 +1,7 @@
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createProjectLifetime } from '~/utils/projectOperation'
-import { createMemo, createSignal } from '@solidjs/signals'
+import { createMemo, createSignal, flush } from '@solidjs/signals'
 import { mountOwner } from '../../test/owner'
 
 import { afterEach, expect, it, vi } from 'vitest'
@@ -37,8 +38,13 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-function fixture(contexts?: Omit<Parameters<typeof useOpenedFileServices>[3], 'lifetime'>) {
+function fixture(
+  contexts?: Omit<Parameters<typeof useOpenedFileServices>[3], 'lifetime'>,
+  project: OpenedProject | null = null
+) {
   const documents = createIdeDocuments()
+  if (project) documents.startProject(project)
+  flush()
   const lifetime = createProjectLifetime(createTestProjectWorkspace(null), documents)
   const none = () => null
   const files = createOpenedFileStore()
@@ -84,7 +90,7 @@ it('releases preview assets on activation replacement and component unmount', as
   const f = fixture()
   const old = f.services.model().assetStore!
   const disposeOld = vi.spyOn(old, 'dispose')
-  const clearing = f.documents.clear()
+  const clearing = f.documents.disposeActivation()
   // Retirement is a command invariant, with no native-effect settlement gap.
   expect(disposeOld).toHaveBeenCalledOnce()
   await clearing
@@ -100,7 +106,7 @@ it('releases preview assets on activation replacement and component unmount', as
 it('rejects reads and listings through a retired standalone context', async () => {
   const f = fixture()
   const old = f.services.model()
-  await f.documents.clear()
+  await f.documents.disposeActivation()
   f.documents.open({ path: f.path, content: '{"nextActivation":true}', preview: false })
   await expect(old.readText(f.path)).rejects.toThrow()
   await expect(old.readBytes(f.path)).rejects.toThrow()
@@ -118,7 +124,7 @@ it('rejects an original byte read if its document activation closes while awaiti
   )
   const reading = f.services.image().readBytes(f.path)
   await vi.waitFor(() => expect(f.read).toHaveBeenCalledOnce())
-  await f.documents.clear()
+  await f.documents.disposeActivation()
   finish(new Uint8Array([4]))
   await expect(reading).rejects.toThrow()
 })
@@ -209,7 +215,7 @@ it('retains the dirty overlay when the original host rejects a save', async () =
 it('rejects publication and saving through resource services from a retired activation', async () => {
   const f = fixture()
   const old = f.services.resources()
-  await f.documents.clear()
+  await f.documents.disposeActivation()
   expect(() => old.publishBinaryOverlay!(f.path, new Uint8Array([1]), true)).toThrow('stale')
   expect(() => old.publishOverlay!(f.path, '{}', true)).toThrow('stale')
   await expect(old.saveBytes!({ path: f.path }, new Uint8Array([1]))).rejects.toThrow('stale')
@@ -241,7 +247,8 @@ it.each([false, true])(
     await vi.waitFor(() => expect(f.write).toHaveBeenCalledOnce())
     const queued = f.services.saveBytes({ path: f.path }, new Uint8Array([3]))
     const queuedResult = expect(queued).rejects.toThrow('stale')
-    await f.documents.clear()
+    f.documents.startProject(null)
+    flush()
     f.services.publishBinaryOverlay(f.path, new Uint8Array([2]), true)
     expect(settled).toBe(false)
     if (fails) disk.reject(failure)
@@ -272,7 +279,7 @@ function mixedFixture() {
   const requestFeatureGroup = vi.fn(async () => ({ seedIdentifier: 'demo:project' }))
   const projectAssets = { seedKind: 'geometry', seedIdentifiers: ['demo:project'], owners: [] }
   const requestModelAssets = vi.fn(async () => projectAssets)
-  const owner = { id: 'project', fs: { readText, readBytes } }
+  const owner = { id: 'project', fs: { readText, readBytes } } as unknown as OpenedProject
   const [revision] = createSignal(7)
   const [indexReady] = createSignal(true)
   const [indexError] = createSignal<string | null>(null)
@@ -314,8 +321,7 @@ function mixedFixture() {
     subscribeBytes,
     subscribeProjectChanges
   }))
-  const f = fixture({ model, image, particle, resources })
-  f.documents.controller.bindAuthoredProject(owner)
+  const f = fixture({ model, image, particle, resources }, owner)
   return {
     ...f,
     project: {
@@ -349,7 +355,7 @@ it('reads external geometry and text alongside a project without changing its au
   const controller = f.documents.controller
   const context = f.services.resources()
   expect(context.authoredProject).toBe(f.project.owner)
-  expect(f.documents.controller.ownsAuthoredProject(context.authoredProject!)).toBe(true)
+  expect(f.documents.controller.project).toBe(context.authoredProject)
   expect(await f.services.model().readText(f.path)).toBe('{"disk":true}')
   expect((await f.services.model().assetStore!.readAssetJson(f.path)).source).toEqual({
     disk: true
@@ -383,7 +389,7 @@ it('reads external geometry and text alongside a project without changing its au
   expect(await f.services.resources().readText!(extra)).toBe('notes')
   expect(f.services.resources()).toBe(context)
   expect(f.documents.controller).toBe(controller)
-  expect(controller.ownsAuthoredProject(f.project.owner)).toBe(true)
+  expect(controller.project).toBe(f.project.owner)
 })
 
 it('preserves project indexes and palettes while path-scoped external queries stay outside the index', async () => {
@@ -447,7 +453,7 @@ it('exposes all model lookup ports without an open project', async () => {
   expect(await model.requestModelAssets(f.path)).toEqual({ seedIdentifiers: [], owners: [] })
 })
 
-it('routes PNG bytes, live updates, and saves to the original host while project assets retain their ports', async () => {
+it('routes PNG bytes, overlays and saves to the original host while project assets retain their ports', async () => {
   const f = mixedFixture()
   const read = vi.fn(async () => new Uint8Array([1, 2, 3]))
   const write = vi.fn(async (_bytes: Uint8Array) => {})
@@ -457,7 +463,7 @@ it('routes PNG bytes, live updates, and saves to the original host while project
   const bytesChanged = vi.fn()
   const stop = f.services.resources().subscribeBytes!(path, bytesChanged)
   f.services.resources().publishBinaryOverlay!(path, new Uint8Array([4, 5]), true)
-  expect(bytesChanged).toHaveBeenCalledWith(new Uint8Array([4, 5]))
+  expect(bytesChanged).not.toHaveBeenCalled()
   expect(await f.services.image().readBytes(path)).toEqual(new Uint8Array([4, 5]))
   await f.services.resources().saveBytes!({ path }, new Uint8Array([4, 5]))
   expect(write).toHaveBeenCalledExactlyOnceWith(new Uint8Array([4, 5]))
@@ -493,7 +499,7 @@ it('keeps external save ports captured by mixed contexts within their original a
   const f = mixedFixture()
   const resources = f.services.resources()
   const particle = f.services.particle()
-  await f.documents.clear()
+  await f.documents.disposeActivation()
   await expect(resources.saveBytes!({ path: f.path }, new Uint8Array([1]))).rejects.toThrow('stale')
   await expect(particle.writeBytes!(f.path, new Uint8Array([1]))).rejects.toThrow('stale')
   await expect(resources.readText!(f.path)).rejects.toThrow('stale')
@@ -545,7 +551,7 @@ it('saves and discards a binary editor through its external handle while a proje
     expect(f.project.readBytes).not.toHaveBeenCalled()
     expect(f.project.saveBytes).not.toHaveBeenCalled()
     expect(f.project.readExternalBytes).not.toHaveBeenCalled()
-    expect(f.documents.controller.ownsAuthoredProject(f.project.owner)).toBe(true)
+    expect(f.documents.controller.project).toBe(f.project.owner)
   } finally {
     image.dispose()
   }
@@ -577,7 +583,7 @@ it('routes direct document-resource saves and reverts to the external text host'
     expect(f.project.saveBytes).not.toHaveBeenCalled()
     expect(f.project.readExternalText).not.toHaveBeenCalled()
     expect(f.project.publishOverlay).not.toHaveBeenCalled()
-    expect(f.documents.controller.ownsAuthoredProject(f.project.owner)).toBe(true)
+    expect(f.documents.controller.project).toBe(f.project.owner)
   } finally {
     text.dispose()
   }
@@ -594,7 +600,7 @@ it('keeps original project reads on their project resource ports', async () => {
   expect(f.project.readExternalBytes).toHaveBeenCalledExactlyOnceWith('RP/textures/project.png')
   expect(f.read).not.toHaveBeenCalled()
   expect(f.write).not.toHaveBeenCalled()
-  await f.documents.clear()
+  await f.documents.disposeActivation()
   await expect(resources.readExternalText!('RP/entity/project.json')).rejects.toThrow('stale')
   expect(f.project.readExternalText).toHaveBeenCalledOnce()
 })
@@ -662,7 +668,7 @@ it('does not write or publish a text conflict when its disk check finishes after
   )
   const saving = f.services.saveText(resource, resource.source.value)
   await vi.waitFor(() => expect(f.read).toHaveBeenCalledOnce())
-  f.documents.controller.reset()
+  f.documents.startProject(null)
   finish(new TextEncoder().encode('{"otherAppEdit":true}'))
   await expect(saving).rejects.toThrow('stale')
   expect(f.write).not.toHaveBeenCalled()
@@ -737,7 +743,7 @@ it.each(resolutionCases)(
       expect(mixed.project.readExternalText).not.toHaveBeenCalled()
       expect(mixed.project.readExternalBytes).not.toHaveBeenCalled()
       expect(mixed.project.saveText).not.toHaveBeenCalled()
-      expect(f.documents.controller.ownsAuthoredProject(mixed.project.owner)).toBe(true)
+      expect(f.documents.controller.project).toBe(mixed.project.owner)
     }
   }
 )
@@ -790,7 +796,7 @@ it.each(resolutionCases)(
       if (mixed) {
         expect(mixed.project.readExternalBytes).not.toHaveBeenCalled()
         expect(mixed.project.saveBytes).not.toHaveBeenCalled()
-        expect(f.documents.controller.ownsAuthoredProject(mixed.project.owner)).toBe(true)
+        expect(f.documents.controller.project).toBe(mixed.project.owner)
       }
     } finally {
       await handle.release()
@@ -840,7 +846,7 @@ it.each(['activation reset', 'unmount'] as const)(
     )
     const resolving = f.services.conflicts.resolve(f.path, true)
     await vi.waitFor(() => expect(f.read).toHaveBeenCalledOnce())
-    if (retire === 'activation reset') f.documents.controller.reset()
+    if (retire === 'activation reset') f.documents.startProject(null)
     else f.wrapper.unmount()
     finish(new TextEncoder().encode('{"newerDisk":true}'))
     expect(await resolving).toBe(false)

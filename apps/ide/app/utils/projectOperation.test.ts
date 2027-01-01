@@ -15,7 +15,7 @@ function fixture() {
     id: 'project',
     fs: { readText: vi.fn(async () => 'disk') }
   } as unknown as OpenedProject
-  documents.controller.bindAuthoredProject(opened)
+  documents.startProject(opened)
   let current: OpenedProject | null = opened
   const capture = () => captureProjectOperation(() => current, documents)
   return {
@@ -28,29 +28,28 @@ function fixture() {
   }
 }
 
-it('distinguishes authored ownership from the session port across a mode reopen', () => {
+it('ends an operation with its project, also when the same project opens again', async () => {
+  const f = fixture()
+  const operation = f.capture()!
+  f.documents.endProject()
+  expect(operation.isCurrent()).toBe(false)
+  expect(operation.signal.aborted).toBe(true)
+  await f.documents.dispose()
+  const again = { ...f.opened }
+  f.documents.startProject(again)
+  f.select(again)
+  expect(operation.isCurrent()).toBe(false)
+  expect(operation.sources.active).toBe(false)
+  expect(f.capture()!.isCurrent()).toBe(true)
+})
+
+it('ends an operation when no project is selected, before the documents have closed', () => {
   const f = fixture()
   const operation = f.capture()!
   f.select(null)
   expect(operation.isCurrent()).toBe(false)
-  expect(operation.isAuthoredCurrent()).toBe(false)
   expect(operation.sources.active).toBe(true)
-  f.select({ ...f.opened, buildMode: 'production' })
-  expect(operation.isCurrent()).toBe(false)
-  expect(operation.isAuthoredCurrent()).toBe(true)
-  expect(f.capture()!.isCurrent()).toBe(true)
-})
-
-it('rejects a same-ID foreign filesystem until the canonical workspace retires', async () => {
-  const f = fixture()
-  const operation = f.capture()!
-  const foreign = { ...f.opened, fs: { ...f.opened.fs } }
-  f.select(foreign)
-  expect(operation.isAuthoredCurrent()).toBe(false)
   expect(f.capture()).toBeNull()
-  await f.documents.dispose()
-  expect(f.capture()!.isCurrent()).toBe(true)
-  expect(operation.sources.active).toBe(false)
 })
 
 it('rejects a disk-read completion after reset even when the project object is unchanged', async () => {
@@ -66,10 +65,10 @@ it('rejects a disk-read completion after reset even when the project object is u
   const reading = operation.readText('file.json')
   const result = expect(reading).rejects.toBeInstanceOf(StaleProjectOperation)
   await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
-  f.documents.controller.reset()
+  f.documents.startProject(null)
   finish('old disk')
   await result
-  expect(operation.isAuthoredCurrent()).toBe(false)
+  expect(operation.isCurrent()).toBe(false)
 })
 
 it('preserves actual completion and failure of filesystem writes admitted before retirement', async () => {
@@ -84,7 +83,7 @@ it('preserves actual completion and failure of filesystem writes admitted before
   f.opened.fs.writeText = writing
   const operation = f.capture()!
   const accepted = operation.fs.writeText('saved.json', 'accepted source')
-  f.documents.controller.reset()
+  f.documents.startProject(null)
   finish()
   await expect(accepted).resolves.toBeUndefined()
   expect(writing).toHaveBeenCalledExactlyOnceWith('saved.json', 'accepted source')

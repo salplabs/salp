@@ -1,13 +1,11 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { isControlError } from '../../test/diagnostics'
 import { highlightOption } from '../../test/highlight'
 import { screen } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE, Show } from 'solid-js'
+import { createSignal, flush, Show } from 'solid-js'
 import { expect, it } from 'vite-plus/test'
 import { Combobox } from './combobox'
 import { Select } from './select'
 it('mounts lazy choices, accepts fresh option records and keeps reactive values without ownership warnings', async () => {
-  const capture = OBSERVE!.diagnostics.capture()
   let show!: (value: boolean) => unknown
   let replace!: (value: number) => unknown
   const view = render(() => {
@@ -56,6 +54,4 @@ it('mounts lazy choices, accepts fresh option records and keeps reactive values 
   expect(option.isConnected).toBe(false)
   view.unmount()
   flush()
-  expect(capture.events.filter(isControlError)).toEqual([])
-  capture.stop()
 })

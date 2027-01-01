@@ -115,6 +115,7 @@ import {
   checkWebCatalogProject,
   openCatalogProject,
   takeWebStartup,
+  chooseProjectFolder,
   openDirectFolder,
   renameCatalogProject,
   removeCatalogProject,
@@ -233,11 +234,13 @@ afterEach(() => {
 
 it('opens a folder of packs once its setup is confirmed, and leaves it alone otherwise', async () => {
   const folder = fakeDirectory('Ruby', { 'Ruby BP': fakeDirectory('Ruby BP') })
-  const open = (create: boolean) =>
-    openDirectFolder(undefined, folder as unknown as FileSystemDirectoryHandle, async setup => {
-      expect(setup).toEqual({ name: 'Ruby', packs: ['Ruby BP'] })
-      return create
-    })
+  const open = async (create: boolean) =>
+    openDirectFolder(
+      await chooseProjectFolder(folder as unknown as FileSystemDirectoryHandle, async setup => {
+        expect(setup).toEqual({ name: 'Ruby', packs: ['Ruby BP'] })
+        return create
+      })
+    )
   await expect(open(false)).rejects.toMatchObject({ name: 'AbortError' })
   expect([...folder.children.keys()]).toEqual(['Ruby BP'])
   expect(await open(true)).toMatchObject({ name: 'Ruby' })
@@ -379,9 +382,7 @@ describe('OPFS project discovery', () => {
         fakeDirectory(name, { 'config.json': fakeFile('config.json') })
       const open = (directory: FakeDirectory) => {
         const handle = directory as unknown as FileSystemDirectoryHandle
-        return kind === 'library'
-          ? linkProjectsLibrary(handle)
-          : openDirectFolder(undefined, handle)
+        return kind === 'library' ? linkProjectsLibrary(handle) : openDirectFolder(handle)
       }
       const a = folder('A')
       const b = folder('B')

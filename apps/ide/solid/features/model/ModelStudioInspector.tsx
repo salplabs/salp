@@ -477,7 +477,7 @@ export function ModelStudioInspector(props: {
       return typeof reference === 'string' ? props.heading.textureFile(reference) : null
     },
     path => {
-      if (path && path !== props.api.texturePath()) props.api.setTexturePath(path)
+      if (path) props.api.setTexturePath(path)
     }
   )
 
@@ -501,10 +501,9 @@ export function ModelStudioInspector(props: {
       return name ? exposed.terrainTextureFile(name) : null
     },
     path => {
-      if (!path || path === props.api.texturePath()) return
+      if (!path) return
       // A material can name a texture the block did not use when it was opened.
-      const known = props.api.texturePaths()
-      if (!known.includes(path)) props.api.setTexturePaths([...known, path])
+      props.api.setTexturePaths(known => (known.includes(path) ? known : [...known, path]))
       props.api.setTexturePath(path)
     }
   )

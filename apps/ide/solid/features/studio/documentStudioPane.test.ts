@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { whenSettled } from '../../../app/runtime/settled'
 import type { EditorSession } from '../../../app/workbench/editor/editorDefinitions'
 import type { DocumentStudioModel } from './documentStudio'
-import { showSession } from '../../runtime/editor/sessionPane.fixture'
+import { showSession } from '../../runtime/editor/pane.fixture'
 import { documentStudioFixture } from './documentStudioFixture'
 import { documentStudioPane } from './documentStudioPane'
 

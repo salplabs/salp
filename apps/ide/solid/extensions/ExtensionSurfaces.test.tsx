@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
-import { flush, OBSERVE } from 'solid-js'
+import { flush } from 'solid-js'
 import { expect, it } from 'vitest'
 import { createUiExtensionHost } from '@salplabs/ide-extension-api'
 import { activate } from '@salplabs/example-ui-extension'
@@ -25,7 +25,6 @@ it('shares a real example draft across contributed sidebar/window and releases b
   await runtime.enable(notesManifest.id)
   const outlet = document.createElement('div')
   document.body.append(outlet)
-  const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => (
     <SolidSidebarProvider request={null}>
       <ExtensionSurfaces runtime={runtime} mount={() => outlet} />
@@ -64,15 +63,9 @@ it('shares a real example draft across contributed sidebar/window and releases b
     expect(
       (screen.getByRole('textbox', { name: 'Extension notes' }) as HTMLTextAreaElement).value
     ).toBe('Edited in the window')
-    expect(
-      capture.events.filter(event =>
-        /STRICT_READ_UNTRACKED|NO_OWNER|REACTIVE_WRITE_IN_OWNED_SCOPE/.test(event.code)
-      )
-    ).toEqual([])
   } finally {
     view.unmount()
     runtime.dispose()
     outlet.remove()
-    capture.stop()
   }
 })

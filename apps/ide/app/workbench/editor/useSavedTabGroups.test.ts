@@ -118,7 +118,7 @@ function setup(
     documents.open({ path, content: disk.get(path)!, preview: false }).tab
   cleanups.push(async () => {
     scope.dispose()
-    await documents.clear()
+    await documents.disposeActivation()
   })
   return {
     documents,

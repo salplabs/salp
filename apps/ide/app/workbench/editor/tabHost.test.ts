@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createSignal, createMemo, createEffect, onCleanup, type Setter } from '@solidjs/signals'
+import {
+  createSignal,
+  createMemo,
+  createEffect,
+  flush,
+  onCleanup,
+  type Setter
+} from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 
@@ -149,7 +156,11 @@ describe('TabHost', () => {
     const second = createFileTab({ id: 'stateful', path: 'BP/two.json' })
 
     const firstInstance = host.acquire(first)
-    ;(firstInstance.viewState as { cursor?: unknown }).cursor = { line: 9, column: 4 }
+    firstInstance.updateViewState!(state => {
+      ;(state as { cursor?: unknown }).cursor = { line: 9, column: 4 }
+    })
+    flush()
+    expect(firstInstance.viewState).toMatchObject({ cursor: { line: 9 } })
     const secondInstance = host.acquire(second)
 
     expect(secondInstance.viewState).not.toBe(firstInstance.viewState)
@@ -481,6 +492,8 @@ describe('TabHost', () => {
 
     const second = createFileTab({ id: 'reused', path: 'BP/second.json' })
     expect(host.get(second.id, second)).toBeUndefined()
+    expect(resources.list()).toHaveLength(1)
+    host.closeReplaced(second)
     await vi.waitFor(() => expect(resources.list()).toHaveLength(0))
     host.acquire(second)
     expect(resources.list()).toHaveLength(1)

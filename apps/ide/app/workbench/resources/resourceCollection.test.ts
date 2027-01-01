@@ -13,7 +13,7 @@ it('discards the edits of every member, also of a deleted file', async () => {
       kept.dispose()
     }
   )
-  await Promise.all([deleted.load('saved', true), kept.load('saved', true)])
+  await Promise.all([deleted.load('saved'), kept.load('saved')])
   await Promise.all([deleted.commit('edited'), kept.commit('edited')])
 
   await collection.revert()
@@ -28,7 +28,7 @@ it('drains every member before close releases them, even when another member fai
   let finish!: () => void
   const a = createDocumentResource({ identity: 'a' })
   const b = createDocumentResource({ identity: 'b' })
-  await Promise.all([a.load('a', true), b.load('b', true)])
+  await Promise.all([a.load('a'), b.load('b')])
   await a
     .edit(() => {
       throw new Error('bad preparation')

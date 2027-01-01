@@ -51,6 +51,19 @@ export function isUiInputRole(role: string | null): boolean {
   return role === 'combobox' || role === 'spinbutton' || role === 'listbox'
 }
 
+/**
+ * Whether a key press belongs to the editor group that shows `root`. Without a focused element, the
+ * focused group gets it.
+ */
+export function isKeyForEditorGroup(event: KeyboardEvent, root: Element | undefined): boolean {
+  const group = root?.closest<HTMLElement>('[data-salp-editor-group]')
+  if (!group) return true
+  const { target } = event
+  return target instanceof Element && target !== document.body
+    ? group.contains(target)
+    : group.dataset.focused !== undefined
+}
+
 /** Includes the code editor, which has a field of its own for the keyboard while the GPU draws it. */
 export function isContentEditableTarget(target: EventTarget | null): boolean {
   return (

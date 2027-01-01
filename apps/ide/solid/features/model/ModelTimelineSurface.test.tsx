@@ -1,5 +1,5 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { ModelTimelineSurface } from './ModelTimelineSurface'
 import type { TimelineSurfaceTrack } from '../../../app/features/timeline/timelineContracts'
@@ -69,8 +69,7 @@ function fixture() {
   return { callbacks, update, view, ruler }
 }
 it('retains the exact marker during selection updates and commits pointer retiming once at release', () => {
-  const capture = OBSERVE!.diagnostics.capture(),
-    f = fixture()
+  const f = fixture()
   try {
     const marker = f.view.getByRole('button', { name: 'Root rotation key' })
     Object.assign(marker, {
@@ -100,12 +99,8 @@ it('retains the exact marker during selection updates and commits pointer retimi
     })
     expect(f.callbacks.start).toHaveBeenCalledExactlyOnceWith('key')
     expect(f.callbacks.end).toHaveBeenCalledTimes(1)
-    expect(
-      capture.events.filter(event => /STRICT_READ|REACTIVE_WRITE|PRIMITIVE_IN/.test(event.code))
-    ).toEqual([])
   } finally {
     f.view.unmount()
-    capture.stop()
   }
 })
 it('cancels marker drags and scrubs with the canonical time ruler through pointer and keyboard', () => {

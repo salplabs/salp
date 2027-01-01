@@ -28,11 +28,12 @@ import {
   type ProfileSummary
 } from '~/shared/buildProfiles'
 import type { ExportStatus } from './useExportStatus'
-import type { useIdeDocuments } from './useIdeDocuments'
+import type { IdeDocuments } from './useIdeDocuments'
 import type { useLanguageService } from './useLanguageService'
 import type { ProjectConfig } from './useProjectConfig'
 import type { useProjectWorkspace } from './useProjectWorkspace'
-import { PACK_IMPORT_SUPPORTED, type PackArchiveFormat } from './useIdeAppActions'
+import type { PackArchiveFormat } from './appActions/buildActions'
+import { PACK_IMPORT_SUPPORTED } from './appActions/fileActions'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
 import { archiveDownloadName, type TemplateExportTarget } from '~/utils/templateExport'
@@ -53,14 +54,13 @@ type ExportChoice = {
   profile?: string
 }
 
-type Documents = ReturnType<typeof useIdeDocuments>
 type LanguageService = ReturnType<typeof useLanguageService>
 type Workspace = ReturnType<typeof useProjectWorkspace>
 
 type IdeProjectCommandsOptions = {
   workspace: Workspace
   lifetime: ProjectLifetime
-  documents: Documents
+  documents: IdeDocuments
   languageService: LanguageService
   buildProfiles: ProjectConfig['buildProfiles']
   editor: Accessor<Pick<EditorCommands, 'revealPath'> | null>
@@ -318,8 +318,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
         return operation.readCanonicalText(path)
       },
       overlayPaths: () =>
-        operation.isCurrent() ? documents.resources.documents().map(({ path }) => path) : [],
-      revision: () => operation.controller.revision
+        operation.isCurrent() ? documents.resources.documents().map(({ path }) => path) : []
     })
   }
 
