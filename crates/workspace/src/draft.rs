@@ -1554,6 +1554,9 @@ impl ProjectFs for DraftFs {
 
     fn read_with_metadata<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, (Vec<u8>, FsMetadata)> {
         Box::pin(async move {
+            if describes_project(path) {
+                return Err(missing(path));
+            }
             if is_internal(path.as_str()) {
                 return self.base.read_with_metadata(path).await;
             }

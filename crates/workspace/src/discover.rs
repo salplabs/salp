@@ -2059,17 +2059,21 @@ mod tests {
         let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"BP"}}"#).unwrap();
         let project: std::sync::Arc<dyn ProjectFs> =
             std::sync::Arc::new(salp_fs::NativeFs::new(dir.path()));
-        let draft = crate::draft::DraftFs::new(project.clone(), "a");
+        let draft = std::sync::Arc::new(crate::draft::DraftFs::new(project.clone(), "a"));
         draft.create("Test", None).await.unwrap();
         let added = Utf8Path::new("BP/entities/b.json");
         draft.write(added, b"{}").await.unwrap();
+        let sources = std::sync::Arc::new(crate::WorkspaceSources::default());
+        let session = sources.filesystem(draft.clone());
         for _ in 0..2 {
             let files = discover_pack_files(project.as_ref(), &config)
                 .await
                 .unwrap();
             assert_eq!(files, ["BP/entities/a.json"]);
-            let files = discover_pack_files(&draft, &config).await.unwrap();
-            assert_eq!(files, ["BP/entities/a.json", "BP/entities/b.json"]);
+            for fs in [session.as_ref(), draft.as_ref()] {
+                let files = discover_pack_files(fs, &config).await.unwrap();
+                assert_eq!(files, ["BP/entities/a.json", "BP/entities/b.json"]);
+            }
         }
     }
 
