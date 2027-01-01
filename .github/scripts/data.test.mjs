@@ -99,17 +99,18 @@ test('the pin has to be on main of the data', () => {
   assert.throws(() => checkPin(salp(directory, '0'.repeat(40))), /not on main/)
 })
 
-test('a release gets the data before it builds a web app that needs it', () => {
-  const read = path => readFileSync(join(ROOT, path), 'utf8')
-  const apps = Array.from(
-    read('.github/workflows/release.yml').matchAll(/package: (\S+)\n\s+build: (\S+)/g),
-    ([, folder, script]) => ({ folder, script, ...JSON.parse(read(`${folder}/package.json`)) })
-  )
-  const users = apps.filter(
-    app => app.dependencies?.['@salplabs/data'] ?? app.devDependencies?.['@salplabs/data']
-  )
-  assert.deepEqual(users.map(app => app.folder).sort(), ['apps/ide', 'apps/site'])
-  // Building the engines runs the data compiler, which links the data.
-  for (const { folder, script, scripts } of users)
-    assert.match(scripts[script], /^(cargo bedrock-data|pnpm -C \S+\/salp-wasm build)/, folder)
+test('a release unpacks the data and the engines before it builds a web app', () => {
+  const read = name => readFileSync(join(ROOT, '.github/workflows', name), 'utf8')
+  const packed = read('packages.yml').match(/tar -czPf engines\.tar\.gz ([^]*?)\n {6}-/)[1]
+  for (const path of ['packages/data/source', 'packages/salp-wasm/generated'])
+    assert.ok(packed.split(/\s+/).includes(path), path)
+  for (const [file, build] of [
+    ['release.yml', '${{ matrix.package }} ${{ matrix.build }}'],
+    ['release.yml', 'packages/actions build'],
+    ['nightly.yml', 'apps/ide build']
+  ]) {
+    const [before, after] = read(file).split(`      - run: pnpm -C ${build}\n`)
+    assert.ok(before.endsWith('      - run: tar -xzPf engines.tar.gz\n'), build)
+    assert.match(after, /^ +env:\n +SALP_PREBUILT_WASM: 1\n/, build)
+  }
 })
