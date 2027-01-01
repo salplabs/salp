@@ -97,6 +97,27 @@ it('gives the focus back when a toast is dismissed', async () => {
   expect(document.activeElement).toBe(editor)
 })
 
+it('forgets a closed editor after trying to return focus to it', async () => {
+  const view = render(() => (
+    <>
+      <input aria-label="Editor" />
+      <ToastViewport items={[{ id: 'a', title: 'Saved' }]} onDismiss={() => {}} />
+    </>
+  ))
+  await settled()
+  const editor = view.getByLabelText('Editor')
+  const dismiss = view.getByRole('button', { name: 'Dismiss Saved' })
+  editor.focus()
+  dismiss.focus()
+  editor.remove()
+  const focus = vi.spyOn(editor, 'focus')
+  fireEvent.click(dismiss)
+  focus.mockClear()
+  // The owner can keep a toast around even after a dismissal request.
+  fireEvent.click(dismiss)
+  expect(focus).not.toHaveBeenCalled()
+})
+
 it('leaves expiry with its owner and releases pointer/focus pauses when removed', async () => {
   vi.useFakeTimers()
   const paused = vi.fn(),

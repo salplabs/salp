@@ -235,8 +235,9 @@ export function ToastViewport<TId extends ToastId>(props: ToastViewportProps<TId
   /** The next key belongs to whoever had the focus before the toast. */
   const dismiss = (id: TId) => {
     props.onDismiss(id)
-    if (region.contains(document.activeElement) && focusedBefore instanceof HTMLElement)
-      focusedBefore.focus()
+    const target = focusedBefore
+    focusedBefore = null
+    if (region.contains(document.activeElement) && target instanceof HTMLElement) target.focus()
   }
   let shown = new Set<string>()
   createEffect(rows, rows => {
