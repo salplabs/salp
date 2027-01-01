@@ -29,6 +29,8 @@ export type TransformerStatementDraft = {
   name: string
   arguments: string[]
   options: Record<string, string>
+  /** The values that are names. One like `42` or `true` is quoted to stay a text. */
+  names?: readonly string[]
 }
 
 export type TransformerEdit =
@@ -36,15 +38,14 @@ export type TransformerEdit =
   | { kind: 'set'; index: number; statement: TransformerStatementDraft }
   | { kind: 'remove'; index: number }
 
-/**
- * Values with structure characters are quoted; the parser strips the quotes. A name that looks like
- * a number needs them too, to stay a text. `true` and `false` are how switches are written.
- */
+/** Values with structure characters are quoted; the parser strips the quotes. */
 function formatArgument(value: string): string {
-  const isPlain = /^[^\s,()<>=@"']+$/.test(value) && !value.includes('*/')
-  return isPlain && value !== 'null' && !Number.isFinite(Number(value))
-    ? value
-    : JSON.stringify(value)
+  return /^[^\s,()<>=@"']+$/.test(value) && !value.includes('*/') ? value : JSON.stringify(value)
+}
+
+function formatName(name: string): string {
+  const isOther = /^(true|false|null)$/.test(name) || Number.isFinite(Number(name))
+  return isOther ? JSON.stringify(name) : formatArgument(name)
 }
 
 type Literals = Pick<TransformerStatementSource, 'argumentLiterals' | 'optionLiterals'>
@@ -58,8 +59,11 @@ function statementLiterals(
   statement: TransformerStatementDraft,
   previous?: TransformerStatementSource
 ): Literals {
-  const literal = (value: string, kept: string | undefined) =>
-    kept ?? (value === '' ? '' : formatArgument(value))
+  const literal = (value: string, kept: string | undefined) => {
+    if (value === '') return kept ?? ''
+    if (statement.names?.includes(value) && !/^["']/.test(kept ?? '')) return formatName(value)
+    return kept ?? formatArgument(value)
+  }
   return {
     argumentLiterals: statement.arguments.map((value, index) => {
       // Removing an argument moves the ones after it.

@@ -146,7 +146,8 @@ export function changeDebugEvents(
       statement: {
         name,
         arguments: keepsId ? next.filter(event => event !== id) : next,
-        options: keepsId ? options : withOption(options, 'id', null)
+        options: keepsId ? options : withOption(options, 'id', null),
+        names: next
       }
     }
   })
@@ -162,6 +163,7 @@ export function changeDebugId(
 ): TransformerEdit {
   const statement = draftOf(statements[index]!)
   statement.options = withOption(statement.options, 'id', id)
+  if (id !== null) statement.names = [id]
   return { kind: 'set', index, statement }
 }
 
