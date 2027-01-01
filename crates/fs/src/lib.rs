@@ -28,7 +28,7 @@ pub use file_mutation::{caseless, FileMutation, FileMutationBatch, FileMutationE
 pub use host_error::{host_error_from_fs, io_error_code};
 pub use mem::MemFs;
 #[cfg(feature = "native")]
-pub use native::NativeFs;
+pub use native::{save_open_file, NativeFs};
 pub use path_key::{canonical_path_str, PathKey, PathMapExt, PathSetExt, PathStr};
 pub use path_table::{FileId, PathTable};
 pub use path_util::{

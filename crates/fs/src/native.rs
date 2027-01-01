@@ -704,35 +704,30 @@ fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<std::fs::File> {
 /// `sync` is [`on_disk`] for what the user saves. On a full disk, APFS accepts new
 /// text for a file that shares its blocks and drops it later; only `fsync` tells.
 /// Tests pass an error here, as that takes a full volume with a cloned file.
-fn save_file(
-    path: &Path,
+fn save_over(
+    file: &mut std::fs::File,
     bytes: &[u8],
     mut write: impl FnMut(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
     sync: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let mut old = Vec::new();
-    let mut options = std::fs::OpenOptions::new();
-    let mut file = match options.read(true).write(true).open(path) {
-        Ok(file) => file,
-        Err(_) => return sync(&write_file(path, bytes)?),
-    };
+    file.rewind()?;
     file.read_to_end(&mut old)?;
     if old.is_empty() && bytes.is_empty() {
-        // Only this gives the file a new time.
-        return write_file(path, bytes).map(drop);
+        return file.set_modified(std::time::SystemTime::now());
     }
     let (start, end) = bytes.split_at(bytes.len().min(old.len()));
     let save = || {
         if !end.is_empty() {
-            write(&mut file, end)?;
+            write(file, end)?;
         }
         file.rewind()?;
-        write(&mut file, start)?;
+        write(file, start)?;
         if bytes.len() < old.len() {
             file.set_len(bytes.len() as u64)?;
         }
-        sync(&file)
+        sync(file)
     };
     save().inspect_err(|_| {
         // What was written over has blocks of its own by now. Where that ended,
@@ -741,6 +736,39 @@ fn save_file(
         let _ = file.write_all(&old);
         let _ = file.set_len(old.len() as u64);
     })
+}
+
+/// [`save_over`] for the file at `path`. A new one that fails is gone again.
+fn save_file(
+    path: &Path,
+    bytes: &[u8],
+    write: impl FnMut(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+    sync: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::ErrorKind::{AlreadyExists, NotFound};
+    let mut existing = std::fs::OpenOptions::new();
+    existing.read(true).write(true);
+    let mut file = match existing.open(path) {
+        Err(error) if error.kind() == NotFound => {
+            match existing.clone().create_new(true).open(path) {
+                Ok(mut file) => {
+                    return save_over(&mut file, bytes, write, sync).inspect_err(|_| {
+                        let _ = std::fs::remove_file(path);
+                    });
+                }
+                // Another program was faster.
+                Err(error) if error.kind() == AlreadyExists => existing.open(path)?,
+                Err(error) => return Err(error),
+            }
+        }
+        file => file?,
+    };
+    save_over(&mut file, bytes, write, sync)
+}
+
+/// [`ProjectFs::save`] for a file that is already open, for reading and writing.
+pub fn save_open_file(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    save_over(file, bytes, std::io::Write::write_all, on_disk)
 }
 
 /// Wait until the system has given a file's contents to the disk. On macOS,
@@ -1488,10 +1516,26 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
             &std::fs::symlink_metadata(from)?,
             &std::fs::symlink_metadata(to)?,
         )
+        && !is_listed(to)?
     {
         return std::fs::rename(from, to);
     }
     renamed
+}
+
+/// Whether the folder of `path` has an entry with exactly this name. One that is
+/// only found has another spelling. Hard links have a name each.
+#[cfg(unix)]
+fn is_listed(path: &Path) -> std::io::Result<bool> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(true);
+    };
+    for entry in std::fs::read_dir(folder)? {
+        if entry?.file_name() == name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// [`rename_new`] for FAT and network volumes that can't do it at once. A name
@@ -1805,6 +1849,37 @@ mod tests {
     }
 
     #[test]
+    fn a_new_file_that_fails_is_gone() {
+        let path = std::env::temp_dir().join(format!("salp-fs-new-{}", std::process::id()));
+        let half = |file: &mut std::fs::File, part: &[u8]| {
+            std::io::Write::write_all(file, &part[..2])?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        };
+        let saved = save_file(&path, b"new text", half, on_disk);
+        assert!(saved.is_err());
+        assert!(!path.exists());
+    }
+
+    /// Without the old text, a save that fails could not bring it back.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_saved() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("salp-fs-blind-{}", std::process::id()));
+        std::fs::write(&path, b"old text").unwrap();
+        let mode = |mode| {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o200);
+        let saved = save_file(&path, b"new", std::io::Write::write_all, on_disk);
+        mode(0o600);
+        let text = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(saved.is_err());
+        assert_eq!(text, b"old text");
+    }
+
+    #[test]
     fn renaming_to_a_new_name_never_replaces_anything() {
         type Rename = fn(&Path, &Path) -> std::io::Result<()>;
         for (name, rename) in [
@@ -1818,11 +1893,13 @@ mod tests {
             std::fs::create_dir(at("empty")).unwrap();
             std::fs::write(at("a"), b"a").unwrap();
             std::fs::write(at("folder/b"), b"b").unwrap();
+            std::fs::hard_link(at("a"), at("folder/link")).unwrap();
             let refused = [
                 ("a", "folder/b"),
                 ("a", "empty"),
                 ("folder", "a"),
                 ("folder", "empty"),
+                ("a", "folder/link"),
             ]
             .map(|(from, to)| rename(&at(from), &at(to)).map_err(|error| error.kind()));
             let kept = [std::fs::read(at("a")), std::fs::read(at("folder/b"))];
@@ -1833,7 +1910,7 @@ mod tests {
             std::fs::remove_dir_all(&root).unwrap();
             assert_eq!(
                 refused,
-                [Err(std::io::ErrorKind::AlreadyExists); 4],
+                [Err(std::io::ErrorKind::AlreadyExists); 5],
                 "{name}"
             );
             assert_eq!(kept.map(Result::unwrap), [b"a", b"b"], "{name}");

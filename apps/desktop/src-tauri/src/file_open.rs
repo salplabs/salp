@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
+    io::{Read, Seek, SeekFrom},
     path::PathBuf,
     sync::Mutex,
 };
@@ -216,10 +216,7 @@ impl OpenedFiles {
                 HostError::new(ErrorCode::PermissionDenied, "Opened file is read-only").into(),
             );
         }
-        grant.file.seek(SeekFrom::Start(0))?;
-        grant.file.write_all(bytes)?;
-        grant.file.set_len(bytes.len() as u64)?;
-        grant.file.flush()?;
+        salp_fs::save_open_file(&mut grant.file, bytes)?;
         grant.assert_current()?;
         Ok(())
     }
