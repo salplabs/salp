@@ -894,6 +894,58 @@ fn deleting_a_directory_removes_its_children_from_the_shared_snapshot() {
 }
 
 #[test]
+fn deleting_a_folder_during_a_scan_supersedes_child_writes_and_saves() {
+    let root = "file:///salp/test";
+    for reload in [false, true] {
+        let mut state = test_state();
+        state.server.set_case_insensitive_paths(reload);
+        let scan = reload.then(|| {
+            state.set_snapshot(test_snapshot(root, &[])).unwrap();
+            state.begin_recapture().unwrap()
+        });
+        let saved = "BP/functions/saved.mcfunction";
+        let uri = join_workspace_uri(root, saved);
+        state.send_batch(vec![
+            serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen",
+                "params":{"textDocument":{"uri":uri,"languageId":"mcfunction","version":1,"text":"say saved"}}}),
+            serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":uri}}}),
+            serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+        ]).unwrap();
+        let child = "BP/functions/nested/written.mcfunction";
+        let sibling = "BP/functions-old/keep.mcfunction";
+        for (path, text) in [
+            (child, Some("say written")),
+            (sibling, Some("say keep")),
+            ("BP/functions", None),
+        ] {
+            state
+                .apply_file_change(WorkspaceFileChangeDto {
+                    path: path.into(),
+                    source: text.map(Into::into),
+                    revision: None,
+                })
+                .unwrap();
+        }
+        let stale = test_snapshot(root, &[(saved, "say old"), (child, "say old")]);
+        let languages = salp_lsp::Languages::bundled();
+        if let Some(scan) = scan {
+            state.install_reload(scan, languages, Default::default(), Ok(Some(stale)));
+        } else {
+            state
+                .install_seed(stale, languages, Default::default(), 1)
+                .unwrap();
+        }
+        let analysis = state.server.analysis();
+        assert!(analysis.saved_project_source(saved).is_none());
+        assert!(analysis.saved_project_source(child).is_none());
+        assert_eq!(
+            analysis.saved_project_source(sibling).as_deref(),
+            Some("say keep")
+        );
+    }
+}
+
+#[test]
 fn initial_seed_preserves_file_changes_received_during_scan() {
     let mut state = test_state();
     let stale = test_snapshot(

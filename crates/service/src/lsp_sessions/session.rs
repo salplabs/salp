@@ -74,7 +74,7 @@ pub(crate) type Journaled = Option<salp_workspace::SourceContent>;
 /// when it uses another spelling, but deleting the old spelling does not.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct FileJournal {
-    changes: BTreeMap<String, Journaled>,
+    changes: BTreeMap<salp_fs::PathKey, Journaled>,
     folded_saves: BTreeMap<String, (String, Journaled)>,
 }
 
@@ -86,8 +86,9 @@ impl FileJournal {
     fn save(&mut self, path: &str, text: &salp_revision::Revision) {
         // The save replaces a previous write at this spelling. Retain
         // tombstones in case a later save uses a different spelling.
-        if self.changes.get(path).is_some_and(Option::is_some) {
-            self.changes.remove(path);
+        let key = salp_fs::PathKey::new(path);
+        if self.changes.get(&key).is_some_and(Option::is_some) {
+            self.changes.remove(&key);
         }
         let source = salp_workspace::SourceContent::Text(text.clone());
         self.folded_saves
@@ -97,19 +98,31 @@ impl FileJournal {
     /// Returns the other spelling of a save that this change supersedes.
     fn insert(&mut self, path: String, source: Journaled) -> Option<String> {
         let mut superseded = None;
+        let path = salp_fs::PathKey::from(path);
+        // A later deletion supersedes writes below the folder in either journal.
+        if source.is_none() {
+            if matches!(path.as_str(), "" | ".") {
+                return None;
+            }
+            salp_fs::remove_subtree(&mut self.changes, &path);
+        }
         if !self.folded_saves.is_empty() {
-            let key = path.to_ascii_lowercase();
+            let key = path.as_str().to_ascii_lowercase();
+            if source.is_none() {
+                self.folded_saves
+                    .retain(|saved, _| !salp_fs::is_below(saved, &key));
+            }
             if source.is_some()
                 || self
                     .folded_saves
                     .get(&key)
-                    .is_some_and(|(saved, _)| saved == &path)
+                    .is_some_and(|(saved, _)| saved == path.as_str())
             {
                 superseded = self
                     .folded_saves
                     .remove(&key)
                     .map(|(saved, _)| saved)
-                    .filter(|saved| *saved != path);
+                    .filter(|saved| saved != path.as_str());
             }
         }
         self.changes.insert(path, source);
@@ -1338,7 +1351,7 @@ impl LspSessionState {
     fn replay_file_changes(&mut self, journal: &FileJournal) {
         let mut batch = salp_analysis::WorkspaceChanges::default();
         for (path, source) in &journal.changes {
-            self.replay_file_change(&mut batch, path, source);
+            self.replay_file_change(&mut batch, path.as_str(), source);
         }
         for (path, source) in journal.folded_saves.values() {
             // The editor saved before the scan knew the file's own spelling.
