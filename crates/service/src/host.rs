@@ -51,6 +51,8 @@ impl AdmittedProject {
         &self.root_path
     }
 
+    /// Only builds and the debugger ask, and the browser's world worker has neither.
+    #[cfg_attr(not(any(feature = "build", feature = "debugger")), expect(dead_code))]
     pub(crate) fn output_fs_for<H: HostFs + ?Sized>(
         &self,
         host: &H,
