@@ -1422,6 +1422,46 @@ impl crate::host::Host for NativeTempHost {
 }
 
 #[tokio::test]
+async fn unreadable_external_script_input_does_not_abort_workspace_startup() {
+    let sessions = LanguageSessions::default();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("BP/scripts")).unwrap();
+    fs::create_dir(root.join("fixtures")).unwrap();
+    fs::write(
+        root.join("config.json"),
+        r#"{"name":"Demo","packs":{"behaviorPack":"BP"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("BP/scripts/main.ts"),
+        "import data from '../../fixtures/bad.json';",
+    )
+    .unwrap();
+    fs::write(root.join("fixtures/bad.json"), [0xff]).unwrap();
+    let host = NativeTempHost {
+        root: root.to_path_buf(),
+        inner: MemHost::new(&[]),
+    };
+    let (id, _) = sessions
+        .open_session(&host, root.to_string_lossy().into_owned(), None)
+        .await
+        .unwrap();
+    let seed = sessions.await_seed(id.clone()).await;
+    let has_script = sessions
+        .with_analysis(&id, |analysis| {
+            analysis
+                .saved_project_source("BP/scripts/main.ts")
+                .is_some()
+        })
+        .await
+        .unwrap();
+    sessions.dispose_session(id).await.unwrap();
+    seed.unwrap();
+    assert!(has_script);
+}
+
+#[tokio::test]
 async fn awaited_messages_deliver_background_diagnostics_without_polling() {
     let sessions = LanguageSessions::default();
     let dir = tempfile::tempdir().expect("tempdir");

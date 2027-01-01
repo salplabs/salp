@@ -421,13 +421,10 @@ pub async fn capture(
     };
     // Captured config text governs both pack and dependency exclusions, even
     // when a native project uses a nonstandard config filename.
-    let scripts = salp_typescript::load_sources_with_captured(
-        fs,
-        None,
-        Some(&config_source),
-        best_effort,
-        &files,
-    );
+    // Pack reads above enforce the capture policy. An unreadable extra input
+    // outside the packs must not prevent the workspace from opening.
+    let scripts =
+        salp_typescript::load_sources_with_captured(fs, None, Some(&config_source), true, &files);
     let (mut binaries, scripts) = future::join(read_binaries, scripts).await;
     let mut scripts = match scripts {
         Ok(scripts) => scripts,
