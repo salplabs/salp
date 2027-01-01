@@ -231,7 +231,7 @@ impl MathBuiltin {
                     -1.0
                 }
             }
-            Self::CopySign => a(0).abs() * js_sign(a(1)),
+            Self::CopySign => a(0).copysign(a(1)),
             Self::InverseLerp => {
                 let start = a(0);
                 let end = a(1);
@@ -250,16 +250,6 @@ impl MathBuiltin {
             }
         };
         n.into()
-    }
-}
-
-fn js_sign(value: f64) -> f64 {
-    if value == 0.0 {
-        0.0
-    } else if value.is_sign_positive() {
-        1.0
-    } else {
-        -1.0
     }
 }
 
