@@ -224,11 +224,14 @@ async fn supersession_after_metadata_discards_partial_work_before_reading() {
         sources: Arc::new(WorkspaceSources::default()),
         revision: None,
     };
-    let cancellation = SearchCancellation::default();
-    let generation = cancellation.generation.clone();
+    let cancellation = SearchCancellation {
+        expected: Some(0),
+        ..Default::default()
+    };
+    let signal = cancellation.signal.clone();
     let (result, ()) = tokio::join!(state.find(request(1, vec![]), &cancellation), async move {
         entered.await.unwrap();
-        generation.fetch_add(1, Ordering::Relaxed);
+        signal.generation.fetch_add(1, Ordering::Relaxed);
         release.send(()).unwrap();
     });
     assert_eq!(
@@ -275,6 +278,41 @@ async fn search_session() -> (
     (service, session_id, session)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn closing_a_session_interrupts_an_independent_search_waiting_for_metadata() {
+    let (service, session_id, session) = search_session().await;
+    let fs = Arc::new(CountingFs::new());
+    let (started, entered) = tokio::sync::oneshot::channel();
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *fs.metadata_gate.lock().unwrap() = Some((started, gate));
+    session
+        .actor
+        .call(move |state| Box::pin(async move { state.fs = fs }))
+        .await
+        .unwrap();
+    drop(session);
+    let mut query = request(0, vec![]);
+    query.session_id = session_id.clone();
+    query.supersede = None;
+    let search = handle(&service, SearchRequest::SearchSession(query));
+    let close = async {
+        entered.await.unwrap();
+        let close = SearchRequest::CloseSession(salp_protocol::SessionIdRequest { session_id });
+        handle(&service, close).await.unwrap();
+    };
+    let (result, ()) = crate::test_support::within(crate::test_support::PATIENCE, async {
+        tokio::join!(search, close)
+    })
+    .await
+    .expect("close waited for the pending read");
+    assert!(release.is_closed());
+    assert_eq!(
+        result.unwrap_err().code,
+        salp_protocol::ErrorCode::Cancelled
+    );
+}
+
 #[tokio::test]
 async fn newest_queued_query_completes_and_older_query_reports_cancellation() {
     async fn assert_pending<F: std::future::Future>(mut future: std::pin::Pin<&mut F>) {
@@ -309,7 +347,7 @@ async fn newest_queued_query_completes_and_older_query_reports_cancellation() {
     assert_pending(older.as_mut()).await;
     let mut newest = Box::pin(handle(&service, SearchRequest::SearchSession(query)));
     assert_pending(newest.as_mut()).await;
-    assert_eq!(session.generation.load(Ordering::Relaxed), 2);
+    assert_eq!(session.signal.generation.load(Ordering::Relaxed), 2);
     release.send(()).unwrap();
     let (older, newest, blocked, independent) = tokio::join!(older, newest, blocked, independent);
     let SearchResponse::Matches { matches } = independent.unwrap() else {
@@ -362,7 +400,7 @@ async fn older_rpc_admission_cannot_cancel_newer_client_intent() {
     independent.supersede_generation = Some(999);
     let mut independent = Box::pin(handle(&service, SearchRequest::SearchSession(independent)));
     assert!(independent.as_mut().now_or_never().is_none());
-    assert_eq!(session.generation.load(Ordering::Relaxed), 1);
+    assert_eq!(session.signal.generation.load(Ordering::Relaxed), 1);
     release.send(()).unwrap();
     let (newest, independent, blocked) = tokio::join!(newest, independent, blocked);
     for result in [newest, independent] {
@@ -873,23 +911,26 @@ async fn missing_output_roots_follow_the_volume_case_rules() {
 
 #[tokio::test]
 async fn supersession_stops_discovery_before_the_next_directory() {
-    struct SupersedingFs(MemFs, Arc<AtomicU64>);
+    struct SupersedingFs(MemFs, Arc<SearchSignal>);
     impl ProjectFs for SupersedingFs {
         salp_fs::delegate_project_fs!(0; read, write, remove_file, create_dir_all, remove_dir_all, exists, is_dir);
         fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<salp_fs::DirEntry>> {
             Box::pin(async move {
                 assert_ne!(path, "BP", "continued into a child after cancellation");
-                self.1.fetch_add(1, Ordering::Relaxed);
+                self.1.generation.fetch_add(1, Ordering::Relaxed);
                 tokio::task::yield_now().await;
                 self.0.read_dir(path).await
             })
         }
     }
-    let cancellation = SearchCancellation::default();
+    let cancellation = SearchCancellation {
+        expected: Some(0),
+        ..Default::default()
+    };
     let mut state = SearchState {
         fs: Arc::new(SupersedingFs(
             MemFs::with_files([("BP/file.json", "needle")]),
-            cancellation.generation.clone(),
+            cancellation.signal.clone(),
         )),
         sources: Arc::default(),
         revision: None,
@@ -903,7 +944,7 @@ async fn supersession_stops_discovery_before_the_next_directory() {
 
 #[tokio::test]
 async fn supersession_stops_an_unsaved_path_before_its_next_ancestor() {
-    struct SupersedingFs(MemFs, Arc<AtomicU64>);
+    struct SupersedingFs(MemFs, Arc<SearchSignal>);
     impl ProjectFs for SupersedingFs {
         salp_fs::delegate_project_fs!(0; read, write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
         fn canonicalize<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, camino::Utf8PathBuf> {
@@ -913,7 +954,7 @@ async fn supersession_stops_an_unsaved_path_before_its_next_ancestor() {
                     "an obsolete request continued resolving ancestors"
                 );
                 if path == "BP/new/file.json" {
-                    self.1.fetch_add(1, Ordering::Relaxed);
+                    self.1.generation.fetch_add(1, Ordering::Relaxed);
                     tokio::task::yield_now().await;
                     return Err(FsError::NotFound { path: path.into() });
                 }
@@ -921,12 +962,12 @@ async fn supersession_stops_an_unsaved_path_before_its_next_ancestor() {
             })
         }
     }
-    let cancellation = SearchCancellation::default();
+    let cancellation = SearchCancellation {
+        expected: Some(0),
+        ..Default::default()
+    };
     let mut state = SearchState {
-        fs: Arc::new(SupersedingFs(
-            MemFs::default(),
-            cancellation.generation.clone(),
-        )),
+        fs: Arc::new(SupersedingFs(MemFs::default(), cancellation.signal.clone())),
         sources: Arc::default(),
         revision: None,
     };

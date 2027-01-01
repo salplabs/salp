@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
@@ -37,8 +37,7 @@ pub(crate) struct SearchSessions {
 
 struct SearchSession {
     actor: Actor<SearchState>,
-    /// Monotonic supersede gate: bump retires in-flight opted-in queries.
-    generation: Arc<AtomicU64>,
+    signal: Arc<SearchSignal>,
     latest_client_generation: Mutex<Option<u64>>,
 }
 
@@ -46,56 +45,55 @@ impl SearchSession {
     fn new(actor: Actor<SearchState>) -> Self {
         Self {
             actor,
-            generation: Arc::new(AtomicU64::new(0)),
+            signal: Arc::default(),
             latest_client_generation: Mutex::new(None),
         }
     }
-
-    /// Bump the session generation gate and return a token for the new query.
-    fn begin_supersede(&self) -> SearchCancellation {
-        let expected = self
-            .generation
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_add(1);
-        SearchCancellation {
-            generation: Arc::clone(&self.generation),
-            expected,
-        }
-    }
-
-    /// Retire every in-flight query when the session closes.
-    fn bump_generation(&self) {
-        self.generation.fetch_add(1, Ordering::Relaxed);
-    }
 }
 
-/// Opted-in queries invalidate earlier interactive work without waiting for actor I/O.
-/// Mirrors the TS `createGenerationGate` pattern: hold `expected`, cancel when the
-/// shared counter advances.
+/// One actor runs one query at a time, so only one pending read needs waking.
+#[derive(Default)]
+struct SearchSignal {
+    generation: AtomicU64,
+    closed: AtomicBool,
+    pending: futures_util::task::AtomicWaker,
+}
+
 #[derive(Default)]
 struct SearchCancellation {
-    generation: Arc<AtomicU64>,
-    expected: u64,
+    signal: Arc<SearchSignal>,
+    /// Only interactive queries supersede one another.
+    expected: Option<u64>,
 }
 
 impl SearchCancellation {
-    fn is_cancelled(&self) -> bool {
-        self.generation.load(Ordering::Relaxed) != self.expected
-    }
-
     // After supersession do not poll a pending operation into its next
     // filesystem stage, such as another ancestor lookup or a content read.
     async fn run<T>(&self, operation: impl Future<Output = T>) -> Result<T, HostError> {
         futures_util::pin_mut!(operation);
-        std::future::poll_fn(|cx| match self.check() {
-            Ok(()) => operation.as_mut().poll(cx).map(Ok),
-            Err(error) => Poll::Ready(Err(error)),
+        std::future::poll_fn(|cx| {
+            self.check()?;
+            if let Poll::Ready(value) = operation.as_mut().poll(cx) {
+                return Poll::Ready(Ok(value));
+            }
+            self.signal.pending.register(cx.waker());
+            self.check()?;
+            Poll::Pending
         })
         .await
     }
 
     fn check(&self) -> Result<(), HostError> {
-        if self.is_cancelled() {
+        if self.signal.closed.load(Ordering::Acquire) {
+            return Err(HostError::new(
+                salp_protocol::ErrorCode::Cancelled,
+                "search session was closed",
+            ));
+        }
+        if self
+            .expected
+            .is_some_and(|expected| self.signal.generation.load(Ordering::Relaxed) != expected)
+        {
             return Err(HostError::new(
                 salp_protocol::ErrorCode::Cancelled,
                 "search was superseded by a newer query",
@@ -453,7 +451,7 @@ pub(crate) async fn handle<H: Host>(
                 .ok_or_else(|| crate::error::closed("search session is closed"))?;
             // Ordering and cancellation allocation share one lock, so delayed
             // older RPCs cannot cancel newer client intents.
-            let cancellation = if req.supersede.unwrap_or(false) {
+            let expected = if req.supersede.unwrap_or(false) {
                 let mut latest = lease
                     .latest_client_generation
                     .lock()
@@ -467,9 +465,19 @@ pub(crate) async fn handle<H: Host>(
                     }
                     *latest = Some(incoming);
                 }
-                lease.begin_supersede()
+                Some(
+                    lease
+                        .signal
+                        .generation
+                        .fetch_add(1, Ordering::Relaxed)
+                        .wrapping_add(1),
+                )
             } else {
-                SearchCancellation::default()
+                None
+            };
+            let cancellation = SearchCancellation {
+                signal: lease.signal.clone(),
+                expected,
             };
             let actor = lease.actor.clone();
             let matches = actor
@@ -493,7 +501,8 @@ pub(crate) async fn handle<H: Host>(
             {
                 if close.is_leader() {
                     if let Some(session) = close.value() {
-                        session.bump_generation();
+                        session.signal.closed.store(true, Ordering::Release);
+                        session.signal.pending.wake();
                     }
                     crate::runtime::owned(async move {
                         close.drained().await;
