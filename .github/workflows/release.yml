@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-22.04
     outputs:
       data: ${{ steps.data.outputs.commit }}
+      web: ${{ steps.web.outputs.web }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -31,6 +32,11 @@ jobs:
         run: |
           commit="$(node .github/scripts/data.mjs resolve --tag "$GITHUB_REF_NAME")"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - id: web
+        name: Choose whether the websites get this version
+        run: |
+          web="$(node .github/scripts/release.mjs is-on-web)"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
 
   cli:
     if: ${{ !github.event.repository.private }}
@@ -47,9 +53,8 @@ jobs:
     with:
       data: ${{ needs.verify-tag.outputs.data }}
 
-  # Prereleases have no extension, as VS Code doesn't know their versions.
   vscode:
-    if: ${{ !github.event.repository.private && !contains(github.ref_name, '-') }}
+    if: ${{ !github.event.repository.private }}
     needs: verify-tag
     uses: ./.github/workflows/vscode.yml
     with:
@@ -57,11 +62,7 @@ jobs:
 
   # Only once everything is built and tested, so a failed release leaves no tag.
   tag-data:
-    # A prerelease skips `vscode`, which must not skip this job too.
-    if: >-
-      ${{ !cancelled() && !failure() && !github.event.repository.private &&
-      needs.cli.result == 'success' && needs.desktop.result == 'success' &&
-      github.repository == 'salplabs/salp' }}
+    if: ${{ !github.event.repository.private && github.repository == 'salplabs/salp' }}
     needs: [verify-tag, cli, desktop, vscode]
     name: Tag salplabs/data
     runs-on: ubuntu-22.04
@@ -88,9 +89,7 @@ jobs:
           DATA_COMMIT: ${{ needs.verify-tag.outputs.data }}
 
   publish:
-    if: >-
-      ${{ !cancelled() && !failure() && !github.event.repository.private &&
-      needs.tag-data.result == 'success' }}
+    if: ${{ !github.event.repository.private }}
     needs: [verify-tag, tag-data]
     runs-on: ubuntu-22.04
     permissions:
@@ -152,10 +151,7 @@ jobs:
   # npm trusts this file and environment by name, so renaming either breaks it.
   npm:
     needs: publish
-    # A prerelease skips `vscode`, which must not skip this job too.
-    if: >-
-      ${{ !cancelled() && needs.publish.result == 'success' &&
-      github.repository == 'salplabs/salp' }}
+    if: ${{ github.repository == 'salplabs/salp' }}
     name: Publish Pegea to npm
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -179,7 +175,7 @@ jobs:
 
   # The Marketplace trusts this file and environment by name, so renaming either breaks it.
   marketplace:
-    if: ${{ !contains(github.ref_name, '-') && github.repository == 'salplabs/salp' }}
+    if: ${{ github.repository == 'salplabs/salp' }}
     needs: publish
     name: Publish the VS Code extension
     runs-on: ubuntu-22.04
@@ -201,9 +197,9 @@ jobs:
           merge-multiple: true
       - run: pnpm -C apps/vscode verify:release --publish vsce
 
-  # The hosts show the latest stable release, so prereleases skip them.
+  # Once there is a stable release, the hosts keep showing it and prereleases skip them.
   web:
-    if: ${{ !contains(github.ref_name, '-') && github.repository == 'salplabs/salp' }}
+    if: ${{ needs.verify-tag.outputs.web == 'true' && github.repository == 'salplabs/salp' }}
     needs: [verify-tag, publish]
     name: Deploy ${{ matrix.host }}
     runs-on: ubuntu-22.04
@@ -243,17 +239,17 @@ jobs:
       # Checked last, so rerunning an old release can't bring its version back.
       - id: release
         run: |
-          latest="$(node .github/scripts/release.mjs is-latest)"
-          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          current="$(node .github/scripts/release.mjs is-on-web)"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
       # Apart from the build, so that only this step sees the token.
-      - if: ${{ steps.release.outputs.latest == 'true' }}
+      - if: ${{ steps.release.outputs.current == 'true' }}
         run: pnpm -C ${{ matrix.package }} deploy:cloudflare --skip-build
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
   # Last, as the actions install the release and link to the phone page. A
-  # prerelease skips `web` and only gets a tag there.
+  # prerelease only gets a tag there, and can skip `web`.
   actions:
     if: >-
       ${{ !cancelled() && !failure() && needs.publish.result == 'success' &&

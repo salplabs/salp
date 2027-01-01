@@ -12,6 +12,7 @@ import {
   compareVersions,
   extensionVersion,
   isLatest,
+  isOnWeb,
   nightlyVersion,
   releaseChannel,
   setVersion,
@@ -120,6 +121,13 @@ test('release tags map to update channels and prerelease versions', () => {
   assert.equal(isLatest('v1.11.0', tags), true)
   assert.equal(isLatest('v1.9.1', tags), false)
   assert.equal(isLatest('v2.0.0-beta.1', tags), false)
+  // The websites take prereleases only until there is a stable release.
+  const early = ['v0.1.0-alpha.1', 'v0.1.0-alpha.2', 'channel-beta']
+  assert.equal(isOnWeb('v0.1.0-alpha.2', early), true)
+  assert.equal(isOnWeb('v0.1.0-alpha.1', early), false)
+  assert.equal(isOnWeb('v0.1.0', early), true)
+  assert.equal(isOnWeb('v2.0.0-beta.1', tags), false)
+  assert.equal(isOnWeb('v1.10.0', tags), true)
   const date = new Date('2026-11-22T03:04:05Z')
   assert.equal(nightlyVersion('0.2.0', false, date), '0.2.0-nightly.202611220304')
   assert.equal(nightlyVersion('0.2.0', true, date), '0.2.1-nightly.202611220304')
@@ -151,7 +159,11 @@ test('versions sort like SemVer, and the extension has plain ones', () => {
   ]
   assert.deepEqual([...sorted].reverse().sort(compareVersions), sorted)
   assert.equal(extensionVersion('1.2.3'), '1.2.3')
-  assert.equal(extensionVersion('1.3.0-beta.1'), '1.3.0')
+  assert.equal(extensionVersion('1.3.0-alpha.1'), '1.3.1001')
+  assert.equal(extensionVersion('1.3.0-beta.12'), '1.3.2012')
+  assert.equal(extensionVersion('1.3.2-rc.1'), '1.3.23001')
+  assert.equal(extensionVersion('1.3.0-nightly.202701010300'), '1.3.20270101')
+  assert.throws(() => extensionVersion('1.3.0-alpha.1000'), /above 999/)
 })
 
 test('channel releases record their commit and prune only older nightlies', () => {
