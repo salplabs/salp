@@ -879,16 +879,10 @@ impl Eq for TextureCatalogs {}
 struct CatalogIndex {
     /// Short texture key → include-row indices, ascending; sorted by key.
     by_key: Vec<(String, Vec<usize>)>,
-    /// The sole include path, used when no provenance matched.
-    sole_path: Option<String>,
-    sole_keys: BTreeSet<String>,
 }
 
 impl CatalogIndex {
     fn new(entry: &LightningFileEntry, match_key: &str, include_key: &str) -> Self {
-        let Some(all_paths) = entry.data(include_key).filter(|paths| !paths.is_empty()) else {
-            return Self::default();
-        };
         // Include rows by their pointer's parent, sorted for range lookups.
         let mut by_parent: Vec<(&str, usize)> = Vec::new();
         let mut pairs: Vec<(String, usize)> = Vec::new();
@@ -900,6 +894,9 @@ impl CatalogIndex {
                 pairs.push((short_texture_key(&key).to_owned(), index));
             }
             by_parent.push((pointer_parent(value.path), index));
+        }
+        if by_parent.is_empty() {
+            return Self::default();
         }
         by_parent.sort_unstable();
         for value in entry.rows_for_key(match_key) {
@@ -922,24 +919,7 @@ impl CatalogIndex {
                 _ => by_key.push((key, vec![index])),
             }
         }
-        let (sole_path, sole_keys) = if all_paths.len() == 1 {
-            (
-                all_paths.first().map(str::to_owned),
-                entry
-                    .data(match_key)
-                    .into_iter()
-                    .flatten()
-                    .map(|key| short_texture_key(key).to_owned())
-                    .collect(),
-            )
-        } else {
-            (None, BTreeSet::new())
-        };
-        Self {
-            by_key,
-            sole_path,
-            sole_keys,
-        }
+        Self { by_key }
     }
 
     /// Same result as `catalog_cache_paths(entry, .., key)`.
@@ -981,9 +961,6 @@ impl CatalogIndex {
                     })
                     .map(|row| row.value.to_owned()),
             );
-        }
-        if paths.as_slice().is_empty() && self.sole_keys.contains(key) {
-            paths.extend(self.sole_path.clone());
         }
         paths.into_vec()
     }
@@ -1589,9 +1566,6 @@ fn cache_values_in_source_order<'a>(
 ) -> Vec<&'a str> {
     let mut values = UniqueList::new();
     values.extend(entry.rows_for_key(cache_key).map(|row| row.value));
-    if values.as_slice().is_empty() {
-        values.extend(entry.data(cache_key).into_iter().flatten());
-    }
     values.into_vec()
 }
 
@@ -1602,14 +1576,6 @@ fn catalog_cache_paths(
     include_key: &str,
     key: &str,
 ) -> Vec<String> {
-    let all_paths = entry
-        .data(include_key)
-        .map(LightningValues::to_vec)
-        .unwrap_or_default();
-    if all_paths.is_empty() {
-        return Vec::new();
-    }
-
     let matching_texture_parents: BTreeSet<_> = entry
         .rows_for_key(match_key)
         .filter(|value| texture_keys_match(value.value, key))
@@ -1623,17 +1589,6 @@ fn catalog_cache_paths(
         {
             append_unique(&mut paths, [value.value.to_owned()]);
         }
-    }
-    // Keep the helper useful for synthetic/test stores and older cache entries
-    // without provenance when the catalog has only one matching image.
-    if paths.as_slice().is_empty()
-        && entry.data(match_key).is_some_and(|keys| {
-            keys.iter()
-                .any(|candidate| texture_keys_match(candidate, key))
-        })
-        && all_paths.len() == 1
-    {
-        append_unique(&mut paths, all_paths);
     }
     paths.into_vec()
 }
@@ -1667,14 +1622,7 @@ fn matched_catalog_values<'a>(
         })
         .collect();
     if scopes.is_empty() {
-        // No guessed associations for old cache entries without provenance.
-        // A sole value is unambiguous and keeps synthetic stores useful.
-        return entry
-            .data(&lookup.where_key)
-            .filter(|values| values.contains(reference))
-            .and_then(|_| entry.data(&lookup.include_key))
-            .filter(|values| values.len() == 1)
-            .map(|values| values.iter().collect());
+        return None;
     }
     // Included rows within any scope, in row (source) order.
     let mut rows: Vec<u32> = scopes
@@ -2936,7 +2884,10 @@ mod tests {
     }
 
     fn entry(file_type: &str, data: BTreeMap<&str, Vec<&str>>) -> LightningFileEntry {
-        LightningFileEntry::from_data(file_type.to_owned(), data)
+        let rows = data
+            .iter()
+            .flat_map(|(key, values)| values.iter().map(move |value| row(key, "", value)));
+        LightningFileEntry::from_parts(file_type.to_owned(), &data, rows)
     }
 
     fn authored(
@@ -4616,12 +4567,7 @@ mod tests {
             })
             .collect();
         if scopes.is_empty() {
-            return entry
-                .data(&lookup.where_key)
-                .filter(|values| values.iter().any(|value| value == reference))
-                .and_then(|_| entry.data(&lookup.include_key))
-                .filter(|values| values.len() == 1)
-                .map(LightningValues::to_vec);
+            return None;
         }
         let mut values = UniqueList::new();
         for value in entry.rows() {
@@ -4656,16 +4602,15 @@ mod tests {
             }}),
             &known,
         );
-        // Synthetic store without provenance uses the sole-value fallback.
-        store.insert(
-            "RP/sounds/sole.json".into(),
-            entry(
-                "soundDefinition",
-                BTreeMap::from([
-                    ("identifier", vec!["demo:sole", "demo:other"]),
-                    ("soundPath", vec!["RP/sounds/solo.ogg"]),
-                ]),
-            ),
+        authored(
+            &mut store,
+            "soundDefinition",
+            "RP/sounds/sole.json",
+            serde_json::json!({"sound_definitions":{
+                "demo:sole":{"sounds":["sounds/solo"]},
+                "demo:other":{"sounds":[]}
+            }}),
+            &known,
         );
         let lookup = MatchedFileLookup {
             find: PackSpiderFind::One("soundDefinition".into()),
@@ -4756,16 +4701,12 @@ mod tests {
             serde_json::json!({"texture_data":{"x":{"textures":"textures/e"}}}),
             &known,
         );
-        // Entries without provenance use the sole-path fallback.
-        store.insert(
-            "RP/textures/sole.json".into(),
-            entry(
-                "terrainTexture",
-                BTreeMap::from([
-                    ("texture", vec!["sole"]),
-                    ("texturePath", vec!["RP/textures/b.png"]),
-                ]),
-            ),
+        authored(
+            &mut store,
+            "terrainTexture",
+            "RP/textures/sole.json",
+            serde_json::json!({"texture_data":{"sole":{"textures":"textures/b"}}}),
+            &known,
         );
         let catalogs = TextureCatalogs::new(store.iter_shared());
         let mut checked = 0;
