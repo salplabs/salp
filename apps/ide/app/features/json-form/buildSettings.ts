@@ -51,10 +51,6 @@ const draftOf = ({
   options: { ...options }
 })
 
-/** Reads the option as a build does, which also knows its older name and value. */
-const replacesLists = ({ array, replace_arrays: older }: Record<string, string>) =>
-  ['replace', 'true'].includes(array ?? older ?? '')
-
 export function combinedGroups(statements: Statements): CombinedGroup[] {
   return statements.flatMap(({ name, arguments: paths, options }, statement) => {
     if (name !== 'import' && name !== 'extend') return []
@@ -62,7 +58,7 @@ export function combinedGroups(statements: Statements): CombinedGroup[] {
       statement,
       files: (paths.length ? paths : ['']).map((path, argument) => ({ statement, argument, path })),
       winner: name === 'extend' ? 'this' : 'other',
-      replacesLists: replacesLists(options),
+      replacesLists: options.array === 'replace',
       isLeftOut: options.omit === 'true'
     }
   })
@@ -81,10 +77,8 @@ export function changeCombined(
   const statement = draftOf(statements[index]!)
   let { name, options } = statement
   if (winner) name = winner === 'this' ? 'extend' : 'import'
-  if (replacesLists !== undefined) {
+  if (replacesLists !== undefined)
     options = withOption(options, 'array', replacesLists ? 'replace' : null)
-    options = withOption(options, 'replace_arrays', null)
-  }
   if (isLeftOut !== undefined) options = withOption(options, 'omit', isLeftOut ? 'true' : null)
   return { kind: 'set', index, statement: { ...statement, name, options } }
 }

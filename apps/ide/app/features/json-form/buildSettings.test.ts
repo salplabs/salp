@@ -69,12 +69,8 @@ describe('files to combine', () => {
   })
 
   it.each([
-    ['@import<array=true>(a)', true],
-    ['@import<replace_arrays=true>(a)', true],
-    ['@import<replace_arrays=replace>(a)', true],
-    // The build takes the newer name if both are there.
-    ['@import<array=concat, replace_arrays=true>(a)', false],
-    ['@import<array=false>(a)', false]
+    ['@import<array=replace>(a)', true],
+    ['@import(a)', false]
   ])('%s: knows whether it replaces lists', (body, expected) => {
     expect(combinedGroups(statementsOf(body))[0]!.replacesLists).toBe(expected)
   })
