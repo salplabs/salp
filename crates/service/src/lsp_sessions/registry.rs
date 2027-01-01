@@ -124,6 +124,51 @@ pub(crate) struct LanguageSessions {
     speculations: crate::speculation::Speculations,
 }
 
+/// A host may accept a task but drop it before its runtime starts. Keep
+/// cleanup armed until the actor itself finishes the reservation.
+struct WorkerReservation {
+    actor: Actor<LspSessionState>,
+    cleanup: Option<fn(&mut LspSessionState)>,
+}
+
+impl Drop for WorkerReservation {
+    fn drop(&mut self) {
+        if let Some(cleanup) = self.cleanup {
+            let _ = self
+                .actor
+                .detach(move |state| Box::pin(async move { cleanup(state) }));
+        }
+    }
+}
+
+impl WorkerReservation {
+    fn reserve_types(actor: Actor<LspSessionState>, state: &mut LspSessionState) -> Option<Self> {
+        if !state.reserve_type_acquisition() {
+            return None;
+        }
+        Some(Self {
+            actor,
+            cleanup: Some(LspSessionState::abandon_type_acquisition),
+        })
+    }
+
+    fn complete(mut self) {
+        self.cleanup = None;
+    }
+
+    fn capture_types(
+        self,
+        state: &mut LspSessionState,
+    ) -> Option<(Self, u64, Arc<salp_typescript::Sources>)> {
+        if let Some((generation, sources)) = state.capture_type_sources() {
+            return Some((self, generation, sources));
+        }
+        state.finish_type_acquisition();
+        self.complete();
+        None
+    }
+}
+
 impl LanguageSessions {
     pub(crate) fn with_sources(
         sources: Arc<crate::workspace_sources::WorkspaceRoots>,
@@ -165,20 +210,27 @@ impl LanguageSessions {
         let fs = Arc::clone(&handles.fs);
         let actor = handles.actor.clone();
         let sources = Arc::clone(&handles.sources);
-        let reload = actor
+        let owner = actor.clone();
+        let (reload, reservation) = actor
             .call(move |state| {
                 Box::pin(async move {
-                    match recapture {
+                    let reload = match recapture {
                         true => state.begin_recapture(),
                         false => state.begin_reload(),
-                    }
+                    }?;
+                    Ok::<_, HostError>((
+                        reload,
+                        WorkerReservation {
+                            actor: owner,
+                            cleanup: Some(LspSessionState::finish_reload),
+                        },
+                    ))
                 })
             })
             .await??;
         batch.pending = true;
         let (installed, reloaded) = oneshot::channel();
-        let worker_actor = actor.clone();
-        let spawned = host.spawn_worker(
+        host.spawn_worker(
             "salp-lsp-languages",
             Box::new(move || {
                 Box::pin(async move {
@@ -207,23 +259,18 @@ impl LanguageSessions {
                         };
                         snapshot.map(Some)
                     };
-                    let _ = worker_actor
+                    let _ = actor
                         .call(move |state| {
                             Box::pin(async move {
-                                state.install_reload(reload, languages, manifests.files, snapshot)
+                                state.install_reload(reload, languages, manifests.files, snapshot);
+                                reservation.complete();
                             })
                         })
                         .await;
                     let _ = installed.send(());
                 })
             }),
-        );
-        if let Err(error) = spawned {
-            actor
-                .call(|state| Box::pin(async move { state.finish_reload() }))
-                .await?;
-            return Err(error);
-        }
+        )?;
         Ok(reloaded)
     }
 
@@ -676,6 +723,7 @@ impl LanguageSessions {
         // queue the reply behind diagnostics jobs that arrived meanwhile. The
         // capture itself commits the project and walks every script, so the
         // worker runs it, outside this job's reply deadline.
+        let owner = acquire.then(|| actor.clone());
         let (mut batch, reserved) = self
             .call_actor(
                 &actor,
@@ -685,14 +733,15 @@ impl LanguageSessions {
                 move |state| {
                     Box::pin(async move {
                         let batch = state.send_editor_batch(messages)?;
-                        let reserved = acquire && state.reserve_type_acquisition();
+                        let reserved =
+                            owner.and_then(|actor| WorkerReservation::reserve_types(actor, state));
                         Ok::<_, HostError>((batch, reserved))
                     })
                 },
             )
             .await??;
-        if reserved {
-            Self::start_reserved_acquisition(host, actor, &mut batch).await;
+        if let Some(reservation) = reserved {
+            Self::start_reserved_acquisition(host, actor, reservation, &mut batch);
         }
         // Off in the browser, where a background build would run on this same
         // thread: it delays requests while typing, and an endless project
@@ -795,11 +844,14 @@ impl LanguageSessions {
         batch: &mut LspMessageBatch,
     ) -> Result<(), HostError> {
         let actor = self.lookup_actor(session_id)?;
+        let owner = actor.clone();
         let reserved = actor
-            .call(|state| Box::pin(async move { state.reserve_type_acquisition() }))
+            .call(move |state| {
+                Box::pin(async move { WorkerReservation::reserve_types(owner, state) })
+            })
             .await?;
-        if reserved {
-            Self::start_reserved_acquisition(host, actor, batch).await;
+        if let Some(reservation) = reserved {
+            Self::start_reserved_acquisition(host, actor, reservation, batch);
         }
         Ok(())
     }
@@ -807,12 +859,13 @@ impl LanguageSessions {
     /// Start a reserved run for `batch`'s reply. The batch's edits are
     /// applied either way, so a worker that cannot start is reported in the
     /// reply instead of failing it and dropping its responses.
-    async fn start_reserved_acquisition<H: Host + ?Sized>(
+    fn start_reserved_acquisition<H: Host + ?Sized>(
         host: &H,
         actor: Actor<LspSessionState>,
+        reservation: WorkerReservation,
         batch: &mut LspMessageBatch,
     ) {
-        match Self::spawn_type_acquisition(host, actor).await {
+        match Self::spawn_type_acquisition(host, actor, reservation) {
             Ok(()) => batch.pending = true,
             Err(error) => {
                 let message = serde_json::json!({
@@ -833,21 +886,21 @@ impl LanguageSessions {
     /// Capture and fetch declarations for a reserved run on a worker,
     /// re-capturing until the authored plan stops changing. Clears the
     /// session's running flag.
-    async fn spawn_type_acquisition<H: Host + ?Sized>(
+    fn spawn_type_acquisition<H: Host + ?Sized>(
         host: &H,
         actor: Actor<LspSessionState>,
+        reservation: WorkerReservation,
     ) -> Result<(), HostError> {
-        let worker_actor = actor.clone();
-        let result = host.spawn_worker(
+        host.spawn_worker(
             "salp-type-acquisition",
             Box::new(move || {
                 Box::pin(async move {
-                    let mut next = worker_actor
-                        .call(|state| {
-                            Box::pin(async move { state.capture_reserved_type_sources() })
+                    let mut next = actor
+                        .call(move |state| {
+                            Box::pin(async move { reservation.capture_types(state) })
                         })
                         .await;
-                    while let Ok(Some((generation, previous))) = next {
+                    while let Ok(Some((reservation, generation, previous))) = next {
                         let mut sources = previous.as_ref().clone();
                         let report = salp_typescript::acquire_default_sources(&mut sources).await;
                         let mut changes = previous
@@ -863,18 +916,15 @@ impl LanguageSessions {
                                 .filter(|(path, source)| previous.files.get(path) != Some(source))
                                 .map(|(path, source)| (path, Some(source))),
                         );
-                        next = worker_actor
+                        next = actor
                             .call(move |state| {
                                 Box::pin(async move {
-                                    if state.closed {
-                                        state.finish_type_acquisition();
-                                        return None;
-                                    }
                                     if generation != state.type_inputs_generation {
-                                        return state.capture_reserved_type_sources();
+                                        return reservation.capture_types(state);
                                     }
                                     state.install_types(generation, changes, report.diagnostics);
                                     state.finish_type_acquisition();
+                                    reservation.complete();
                                     None
                                 })
                             })
@@ -882,18 +932,7 @@ impl LanguageSessions {
                     }
                 })
             }),
-        );
-        if result.is_err() {
-            // Release the reservation; a closed actor has nothing to release.
-            let _ = actor
-                .call(|state| {
-                    Box::pin(async move {
-                        state.finish_type_acquisition();
-                    })
-                })
-                .await;
-        }
-        result
+        )
     }
 
     pub(crate) async fn poll(

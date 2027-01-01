@@ -549,7 +549,10 @@ impl Host for PausedTypeHost {
     }
 
     fn spawn_worker(&self, name: &str, task: WorkerTask) -> Result<(), HostError> {
-        assert_eq!(name, "salp-type-acquisition");
+        assert!(matches!(
+            name,
+            "salp-type-acquisition" | "salp-lsp-languages"
+        ));
         self.tasks.lock().unwrap().push(task);
         Ok(())
     }
@@ -560,6 +563,75 @@ impl Host for PausedTypeHost {
     fn emit(&self, event: salp_protocol::Event) {
         self.inner.emit(event);
     }
+}
+
+#[tokio::test]
+async fn dropped_workers_release_the_session_and_allow_a_retry() {
+    let host = PausedTypeHost {
+        inner: MemHost::new(&[]),
+        tasks: Mutex::default(),
+    };
+    let (actor, _) = Actor::<LspSessionState>::spawn(&host.inner, "dropped-workers", || {
+        Box::pin(async move {
+            let mut state = test_state();
+            state.set_snapshot(test_snapshot(
+                "file:///salp/test",
+                &[("BP/scripts/main.ts", "export {};")],
+            ))?;
+            initialize(&mut state, serde_json::json!({}));
+            Ok((state, ()))
+        })
+    })
+    .await
+    .unwrap();
+    let sessions = LanguageSessions::default();
+    let id = String::from("dropped-workers");
+    sessions
+        .insert_test_session(id.clone(), actor.clone())
+        .unwrap();
+
+    for started in [false, true] {
+        let mut batch = sessions.poll(id.clone(), false).await.unwrap();
+        sessions
+            .schedule_types(&host, &id, &mut batch)
+            .await
+            .unwrap();
+        let installed = sessions
+            .reload_languages(&host, &id, &mut batch, false)
+            .await
+            .unwrap();
+        assert_eq!(host.tasks.lock().unwrap().len(), 2);
+        if started {
+            // A worker can unwind after taking its inputs.
+            actor
+                .call(|state| {
+                    Box::pin(async move {
+                        assert!(state.capture_type_sources().is_some());
+                    })
+                })
+                .await
+                .unwrap();
+        }
+        for task in host.tasks.lock().unwrap().drain(..) {
+            if started {
+                drop(task());
+            }
+        }
+        assert!(installed.await.is_err());
+        let reservations = actor
+            .call(|state| Box::pin(async move { (state.reloads, state.type_acquisition_running) }))
+            .await
+            .unwrap();
+        assert_eq!(reservations, (0, false));
+    }
+    let mut batch = sessions.poll(id.clone(), false).await.unwrap();
+    sessions
+        .schedule_types(&host, &id, &mut batch)
+        .await
+        .unwrap();
+    assert_eq!(host.tasks.lock().unwrap().len(), 1);
+    host.tasks.lock().unwrap().clear();
+    sessions.dispose_session(id).await.unwrap();
 }
 
 #[tokio::test]

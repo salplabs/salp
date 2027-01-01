@@ -1009,7 +1009,7 @@ impl LspSessionState {
     /// Reserve an acquisition run when none is active and the plan may have
     /// changed since the last capture. This only compares generations, so a
     /// batch's reply never waits for the capture; the acquisition worker
-    /// captures with [`Self::capture_reserved_type_sources`].
+    /// captures with [`Self::capture_type_sources`].
     pub(crate) fn reserve_type_acquisition(&mut self) -> bool {
         if self.closed
             || self.type_acquisition_running
@@ -1021,16 +1021,9 @@ impl LspSessionState {
         true
     }
 
-    /// Capture for the reserved run, releasing it when nothing is left to
-    /// acquire for.
-    pub(crate) fn capture_reserved_type_sources(
-        &mut self,
-    ) -> Option<(u64, Arc<salp_typescript::Sources>)> {
-        let inputs = self.capture_type_sources();
-        if inputs.is_none() {
-            self.finish_type_acquisition();
-        }
-        inputs
+    pub(super) fn abandon_type_acquisition(&mut self) {
+        self.type_inputs_captured = None;
+        self.finish_type_acquisition();
     }
 
     pub(crate) fn finish_type_acquisition(&mut self) {
@@ -1258,6 +1251,13 @@ impl LspSessionState {
     }
 
     pub(super) fn finish_reload(&mut self) {
+        if !self.closed {
+            // A compile no batch reported yet still gets its begin and end.
+            self.report_reload_compile();
+            if std::mem::take(&mut self.compile_reported) {
+                self.outbox.extend(self.server.extension_progress(None));
+            }
+        }
         self.reloads = self.reloads.saturating_sub(1);
         self.server.background_wake().notify();
         if self.reloads == 0 {
@@ -1273,13 +1273,6 @@ impl LspSessionState {
         files: salp_workspace::ExtensionFiles,
         snapshot: Result<Option<salp_lsp::WorkspaceSnapshot>, WorkspaceError>,
     ) {
-        if !self.closed {
-            // A compile no batch reported yet still gets its begin and end.
-            self.report_reload_compile();
-            if std::mem::take(&mut self.compile_reported) {
-                self.outbox.extend(self.server.extension_progress(None));
-            }
-        }
         if !self.closed && reload.ticket == self.latest_reload_ticket {
             if reload.snapshot_epoch != self.snapshot_epoch {
                 // The host supplied membership while this worker was reading.
