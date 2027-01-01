@@ -66,9 +66,10 @@ export function attachInput(view: EditorView): InputHandler {
   /** The browser selection that this handler set last, to recognize its own change events. */
   let written: Parameters<globalThis.Selection['setBaseAndExtent']> | undefined
   const isWritten = (now: globalThis.Selection) =>
-    [now.anchorNode, now.anchorOffset, now.focusNode, now.focusOffset].every(
-      (part, index) => part === written?.[index]
-    )
+    now.anchorNode === written?.[0] &&
+    now.anchorOffset === written[1] &&
+    now.focusNode === written[2] &&
+    now.focusOffset === written[3]
 
   const element = field?.element ?? content
   for (const [name, value] of Object.entries(TEXTBOX)) element.setAttribute(name, value)
