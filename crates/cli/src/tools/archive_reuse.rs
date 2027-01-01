@@ -62,7 +62,9 @@ impl Archive {
     /// Whether the file still has what the export wrote. Not every disk tells
     /// when a file was last changed, so this reads it.
     pub(super) fn holds_ours(&self) -> bool {
-        std::fs::read(&self.file.path).is_ok_and(|bytes| salp_cache::hash(&bytes) == self.hash)
+        let Seen { path, length, .. } = &self.file;
+        salp_fs::path_metadata(path).is_ok_and(|found| found.len == *length)
+            && std::fs::read(path).is_ok_and(|bytes| salp_cache::hash(&bytes) == self.hash)
     }
 }
 
