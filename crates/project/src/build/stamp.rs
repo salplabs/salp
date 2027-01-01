@@ -71,6 +71,7 @@ pub(crate) fn key_of<'a>(
     options: &BuildOptions,
     pipeline: &dyn BuildPipeline,
     inputs: impl Iterator<Item = (&'a str, &'a str)>,
+    rules: &str,
     outside: impl Iterator<Item = &'a [u8]>,
 ) -> Option<String> {
     let config = serde_json::to_vec(config).ok()?;
@@ -82,6 +83,7 @@ pub(crate) fn key_of<'a>(
         target.as_bytes(),
         &strict,
         &config,
+        rules.as_bytes(),
         pipeline.registry().cache_key().as_bytes(),
     ];
     for (path, fingerprint) in inputs {
@@ -107,6 +109,8 @@ pub(crate) struct StampInputs {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustedSources {
+    /// Ignore rules decide which script probes pack discovery covers.
+    pub(crate) rules: String,
     pub files: Vec<TrustedInput>,
     /// What script bundles found outside the packs.
     pub outside: Vec<OutsideInput>,
@@ -163,6 +167,7 @@ pub(crate) async fn trusted_sources(
         return None;
     }
     Some(TrustedSources {
+        rules: host.exclusions.ignore().rules_key().to_owned(),
         files: trusted_inputs(host, read_started_ns)?,
         outside: outside::observed(host, read_started_ns).await?,
     })
@@ -178,7 +183,12 @@ pub async fn inputs_unchanged(
     config: &ProjectConfig,
     sources: &TrustedSources,
 ) -> Result<bool, BuildError> {
-    let files = salp_workspace::discover_pack_files(source_fs, config).await?;
+    let exclusions = salp_workspace::SourceExclusions::new(source_fs, Some(config)).await;
+    if sources.rules != exclusions.ignore().rules_key() {
+        return Ok(false);
+    }
+    let files =
+        salp_workspace::discover_pack_files_with_exclusions(source_fs, config, &exclusions).await?;
     Ok(changed_inputs(source_fs, files, sources)
         .await?
         .is_some_and(|changed| changed.is_empty())
@@ -289,6 +299,9 @@ pub(crate) async fn reuse_unread(
         return Ok(StampCheck::Full);
     };
     let exclusions = super::load::build_exclusions(source_fs, config, options).await;
+    if recorded.sources.rules != exclusions.ignore().rules_key() {
+        return Ok(StampCheck::Full);
+    }
     let files =
         salp_workspace::discover_pack_files_with_exclusions(source_fs, config, &exclusions).await?;
     let Some(changed) = changed_inputs(source_fs, files, &recorded.sources).await? else {
@@ -314,6 +327,7 @@ pub(crate) async fn reuse_unread(
             .files
             .iter()
             .map(|input| (input.path.as_str(), input.fingerprint.as_str())),
+        &recorded.sources.rules,
         outside::identities(&recorded.sources.outside),
     ) else {
         return Ok(StampCheck::Full);
@@ -627,6 +641,7 @@ pub(crate) async fn record_session(
                 .files
                 .iter()
                 .map(|input| (input.path.as_str(), input.fingerprint.as_str())),
+            &sources.rules,
             outside::identities(&sources.outside),
         )
     });

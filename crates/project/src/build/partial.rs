@@ -227,6 +227,7 @@ mod native {
                 .files
                 .iter()
                 .map(|input| (input.path.as_str(), input.fingerprint.as_str())),
+            &recorded.rules,
             outside::identities(&recorded.outside),
         )?;
         let graph = store
@@ -409,6 +410,9 @@ mod native {
     /// outputs, was saved since the changed sources were found. Its other
     /// dependents would keep what they have from the old one.
     pub(crate) fn outdated(host: &BuildHost, plan: &PartialPlan) -> bool {
+        if plan.recorded.rules != host.exclusions.ignore().rules_key() {
+            return true;
+        }
         let sources = host.capture.file_states().as_map().iter();
         sources
             .filter(|(path, _)| !plan.scope.emit.contains(*path))
@@ -480,7 +484,11 @@ mod native {
                 .into_iter()
                 .map(|input| loaded.remove(&input.path).unwrap_or(input))
                 .collect::<Vec<TrustedInput>>();
-            TrustedSources { files, outside }
+            TrustedSources {
+                files,
+                outside,
+                rules: plan.recorded.rules,
+            }
         });
         let Some(sources) = merged else {
             // Something read now can't be trusted by metadata yet: build fully next time.
@@ -498,6 +506,7 @@ mod native {
                 .files
                 .iter()
                 .map(|input| (input.path.as_str(), input.fingerprint.as_str())),
+            &sources.rules,
             outside::identities(&sources.outside),
         );
         stamp::record(host, pipeline, stats, key.as_deref()).await;

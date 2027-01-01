@@ -494,3 +494,37 @@ async fn export_cannot_reuse_a_generator_without_checking_its_imports() {
         );
     }
 }
+
+#[tokio::test]
+async fn changed_ignore_rules_can_hide_a_new_script_candidate() {
+    let dir = project();
+    let root = dir.path();
+    write(
+        root,
+        "BP/scripts/main.ts",
+        "import { helper } from './helper.js'; console.log(helper);",
+    );
+    let fs = Arc::new(NativeFs::new(root));
+    let config = parse_project_config(CONFIG).unwrap();
+    let pipeline = BuiltinPipeline::new();
+    let mut session = ProjectBuildHost::open(fs.clone(), fs.clone(), &config, support::options())
+        .await
+        .unwrap();
+    let started = salp_project::now_ns();
+    session.build(&pipeline).await.unwrap();
+    let sources = session.trusted_sources(&pipeline, started).await.unwrap();
+    assert_reused(root, "unchanged rules").await;
+    write(root, ".gitignore", "BP/scripts/helper.js\n");
+    write(
+        root,
+        "BP/scripts/helper.js",
+        "export const helper = 'winner';",
+    );
+    build_like_fresh(root, "an ignored file wins resolution").await;
+    assert!(outputs(root)["BP/scripts/main.js"].contains("winner"));
+    assert!(
+        !salp_project::inputs_unchanged(fs.as_ref(), &config, &sources)
+            .await
+            .unwrap()
+    );
+}

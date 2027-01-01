@@ -120,6 +120,7 @@ pub async fn build_with_config(
                 .iter()
                 .zip(&disk.states)
                 .map(|(path, state)| (path.as_str(), state.fingerprint.as_str())),
+            disk.exclusions.ignore().rules_key(),
             std::iter::empty(),
         )
     });

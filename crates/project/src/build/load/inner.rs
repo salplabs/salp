@@ -82,7 +82,7 @@ pub(super) struct OneShotRead {
     pub(super) files: Vec<Utf8PathBuf>,
     pub(super) states: Vec<salp_cache::ProjectFileState>,
     reads: Vec<super::InputFile>,
-    exclusions: salp_workspace::SourceExclusions,
+    pub(super) exclusions: salp_workspace::SourceExclusions,
     discovery_ms: u128,
     read_ms: u128,
 }
