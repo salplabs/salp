@@ -25,6 +25,8 @@ pub struct NativeWorkspace {
     sources: Arc<WorkspaceSources>,
     /// The folder the editor opened, until its project is loaded.
     folder: Option<PathBuf>,
+    /// The first local document may belong to a nested project.
+    preloaded: bool,
     filesystem: Option<NativeFs>,
     root_uri: Option<String>,
     /// File endings of the project's extension languages, for watched files.
@@ -55,14 +57,24 @@ impl NativeWorkspace {
             Some("initialized") if server.workspace_root_uri().is_none() => {
                 if let Some(root) = self.folder.take().filter(|folder| is_project(folder)) {
                     self.load(server, &root, emit).await;
+                    self.preloaded = self.filesystem.is_some();
                 }
             }
-            Some("textDocument/didOpen") if server.workspace_root_uri().is_none() => {
-                let config = message["params"]["textDocument"]["uri"]
+            Some("textDocument/didOpen")
+                if self.preloaded || server.workspace_root_uri().is_none() =>
+            {
+                let Some(path) = message["params"]["textDocument"]["uri"]
                     .as_str()
                     .and_then(file_uri_path)
-                    .and_then(|path| salp_project_config::find_project_config(&path));
+                else {
+                    return;
+                };
+                self.preloaded = false;
+                let config = salp_project_config::find_project_config(&path);
                 if let Some(root) = config.as_deref().and_then(Path::parent) {
+                    if self.filesystem.as_ref().is_some_and(|fs| fs.root() == root) {
+                        return;
+                    }
                     self.load(server, root, emit).await;
                 }
             }
@@ -297,17 +309,23 @@ impl NativeWorkspace {
         emit: &mut (dyn FnMut(Value) + Send),
     ) {
         let fs = NativeFs::new(root);
+        // Saved sources and ignore rules belong to a single project root.
+        let sources = if self.filesystem.is_some() {
+            Arc::default()
+        } else {
+            Arc::clone(&self.sources)
+        };
         // One manifest revision drives discovery, loaders and languages.
         let (case, manifests) = future::join(
             fs.case_insensitive(),
-            ExtensionManifests::capture(&fs, Some(&self.sources)),
+            ExtensionManifests::capture(&fs, Some(&sources)),
         )
         .await;
         server.set_case_insensitive_paths(case.unwrap_or(false));
         let root_uri = file_uri(root);
         let policy = CapturePolicy::packs(Utf8Path::new("config.json"), true);
         let captured = capture(
-            &self.sources,
+            &sources,
             &fs,
             &root_uri,
             policy.with_manifests(&manifests),
@@ -323,6 +341,8 @@ impl NativeWorkspace {
             return eprintln!("LSP workspace config: {error}");
         }
         load_languages(server, &fs, &manifests, emit).await;
+        self.sources = sources;
+        self.outdated = false;
         self.extension_files = manifests.files;
         self.loaders = config
             .as_ref()
@@ -759,6 +779,42 @@ mod tests {
         ] {
             handle(host, server, message).await;
         }
+    }
+
+    #[tokio::test]
+    async fn the_first_document_selects_its_nested_project() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"parent","targetVersion":"1.21.130","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write(
+            "child/config.json",
+            r#"{"name":"child","targetVersion":"1.17.30","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write("BP/example.molang", "1");
+        fixture.write("child/BP/example.molang", "2");
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        start(&mut host, &mut server, &[&fixture]).await;
+        let uri = fixture.uri("child/BP/example.molang");
+        let responses = handle(&mut host, &mut server, open(&uri, "query.anger_level")).await;
+        assert!(responses[0]["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["code"] == "std/molang/query-unavailable"));
+        assert_eq!(
+            source(&host, None, "BP/example.molang").as_deref(),
+            Some("2")
+        );
+        handle(
+            &mut host,
+            &mut server,
+            open(&fixture.uri("BP/example.molang"), "1"),
+        )
+        .await;
+        assert_eq!(server.workspace_root_uri(), Some(fixture.uri("child")));
     }
 
     #[tokio::test]
