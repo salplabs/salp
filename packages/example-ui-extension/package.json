@@ -13,7 +13,7 @@
   "dependencies": {
     "@salplabs/ide-extension-api": "workspace:*",
     "@salplabs/ui": "workspace:*",
-    "@solidjs/web": "2.0.4",
+    "@solidjs/web": "2.0.6",
     "solid-js": "2.0.4"
   },
   "devDependencies": {

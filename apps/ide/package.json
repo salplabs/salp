@@ -57,7 +57,7 @@
     "@salplabs/task-queue": "workspace:*",
     "@salplabs/ui": "workspace:*",
     "@solidjs/signals": "2.0.4",
-    "@solidjs/web": "2.0.4",
+    "@solidjs/web": "2.0.6",
     "@tauri-apps/api": "^2.13.0",
     "ignore": "7.0.18",
     "marked": "18.4.4",

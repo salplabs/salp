@@ -22,7 +22,7 @@
     "@salplabs/ui": "workspace:*",
     "@solidjs/signals": "2.0.4",
     "@solidjs/vite-plugin": "3.0.1",
-    "@solidjs/web": "2.0.4",
+    "@solidjs/web": "2.0.6",
     "@tailwindcss/vite": "4.3.5",
     "@typescript/native": "npm:typescript@7.1.2",
     "solid-js": "2.0.4",
