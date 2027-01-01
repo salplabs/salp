@@ -1041,7 +1041,8 @@ impl WorkspaceDiagnosticScheduler {
             let Some(result) = finished.result else {
                 // A failed sweep cannot be persisted or reused on the next edit.
                 self.swept = None;
-                self.files.release(id);
+                // What it found before may be fixed by now.
+                self.clear(id, analysis, encoding, responses);
                 continue;
             };
             // Findings from before a write are still the best answer for this
@@ -2005,6 +2006,36 @@ mod tests {
             scheduler.export_published_diagnostics().unwrap()[0].0,
             "BP/entities/a.json"
         );
+    }
+
+    #[test]
+    fn a_failed_check_takes_back_what_the_last_one_found() {
+        let mut analysis = entity_project();
+        analysis.apply_workspace_file_change("BP/entities/a.json", Some("{"), None);
+        analysis.commit_project();
+        let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.enable_with_workers(1);
+        drain(&mut scheduler, &analysis);
+        assert_eq!(scheduler.export_published_diagnostics().unwrap().len(), 1);
+
+        scheduler.worker = Some(WorkerPool::spawn(
+            "failing",
+            |_| panic!("test"),
+            1,
+            BackgroundWake::default(),
+        ));
+        redeclare(&mut analysis, &mut scheduler, "b");
+        let mut sent = Vec::new();
+        settle(|| {
+            sent.extend(scheduler.poll(&analysis, true, true, None, Encoding::Value));
+            scheduler.has_work()
+        });
+        let sent = sent
+            .into_iter()
+            .map(Outbound::into_value)
+            .collect::<Vec<_>>();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["params"]["diagnostics"], serde_json::json!([]));
     }
 
     #[test]

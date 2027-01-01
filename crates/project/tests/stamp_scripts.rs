@@ -626,6 +626,40 @@ async fn a_new_link_to_an_ignored_script_is_noticed() {
     assert!(outputs(root)["BP/scripts/main.js"].contains("linked"));
 }
 
+/// The loader of a script that isn't bundled looks for the entry as well.
+#[tokio::test]
+async fn looking_for_an_entry_keeps_builds_reusable() {
+    let dir = project();
+    let root = dir.path();
+    write(root, "BP/scripts/spare.ts", "export const spare = 1;");
+    build(root).await;
+    assert_reused(root, "the first build").await;
+    write(root, "BP/scripts/spare.ts", "export const spare = 2;");
+    build_like_fresh(root, "a script that isn't bundled").await;
+    assert_reused(root, "a partial build without the entry").await;
+
+    std::fs::remove_file(root.join("BP/scripts/main.ts")).unwrap();
+    std::fs::create_dir(root.join("BP/scripts/main.ts")).unwrap();
+    write(root, "BP/scripts/main.js", "console.log(1);");
+    build_like_fresh(root, "a folder with the name of an entry").await;
+    assert_reused(root, "a folder with the name of an entry").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_link_to_an_ignored_manifest_is_noticed() {
+    let dir = project();
+    let root = dir.path();
+    write(root, ".gitignore", "BP/scripts/other.json\n");
+    write(root, "BP/scripts/other.json", "{}");
+    build(root).await;
+    assert!(outputs(root).contains_key("BP/scripts/main.js"));
+    assert_reused(root, "the first build").await;
+    std::os::unix::fs::symlink("other.json", root.join("BP/scripts/manifest.json")).unwrap();
+    build_like_fresh(root, "a link to an ignored manifest").await;
+    assert!(!outputs(root).contains_key("BP/scripts/main.js"));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_glob_sees_a_repaired_link_without_a_folder_edit() {

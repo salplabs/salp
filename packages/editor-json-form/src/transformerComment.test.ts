@@ -113,16 +113,19 @@ describe('transformer comment edits', () => {
     ).toBe('/* salp-ignore a/b: set\n by others \n@omit */\n{}')
   })
 
-  it('quotes a name that looks like a number', () => {
+  it('leaves numbers and switches as they are, but quotes names that look like one', () => {
     const edit = applyStructuredTransformerEdit('{}', null, {
       kind: 'add',
       statement: {
-        name: 'debug',
-        arguments: ['1e3', 'step_1'],
-        options: { id: '42', omit: 'true' }
+        name: 'variant',
+        arguments: ['./base.json', '3', 'null', '1e3', 'x, y', 'step_1'],
+        options: { level: '5', omit: 'true', id: '42' },
+        names: ['1e3', 'x, y', 'step_1', '42']
       }
     })!
-    expect(edit.source).toBe('/* @debug<id="42", omit=true>("1e3", step_1) */\n{}')
+    expect(edit.source).toBe(
+      '/* @variant<level=5, omit=true, id="42">(./base.json, 3, null, "1e3", "x, y", step_1) */\n{}'
+    )
   })
 
   it.each(['"false"', 'false', '"42"', '42', '""'])(
