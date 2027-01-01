@@ -154,7 +154,6 @@ describe('bounded effective schema context', () => {
               types: ['number'],
               properties: [],
               value_options: [],
-              values: [],
               default: null
             } as unknown as JsonEditorModel['properties'][number]
           ]

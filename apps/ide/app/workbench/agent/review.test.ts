@@ -565,8 +565,6 @@ describe('knowledge tools', () => {
       title: null,
       description: null,
       markdown_description: null,
-      values: [],
-      value_descriptions: {},
       value_options: [],
       types: [],
       default: undefined,
@@ -621,7 +619,10 @@ describe('knowledge tools', () => {
               default: 0,
               description: 'The seat that designates the driver. More text.'
             }),
-            property('dismount_mode', { types: ['string'], values: ['default', 'on_top_center'] })
+            property('dismount_mode', {
+              types: ['string'],
+              value_options: [{ value: 'default' }, { value: 'on_top_center' }]
+            })
           ]),
           model(pointers[1]!, [
             property('minecraft:rideable', {

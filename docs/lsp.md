@@ -31,6 +31,10 @@ Edits, colors and completion lists travel between our own apps and the server as
 
 `crates/editor_types/src/editor_wire.rs` describes them, holds every number of their layout and says how to add a field or a kind. Rust and TypeScript both test against the examples in `crates/lsp/tests/editor_messages`.
 
+## JSON editor values
+
+The server sends typed options in `value_options`, with each description next to its value. Dynamic properties carry their allowed JSON values in `value_literals`. Both lists can be empty. Keep the JSON types when choosing a starter value or inserting an option.
+
 ## Completion in the editor
 
 - While the menu is open, or about to update, Enter and Tab accept an item. Tab moves to the next snippet field only when no menu is open. Escape closes the menu first and then leaves the snippet.

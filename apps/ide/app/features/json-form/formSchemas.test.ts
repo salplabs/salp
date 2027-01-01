@@ -30,9 +30,7 @@ const model = (pointer: string, names: string[] = []): JsonEditorModel =>
       required: false,
       types: ['string'],
       properties: [],
-      values: [],
-      value_options: [],
-      value_descriptions: {}
+      value_options: []
     })),
     diagnostics: []
   }) as unknown as JsonEditorModel

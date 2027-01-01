@@ -6,8 +6,6 @@ import { starterValue } from './formValues'
 function property(name: string, overrides: Partial<JsonEditorProperty> = {}): JsonEditorProperty {
   return {
     name,
-    values: [],
-    value_descriptions: {},
     value_options: [],
     types: [],
     default_snippets: [],
@@ -107,7 +105,7 @@ describe('language-server schemas', () => {
         property_name_patterns: [{ pattern: ':', message: 'Add a namespace.' }],
         property_name_values: ['minecraft:entity_spawned'],
         value_types: ['object'],
-        values: [],
+        value_literals: [],
         default_snippets: []
       },
       valid: true,
@@ -138,7 +136,7 @@ describe('language-server schemas', () => {
       property_name_patterns: [],
       property_name_values: [],
       value_types: ['string'],
-      values: [],
+      value_literals: [],
       default_snippets: []
     }
     const open = { ...model, allowsDynamicProperties: true, dynamicProperties }
