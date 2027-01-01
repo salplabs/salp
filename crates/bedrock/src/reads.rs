@@ -10,6 +10,8 @@
 
 use crate::derived::Effect;
 use std::ops::{Deref, DerefMut};
+#[cfg(test)]
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, OnceLock};
 
 /// Several [`Effect`]s, one bit each.
@@ -46,8 +48,9 @@ impl<T, const CHANGE: Effects> DerefMut for Table<T, CHANGE> {
 /// Made by the first who asks. A copy of its owner shares it.
 pub(crate) struct Fact<T> {
     made: OnceLock<Arc<T>>,
+    /// Of every time it was made, since each can read something else.
     #[cfg(test)]
-    reads: OnceLock<Effects>,
+    reads: AtomicU16,
 }
 
 impl<T> Default for Fact<T> {
@@ -55,7 +58,7 @@ impl<T> Default for Fact<T> {
         Self {
             made: OnceLock::new(),
             #[cfg(test)]
-            reads: OnceLock::new(),
+            reads: AtomicU16::default(),
         }
     }
 }
@@ -65,7 +68,7 @@ impl<T> Clone for Fact<T> {
         Self {
             made: self.made.clone(),
             #[cfg(test)]
-            reads: self.reads.clone(),
+            reads: self.reads().into(),
         }
     }
 }
@@ -75,7 +78,7 @@ impl<T> Fact<T> {
         #[cfg(test)]
         let make = || {
             let (fact, reads) = recorded(make);
-            self.reads.get_or_init(|| reads);
+            self.reads.fetch_or(reads, Ordering::Relaxed);
             fact
         };
         let fact = self.made.get_or_init(make);
@@ -101,7 +104,7 @@ impl<T> Fact<T> {
 
     #[cfg(test)]
     pub fn reads(&self) -> Effects {
-        self.reads.get().copied().unwrap_or_default()
+        self.reads.load(Ordering::Relaxed)
     }
 }
 
