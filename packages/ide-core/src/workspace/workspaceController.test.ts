@@ -172,6 +172,43 @@ function stagingDocument(
   return document
 }
 
+it('only consults live plan members for workspace undo', async () => {
+  const transactions = new ResourceTransactions()
+  const create = () =>
+    stagingDocument(
+      transactions,
+      'before',
+      async () => {},
+      vi.fn(async () => {})
+    )
+  const closed = create()
+  const live = create()
+  const unrelated = create()
+  const documents = new Map([
+    ['a', closed],
+    ['b', live],
+    ['c', unrelated]
+  ])
+  const workspace = new WorkspaceController({
+    resources: () => [...documents.values()],
+    getDocument: path => documents.get(path),
+    retainDocument: () => {
+      throw new Error('unexpected retention')
+    },
+    readText: async () => ''
+  })
+  await workspace.applyPlan(['a', 'b'], files =>
+    files.map(({ path, source }) => ({ path, before: source, after: 'after', replacements: 1 }))
+  )
+  documents.delete('a')
+  const history = vi.spyOn(closed, 'transactionEntries')
+  await workspace.undo()
+  expect(history).not.toHaveBeenCalled()
+  expect(closed.flush).toHaveBeenCalledOnce()
+  expect(live.flush).toHaveBeenCalledTimes(2)
+  expect(unrelated.flush).not.toHaveBeenCalled()
+})
+
 it('waits for every replacement publication and reports all failures', async () => {
   let finish!: () => void
   const failures = [new Error('first'), new Error('second')]
