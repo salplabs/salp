@@ -1,0 +1,222 @@
+name: Packages
+
+# The CLI, the desktop app and the VS Code extension for every platform. GitHub has few Macs,
+# above all with Apple Silicon, so whatever another system can build is not built on one.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Prerelease version to build instead of the workspace version
+        type: string
+        default: ''
+      data:
+        description: Data commit to build with instead of the one in data.json
+        type: string
+        default: ''
+      test:
+        description: Also test the packages. A release doesn't, as CI has tested its commit.
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Also test the packages
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  # Anonymous requests for license texts run into GitHub's limit.
+  GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  # The same for every platform: the Bedrock data, the agent host and the frontend of the app.
+  parts:
+    name: Build the shared parts
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      # Waits for GitHub if it is away.
+      - run: node .github/scripts/fetch-crates.mjs
+      - name: Set the prerelease version
+        if: ${{ inputs.version != '' }}
+        run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
+      - name: Use the data of this release
+        if: ${{ inputs.data != '' }}
+        run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
+      - run: >-
+          node apps/desktop/scripts/build-frontend.mjs --targets
+          aarch64-apple-darwin,x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@v7
+        with:
+          name: parts
+          path: |
+            target/agent-host
+            target/bedrock-data
+            target/desktop-frontends
+          if-no-files-found: error
+          retention-days: 7
+
+  native:
+    name: Package ${{ matrix.products }} (${{ matrix.asset }})
+    needs: parts
+    # The updater signing key is a secret of this environment, not of the repository.
+    environment: Build App
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # One job, as waiting for a second of these Macs takes longer than using one twice.
+          - { os: macos-15, asset: darwin-aarch64, products: CLI and desktop }
+          - { os: ubuntu-22.04, asset: linux-x86_64, products: CLI }
+          - { os: ubuntu-22.04, asset: linux-x86_64, products: desktop }
+          - { os: windows-2022, asset: windows-x86_64, products: CLI }
+          - { os: windows-2022, asset: windows-x86_64, products: desktop }
+    runs-on: ${{ matrix.os }}
+    env:
+      SALP_PREBUILT_PARTS: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Install Linux WebView dependencies
+        if: ${{ runner.os == 'Linux' && contains(matrix.products, 'desktop') }}
+        run: >-
+          sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
+          libappindicator3-dev librsvg2-dev patchelf
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide --filter salp-desktop
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      # Waits for GitHub if it is away, and checks out the long file names of Oxc on Windows.
+      - run: node .github/scripts/fetch-crates.mjs
+      - name: Set the prerelease version
+        if: ${{ inputs.version != '' }}
+        run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
+      - name: Use the data of this release
+        if: ${{ inputs.data != '' }}
+        run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: parts
+          path: target
+      - if: ${{ contains(matrix.products, 'CLI') }}
+        run: node .github/scripts/package-cli.mjs --platform ${{ matrix.asset }}
+      - if: ${{ contains(matrix.products, 'CLI') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: salp-cli-${{ matrix.asset }}
+          path: dist/salp-${{ matrix.asset }}.tar.gz
+          if-no-files-found: error
+      - if: ${{ contains(matrix.products, 'desktop') }}
+        run: node .github/scripts/package-desktop.mjs --platform ${{ matrix.asset }}
+        env:
+          # Updater bundles are signed with the key whose public half is in tauri.conf.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Optional platform code signing; unset values keep ad-hoc/unsigned builds.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - if: ${{ contains(matrix.products, 'desktop') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: salp-desktop-${{ matrix.asset }}
+          path: dist/salp-ide-*
+          if-no-files-found: error
+
+  # Around the packaged CLI, so nothing is compiled and no Mac is needed.
+  vscode:
+    name: Package VS Code
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The extension ships its changelog, which comes from the history.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide --filter salp-vscode
+      - name: Set the prerelease version
+        if: ${{ inputs.version != '' }}
+        run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }} --skip-lock
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: salp-cli-*
+          path: dist
+          merge-multiple: true
+      - run: node apps/vscode/scripts/package-platform.mjs --archives dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: salp-vscode
+          path: apps/vscode/salp-vscode-*.vsix
+          if-no-files-found: error
+
+  test:
+    if: ${{ inputs.test }}
+    name: Test the packages (${{ matrix.target }})
+    needs: vscode
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, asset: linux-x86_64, target: linux-x64 }
+          - { os: windows-2022, asset: windows-x86_64, target: win32-x64 }
+          - { os: macos-15, asset: darwin-aarch64, target: darwin-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide --filter salp-vscode
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      # Waits for GitHub if it is away, and checks out the long file names of Oxc on Windows.
+      - run: node .github/scripts/fetch-crates.mjs
+      - name: Set the prerelease version
+        if: ${{ inputs.version != '' }}
+        run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
+      - name: Use the data of this release
+        if: ${{ inputs.data != '' }}
+        run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: salp-cli-${{ matrix.asset }}
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: salp-vscode
+          path: apps/vscode
+      - run: node .github/scripts/smoke-cli.mjs --archive dist/salp-${{ matrix.asset }}.tar.gz
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a pnpm -C apps/vscode test:host
+      - if: runner.os != 'Linux'
+        run: pnpm -C apps/vscode test:host
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a pnpm -C apps/vscode test:performance
+      # Last, as it compiles everything.
+      - run: cargo bedrock-data
+      - run: cargo test -p salp_cli --release --locked

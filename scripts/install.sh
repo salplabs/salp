@@ -5,7 +5,14 @@ repo="salplabs/salp"
 base="${SALP_RELEASE_BASE_URL:-https://github.com/$repo/releases/latest/download}"
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) platform="darwin-aarch64" ;;
-  Darwin-x86_64) platform="darwin-x86_64" ;;
+  Darwin-x86_64)
+    # A terminal that runs with Rosetta also reports an Intel processor.
+    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+      platform="darwin-aarch64"
+    else
+      echo "Salp needs a Mac with Apple Silicon. On this Mac, use the web app: https://edit.salp.app" >&2
+      exit 1
+    fi ;;
   Linux-x86_64) platform="linux-x86_64" ;;
   *) echo "Salp does not publish a binary for $(uname -s)-$(uname -m)." >&2; exit 1 ;;
 esac

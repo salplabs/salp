@@ -1,5 +1,18 @@
-/** Build the desktop frontend only after the actual native resource notices exist. */
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+/**
+ * Build the desktop frontend only after the actual native resource notices exist. A release builds
+ * those of all systems on one machine with `--targets`, and the others take them from there.
+ */
+import { execFileSync } from 'node:child_process'
+import { parseArgs } from 'node:util'
+import {
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync
+} from 'node:fs'
 import { join, relative, dirname } from 'node:path'
 import { ROOT, isMain, run } from './commands.mjs'
 import { prepareResources } from './prepare-resources.mjs'
@@ -48,13 +61,31 @@ export function stageFrontend(source, destination) {
   copy(source)
 }
 
-if (isMain(import.meta.url)) {
+/** Only the license notices differ between the targets, so the engines are built once. */
+function buildFrontends(targets, destination) {
   prepareResources()
+  run('pnpm', ['-C', 'packages/salp-wasm', 'build', '--release'])
   const notices = join(ROOT, 'target/legal/native-notices.json')
-  prepareNativeNotices({ output: notices })
-  run('pnpm', ['-C', 'apps/ide', 'build'], {
-    env: { ...process.env, SALP_NATIVE_NOTICES: notices, SALP_DESKTOP_BUILD: '1' }
-  })
-  run(process.execPath, ['apps/ide/build/checkDesktopEntry.mjs', 'apps/ide/dist'])
-  stageFrontend(join(ROOT, 'apps/ide/dist'), join(ROOT, 'target/desktop-frontend'))
+  for (const target of targets) {
+    prepareNativeNotices({ target, output: notices })
+    run('pnpm', ['-C', 'apps/ide', 'exec', 'vp', 'build'], {
+      env: { ...process.env, SALP_NATIVE_NOTICES: notices, SALP_DESKTOP_BUILD: '1' }
+    })
+    run(process.execPath, ['apps/ide/build/checkDesktopEntry.mjs', 'apps/ide/dist'])
+    stageFrontend(join(ROOT, 'apps/ide/dist'), destination(target))
+  }
+}
+
+if (isMain(import.meta.url)) {
+  const { values } = parseArgs({ options: { targets: { type: 'string' } } })
+  const prebuilt = target => join(ROOT, 'target/desktop-frontends', target)
+  const staged = join(ROOT, 'target/desktop-frontend')
+  const host = () =>
+    process.env.TAURI_ENV_TARGET_TRIPLE ||
+    execFileSync('rustc', ['--print', 'host-tuple'], { encoding: 'utf8' }).trim()
+  if (values.targets) buildFrontends(values.targets.split(','), prebuilt)
+  else if (process.env.SALP_PREBUILT_PARTS) {
+    rmSync(staged, { recursive: true, force: true })
+    cpSync(prebuilt(host()), staged, { recursive: true })
+  } else buildFrontends([host()], () => staged)
 }

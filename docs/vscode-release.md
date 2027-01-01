@@ -10,7 +10,6 @@ toolchain for every native package. All steps below run locally from
 | --- | --- |
 | Windows x64 | `win32-x64` |
 | Linux x64 with glibc | `linux-x64` |
-| Intel Mac | `darwin-x64` |
 | Apple Silicon Mac | `darwin-arm64` |
 
 1. Update the extension manifest version alongside the CLI version.
@@ -18,7 +17,8 @@ toolchain for every native package. All steps below run locally from
    screenshot URLs in the packaged README are accessible while signed out
    before public distribution.
 2. Run `pnpm package:platform` on each host. This installs the locked tools,
-   builds and verifies the VSIX. Unit tests run in CI or with `pnpm test`. The portable package from
+   builds the CLI archive, puts it in a VSIX and verifies that. With
+   `--archives DIR`, it packages all of them from existing CLI archives on one host. Unit tests run in CI or with `pnpm test`. The portable package from
    `pnpm package` requires a separate CLI and is excluded from publication.
 3. Run `pnpm test:host`. This opens a temporary workspace with two generated
    projects, runs the packaged extension and removes the workspace afterward.
@@ -31,12 +31,12 @@ toolchain for every native package. All steps below run locally from
 5. Install the native VSIX in a clean profile, check the listing and exercise
    the Explorer menu and keyboard shortcuts. Retain the tested archive unchanged.
 
-The Weekly workflow, and Readiness when started by hand, run steps 2 and 3 on all four hosts and step 4 on Linux. They upload the packages.
+The Weekly workflow, and Packages when started by hand, run steps 2 and 3 on all hosts and step 4 on Linux. They upload the packages.
 They have no publication step.
 
 ## Prepare
 
-Collect the four tested VSIXs directly in the ignored `release/` directory.
+Collect the tested VSIXs of all targets directly in the ignored `release/` directory.
 Run `pnpm install --frozen-lockfile` if needed, then `pnpm verify:release`. The offline
 check verifies archive integrity, identity, version, pre-release flag, native
 binary type, data, attribution and extension assets. It prints the commands

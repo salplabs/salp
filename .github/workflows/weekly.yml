@@ -49,15 +49,10 @@ jobs:
           name: salp-fuzz-artifacts
           path: fuzz/artifacts
 
-  # CI tests the code. These test the built packages on every platform.
-  cli:
+  # CI tests the code. This tests the built packages on every platform.
+  packages:
     if: ${{ github.repository == 'salplabs/salp' }}
-    uses: ./.github/workflows/cli.yml
-    with:
-      test: true
-
-  vscode:
-    if: ${{ github.repository == 'salplabs/salp' }}
-    uses: ./.github/workflows/vscode.yml
+    uses: ./.github/workflows/packages.yml
+    secrets: inherit
     with:
       test: true

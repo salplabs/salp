@@ -1,10 +1,14 @@
 #!/usr/bin/env node
-/** Package a platform-targeted VSIX containing the CLI and Bedrock data. */
+/**
+ * Package platform-targeted VSIXs from the CLI archives of a release. Any system can do that for
+ * all platforms. Without `--archives`, build the CLI of this one first.
+ */
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { fetchCrates } from '../../../.github/scripts/fetch-crates.mjs'
+import { parseArgs } from 'node:util'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const EXTENSION = join(ROOT, 'apps/vscode')
@@ -14,82 +18,83 @@ function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: ROOT,
     stdio: 'inherit',
-    shell: process.platform === 'win32' && command !== 'cargo',
+    shell: process.platform === 'win32' && command === 'pnpm',
     ...options
   })
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} exited ${result.status}`)
-  return result
 }
 
-if (process.argv.length > 2) {
-  console.log('Usage: pnpm package:platform (from apps/vscode)')
-  process.exit(process.argv.includes('--help') ? 0 : 1)
+const { values } = parseArgs({
+  options: { archives: { type: 'string' }, help: { type: 'boolean' } }
+})
+if (values.help) {
+  console.log('Usage: pnpm package:platform [--archives DIR] (from apps/vscode)')
+  process.exit()
 }
 run('pnpm', ['install', '--frozen-lockfile', '--filter', 'salp-ide', '--filter', 'salp-vscode'])
-const { cliVersion, host: target, isPreRelease } = await import('./artifact.mjs')
-if (process.env.SALP_VSIX_TARGET && process.env.SALP_VSIX_TARGET !== target) {
-  throw new Error(`Expected ${process.env.SALP_VSIX_TARGET}, got ${target}`)
-}
-const binary = process.platform === 'win32' ? 'salp.exe' : 'salp'
-fetchCrates()
+const { cliVersion, filename, host, inspect, isPreRelease, targets } =
+  await import('./artifact.mjs')
 const { productChangelog } = await import('../../../.github/scripts/changelog.mjs')
 const { extensionVersion } = await import('../../../.github/scripts/release.mjs')
-const { buildCli } = await import('../../../.github/scripts/cli-size.mjs')
-buildCli()
-const { prepareCliNotices } = await import('../../desktop/scripts/native-notices.mjs')
-const { metadata, license } = prepareCliNotices()
+const { PLATFORMS } = await import('../../../.github/scripts/package-cli.mjs')
+const { extractArchive } = await import('../../../.github/scripts/smoke-cli.mjs')
+
 const { version } = JSON.parse(readFileSync(join(EXTENSION, 'package.json'), 'utf8'))
-const cli = metadata.packages.find(pkg => pkg.name === 'salp_cli')
-if (cli?.version !== cliVersion || extensionVersion(cliVersion) !== version)
-  throw new Error(`CLI ${cli?.version} must match extension ${version}`)
-mkdirSync(join(EXTENSION, 'bin'), { recursive: true })
-writeFileSync(join(EXTENSION, 'bin', 'LICENSE'), license)
-cpSync(join(metadata.target_directory, 'release', binary), join(EXTENSION, 'bin', binary))
-run('cargo', ['bedrock-data', '--out-dir', join(EXTENSION, 'bin'), '--no-stamp'])
-writeFileSync(
-  join(EXTENSION, 'bin', 'CHANGELOG.md'),
-  productChangelog('VS Code', cliVersion, {
-    file: join(EXTENSION, 'CHANGELOG.md'),
-    label: version
-  })
-)
-// Only include this release's native files, even after packaging another version.
+if (extensionVersion(cliVersion) !== version)
+  throw new Error(`CLI ${cliVersion} must match extension ${version}`)
+const changelog = productChangelog('VS Code', cliVersion, {
+  file: join(EXTENSION, 'CHANGELOG.md'),
+  label: version
+})
 const ignore = readFileSync(join(EXTENSION, '.vscodeignore'), 'utf8')
-const files = [
-  binary,
-  'CHANGELOG.md',
-  'LICENSE',
-  `salp-bedrock-${cliVersion}.bin`,
-  'bedrock-LICENSE',
-  'bedrock-LICENSE.bridge-core',
-  'bedrock-LICENSE-DOCS',
-  'bedrock-README.md'
-]
-writeFileSync(
-  join(EXTENSION, 'bin', '.vscodeignore'),
-  // The full changelog in `bin` replaces the one written by hand.
-  [ignore, 'CHANGELOG.md', ...files.map(file => `!bin/${file}`), ''].join('\n')
-)
-for (const [command, args] of [
-  ['pnpm', ['build']],
-  [
+const bin = join(EXTENSION, 'bin')
+
+async function packageTarget(target, archives) {
+  // Nothing of another version or platform may stay.
+  rmSync(bin, { recursive: true, force: true })
+  mkdirSync(bin, { recursive: true })
+  await extractArchive(join(archives, `salp-${PLATFORMS[target]}.tar.gz`), bin)
+  writeFileSync(join(bin, 'CHANGELOG.md'), changelog)
+  const files = readdirSync(bin)
+  writeFileSync(
+    join(bin, '.vscodeignore'),
+    // The full changelog in `bin` replaces the one written by hand.
+    [ignore, 'CHANGELOG.md', ...files.map(file => `!bin/${file}`), ''].join('\n')
+  )
+  run(
     'pnpm',
     [
-      'exec',
-      'vsce',
-      'package',
-      '--no-dependencies',
-      ...(isPreRelease ? ['--pre-release'] : []),
-      '--changelog-path',
-      'bin/CHANGELOG.md',
-      '--target',
-      target,
-      '--ignoreFile',
-      'bin/.vscodeignore'
-    ]
-  ],
-  ['node', ['scripts/release.mjs', '--host']]
-])
-  run(command, args, { cwd: EXTENSION })
-console.log(`Packaged VSIX under ${EXTENSION} (binary: bin/${binary})`)
+      ...[
+        'exec',
+        'vsce',
+        'package',
+        '--no-dependencies',
+        ...(isPreRelease ? ['--pre-release'] : [])
+      ],
+      ...['--changelog-path', 'bin/CHANGELOG.md', '--ignoreFile', 'bin/.vscodeignore'],
+      ...['--target', target]
+    ],
+    { cwd: EXTENSION }
+  )
+  await inspect(EXTENSION, target)
+  console.log(`Packaged and verified ${join(EXTENSION, filename(target))}`)
+}
+
+run('pnpm', ['build'], { cwd: EXTENSION })
+if (values.archives)
+  // pnpm runs this in `apps/vscode`, so the folder is relative to where it was called.
+  for (const target of targets)
+    await packageTarget(target, resolve(process.env.INIT_CWD ?? '.', values.archives))
+else {
+  const archives = mkdtempSync(join(tmpdir(), 'salp-cli-'))
+  try {
+    run(process.execPath, [
+      ...['.github/scripts/package-cli.mjs', '--platform', PLATFORMS[host]],
+      ...['--out-dir', archives]
+    ])
+    await packageTarget(host, archives)
+  } finally {
+    rmSync(archives, { recursive: true, force: true })
+  }
+}

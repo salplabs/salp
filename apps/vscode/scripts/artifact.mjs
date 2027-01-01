@@ -5,7 +5,7 @@ import JSZip from 'jszip'
 import { extensionVersion, workspaceVersion } from '../../../.github/scripts/release.mjs'
 import manifest from '../package.json' with { type: 'json' }
 
-export const targets = ['win32-x64', 'linux-x64', 'darwin-x64', 'darwin-arm64']
+export const targets = ['win32-x64', 'linux-x64', 'darwin-arm64']
 export const host = `${process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime ? 'alpine' : process.platform}-${process.arch}`
 /** The version of the CLI inside. It names the data file, and differs for prereleases. */
 export const cliVersion = workspaceVersion()

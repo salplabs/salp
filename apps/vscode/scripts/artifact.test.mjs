@@ -6,17 +6,19 @@ import JSZip from 'jszip'
 import manifest from '../package.json' with { type: 'json' }
 import assert from 'node:assert/strict'
 import { onTestFinished, test } from 'vite-plus/test'
+import { PLATFORMS } from '../../../.github/scripts/package-cli.mjs'
 import { binaryTarget, cliVersion, filename, isPreRelease, targets } from './artifact.mjs'
 
-test('the packaging matrix builds every published target exactly once', async () => {
+test('a release builds the CLI of every published target exactly once', async () => {
   const workflow = await readFile(
-    new URL('../../../.github/workflows/vscode.yml', import.meta.url),
+    new URL('../../../.github/workflows/packages.yml', import.meta.url),
     'utf8'
   )
-  const matrix = workflow.match(/^      matrix:\s*\n((?: {8}.*\n)+)/m)
-  assert.ok(matrix, 'Missing package matrix')
-  const platforms = Array.from(matrix[1].matchAll(/\btarget:\s*['"]?([\w-]+)/g), match => match[1])
-  assert.deepEqual(platforms.sort(), targets.toSorted())
+  const builds = Array.from(
+    workflow.matchAll(/\basset: ([\w-]+), products: CLI\b/g),
+    match => match[1]
+  )
+  assert.deepEqual(builds.sort(), targets.map(target => PLATFORMS[target]).sort())
 })
 
 function headers() {
@@ -36,12 +38,12 @@ function headers() {
     buffer.writeUInt32LE(cpu, 4)
     return buffer
   }
-  return [pe, elf, mac(0x01000007), mac(0x0100000c)]
+  return [pe, elf, mac(0x0100000c), mac(0x01000007)]
 }
 
 test('distinguishes native release targets and rejects mismatched headers', () => {
   const binaries = headers()
-  assert.deepEqual(binaries.map(binaryTarget), targets)
+  assert.deepEqual(binaries.map(binaryTarget), [...targets, 'darwin-x64'])
   const [pe] = binaries
   pe[80] = 0
   assert.equal(binaryTarget(pe), undefined)
@@ -103,7 +105,7 @@ test('publication instructions require the entire matching set', async () => {
       join(dir, 'release', filename(target)),
       await zip.generateAsync({ type: 'nodebuffer', platform: 'UNIX' })
     )
-    if (i === 2) {
+    if (i === targets.length - 2) {
       const partial = check()
       assert.notEqual(partial.status, 0)
       assert.doesNotMatch(partial.stdout, /publish --/)

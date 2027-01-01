@@ -13,7 +13,6 @@ import { fetchCrates } from './fetch-crates.mjs'
 
 export const PLATFORMS = {
   'darwin-arm64': 'darwin-aarch64',
-  'darwin-x64': 'darwin-x86_64',
   'linux-x64': 'linux-x86_64',
   'win32-x64': 'windows-x86_64'
 }
@@ -61,7 +60,14 @@ main(import.meta.url, async () => {
       ])
     }
     writeFileSync(join(stage, 'LICENSE'), license)
-    run('cargo', ['bedrock-data', '--out-dir', stage, '--no-stamp'])
+    // The data is the same on every platform, so a release compiles it once.
+    if (process.env.SALP_PREBUILT_PARTS) {
+      const data = join(ROOT, 'target/bedrock-data')
+      for (const name of readdirSync(data).filter(name =>
+        /^(?:salp-bedrock-.*\.bin|bedrock-.*)$/.test(name)
+      ))
+        cpSync(join(data, name), join(stage, name))
+    } else run('cargo', ['bedrock-data', '--out-dir', stage, '--no-stamp'])
     const env = { ...process.env }
     delete env.SALP_BEDROCK_DATA
     run(join(stage, binary), ['check-data'], { cwd: stage, env })

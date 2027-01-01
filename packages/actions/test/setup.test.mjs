@@ -28,6 +28,7 @@ describe('versions and platforms', () => {
     expect(platform('darwin', 'arm64')).toBe('darwin-aarch64')
     expect(platform('win32', 'x64')).toBe('windows-x86_64')
     expect(() => platform('linux', 'arm64')).toThrow(/does not publish/)
+    expect(() => platform('darwin', 'x64')).toThrow(/does not publish/)
   })
 
   it('reads exactly one checksum for the asset', () => {

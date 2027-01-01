@@ -13,10 +13,6 @@ const DESKTOP_BUNDLES = {
     { bundle: 'app', dir: 'macos', suffix: '.app.tar.gz', updater: true },
     { bundle: 'dmg', dir: 'dmg', suffix: '.dmg' }
   ],
-  'darwin-x86_64': [
-    { bundle: 'app', dir: 'macos', suffix: '.app.tar.gz', updater: true },
-    { bundle: 'dmg', dir: 'dmg', suffix: '.dmg' }
-  ],
   'linux-x86_64': [
     { bundle: 'appimage', dir: 'appimage', suffix: '.AppImage', updater: true },
     { bundle: 'deb', dir: 'deb', suffix: '.deb', updater: true }

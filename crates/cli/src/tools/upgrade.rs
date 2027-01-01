@@ -265,7 +265,10 @@ fn installer_root(executable: &Path) -> Option<PathBuf> {
 fn platform_asset() -> Result<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Ok("darwin-aarch64"),
-        ("macos", "x86_64") => Ok("darwin-x86_64"),
+        ("macos", "x86_64") => Err(miette::miette!(
+            help = "the web app at https://edit.salp.app works on any computer",
+            "Salp no longer has builds for Macs with an Intel processor"
+        )),
         ("linux", "x86_64") => Ok("linux-x86_64"),
         ("windows", "x86_64") => Ok("windows-x86_64"),
         (os, arch) => Err(miette::miette!("no stable Salp archive for {os}-{arch}")),
