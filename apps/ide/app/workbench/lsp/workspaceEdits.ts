@@ -17,6 +17,8 @@ export interface WorkspaceFiles {
   toFileUri(path: string): string
   /** The text of a file that is open in the IDE. */
   documentOf(path: string): EditorDocument | undefined
+  /** Includes documents held only by shared history. */
+  workspaceDocuments(): Iterable<readonly [string, EditorDocument]>
   loadFile(path: string): Promise<{ path: string; content: string } | null>
   /**
    * Opens a file without showing it, so that an edit is a change to save. `text` is what the edit
@@ -37,7 +39,9 @@ type EditRequest = 'textDocument/rename' | 'workspace/willRenameFiles' | 'codeAc
 
 /** The texts that the server knew when it was asked for an edit. */
 export type Texts = ReadonlyMap<string, RequestedText | undefined>
-type OpenText = { file: OpenDocument; snapshot: Snapshot }
+type OpenText =
+  | { document: EditorDocument; file: OpenDocument; snapshot: Snapshot }
+  | { document: EditorDocument; version: number }
 type RequestedText = OpenText | { disk: string | null }
 
 /** The changes of one file, once they are known to fit. */
@@ -69,7 +73,11 @@ export class WorkspaceEdits {
   texts() {
     const texts = new Map<string, RequestedText>()
     for (const file of this.client.documents.values())
-      texts.set(file.uri, { file, snapshot: file.snapshot() })
+      texts.set(file.uri, { document: file.document, file, snapshot: file.snapshot() })
+    for (const [path, document] of this.files.workspaceDocuments()) {
+      const uri = this.files.toFileUri(path)
+      if (!texts.has(uri)) texts.set(uri, { document, version: document.version })
+    }
     return texts
   }
 
@@ -202,13 +210,14 @@ export class WorkspaceEdits {
     { textDocument: { uri, version }, edits }: lsp.TextDocumentEdit,
     about: OpenText
   ): Prepared | null {
+    const { document } = about
     const file = this.client.documents.get(uri)
-    if (file && file.document !== about.file.document) return null
-    if (version != null && about.file.document.version !== version) return null
-    return prepareIn(
-      about.file.document,
-      changesFrom(about.file, about.snapshot, edits as lsp.TextEdit[])
-    )
+    if (file && file.document !== document) return null
+    if (version != null && document.version !== version) return null
+    if ('file' in about)
+      return prepareIn(document, changesFrom(about.file, about.snapshot, edits as lsp.TextEdit[]))
+    if (document.version !== about.version) return null
+    return prepareIn(document, changesIn(document.text, edits))
   }
 
   private async load(step: lsp.TextDocumentEdit, disk?: string | null): Promise<Closed | null> {

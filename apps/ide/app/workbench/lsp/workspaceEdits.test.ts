@@ -111,6 +111,18 @@ describe('text', () => {
     }
   )
 
+  it.each(['edited', 'replaced'])('refuses a retained document that was %s', async change => {
+    const { client, documents, apply, textOf } = await openProject({ a: 'one', b: 'two' })
+    client.dropFile(uriOf('b'))
+    const texts = client.edits.texts()
+    if (change === 'edited')
+      documents.get('b')!.edit({ changes: [{ from: 3, to: 3, insert: Text.of('!') }] })
+    else documents.set('b', new EditorDocument('two'))
+    const changes = { [uriOf('a')]: [replace(0, 3, '1')], [uriOf('b')]: [replace(0, 3, '2')] }
+    expect(await apply({ changes }, texts)).toBe(false)
+    expect(textOf('a')).toBe('one')
+  })
+
   it('refuses a different document returned while opening a closed file', async () => {
     const { apply, documents, project, textOf } = await openProject({ a: 'one' }, { b: 'two' })
     project.openDocument.mockImplementationOnce(async path => {

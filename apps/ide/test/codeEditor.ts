@@ -85,6 +85,7 @@ export async function connectProject(
     toProjectPath: (uri: string) =>
       uri.startsWith('file:///project/') ? uri.slice('file:///project/'.length) : null,
     documentOf: (path: string) => documents.get(path),
+    workspaceDocuments: () => documents,
     loadFile: vi.fn(async (path: string) =>
       path in files ? { path, content: files[path]! } : null
     ),

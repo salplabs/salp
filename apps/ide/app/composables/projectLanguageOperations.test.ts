@@ -49,13 +49,14 @@ function openSlowly(f: ReturnType<typeof harness>) {
   return { pending, finish: read.resolve }
 }
 
-it('undoes and redoes a language server rename in all its files together', async () => {
+async function afterRename() {
   const { documents, callbacks, owner } = harness()
   const { client, project } = await connectProject()
+  const saveText = vi.fn(async (_path: string, _source: string) => true)
   try {
     const host = documents.activation.tabHost
     host.configureRegistry(createEditorDefinitionRegistry())
-    documents.configureDocuments({ saveText: async () => true })
+    documents.configureDocuments({ saveText })
     const paths = ['en_US.lang', 'de_DE.lang'] as const
     for (const path of paths) {
       const { tab } = documents.open({ path, content: 'old=value\r\n', preview: false })
@@ -64,6 +65,7 @@ it('undoes and redoes a language server rename in all its files together', async
     }
     Object.assign(project, {
       documentOf: callbacks.documentOf,
+      workspaceDocuments: callbacks.workspaceDocuments,
       applyTextEdits: edits => callbacks.applyTextEdits!(edits, owner)
     } satisfies Partial<WorkspaceFiles>)
     const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }
@@ -77,6 +79,32 @@ it('undoes and redoes a language server rename in all its files together', async
     const second = documents.groupStore.findTabByPath(paths[1])!.tab
     documents.closeTab(second.id)
     await host.close(second.id)
+    client.dropFile(uriOf(paths[1]))
+    return { documents, callbacks, host, client, paths, sources, changes, saveText, dispose }
+  } catch (error) {
+    await dispose()
+    throw error
+  }
+  async function dispose() {
+    closeEditors()
+    await documents.dispose()
+  }
+}
+
+it('renames again after closing a shared target', async () => {
+  const { client, changes, sources, dispose } = await afterRename()
+  try {
+    for (const [edit] of Object.values(changes)) edit!.newText = 'two'
+    expect(await client.edits.apply({ changes }, client.edits.texts())).toBe(true)
+    expect(sources()).toEqual(['two=value\r\n', 'two=value\r\n'])
+  } finally {
+    await dispose()
+  }
+})
+
+it('undoes and redoes a language server rename in all its files together', async () => {
+  const { documents, callbacks, host, paths, sources, dispose } = await afterRename()
+  try {
     expect(documents.controller.ownsHistory('undo', paths[0])).toBe(true)
     await documents.controller.undo()
     expect(sources()).toEqual(['old=value\r\n', 'old=value\r\n'])
@@ -91,8 +119,7 @@ it('undoes and redoes a language server rename in all its files together', async
     }
     expect(documents.resources.list()).toEqual([])
   } finally {
-    closeEditors()
-    await documents.dispose()
+    await dispose()
   }
 })
 

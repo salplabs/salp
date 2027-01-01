@@ -13,7 +13,7 @@ import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol
 import type { PeekLease } from '@salplabs/pegea/extensions/peek'
 import type { EditorDocument } from '@salplabs/pegea/document'
 import type { IdeLanguageClient, LspWorkDoneProgress } from '~/workbench/lsp/ideLanguageClient'
-import type { WorkspaceTextEdits } from '~/workbench/lsp/workspaceEdits'
+import type { WorkspaceFiles, WorkspaceTextEdits } from '~/workbench/lsp/workspaceEdits'
 import { isLspScratchUri } from '~/workbench/lsp/lspScratch'
 import {
   LanguageServerReleaseError,
@@ -125,7 +125,8 @@ export type UseLanguageServiceOptions = {
     owner: LanguageOperationOwner
   ) => Promise<{ path: string; content: string } | null>
   /** The text of a file that is open in the IDE. */
-  documentOf: (path: string) => EditorDocument | undefined
+  documentOf: WorkspaceFiles['documentOf']
+  workspaceDocuments: WorkspaceFiles['workspaceDocuments']
   acquirePeek?(
     path: string,
     content: string | undefined,
@@ -571,6 +572,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           return owner.isCurrent() ? result : null
         },
         documentOf: path => (owner.isCurrent() ? options.documentOf(path) : undefined),
+        workspaceDocuments: () => (owner.isCurrent() ? options.workspaceDocuments() : []),
         acquirePeek: (path, content) =>
           owner.isCurrent() ? (options.acquirePeek?.(path, content, owner) ?? null) : null,
         openDocument: async (path, text) => {
