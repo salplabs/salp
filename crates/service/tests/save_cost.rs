@@ -80,7 +80,7 @@ async fn save(files: usize) -> u64 {
     };
     build().await;
     let mut cheapest = u64::MAX;
-    for health in 1..6 {
+    for health in 1..11 {
         let text = entity(7, health);
         fs.write(SAVED.into(), text.as_bytes()).await.unwrap();
         let before = instructions();
@@ -101,7 +101,9 @@ async fn save(files: usize) -> u64 {
 /// The only test of this binary: it counts what the whole process does.
 #[tokio::test]
 async fn a_save_costs_the_same_in_a_larger_project() {
-    let (small, large) = (500, 2000);
+    // The count of a save differs by a tenth between runs. Over this many files, that is
+    // little for each.
+    let (small, large) = (500, 8000);
     let (cheap, costly) = (save(small).await, save(large).await);
     let per_file = costly.saturating_sub(cheap) / (large - small) as u64;
     eprintln!("{cheap} and {costly} instructions, {per_file} per file more");
