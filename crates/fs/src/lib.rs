@@ -596,10 +596,10 @@ impl FsMetadata {
         self.changed_ns.or(self.modified_ns)
     }
 
-    /// Whether both could describe the same contents. Holders that keep only
-    /// this much per file don't know `changed_ns`.
+    /// Whether both describe the same contents.
     pub fn same_contents(&self, other: &Self) -> bool {
-        (self.is_dir, self.len, self.modified_ns) == (other.is_dir, other.len, other.modified_ns)
+        (self.is_dir, self.len, self.change_time())
+            == (other.is_dir, other.len, other.change_time())
     }
 }
 

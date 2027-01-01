@@ -187,7 +187,7 @@ impl Plan {
                 // still have their size and time need no reading.
                 let read = text.and_then(|text| sources.saved_text_metadata(&file, &text));
                 let same = read.is_some_and(|read| read.same_contents(&now));
-                if now.modified_ns.is_some() && same {
+                if now.change_time().is_some() && same {
                     unchanged.insert(file);
                 }
             }

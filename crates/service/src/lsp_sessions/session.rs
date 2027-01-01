@@ -1608,7 +1608,7 @@ mod startup_tests {
                 salp_workspace::workspace_snapshot::SnapshotFileStamp {
                     path: "BP/a.json".into(),
                     length: 2,
-                    modified_ns: Some(1),
+                    changed_ns: Some(1),
                 },
             ]),
         );

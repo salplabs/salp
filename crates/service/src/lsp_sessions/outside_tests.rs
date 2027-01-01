@@ -527,6 +527,31 @@ async fn a_folder_event_reads_only_the_named_file_even_with_matching_stamps() {
     assert!(plan.removed.is_empty());
 }
 
+/// A rename changes the folders, but nothing about the files in them.
+#[tokio::test]
+async fn swapped_folders_with_files_of_the_same_size_and_time_are_read() {
+    const FILE: &str = "BP/items/a.json";
+    let project = Project::open(&[(FILE, "{}"), ("spare/a.json", "[]")]).await;
+    let time = fs::metadata(project.path(FILE))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let spare = fs::File::options()
+        .write(true)
+        .open(project.path("spare/a.json"));
+    spare.unwrap().set_modified(time).unwrap();
+    for (from, to) in [
+        ("BP/items", "away"),
+        ("spare", "BP/items"),
+        ("away", "spare"),
+    ] {
+        fs::rename(project.path(from), project.path(to)).unwrap();
+    }
+    let changes = project.changed(&["BP/items"]).await.unwrap();
+    assert_eq!(changes.paths, [FILE]);
+    assert_eq!(project.saved(FILE).await.as_deref(), Some("[]"));
+}
+
 #[tokio::test]
 async fn a_folder_that_only_looks_changed_is_no_change() {
     const TYPES: &str = "salp/.local/types/@minecraft/server/index.d.ts";
