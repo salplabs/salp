@@ -1,4 +1,4 @@
-import { changesTo, mapPosition, type Change, type Changes } from '../model/changes'
+import { changesTo, type Change, type Changes } from '../model/changes'
 import { insertText, replaceSelections, selectAll, typeText, wordAt } from '../model/commands'
 import { copySelection, pasteText } from '../model/copy'
 import { alignCloser, insertNewline } from '../model/newline'
@@ -58,7 +58,6 @@ export function attachInput(view: EditorView): InputHandler {
   let { model } = view
   const abort = new AbortController()
   let focused = false
-  let composing = false
   let composed: { from: number; to: number } | undefined
   let composedLength = 0
   let isReading = false
@@ -113,7 +112,7 @@ export function attachInput(view: EditorView): InputHandler {
 
   /** The field has to be up to date for whoever else changes it. */
   const prepareField = () => {
-    if (!field || composing) return
+    if (!field || composed) return
     view.flush()
     if (field.isStale) field.fill()
   }
@@ -136,12 +135,7 @@ export function attachInput(view: EditorView): InputHandler {
 
   on('beforeinput', event => {
     const { inputType } = event
-    if (
-      composing ||
-      event.isComposing ||
-      inputType === 'insertCompositionText' ||
-      !event.cancelable
-    )
+    if (composed || event.isComposing || inputType === 'insertCompositionText' || !event.cancelable)
       return
     // The browser knows best which words to delete, and has them all in the field.
     if (field && !field.isStale && /^delete(?!Content|By)/.test(inputType)) return
@@ -200,19 +194,24 @@ export function attachInput(view: EditorView): InputHandler {
       if (!applyInput({ from, to: start + change.to, insert }, head ?? undefined)) row.stale = true
       else if (insert.length) view.onTyped?.(insert.toString())
     }
-    if (composed) composed = { from: composed.from, to: mainRange(model.selection).head }
+    if (composed) composed.to = mainRange(model.selection).head
     view.reveal()
     return row
   }
 
   /** Takes over what the browser changed in the field. */
-  const readField = (field: InputField) => {
+  const readField = (field: InputField, fromComposition: boolean) => {
+    // The browser can finish an IME update after another editor replaced its text.
+    if (fromComposition && !composed) {
+      field.open()
+      return field.fill()
+    }
     const { isStale } = field
     const change = field.read()
     if (!change) return
     const { insert, caret } = change
     // Out of date, the field only knows what is new.
-    if (isStale && !composing) insertText(model, insert)
+    if (isStale && !composed) insertText(model, insert)
     else {
       const { from, to } = change
       isReading = true
@@ -220,18 +219,19 @@ export function attachInput(view: EditorView): InputHandler {
       isReading = false
     }
     if (composed) {
-      const start = Math.min(composed.from, change.from)
-      composed = { from: start, to: Math.min(start + composedLength, model.text.length) }
+      composed.from = Math.min(composed.from, change.from)
+      composed.to = Math.min(composed.from + composedLength, model.text.length)
     }
     if (insert) view.onTyped?.(insert)
     view.reveal()
   }
 
-  on('input', () => {
+  on('input', event => {
     view.columnGoals = undefined
-    if (field) return readField(field)
+    if (field)
+      return readField(field, event.isComposing || event.inputType === 'insertCompositionText')
     const row = readBack()
-    if (!composing) view.repairRows(row)
+    if (!composed) view.repairRows(row)
   })
   on('compositionstart', () => {
     view.columnGoals = undefined
@@ -241,19 +241,17 @@ export function attachInput(view: EditorView): InputHandler {
     if (!field && model.text.lineAt(main.anchor) !== model.text.lineAt(main.head))
       replaceSelections(model, () => ({ insert: '' }))
     const replaced = mainRange(model.selection)
-    composed = { from: rangeFrom(replaced), to: rangeTo(replaced) }
     prepareField()
     view.flush()
-    composing = true
+    composed = { from: rangeFrom(replaced), to: rangeTo(replaced) }
   })
   on('compositionupdate', event => (composedLength = event.data.length))
   on('compositionend', event => {
-    if (field) readField(field)
+    if (field) readField(field, true)
     const row = field ? undefined : readBack()
     // WebKit drops a row that is empty for a moment, so the text ends up outside of all rows.
     if (!field && !row && composed)
       applyInput({ ...composed, insert: model.text.create(event.data) })
-    composing = false
     composed = undefined
     if (!field) return view.repairRows(row)
     field.invalidate()
@@ -273,15 +271,14 @@ export function attachInput(view: EditorView): InputHandler {
     else view.flush()
   })
   on('focusout', () => {
-    composing = false
     composed = undefined
     setFocused(false)
   })
 
   const syncSelection = () => {
     if (!focused) return
-    if (field) return composing ? field.place() : field.invalidate()
-    if (composing) return
+    if (field) return composed ? field.place() : field.invalidate()
+    if (composed) return
     const { anchor, head } = mainRange(model.selection)
     const selection = getSelection()
     const focus = view.domNode(head)
@@ -300,7 +297,7 @@ export function attachInput(view: EditorView): InputHandler {
   document.addEventListener(
     'selectionchange',
     () => {
-      if (!focused || composing) return
+      if (!focused || composed) return
       if (field) {
         const { selected } = field
         if (selected === 'all') selectAll(model)
@@ -348,7 +345,7 @@ export function attachInput(view: EditorView): InputHandler {
     },
     element,
     get composing() {
-      return composing
+      return !!composed
     },
     get composed() {
       return composed
@@ -360,7 +357,6 @@ export function attachInput(view: EditorView): InputHandler {
     open() {
       model = view.model
       field?.open()
-      composing = false
       composed = undefined
       if (focused) field?.invalidate()
     },
@@ -373,13 +369,19 @@ export function attachInput(view: EditorView): InputHandler {
       field.offerMenu(event)
     },
     follow(changes) {
-      if (!field || !composing || isReading) return
-      field.follow(changes)
-      if (composed)
-        composed = {
-          from: mapPosition(composed.from, changes, -1),
-          to: mapPosition(composed.to, changes, -1)
+      if (!field || !composed || isReading) return
+      let shift = 0
+      for (const { from, to, insert } of changes) {
+        if (from >= composed.to) break
+        if (to > composed.from) {
+          composed = undefined
+          return field.fill()
         }
+        shift += insert.length - (to - from)
+      }
+      composed.from += shift
+      composed.to += shift
+      field.shift(shift)
     },
     syncSelection,
     dispose() {

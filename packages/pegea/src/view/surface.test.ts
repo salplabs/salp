@@ -298,6 +298,28 @@ describe.each(['WebGPU', 'DOM'])('the field that has the keyboard with %s', rend
     view.dispose()
   })
 
+  it('ends composition when another editor replaces its text', () => {
+    const { view, field, model, change, compose, text } = open('{"a":""}', singleSelection(6))
+    compose('compositionstart')
+    compose('compositionupdate', 'k')
+    change(6, 6, 'k', 'insertCompositionText')
+    model.document.edit({ changes: [{ from: 6, to: 7, insert: model.text.create('b') }] })
+    expect.soft(view.input.composing).toBe(false)
+    expect.soft(view.input.composed).toBeUndefined()
+    expect.soft(field.value).toBe('{"a":"b"}')
+    compose('compositionupdate', 'か')
+    change(6, 7, 'か', 'insertCompositionText')
+    compose('compositionend', 'か')
+    expect(text()).toBe('{"a":"b"}')
+    expect(field.value).toBe(text())
+    compose('compositionstart')
+    compose('compositionupdate', 'い')
+    change(7, 7, 'い', 'insertCompositionText')
+    compose('compositionend', 'い')
+    expect(text()).toBe('{"a":"bい"}')
+    view.dispose()
+  })
+
   it.each(['separate', 'batched'])('tracks composition across %s edits around it', mode => {
     const { view, change, compose, model, text } = open('"": 1', singleSelection(1))
     compose('compositionstart')

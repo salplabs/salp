@@ -1,4 +1,3 @@
-import { mapPosition, type Changes } from '../model/changes'
 import { mainRange, rangeFrom, rangeTo, type SelectionRange } from '../model/selection'
 import type { Text } from '../text/text'
 import type { EditorView } from './editorView'
@@ -162,9 +161,9 @@ export class InputField {
   }
 
   /** Moves along with a change from elsewhere while the browser goes on in the field. */
-  follow(changes: Changes): void {
-    this.#from = mapPosition(this.#from, changes, -1)
-    this.#to = mapPosition(this.#to, changes, -1)
+  shift(by: number): void {
+    this.#from += by
+    this.#to += by
   }
 
   #positionOf(offset: number): number {
