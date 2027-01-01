@@ -79,18 +79,18 @@ pub(crate) async fn observed(
 ) -> Option<Vec<OutsideInput>> {
     let fs = host.source_fs.as_ref();
     let mut found = BTreeMap::<&Utf8Path, Found<'_>>::new();
-    let mut listed = BTreeSet::new();
+    let mut listed = BTreeSet::<&Utf8Path>::new();
     let mut folders = BTreeSet::new();
     for (entry, observed) in host.capture.script_observations() {
         let graph = host.capture.script_graph(entry);
         if let Some(graph) = graph {
             for subfolders in graph.listed_subfolders() {
-                listed.extend(subfolders?);
+                listed.extend(subfolders?.iter().map(|path| path.as_path()));
             }
         }
         for (path, subtree) in observed {
             if *subtree {
-                listed.insert(path);
+                listed.insert(path.as_path());
                 continue;
             }
             let mut here = graph.and_then(|graph| graph.found(path));
@@ -99,7 +99,7 @@ pub(crate) async fn observed(
                     // Loaders look for a manifest and its entries on their own.
                     None if !discovered(path) => {
                         if fs.metadata(path).await.is_ok_and(|found| found.is_dir) {
-                            folders.insert(path);
+                            folders.insert(path.as_path());
                             continue;
                         }
                         Some(MISSING)
@@ -122,7 +122,10 @@ pub(crate) async fn observed(
             known.read = known.read.or(here.read);
         }
     }
-    let mut inputs = Vec::with_capacity(found.len() + listed.len());
+    // What a folder lists says more than that it is one.
+    found.retain(|path, here| here.kind != FoundKind::Dir || !listed.contains(path));
+    folders.retain(|path| !listed.contains(path) && !found.contains_key(path));
+    let mut inputs = Vec::with_capacity(found.len() + listed.len() + folders.len());
     for path in listed {
         // A bundle sees ignored files even inside a pack.
         if !in_packs(host, path) {
@@ -146,14 +149,12 @@ pub(crate) async fn observed(
         return None;
     }
     for path in folders {
-        if !found.contains_key(path.as_path()) {
-            let leads_to = fs.canonicalize(path).await.ok()?;
-            inputs.push(OutsideInput {
-                path: path.to_string(),
-                link: (leads_to != *path).then(|| leads_to.into_string()),
-                state: State::Dir,
-            });
-        }
+        let leads_to = fs.canonicalize(path).await.ok()?;
+        inputs.push(OutsideInput {
+            path: path.to_string(),
+            link: (leads_to != *path).then(|| leads_to.into_string()),
+            state: State::Dir,
+        });
     }
     for (path, found) in found {
         inputs.push(record(fs, path, found, read_started_ns).await?);
@@ -179,8 +180,8 @@ pub(crate) fn merged(
         };
         match (&known.state, &input.state) {
             _ if known.link != input.link => return None,
-            (State::Read { .. }, State::File) => {}
-            (State::File, State::Read { .. }) => *known = input,
+            (State::Read { .. }, State::File) | (State::Listed(_), State::Dir) => {}
+            (State::File, State::Read { .. }) | (State::Dir, State::Listed(_)) => *known = input,
             _ if known.identity() == input.identity() => *known = input,
             _ => return None,
         }
@@ -300,4 +301,24 @@ async fn same_place(
         return false;
     };
     leads_to == input.link.as_deref().map_or(path, Utf8Path::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_folder_lists_outlives_that_it_is_one() {
+        let input = |state| OutsideInput {
+            path: "BP/scripts/features".into(),
+            link: None,
+            state,
+        };
+        let listed = input(State::Listed("1".into()));
+        let folder = input(State::Dir);
+        for (recorded, found) in [(&listed, &folder), (&folder, &listed)] {
+            let inputs = merged(vec![recorded.clone()], vec![found.clone()]);
+            assert_eq!(inputs.as_ref(), Some(&vec![listed.clone()]));
+        }
+    }
 }

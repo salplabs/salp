@@ -699,6 +699,35 @@ async fn a_link_in_place_of_an_empty_folder_is_noticed() {
     }
 }
 
+/// The manifest the loader looks for is a folder, which a glob lists as well.
+#[tokio::test]
+async fn a_folder_that_is_listed_and_looked_for_stays_listed() {
+    let dir = project();
+    let root = dir.path();
+    write(root, ".gitignore", "BP/scripts/manifest.json/new.ts\n");
+    write(
+        root,
+        "BP/scripts/main.ts",
+        r#"console.log(import.meta.globEager("./manifest.json/*.ts"));"#,
+    );
+    write(root, "BP/scripts/manifest.json/a.ts", "export const a = 1;");
+    std::fs::File::open(root.join("BP/scripts/manifest.json"))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+    build(root).await;
+    write(root, "BP/entities/e0.json", r#"{"id":"edited"}"#);
+    let (_, reads) = build(root).await;
+    assert!(reads.len() < 5, "a partial build: {reads:?}");
+    write(
+        root,
+        "BP/scripts/manifest.json/new.ts",
+        "export const added = 2;",
+    );
+    build_like_fresh(root, "a file in a listed folder").await;
+    assert!(outputs(root)["BP/scripts/main.js"].contains("new.ts"));
+}
+
 /// Times that changed without the contents are recorded again.
 #[cfg(unix)]
 #[tokio::test]
