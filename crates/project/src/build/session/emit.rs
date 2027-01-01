@@ -842,6 +842,7 @@ impl BuildHost {
         if let (Some(profile), Some(started)) = (&mut stats.profile, cache_started) {
             profile.cache_ms = started.elapsed().as_millis();
         }
+        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
         let pending = self.record.committed(&mut self.output_registry);
         // Permission to replace foreign packs covers one publication; the
         // cache owns what it replaced from now on.
