@@ -180,6 +180,20 @@ export function boundsOf(graph: Graph, onlySelected = false) {
   return { left, top, right, bottom }
 }
 
+export function intersects(
+  box: Float32Array,
+  node: number,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+): boolean {
+  const place = node * 4
+  const x = box[place]!
+  const y = box[place + 1]!
+  return x <= right && y <= bottom && x + box[place + 2]! >= left && y + box[place + 3]! >= top
+}
+
 /** Writes intersecting nodes lowest first, and returns how many there are. */
 export function nodesIn(
   graph: Graph,
@@ -194,10 +208,7 @@ export function nodesIn(
   let count = 0
   for (let at = 0; at < nodeCount; at++) {
     const node = order[at]!
-    const place = node * 4
-    const x = box[place]!
-    const y = box[place + 1]!
-    if (x > right || y > bottom || x + box[place + 2]! < left || y + box[place + 3]! < top) continue
+    if (!intersects(box, node, left, top, right, bottom)) continue
     if (look[node * 2]! & HIDDEN) continue
     if (count === data.length) data = into.data = grown(data, count + 1)
     data[count++] = node

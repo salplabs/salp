@@ -16,7 +16,7 @@ import {
   type Texts,
   WARNING
 } from '../graph'
-import { clamp, nodesIn, Visible, wireReach } from '../geometry'
+import { clamp, intersects, wireReach } from '../geometry'
 import {
   ACCENT,
   ALARM,
@@ -129,7 +129,6 @@ export class DomSurface implements Surface {
   /** Cards that left the screen. All are kept, because freeing many at once takes several frames. */
   readonly #spare: Card[] = []
   readonly #shapes = new Shapes()
-  readonly #near = new Visible()
   /** One dot of the background, which is drawn again and again. */
   #dot: CanvasPattern | null = null
   readonly #tile = document.createElement('canvas')
@@ -246,7 +245,7 @@ export class DomSurface implements Surface {
 
   /** Brings the elements up to date, and gives some more cards theirs, first those in the view. */
   #updateCards(scene: Scene): void {
-    const { look, rowCount } = this.graph
+    const { box, look, rowCount } = this.graph
     const { contents, nodes, order } = this.#changes
     const { data } = scene.visible
     // Nobody can read rows from far away, so those cards have no elements at all.
@@ -273,16 +272,15 @@ export class DomSurface implements Surface {
     this.#isWaiting = false
     // The first frame only draws, because so much happens for the first time in it.
     let room = frame > 1 ? ROWS_PER_FRAME : 0
-    for (let margin = 0; margin <= MARGIN; margin += MARGIN) {
-      const left = scene.x - margin / scene.scale
-      const top = scene.y - margin / scene.scale
-      const right = left + (scene.width + margin * 2) / scene.scale
-      const bottom = top + (scene.height + margin * 2) / scene.scale
-      const near = this.#near
-      const end = count && nodesIn(this.graph, left, top, right, bottom, near)
-      for (let at = 0; at < end; at++) {
-        const node = near.data[at]!
+    // A small pan can keep the previous margin. Only make cards that the same list keeps.
+    const { x, y, scale } = scene
+    const right = x + scene.width / scale
+    const bottom = y + scene.height / scale
+    for (let pass = 0; pass < 2; pass++) {
+      for (let at = 0; at < count; at++) {
+        const node = data[at]!
         if (cards.has(node) || look[node * 2]! & FRAME) continue
+        if (!pass && !intersects(box, node, x, y, right, bottom)) continue
         if (room <= 0) {
           this.#isWaiting = true
           return

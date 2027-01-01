@@ -99,6 +99,34 @@ it('moves the canvas with a stationary camera change inside the same visible lis
   surface.dispose()
 })
 
+it('finishes making cards after a pan within the same visible list', () => {
+  const graph = new Graph()
+  for (let i = 0; i < 22; i++) {
+    const node = graph.addNode(0, 0)
+    graph.setRowCount(node, 2)
+    graph.sizeNode(node, 100, 60)
+    graph.moveNode(node, i ? 1140 : 100, 100)
+  }
+  const scene = new Scene(graph)
+  scene.width = 1000
+  scene.height = 800
+  const label = vi.fn(() => '')
+  const surface = new DomSurface(graph, { ...NO_TEXTS, label })
+  surface.resize(scene.width, scene.height, 1)
+  surface.setTheme({ kinds: ['red'], pins: [], wires: [] } as unknown as Theme)
+  expect(surface.draw(scene)).toBe(true)
+  expect(surface.draw(scene)).toBe(false)
+  scene.x = 50
+  expect(surface.draw(scene)).toBe(false)
+  expect(surface.element.querySelectorAll('.catena-card')).toHaveLength(1)
+  scene.x = 150
+  expect(surface.draw(scene)).toBe(true)
+  expect(surface.draw(scene)).toBe(false)
+  expect(surface.element.querySelectorAll('.catena-card')).toHaveLength(22)
+  expect(label).toHaveBeenCalledTimes(44)
+  surface.dispose()
+})
+
 it('does not make a DOM surface when the GPU is ready before the next frame', async () => {
   const { surface } = offerGpu()
   const dom = vi.spyOn(DomSurface.prototype, 'draw')
