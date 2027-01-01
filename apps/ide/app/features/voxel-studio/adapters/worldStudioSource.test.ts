@@ -765,6 +765,28 @@ describe('world edit history', () => {
     source.dispose?.()
   })
 
+  it.each([false, true])('restores structure void on undo (recovered %s)', async recovered => {
+    const { source, readBlocks, applyEdits, resource } = fixture()
+    await settledTick()
+    const block = { ...STONE, name: 'minecraft:structure_void' }
+    const after = { ...CELL, block: GOLD }
+    if (recovered) {
+      Object.assign(resource, {
+        takeRecoveredEdits: () => [{ dimension: 'overworld', before: { ...CELL, block }, after }]
+      })
+      await source.reset()
+    } else {
+      readBlocks.mockResolvedValue({ palette: [block], indices: [0] })
+      await source.apply([after])
+    }
+    await source.undo()
+    expect(applyEdits).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ ...CELL, block })],
+      'overworld'
+    )
+    source.dispose?.()
+  })
+
   it('puts the original palette bytes back on undo before editing another block', async () => {
     const { source, readBlocks, applyEdits } = fixture()
     await settledTick()

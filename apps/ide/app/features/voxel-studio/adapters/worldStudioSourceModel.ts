@@ -116,6 +116,11 @@ function meshBytes(mesh: WorldRegionMesh): number {
   )
 }
 
+function historyBlock(block: WorldBlockEditInput['block']): StudioBlock | null {
+  if (!block || (block.name === 'minecraft:air' && !block.paletteNbt)) return null
+  return cloneBlock(block as StudioBlock)
+}
+
 /** Clones each distinct block object once; the edits of one call share the copies. */
 function sharedCloneBlock(): (block: StudioBlock) => StudioBlock {
   const clones = new Map<StudioBlock, StudioBlock>()
@@ -992,10 +997,7 @@ function createWorldStudioSourceController(
         x: edit.x,
         y: edit.y,
         z: edit.z,
-        block:
-          edit.block && (edit.block.paletteNbt || !isAirBlock(edit.block as StudioBlock))
-            ? cloneBlock(edit.block as StudioBlock)
-            : null,
+        block: historyBlock(edit.block),
         voxelData: edit.voxelData ?? {}
       })
       undoStack.push({
@@ -1059,11 +1061,7 @@ function createWorldStudioSourceController(
         [max.x, max.y, max.z],
         dimension
       )
-      const palette = read.palette.map(block =>
-        !block.paletteNbt && isAirBlock(block as StudioBlock)
-          ? null
-          : cloneBlock(block as StudioBlock)
-      )
+      const palette = read.palette.map(historyBlock)
       for (const index of members) {
         const edit = edits[index]!
         const offset = ((edit.x - min.x) * size.y + (edit.y - min.y)) * size.z + (edit.z - min.z)
