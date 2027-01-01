@@ -47,26 +47,26 @@ describe('Model viewer toolbar ownership', () => {
       const selectGeometry = vi.fn()
       const selectTexture = vi.fn()
       const pane = { capabilities: { model: { selectGeometry, selectTexture } } }
-      const controls = modelPreviewControls(model, pane)
+      const controls = modelPreviewControls(model, () => pane)
       expect(controls.map(control => control.value)).toEqual(['first-model', 'a-model.png'])
       controls[0]!.select('second-model')
       controls[1]!.select('b-model.png')
       expect(selectGeometry).toHaveBeenCalledExactlyOnceWith('second-model')
       expect(selectTexture).toHaveBeenCalledExactlyOnceWith('b-model.png')
       expect(
-        server.definition.toolbarControls?.(server, pane).map(control => control.value)
+        server.definition.toolbarControls?.(server, () => pane).map(control => control.value)
       ).toEqual(['first-server', 'a-server.png'])
       // A late state event updates only the captured inactive session.
       server.updateViewState?.(draft =>
         server.definition.actionAdapter.writeState(draft, selection('later'))
       )
       await whenSettled()
-      expect(modelPreviewControls(model, pane).map(control => control.value)).toEqual([
+      expect(modelPreviewControls(model, () => pane).map(control => control.value)).toEqual([
         'first-model',
         'a-model.png'
       ])
       const split = host.acquire(createModelPreviewTab({ id: 'split', path: 'RP/entity/cow.json' }))
-      expect(modelPreviewControls(split, pane)).toEqual([])
+      expect(modelPreviewControls(split, () => pane)).toEqual([])
       expect(host.acquire(model.tab).viewState).toBe(model.viewState)
       expect(host.identity(server.tab)).toContain(server.tab.kind)
     }

@@ -85,6 +85,7 @@ it('rebinds future calls while rejecting old requests, late retained sessions an
   const releaseNext = vi.fn()
   const firstContext = { owner: 'first' }
   const nextContext = { owner: 'next' }
+  let firstCurrent = true
   const binding = bindProjectEditorServices(
     {
       readText: () => read.promise,
@@ -95,24 +96,27 @@ it('rebinds future calls while rejecting old requests, late retained sessions an
         return releaseFirst
       }
     },
-    () => true
+    () => firstCurrent
   )
   const listener = vi.fn()
   const stop = binding.services.subscribeProjectChanges!(listener)
   const firstRead = binding.services.readText!('a.json')
   const firstOpen = binding.services.openMcstructureSession!(new Uint8Array())
   const oldResults = Promise.allSettled([firstRead, firstOpen])
-  binding.rebind(null)
+  firstCurrent = false
   expect(binding.services.getContext!('model')).toBeNull()
   await expect(binding.services.readText!('a.json')).rejects.toThrow('closed')
-  binding.rebind({
-    readText: async () => 'next',
-    getContext: () => nextContext,
-    subscribeProjectChanges: listener => {
-      deliveries.push(listener)
-      return releaseNext
-    }
-  })
+  binding.rebind(
+    {
+      readText: async () => 'next',
+      getContext: () => nextContext,
+      subscribeProjectChanges: listener => {
+        deliveries.push(listener)
+        return releaseNext
+      }
+    },
+    () => true
+  )
   deliveries[0]!('old.json')
   deliveries[1]!('next.json')
   read.resolve('old')
@@ -146,6 +150,6 @@ it('forwards canonical workspace identity only while its authored owner is curre
   expect(binding.services.authoredProject).toBe(first)
   binding.rebind({ authoredProject: second })
   expect(binding.services.authoredProject).toBe(second)
-  binding.rebind(null)
+  binding.revoke()
   expect(binding.services.authoredProject).toBeUndefined()
 })

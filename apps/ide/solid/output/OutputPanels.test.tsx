@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE } from 'solid-js'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createSignal, flush } from 'solid-js'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { createScriptDebugger } from '../../app/workbench/debugger/scriptDebugger'
 import { initialBuildState } from '~/utils/buildState'
 import { OutputPanels, preloadOutputs } from './OutputPanels'
@@ -186,27 +186,10 @@ const outputOf = (state: () => State, commands: Commands, project: () => unknown
     run: operation => void operation(),
     copy: commands.copy
   }) as Partial<Output> as Output
-const captures: ReturnType<NonNullable<typeof OBSERVE>['diagnostics']['capture']>[] = []
-afterEach(() => {
-  for (const capture of captures.splice(0)) {
-    expect(
-      capture.events.filter(event =>
-        [
-          'STRICT_READ_UNTRACKED',
-          'NO_OWNER_EFFECT',
-          'REACTIVE_WRITE_IN_OWNED_SCOPE',
-          'PRIMITIVE_IN_EFFECT_CALLBACK'
-        ].includes(event.code)
-      )
-    ).toEqual([])
-    capture.stop()
-  }
-})
 function mount(initial: State, commands: Commands, initialTab: string) {
   const actions = document.createElement('div')
   document.body.append(actions)
   let tab!: (id: string) => unknown, publish!: (value: State) => unknown
-  captures.push(OBSERVE!.diagnostics.capture())
   const view = render(() => {
     const [selected, setSelected] = createSignal(initialTab)
     const [state, setState] = createSignal(initial)

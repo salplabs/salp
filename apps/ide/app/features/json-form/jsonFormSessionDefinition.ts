@@ -29,7 +29,7 @@ export const jsonFormActionAdapter: EditorActionAdapter<JsonFormViewState> = {
     writeJsonFormViewState(viewState, jsonFormViewState({ jsonForm: state })),
   createSettingsGroups: () => createJsonFormActionGroups({}),
   createGroups: context => [
-    ...createJsonFormActionGroups(context.pane?.capabilities?.jsonForm ?? {}),
+    ...createJsonFormActionGroups(context.pane?.()?.capabilities?.jsonForm ?? {}),
     ...createRuntimeLocalActionGroups(context)
   ]
 }

@@ -47,6 +47,7 @@ export function useTabSession(
       setAcquired(null)
       setError(null)
       if (!tab) return
+      host.closeReplaced(tab)
       const acquire = () => {
         if (cancelled) return
         try {

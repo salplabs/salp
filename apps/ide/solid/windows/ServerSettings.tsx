@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import type {
   MinecraftEdition,
   BdsDifficulty,
@@ -84,12 +84,13 @@ export function ServerSettings(props: {
       save()
     }
   })
-  createEffect(
-    createMemo(() => props.server.settings?.edition),
-    edition => {
-      if (edition && props.server.versions?.edition !== edition) props.server.loadVersions(edition)
-    }
-  )
+  const editionWithoutVersions = createMemo(() => {
+    const edition = props.server.settings?.edition
+    return edition === props.server.versions?.edition ? undefined : edition
+  })
+  createEffect(editionWithoutVersions, edition => {
+    if (edition) untrack(() => props.server.loadVersions(edition))
+  })
   // Signal writes publish on the next flush, so the latest values travel
   // explicitly instead of being read back from the draft signal.
   let latest: BdsSettings | null = null

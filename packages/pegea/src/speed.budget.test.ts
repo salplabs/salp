@@ -11,6 +11,7 @@ import { EditorDocument } from './model/document'
 import { EditorModel } from './model/editorModel'
 import { singleSelection } from './model/selection'
 import { stubPage } from './testPage'
+import { SLOWER } from './testSpeed'
 import { EditorView } from './view/editorView'
 import { LabelSet } from './view/labels'
 import { defineColor, defineMark, markValue, OUTLINE, paintOf, WAVE } from './view/palette'
@@ -21,8 +22,6 @@ import type { Canvas, Surface } from './view/surface'
  * A feature that does not fit has to become cheaper. The limits leave room for a busy computer;
  * `pnpm bench:browser` has closer ones, and also counts what the browser does.
  */
-// Runners in CI are slower, and share the machine with the tests of other packages.
-const SLOWER = process.env.CI ? 3 : 1
 const LONGEST_FRAME_MS = SLOWER
 const LONGEST_OPENING_MS = 5 * SLOWER
 const LARGEST_HEAP_MB = 3

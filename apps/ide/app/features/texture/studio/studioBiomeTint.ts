@@ -58,7 +58,7 @@ export function createStudioBiomeTint(options: {
       context,
       path,
       () => untrack(options.path) === path && untrack(options.context) === context,
-      discover
+      discovered === path
     )
   }
 

@@ -14,7 +14,7 @@ const add = vi.hoisted(() => vi.fn())
 vi.mock('~/composables/useToast', () => ({ useToast: () => ({ add }) }))
 afterEach(async () => {
   for (const owner of owners.splice(0)) owner.dispose()
-  for (const workspace of workspaces.splice(0)) await workspace.clear()
+  for (const workspace of workspaces.splice(0)) await workspace.disposeActivation()
   vi.unstubAllGlobals()
   add.mockClear()
 })

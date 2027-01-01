@@ -785,7 +785,7 @@ describe('Spatial feature ownership', () => {
     adapter => {
       const actions = flattenActionGroups(
         adapter.createGroups(
-          { activeTab: createStructureTab({ path: 'a.mcstructure' }), pane: {} } as never,
+          { activeTab: createStructureTab({ path: 'a.mcstructure' }), pane: () => ({}) } as never,
           adapter.getState({})
         )
       )

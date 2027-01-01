@@ -8,6 +8,7 @@ import type { ModelRuntime } from './runtime/runtime'
 export function modelStateRuntime(viewState?: Record<string, unknown>): ModelRuntime {
   return {
     isShown: () => true,
+    ownsKey: () => true,
     resource: () => undefined,
     viewState: () => viewState ?? null,
     updateViewState: edit => {

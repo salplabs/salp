@@ -1,4 +1,4 @@
-import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import type { PaneCommands } from '~/workbench/editor/editorRegistry'
 import { MODEL_KEYBINDS } from './modelKeybinds'
 import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorActions'
 import {
@@ -34,7 +34,7 @@ export type ModelEditActionState = {
 
 export function createModelEditorActions(
   state: ModelEditActionState | null,
-  model: EditorPaneHandle | null
+  model: PaneCommands | null
 ): EditorActionGroup[] {
   const toolAction = (
     id: string,
@@ -52,11 +52,11 @@ export function createModelEditorActions(
     control: 'toggle',
     pressed: () =>
       tool === 'texture' || tool === 'animate' ? state?.panel === tool : state?.tool === tool,
-    run: model ? () => model.capabilities?.model?.setTool?.(tool) : undefined
+    run: model ? () => model()?.capabilities?.model?.setTool?.(tool) : undefined
   })
 
   /** Capabilities attach after the pane mounts, so resolve them at run time. */
-  const capability = () => model?.capabilities?.model
+  const capability = () => model?.()?.capabilities?.model
   const editing = () => state?.panel !== 'animate'
 
   const viewAction = (
@@ -170,7 +170,7 @@ export function createModelEditorActions(
       title: 'Add bone',
       icon: 'i-lucide-bone',
       category: 'Model Studio',
-      run: model ? () => model.capabilities?.model?.addBone?.() : undefined
+      run: model ? () => model()?.capabilities?.model?.addBone?.() : undefined
     },
     {
       id: 'model.addCube',
@@ -178,7 +178,7 @@ export function createModelEditorActions(
       icon: 'i-lucide-box',
       category: 'Model Studio',
       disabled: () => !state?.canAddToBone,
-      run: model ? () => model.capabilities?.model?.addCube?.() : undefined
+      run: model ? () => model()?.capabilities?.model?.addCube?.() : undefined
     },
     {
       id: 'model.addLocator',
@@ -186,7 +186,7 @@ export function createModelEditorActions(
       icon: 'i-lucide-crosshair',
       category: 'Model Studio',
       disabled: () => !state?.canAddToBone,
-      run: model ? () => model.capabilities?.model?.addLocator?.() : undefined
+      run: model ? () => model()?.capabilities?.model?.addLocator?.() : undefined
     },
     {
       id: 'model.duplicateCube',
@@ -266,7 +266,7 @@ export function createModelEditorActions(
       surfaces: { tabBar: false },
       defaultKeybind: { key: 'delete' },
       disabled: () => !state?.hasSelection,
-      run: model ? () => model.capabilities?.model?.deleteSelection?.() : undefined
+      run: model ? () => model()?.capabilities?.model?.deleteSelection?.() : undefined
     }
   ]
   const modelPanelActionState = {
@@ -281,7 +281,7 @@ export function createModelEditorActions(
     {
       category: 'Model Studio',
       namespace: 'model',
-      controller: model ? () => model.panels : undefined,
+      controller: model ? () => model()?.panels : undefined,
       getState: () => state?.panels ?? modelPanelActionState
     }
   )
@@ -312,7 +312,7 @@ export function createModelEditorActions(
       surfaces: { tabBar: false },
       defaultKeybind: { key: 'space' },
       disabled: () => state?.panel !== 'animate' || !state.animate?.selectedAnimation,
-      run: model ? () => model.capabilities?.model?.toggleAnimatePlayback?.() : undefined
+      run: model ? () => model()?.capabilities?.model?.toggleAnimatePlayback?.() : undefined
     },
     {
       id: 'model.animate.stop',
@@ -322,7 +322,7 @@ export function createModelEditorActions(
       category: 'Model Studio',
       surfaces: { tabBar: false },
       disabled: () => state?.panel !== 'animate' || !state.animate?.selectedAnimation,
-      run: model ? () => model.capabilities?.model?.stopAnimatePlayback?.() : undefined
+      run: model ? () => model()?.capabilities?.model?.stopAnimatePlayback?.() : undefined
     },
     {
       id: 'model.animate.keyframe',
@@ -332,7 +332,7 @@ export function createModelEditorActions(
       surfaces: { tabBar: false },
       defaultKeybind: { key: 'k' },
       disabled: () => state?.panel !== 'animate' || !state.animate?.selectedAnimation,
-      run: model ? () => model.capabilities?.model?.addAnimateKeyframe?.() : undefined
+      run: model ? () => model()?.capabilities?.model?.addAnimateKeyframe?.() : undefined
     }
   ]
   const positioningActions: EditorAction[] = [
@@ -354,7 +354,7 @@ export function createModelEditorActions(
       category: 'Model Studio',
       control: 'toggle',
       pressed: () => !!state?.snap,
-      run: model ? () => model.capabilities?.model?.setSnap?.(!state?.snap) : undefined
+      run: model ? () => model()?.capabilities?.model?.setSnap?.(!state?.snap) : undefined
     },
     perspectiveAction,
     {
@@ -364,7 +364,7 @@ export function createModelEditorActions(
       category: 'Model Studio',
       defaultKeybind: { key: 'f' },
       disabled: () => !state?.hasSelection,
-      run: model ? () => model.capabilities?.model?.focusSelection?.() : undefined
+      run: model ? () => model()?.capabilities?.model?.focusSelection?.() : undefined
     }
   ]
 

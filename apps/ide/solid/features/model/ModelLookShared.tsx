@@ -1,5 +1,5 @@
 import { type Jsonc } from '@salplabs/json-source'
-import { createEffect, createMemo, createSignal } from 'solid-js'
+import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
 import { MediaThumb } from '@salplabs/ui'
 import type { RenderControllerEdits, RenderControllerModel } from '@salplabs/editor-model'
 import { shallowEqual } from '../../../app/utils/shallowEqual'
@@ -26,7 +26,7 @@ export function TextureThumb(props: { preview: ModelPreviewController; path: str
       let release: (() => void) | undefined
       let alive = true
       if (path)
-        void props.preview.exposed.textureThumbnail(path).then(result => {
+        void untrack(() => props.preview.exposed.textureThumbnail(path)).then(result => {
           if (!alive) return result?.release()
           release = result?.release
           setUrl(result?.url ?? null)

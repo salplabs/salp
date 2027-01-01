@@ -1,7 +1,6 @@
 import { createRoot, createSignal, flush, onCleanup } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
-import type { GroupStudio } from './groupPanes'
 import { createGroupPanes } from './groupPanes'
 import { createKeptStudios, viewBytes } from './keptStudios'
 import type { EditorPaneInput } from './pane'
@@ -28,7 +27,7 @@ vi.mock('./pane', () => ({
     const pane: (typeof panes)[number] = { input, saved: 0, disposed: false, isPending: false }
     panes.push(pane)
     onCleanup(() => (pane.disposed = true))
-    return {
+    const handle = {
       persistTransientState: () => void pane.saved++,
       hasPendingEdits: () => pane.isPending,
       flush: async () => pane.flush?.(),
@@ -37,6 +36,7 @@ vi.mock('./pane', () => ({
         return bytes === undefined ? undefined : () => bytes
       }
     }
+    return { pane: () => null, code: () => null, handle: () => handle, handleNow: () => handle }
   }
 }))
 
@@ -62,8 +62,7 @@ function openGroup(
   const [tab, show] = createSignal<IdeTab | null>(first)
   let open: readonly IdeTab[] = [FILE, TEXTURE, MODEL, PARTICLE, WORLD, FLOW]
   const [published, publish] = createSignal(open)
-  let studios: readonly GroupStudio[] = []
-  const { shown: active, hiddenNow } = createRoot(stop => {
+  const { studios, shown, hiddenNow } = createRoot(stop => {
     disposals.push(stop)
     return createGroupPanes({
       get tab() {
@@ -76,26 +75,18 @@ function openGroup(
         retry() {},
         ...session
       },
-      focused: true,
       services: {} as never,
       actions: {} as never,
       tabHost: {} as never,
       tabIds: () => published().map(tab => tab.id),
-      tabsNow: () => open,
       isCurrentTab: current => current === tab(),
-      isOpenTab: current => open.includes(current),
-      keptStudios,
-      binding: {
-        elements: () => null,
-        showPane() {},
-        showCode() {},
-        showStudios: next => (studios = next)
-      }
+      openTabNow: id => open.find(tab => tab.id === id),
+      keptStudios
     })
   })
   flush()
   return {
-    active,
+    shown,
     hiddenNow,
     show(next: IdeTab) {
       show(next)
@@ -105,8 +96,8 @@ function openGroup(
       publish((open = open.filter(tab => tab !== closed)))
       flush()
     },
-    kept: () => studios.map(studio => studio.id),
-    setView: (view: HTMLElement) => studios[0]!.setView(view),
+    kept: () => studios().map(studio => studio.id),
+    setView: (view: HTMLElement) => studios()[0]!.setView(view),
     /** The pane last built for a tab. */
     paneOf: (tab: IdeTab) => panes.findLast(pane => pane.input.tab === tab)!
   }
@@ -114,12 +105,12 @@ function openGroup(
 
 it('shows a studio again without building it again', () => {
   const group = openGroup(TEXTURE)
-  const texture = group.active()
+  const texture = group.shown()
   group.show(MODEL)
-  expect(group.active()).not.toBe(texture)
+  expect(group.shown()).not.toBe(texture)
   const built = panes.length
   group.show(TEXTURE)
-  expect(group.active()).toBe(texture)
+  expect(group.shown()).toBe(texture)
   expect(panes).toHaveLength(built)
 })
 
@@ -209,14 +200,14 @@ it('closes an editor that cannot stay as soon as it is hidden', () => {
 
 it('hands the edits of a studio that hides to its document and names it for saving', async () => {
   const group = openGroup(TEXTURE)
-  const texture = group.active()
+  const texture = group.shown()
   const pane = group.paneOf(TEXTURE)
   pane.isPending = true
   pane.flush = vi.fn(() => (pane.isPending = false))
   expect([...group.hiddenNow().keys()]).toEqual([])
   group.show(MODEL)
   expect(pane.flush).toHaveBeenCalledOnce()
-  expect([...group.hiddenNow()]).toEqual([[TEXTURE.id, texture]])
+  expect([...group.hiddenNow()]).toEqual([[TEXTURE.id, texture.handle()]])
   group.show(TEXTURE)
   expect([...group.hiddenNow().keys()]).toEqual([MODEL.id])
   await Promise.resolve()
@@ -263,7 +254,7 @@ it('keeps a studio that shows again while its edits are saved', async () => {
   await new Promise(resolve => setTimeout(resolve))
   flush()
   expect(model.disposed).toBe(false)
-  expect(group.active()).toBeDefined()
+  expect(group.shown()).toBeDefined()
   expect(group.kept()[0]).toBe('model')
 })
 
@@ -277,15 +268,13 @@ it('drops a studio as soon as its tab closes', () => {
   expect(texture.disposed).toBe(true)
 })
 
-it('keeps the tab of a waiting studio, takes its focus and saves its state', () => {
+it('keeps the tab of a waiting studio and saves its state', () => {
   const group = openGroup(TEXTURE)
   const texture = group.paneOf(TEXTURE)
-  expect(texture.input.focused).toBe(true)
   expect(texture.input.isShown!()).toBe(true)
   expect(texture.saved).toBe(0)
   group.show(FILE)
   expect(texture.input.tab).toBe(TEXTURE)
-  expect(texture.input.focused).toBe(false)
   expect(texture.input.isShown!()).toBe(false)
   expect(texture.saved).toBe(1)
 })

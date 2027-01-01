@@ -6,7 +6,7 @@ type AssetByteContext = {
   subscribeAssetChanges?: (listener: AssetChangeListener) => () => void
 }
 
-/** Keep asynchronous asset reads within their subscription and event generation. */
+/** Reports what a file holds after it changed on disk. An older read never replaces a newer one. */
 export function subscribeAssetBytes(
   context: AssetByteContext | null,
   path: string,
@@ -16,7 +16,7 @@ export function subscribeAssetBytes(
   let active = true
   let generation = 0
   const unsubscribe = context.subscribeAssetChanges(change => {
-    if (!active || !sameDocumentPath(change.path, path)) return
+    if (!active || change.isOverlay || !sameDocumentPath(change.path, path)) return
     const current = ++generation
     const publish = (bytes: Uint8Array) => {
       if (active && current === generation) listener(new Uint8Array(bytes))

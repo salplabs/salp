@@ -6,6 +6,7 @@ import { EVENT, GROUP } from '@salplabs/editor-flow'
 import { useToast } from '~/composables/useToast'
 import { createDocumentResource } from '~/workbench/resources/documentResource'
 import { commitDocumentTransaction } from '~/workbench/resources/resourceCollection'
+import { titleOf } from './flowCards'
 import { flowMenu } from './flowMenu'
 import type { EditorDocument } from '@salplabs/pegea/document'
 import { FlowPane } from './flowPane'
@@ -25,13 +26,13 @@ afterEach(() => {
 
 /** The items of the open list. */
 function listed(pane: FlowPane, query = '') {
-  const overlay = pane.overlay.now
+  const overlay = pane.overlays.current.now
   if (overlay?.kind !== 'palette') throw new Error('No list is open')
   return overlay.sections(query).flatMap(section => section.items)
 }
 const pick = (pane: FlowPane, query: string) => {
   const [item] = listed(pane, query)
-  pane.close()
+  pane.overlays.close()
   item!.run()
 }
 const here = { x: 900, y: 40 }
@@ -41,11 +42,11 @@ describe('history', () => {
     const { pane, card, json } = await openFlowPane()
     const { box } = pane.flow.graph
     const before = box[card('demo:grown') * 4]!
-    pane.select([card('demo:grown')])
-    pane.nudge(10, 0)
-    pane.addNamed('events', 'demo:first', here)
-    pane.select([card('demo:grown')])
-    pane.nudge(0, 30)
+    pane.selection.select([card('demo:grown')])
+    pane.arranging.nudge(10, 0)
+    pane.adding.addNamed('events', 'demo:first', here)
+    pane.selection.select([card('demo:grown')])
+    pane.arranging.nudge(0, 30)
 
     await pane.handle.undo!()
     expect(json().events).toHaveProperty('demo:first')
@@ -62,7 +63,7 @@ describe('history', () => {
 
   it('takes back a new card and its wire as one step', async () => {
     const { pane, header, entity } = await openFlowPane()
-    pane.addNamed('component_groups', 'demo:adult', here, rightPin(header('demo:grown')))
+    pane.adding.addNamed('component_groups', 'demo:adult', here, rightPin(header('demo:grown')))
     expect(entity.document.text.toString()).toContain('"component_groups": ["demo:adult"]')
     await pane.handle.undo!()
     expect(entity.document.text.toString()).toBe(ENTITY)
@@ -81,8 +82,8 @@ describe('history', () => {
     const { box } = pane.flow.graph
     const node = card('demo:grown')
     const before = box[node * 4]!
-    pane.select([node])
-    pane.nudge(1, 0)
+    pane.selection.select([node])
+    pane.arranging.nudge(1, 0)
     const other = createDocumentResource({ identity: 'pig', initialSource: 'pig' })
     await other.flush()
     const changes = [entity, other].map(resource => ({
@@ -105,13 +106,13 @@ describe('history', () => {
       const { pane, entity, layout, card } = await openFlowPane()
       const { box } = pane.flow.graph
       const node = card('demo:grown')
-      pane.select([node])
-      pane.nudge(1, 0)
+      pane.selection.select([node])
+      pane.arranging.nudge(1, 0)
       layout.markClean()
       const saved = box[node * 4]!
-      pane.nudge(1, 0)
+      pane.arranging.nudge(1, 0)
       vi.spyOn(entity, 'revert').mockImplementationOnce(async () => {
-        if (isMovedMeanwhile) pane.nudge(1, 0)
+        if (isMovedMeanwhile) pane.arranging.nudge(1, 0)
         return true
       })
       const moved = box[node * 4]!
@@ -135,11 +136,11 @@ describe('history', () => {
     const { box } = pane.flow.graph
     const node = card('demo:grown')
     const before = box[node * 4]!
-    pane.select([node])
-    pane.nudge(1, 0)
-    pane.nudge(1, 0)
-    pane.select([card('demo:born')])
-    pane.nudge(1, 0)
+    pane.selection.select([node])
+    pane.arranging.nudge(1, 0)
+    pane.arranging.nudge(1, 0)
+    pane.selection.select([card('demo:born')])
+    pane.arranging.nudge(1, 0)
     await pane.handle.undo!()
     expect(box[node * 4]).toBe(before + 2)
     await pane.handle.undo!()
@@ -150,13 +151,13 @@ describe('history', () => {
 describe('the layout file', () => {
   it('is only written once somebody has put something somewhere', async () => {
     const { pane, places, card, header, json } = await openFlowPane()
-    pane.edit(header('health') + 1)
-    pane.commitValue(1)
+    pane.editing.edit(header('health') + 1)
+    pane.editing.commitValue(1)
     expect(json().components['minecraft:health'].value).toBe(1)
-    await pane.flush()
+    await pane.files.flush()
     expect(places()).toBe('')
-    pane.select([card('demo:grown')])
-    pane.nudge(5, 5)
+    pane.selection.select([card('demo:grown')])
+    pane.arranging.nudge(5, 5)
     expect(places()).toContain('demo:grown')
   })
 
@@ -164,16 +165,16 @@ describe('the layout file', () => {
     'leaves an unreadable layout alone until the user starts a new one: %s',
     async source => {
       const { pane, places, card } = await openFlowPane(ENTITY, source)
-      expect(pane.layoutError.now).toBeTruthy()
-      pane.select([card('demo:grown')])
-      pane.nudge(5, 5)
+      expect(pane.files.layoutError.now).toBeTruthy()
+      pane.selection.select([card('demo:grown')])
+      pane.arranging.nudge(5, 5)
       expect(places()).toBe(source)
       pane.setReadonly(true)
-      pane.repairLayout()
+      pane.files.repairLayout()
       expect(places()).toBe(source)
       pane.setReadonly(false)
-      pane.repairLayout()
-      expect(pane.layoutError.now).toBeNull()
+      pane.files.repairLayout()
+      expect(pane.files.layoutError.now).toBeNull()
       expect(places()).toContain('demo:grown')
     }
   )
@@ -183,22 +184,22 @@ describe('a read-only file', () => {
   it('can be looked at, but nothing changes it', async () => {
     const { pane, entity, places, card, header } = await openFlowPane()
     pane.setReadonly(true)
-    pane.selectAll()
-    pane.deleteSelection()
-    pane.duplicate()
-    pane.arrange()
-    pane.nudge(10, 10)
-    pane.toggleCollapsed([card('demo:baby')])
-    pane.add()
-    pane.addNamed('events', 'demo:new', here)
-    pane.connectPins(rightPin(header('demo:grown')), leftPin(header('demo:baby')))
+    pane.selection.selectAll()
+    pane.editing.deleteSelection()
+    pane.clipboard.duplicate()
+    pane.arranging.arrange()
+    pane.arranging.nudge(10, 10)
+    pane.arranging.toggleCollapsed([card('demo:baby')])
+    pane.adding.add()
+    pane.adding.addNamed('events', 'demo:new', here)
+    pane.connecting.connect(rightPin(header('demo:grown')), leftPin(header('demo:baby')))
     expect(entity.document.text.toString()).toBe(ENTITY)
     expect(places()).toBe('')
-    expect(pane.overlay.now).toBeNull()
+    expect(pane.overlays.current.now).toBeNull()
     expect(pane.handle.canUndo!()).toBe(false)
     // Values open as a form that cannot be edited.
-    pane.edit(header('demo:baby'))
-    expect(pane.overlay.now?.kind).toBe('form')
+    pane.editing.edit(header('demo:baby'))
+    expect(pane.overlays.current.now?.kind).toBe('form')
   })
 })
 
@@ -211,18 +212,18 @@ describe('following the text', () => {
     })
     expect(pane.isBroken.now).toBe(true)
     expect(card('demo:grown')).not.toBe(NONE)
-    expect(pane.canEdit).toBe(false)
+    expect(pane.files.canEdit).toBe(false)
   })
 
   it('closes a value whose row is gone', async () => {
     const { pane, entity, card } = await openFlowPane()
-    pane.edit(pane.flow.graph.firstRow[card('demo:grown')]!)
-    expect(pane.overlay.now?.kind).toBe('value')
+    pane.editing.edit(pane.flow.graph.firstRow[card('demo:grown')]!)
+    expect(pane.overlays.current.now?.kind).toBe('value')
     const text = entity.document.text.toString()
     const from = text.indexOf(',\n      "demo:grown"')
     const to = text.indexOf('{}', from) + 2
     entity.document.edit({ changes: [{ from, to, insert: entity.document.text.create('') }] })
-    expect(pane.overlay.now).toBeNull()
+    expect(pane.overlays.current.now).toBeNull()
   })
 
   it('says why there is nothing to see', async () => {
@@ -230,7 +231,7 @@ describe('following the text', () => {
     expect(other.pane.emptiness.now).toBe('file')
     const blank = await openFlowPane('{ "minecraft:entity": {} }')
     expect(blank.pane.emptiness.now).toBe('entity')
-    blank.pane.addNamed('events', 'demo:a', here)
+    blank.pane.adding.addNamed('events', 'demo:a', here)
     expect(blank.pane.emptiness.now).toBeNull()
   })
 })
@@ -250,7 +251,7 @@ describe('wires', () => {
     )
     const { graph } = pane.flow
     const node = card('addrider')
-    pane.select([node])
+    pane.selection.select([node])
     offerSlots(pane, {
       'minecraft:addrider': [
         { path: ['riders', '*', 'spawn_event'], title: 'On Spawn', isDefinition: false }
@@ -261,9 +262,9 @@ describe('wires', () => {
     const active = (row: number) => pane.view.scene.isActive(graph.firstWire[rightPin(row)]!)
     for (let i = 1; i <= 4; i++) expect(active(header('addrider') + i)).toBe(true)
     expect(active(header('demo:born') + 1)).toBe(false)
-    pane.select([])
+    pane.selection.select([])
     expect(active(header('addrider') + 1)).toBe(false)
-    pane.connectPins(rightPin(header('addrider')), leftPin(header('demo:grown')))
+    pane.connecting.connect(rightPin(header('addrider')), leftPin(header('demo:grown')))
     expect(json().components['minecraft:addrider'].riders).toEqual([...riders, riders[1]])
     expect(pane.stats.now).toContain('6 wires')
     await pane.handle.undo!()
@@ -273,7 +274,7 @@ describe('wires', () => {
   it('asks which part of a component triggers an event, if there are several', async () => {
     const { pane, card, header, json } = await openFlowPane()
     offerSlots(pane, { 'minecraft:ageable': [slot('grow_up'), slot('feed')] })
-    pane.connectPins(rightPin(header('ageable')), leftPin(header('demo:grown')))
+    pane.connecting.connect(rightPin(header('ageable')), leftPin(header('demo:grown')))
     expect(listed(pane).map(item => item.label)).toEqual(['grow_up', 'feed'])
     pick(pane, 'feed')
     expect(json().component_groups['demo:baby']['minecraft:ageable'].feed).toEqual({
@@ -287,8 +288,8 @@ describe('wires', () => {
   it('does not ask when there is only one', async () => {
     const { pane, header, json } = await openFlowPane()
     offerSlots(pane, { 'minecraft:ageable': [slot('grow_up')] })
-    pane.connectPins(rightPin(header('ageable')), leftPin(header('demo:grown')))
-    expect(pane.overlay.now).toBeNull()
+    pane.connecting.connect(rightPin(header('ageable')), leftPin(header('demo:grown')))
+    expect(pane.overlays.current.now).toBeNull()
     expect(json().component_groups['demo:baby']['minecraft:ageable'].grow_up.event).toBe(
       'demo:grown'
     )
@@ -310,25 +311,25 @@ describe('lists', () => {
     const source = ENTITY.replace('"demo:grown": {}', '"demo:grown": { "trigger": "demo:missing" }')
     const { pane, card, entity } = await openFlowPane(source)
     const flow = pane.handle.capabilities!.flow!
-    pane.select([card('demo:missing')])
+    pane.selection.select([card('demo:missing')])
     flush()
     flow.addInside()
     expect(entity.document.text.toString()).toBe(source)
     expect(flow.canAddInside()).toBe(false)
-    pane.select([card('demo:grown')])
+    pane.selection.select([card('demo:grown')])
     flush()
     expect(flow.canAddInside()).toBe(true)
   })
 
   it('connects a pin to what is far away, or to something new', async () => {
     const { pane, header, json } = await openFlowPane()
-    pane.add(rightPin(header('demo:grown')), 0, 0)
+    pane.adding.add(rightPin(header('demo:grown')), 0, 0)
     const labels = listed(pane).map(item => item.label)
     expect(labels).toContain('demo:baby')
     pick(pane, 'demo:baby')
     expect(json().events['demo:grown']).toEqual({ add: { component_groups: ['demo:baby'] } })
 
-    pane.add(rightPin(header('demo:grown')), 0, 0)
+    pane.adding.add(rightPin(header('demo:grown')), 0, 0)
     listed(pane, 'demo:other')
       .find(item => item.id === 'new-group')!
       .run()
@@ -359,10 +360,10 @@ describe('lists', () => {
     offerResponses(pane)
     const steps = card(title)
     const open = () => pane.pressButton(steps << 1)
-    expect(pane.buttonLabel(steps << 1)).toBe(`Add step to ${title}`)
+    expect(pane.buttons.labelOf(steps << 1)).toBe(`Add step to ${title}`)
     open()
     pick(pane, 'play_sound')
-    expect(pane.overlay.now).toMatchObject({ kind: 'form', node: steps })
+    expect(pane.overlays.current.now).toMatchObject({ kind: 'form', node: steps })
     open()
     listed(pane)
       .find(({ label }) => label === 'demo:born')!
@@ -390,7 +391,7 @@ describe('lists', () => {
     flush()
     pane.pressButton(event << 1)
     pick(pane, change)
-    expect(pane.selection.now.node).toBe(event)
+    expect(pane.selection.current.now.node).toBe(event)
     expect(listed(pane).map(({ label }) => label)).toEqual(offered)
     pick(pane, 'demo:baby')
     expect(json().events['demo:grown']).toEqual({ [change]: { component_groups: ['demo:baby'] } })
@@ -410,15 +411,15 @@ describe('lists', () => {
     offerResponses(pane)
     const steps = card('Randomize')
     const trigger = pane.flow.graph.firstRow[steps]! + 3
-    pane.select([steps], trigger)
-    pane.addInside()
-    expect(pane.overlay.now).toMatchObject({ title: 'Add to Randomize · 2' })
+    pane.selection.select([steps], trigger)
+    pane.adding.addInside()
+    expect(pane.overlays.current.now).toMatchObject({ title: 'Add to Randomize · 2' })
     expect(listed(pane).map(({ label }) => label)).not.toContain('play_sound')
-    pane.close()
+    pane.overlays.close()
     const items = flowMenu(pane, { node: steps, pin: NONE, wire: NONE, ...here }).flat()
     items.find(({ id }) => id === 'response')!.onSelect!()
     pick(pane, 'first_valid')
-    expect(pane.overlay.now).toBeNull()
+    expect(pane.overlays.current.now).toBeNull()
     expect(json().events['demo:grown'].randomize[1]).toHaveProperty('first_valid', [{}])
   })
 
@@ -429,11 +430,11 @@ describe('lists', () => {
       components: [{ name: 'minecraft:scale', value: { value: 1 } }]
     })
     flush()
-    pane.add(NONE, 5000, 5000)
+    pane.adding.add(NONE, 5000, 5000)
     pick(pane, 'sca')
     expect(json().components['minecraft:scale']).toEqual({ value: 1 })
     expect(pane.state.now.recent).toEqual(['minecraft:scale'])
-    pane.addComponent('minecraft:scale', {}, { x: 5000, y: 5000 })
+    pane.adding.addComponent('minecraft:scale', {}, { x: 5000, y: 5000 })
     expect(message()).toBe('This component is there already')
   })
 
@@ -462,7 +463,7 @@ describe('lists', () => {
     it('finds everything about events, whatever it is called', async () => {
       const { pane } = await openFlowPane()
       offer(pane)
-      pane.add(NONE, 5000, 5000)
+      pane.adding.add(NONE, 5000, 5000)
       const found = labels(pane, 'event')
       expect(found).toEqual(
         expect.arrayContaining([
@@ -479,7 +480,7 @@ describe('lists', () => {
     it('finds a component by what it does, after what somebody typed as a new name', async () => {
       const { pane } = await openFlowPane()
       offer(pane)
-      pane.add(NONE, 5000, 5000)
+      pane.adding.add(NONE, 5000, 5000)
       expect(labels(pane, 'large')).toEqual([
         'New event large',
         'New component group large',
@@ -492,7 +493,7 @@ describe('lists', () => {
       const { pane, header, json } = await openFlowPane()
       offer(pane)
       for (const pin of [rightPin(header('demo:baby')), leftPin(header('demo:baby'))]) {
-        pane.add(pin, 5000, 5000)
+        pane.adding.add(pin, 5000, 5000)
         expect(labels(pane)).toEqual(expect.arrayContaining(['Scale', 'Timer']))
         const added = listed(pane).flatMap(item => item.component ?? [])
         expect(added).not.toContain('minecraft:ageable')
@@ -520,7 +521,7 @@ describe('lists', () => {
         ])
       })
       flush()
-      pane.add(leftPin(header('demo:grown')), 5000, 5000)
+      pane.adding.add(leftPin(header('demo:grown')), 5000, 5000)
       expect(labels(pane).slice(-3)).toEqual(['Admire item', 'Rideable: Enter', 'Rideable: Exit'])
     })
 
@@ -532,9 +533,9 @@ describe('lists', () => {
         )
       )
       offer(pane)
-      pane.add(leftPin(header('demo:away')), 5000, 5000)
+      pane.adding.add(leftPin(header('demo:away')), 5000, 5000)
       expect(listed(pane)).toEqual([])
-      pane.add(leftPin(header('demo:missing')), 5000, 5000)
+      pane.adding.add(leftPin(header('demo:missing')), 5000, 5000)
       expect(labels(pane)).toContain('Timer: Time Down')
     })
 
@@ -545,7 +546,7 @@ describe('lists', () => {
       const to = leftPin(header('demo:baby'))
       const replaces = pane.flow.graph.firstWire[to]!
       expect(replaces).not.toBe(NONE)
-      pane.addTrigger(
+      pane.adding.addTrigger(
         { kind: 'component', node, event: 'demo:grown', replaces },
         'minecraft:addrider',
         { path: ['spawn_event'], title: 'Spawn', isDefinition: false },
@@ -569,7 +570,7 @@ describe('lists', () => {
         const replaces = pane.flow.graph.firstWire[to]!
         pane.moveWire(replaces, rightPin(header('demo:invalid')), to)
         expect(listed(pane)).toEqual([])
-        pane.addTrigger(
+        pane.adding.addTrigger(
           { kind: 'component', node, event: 'demo:grown', replaces },
           'minecraft:timer',
           slot(['time_down_event'], 'Time Down'),
@@ -591,7 +592,7 @@ describe('lists', () => {
         components: [{ name: 'minecraft:ageable', value: {}, title: 'Growing Up' }]
       })
       flush()
-      pane.connectPins(rightPin(header('demo:baby')), leftPin(header('demo:grown')))
+      pane.connecting.connect(rightPin(header('demo:baby')), leftPin(header('demo:grown')))
       for (const query of ['minecraft:ageable', 'ageable', 'Growing Up'])
         expect(labels(pane, query)).toEqual(['Growing Up: Grow Up'])
     })
@@ -599,7 +600,7 @@ describe('lists', () => {
     it('adds a component that triggers an event, from the pin of the event', async () => {
       const { pane, header, json, card } = await openFlowPane()
       offer(pane)
-      pane.add(leftPin(header('demo:grown')), 5000, 5000)
+      pane.adding.add(leftPin(header('demo:grown')), 5000, 5000)
       expect(labels(pane)).not.toContain('Scale')
       pick(pane, 'Timer')
       expect(json().components['minecraft:timer']).toEqual({
@@ -645,12 +646,12 @@ describe('lists', () => {
     it('is their title once somebody knows it, and else their key in words', async () => {
       const { pane, card, add } = await titled()
       const [ageable, nap] = [card('ageable'), card('behavior.nap_time')]
-      pane.select([ageable], pane.flow.graph.firstRow[ageable]! + 1)
-      expect(pane.title(ageable)).toBe('Ageable')
+      pane.selection.select([ageable], pane.flow.graph.firstRow[ageable]! + 1)
+      expect(titleOf(pane.flow, ageable)).toBe('Ageable')
       add()
       expect(rowsOf(pane, ageable)).toEqual(['Growing Up', 'Duration'])
-      expect(pane.title(nap)).toBe('Behavior nap time')
-      expect(pane.selection.now.summary).toContain('Growing Up: Duration')
+      expect(titleOf(pane.flow, nap)).toBe('Behavior nap time')
+      expect(pane.selection.current.now.summary).toContain('Growing Up: Duration')
       expect(pane.view.scene.selectedRow).toBe(pane.flow.graph.firstRow[ageable]! + 1)
     })
 
@@ -658,7 +659,7 @@ describe('lists', () => {
       const { pane, card, add } = await titled({ showsKeys: true })
       add()
       expect(rowsOf(pane, card('ageable'))).toEqual(['ageable', 'duration'])
-      expect(pane.title(card('behavior.nap_time'))).toBe('behavior.nap_time')
+      expect(titleOf(pane.flow, card('behavior.nap_time'))).toBe('behavior.nap_time')
       pane.toggleKeys()
       expect(rowsOf(pane, card('ageable'))).toEqual(['Growing Up', 'Duration'])
       expect(pane.state.now.showsKeys).toBe(false)
@@ -667,7 +668,7 @@ describe('lists', () => {
     it('is not all that they can be found by', async () => {
       const { pane, card, add } = await titled()
       add()
-      pane.add(NONE, 5000, 5000)
+      pane.adding.add(NONE, 5000, 5000)
       expect(listed(pane, 'npc')[0]).toMatchObject({ label: 'NPC', detail: 'npc' })
       const { nodes } = findPalette(pane, 'ageable')
       expect(nodes).toEqual([card('ageable')])
@@ -680,13 +681,13 @@ describe('lists', () => {
 
   it('finds cards, and goes from one to the next', async () => {
     const { pane } = await openFlowPane()
-    pane.find()
+    pane.search.find()
     expect(listed(pane, 'demo:born')).toHaveLength(1)
     listed(pane, 'demo:')
-    pane.close()
-    pane.findNext()
+    pane.overlays.close()
+    pane.search.findNext()
     const [first] = pane.flow.selected()
-    pane.findNext()
+    pane.search.findNext()
     const [second] = pane.flow.selected()
     expect(first).not.toBe(second)
     expect(second).not.toBeUndefined()
@@ -715,7 +716,7 @@ describe('places of new cards', () => {
 
   it('is at the pointer, even above other cards', async () => {
     const { pane, card, point } = await crowded(21)
-    pane.addNamed('events', 'demo:new', point)
+    pane.adding.addNamed('events', 'demo:new', point)
     const { graph } = pane.flow
     const node = card('demo:new')
     expect(distance(pane, node, point)).toBeLessThan(20)
@@ -725,10 +726,10 @@ describe('places of new cards', () => {
   it('is at the pointer, even if a card with the same name was elsewhere before', async () => {
     const { pane, card } = await openFlowPane()
     const left = (title: string) => pane.flow.graph.box[card(title) * 4]
-    pane.addNamed('events', null, { x: 4000, y: 4000 })
+    pane.adding.addNamed('events', null, { x: 4000, y: 4000 })
     await pane.handle.undo!()
     const groups = left('demo:baby')
-    pane.addNamed('events', null, { x: 800, y: 600 })
+    pane.adding.addNamed('events', null, { x: 800, y: 600 })
     expect(left('demo:event')).toBe(800)
     expect(left('demo:baby')).toBe(groups)
     await pane.handle.undo!()
@@ -746,20 +747,20 @@ describe('places of new cards', () => {
       ])
     pane.flow.graph.moveNode(card('demo:baby'), 2000, 1000)
     const before = places()
-    pane.addNamed('events', null, { x: 800, y: 600 })
+    pane.adding.addNamed('events', null, { x: 800, y: 600 })
     expect(places()).toEqual(before)
     expect(box[card('demo:event') * 4]).toBe(800)
   })
 
   it('is at the pointer for the first card of an entity', async () => {
     const { pane, card } = await openFlowPane('{ "minecraft:entity": {} }')
-    pane.addNamed('events', 'demo:new', { x: 800, y: 600 })
+    pane.adding.addNamed('events', 'demo:new', { x: 800, y: 600 })
     expect([...pane.flow.graph.box.subarray(card('demo:new') * 4).slice(0, 2)]).toEqual([800, 600])
   })
 
   it('is a column at the pointer for several pasted cards', async () => {
     const { pane, card, point } = await crowded(21)
-    pane.paste({ events: { 'demo:a': {}, 'demo:b': {} } }, point)
+    pane.clipboard.paste({ events: { 'demo:a': {}, 'demo:b': {} } }, point)
     expect(distance(pane, card('demo:a'), point)).toBeLessThan(20)
     expect(distance(pane, card('demo:b'), { ...point, y: point.y + 70 })).toBeLessThan(20)
   })
@@ -768,11 +769,16 @@ describe('places of new cards', () => {
     const { pane, card, header } = await openFlowPane()
     const { graph } = pane.flow
     const place = { x: 3000, y: 2000 }
-    pane.addNamed('events', 'demo:after', place, rightPin(header('demo:grown')))
+    pane.adding.addNamed('events', 'demo:after', place, rightPin(header('demo:grown')))
     const after = card('demo:after')
     expect(graph.box[after * 4]).toBe(3000)
     expect(Math.abs(graph.pinY(leftPin(header('demo:after'))) - 2000)).toBeLessThanOrEqual(10)
-    pane.addNamed('events', 'demo:before', { x: 3000, y: 1000 }, leftPin(header('demo:grown')))
+    pane.adding.addNamed(
+      'events',
+      'demo:before',
+      { x: 3000, y: 1000 },
+      leftPin(header('demo:grown'))
+    )
     const before = card('demo:before')
     expect(graph.box[before * 4]! + graph.box[before * 4 + 2]!).toBe(3000)
   })
@@ -784,7 +790,7 @@ describe('places of new cards', () => {
     })
     const place = { x: 4000, y: 3000 }
     vi.spyOn(pane.view, 'pointerPlace', 'get').mockReturnValue(place)
-    pane.connectPins(rightPin(header('health')), leftPin(header('demo:baby')))
+    pane.connecting.connect(rightPin(header('health')), leftPin(header('demo:baby')))
     const event = card('demo:add_baby')
     expect(event).not.toBe(NONE)
     // Its right edge is a bit before the pin of the group.
@@ -794,7 +800,7 @@ describe('places of new cards', () => {
   it('is next to the event for a list of steps', async () => {
     const { pane, card, header } = await crowded(21)
     const event = card('demo:e10')
-    pane.addResponse(header('demo:e10'), 'sequence', [{}])
+    pane.adding.addResponse(header('demo:e10'), 'sequence', [{}])
     const { box } = pane.flow.graph
     const steps = card('Sequence')
     expect(
@@ -806,43 +812,59 @@ describe('places of new cards', () => {
 describe('cards', () => {
   it('goes from value to value like in a table', async () => {
     const { pane, header, json } = await openFlowPane()
-    pane.edit(header('health') + 1)
-    expect(pane.commitValue(15)).toBe(true)
-    pane.editNext(1)
-    expect(pane.overlay.now).toMatchObject({ kind: 'value', index: 2, value: { value: 20 } })
-    expect(pane.commitValue(30)).toBe(true)
+    pane.editing.edit(header('health') + 1)
+    expect(pane.editing.commitValue(15)).toBe(true)
+    pane.editing.editNext(1)
+    expect(pane.overlays.current.now).toMatchObject({
+      kind: 'value',
+      index: 2,
+      value: { value: 20 }
+    })
+    expect(pane.editing.commitValue(30)).toBe(true)
     expect(json().components['minecraft:health']).toEqual({ value: 15, max: 30 })
-    pane.editNext(1)
-    expect(pane.overlay.now).toBeNull()
+    pane.editing.editNext(1)
+    expect(pane.overlays.current.now).toBeNull()
+  })
+
+  it('suggests the events of the file and of the game for the name of an event', async () => {
+    const { pane } = await openFlowPane()
+    const { catalog } = pane.catalogs
+    catalog.set({ ...catalog.now, events: ['minecraft:entity_spawned'] })
+    const value = { kind: 'event', value: '' } as const
+    expect(await pane.editing.suggestions({ kind: 'value', node: 0, index: 0, value })).toEqual([
+      'demo:born',
+      'demo:grown',
+      'minecraft:entity_spawned'
+    ])
   })
 
   it('renames an event wherever it is used, but not to a name that is taken', async () => {
     const { pane, header, json } = await openFlowPane()
-    pane.edit(header('demo:baby'))
-    expect(pane.commitValue('demo:young')).toBe(true)
+    pane.editing.edit(header('demo:baby'))
+    expect(pane.editing.commitValue('demo:young')).toBe(true)
     expect(json().events['demo:born'].add.component_groups).toEqual(['demo:young'])
-    pane.edit(header('demo:born'))
-    expect(pane.commitValue('demo:grown')).toBe(false)
+    pane.editing.edit(header('demo:born'))
+    expect(pane.editing.commitValue('demo:grown')).toBe(false)
     expect(message()).toBe('This name is taken')
   })
 
   it('copies a group into the same file under a free name', async () => {
     const { pane, card, json } = await openFlowPane()
-    pane.select([card('demo:baby', GROUP)])
-    pane.duplicate()
+    pane.selection.select([card('demo:baby', GROUP)])
+    pane.clipboard.duplicate()
     const groups = Object.entries(json().component_groups)
     expect(groups).toHaveLength(2)
     expect(groups[1]![1]).toEqual(groups[0]![1])
-    expect(pane.selection.now.count).toBeGreaterThan(0)
+    expect(pane.selection.current.now.count).toBeGreaterThan(0)
     expect(pane.flow.graph.hasFlag(card('demo:baby', GROUP), SELECTED)).toBe(false)
   })
 
   it('collapses the group around a component, and expands it again', async () => {
     const { pane, card } = await openFlowPane()
-    pane.select([card('ageable')])
-    pane.toggleCollapsed()
+    pane.selection.select([card('ageable')])
+    pane.arranging.toggleCollapsed()
     expect(pane.flow.graph.hasFlag(card('demo:baby', GROUP), COLLAPSED)).toBe(true)
-    pane.expandAll()
+    pane.arranging.expandAll()
     expect(pane.flow.graph.hasFlag(card('demo:baby', GROUP), COLLAPSED)).toBe(false)
   })
 
@@ -850,27 +872,27 @@ describe('cards', () => {
     const { pane, card } = await openFlowPane()
     const press = (key: string) =>
       pane.view.element.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }))
-    pane.select([card('health')])
+    pane.selection.select([card('health')])
     press('Enter')
-    pane.navigate('down')
+    pane.selection.navigate('down')
     press('Enter')
-    expect(pane.overlay.now).toMatchObject({ kind: 'value', index: 2 })
+    expect(pane.overlays.current.now).toMatchObject({ kind: 'value', index: 2 })
     press('Escape')
-    expect(pane.overlay.now).toBeNull()
+    expect(pane.overlays.current.now).toBeNull()
     press('Escape')
-    expect(pane.selection.now).toMatchObject({ count: 1, row: NONE })
+    expect(pane.selection.current.now).toMatchObject({ count: 1, row: NONE })
     press('Escape')
-    expect(pane.selection.now.count).toBe(0)
+    expect(pane.selection.current.now.count).toBe(0)
     press(' ')
-    expect(pane.overlay.now?.kind).toBe('palette')
+    expect(pane.overlays.current.now?.kind).toBe('palette')
   })
 
   it('describes what is selected in words', async () => {
     const { pane, card } = await openFlowPane()
-    pane.select([card('demo:born', EVENT)])
-    expect(pane.selection.now.summary).toBe('Event demo:born')
-    pane.selectAll()
-    expect(pane.selection.now.summary).toMatch(/^\d+ cards$/)
+    pane.selection.select([card('demo:born', EVENT)])
+    expect(pane.selection.current.now.summary).toBe('Event demo:born')
+    pane.selection.selectAll()
+    expect(pane.selection.current.now.summary).toMatch(/^\d+ cards$/)
   })
 })
 
@@ -883,7 +905,7 @@ describe('what happens around an edit', () => {
     const { graph } = pane.flow
     for (let wire = 0; wire < graph.wireEnd; wire++) {
       if (!graph.isWire(wire)) continue
-      const from = pane.title(graph.nodeOfRow(graph.wireFrom(wire) >> 1))
+      const from = titleOf(pane.flow, graph.nodeOfRow(graph.wireFrom(wire) >> 1))
       if (from !== 'demo:grown') continue
       if (pane.flow.label(graph.wireTo(wire) >> 1) === name) return wire
     }
@@ -893,10 +915,10 @@ describe('what happens around an edit', () => {
   it('keeps a wire selected while the name of its goal is typed in broken text', async () => {
     const { pane, entity } = await openFlowPane(TWO)
     const { document } = entity
-    pane.select([])
+    pane.selection.select([])
     const wire = wireTo(pane, 'demo:baby')
     pane.view.scene.selectedWire = wire
-    pane.selected()
+    pane.selection.refresh()
     const edit = (find: string, insert: string) => {
       const from = document.text.toString().indexOf(find)
       document.edit({
@@ -913,28 +935,28 @@ describe('what happens around an edit', () => {
 
   it('keeps the same wire selected when its card is read again', async () => {
     const { pane, entity } = await openFlowPane(TWO)
-    pane.select([])
+    pane.selection.select([])
     pane.view.scene.selectedWire = wireTo(pane, 'demo:adult')
-    pane.selected()
-    const summary = pane.selection.now.summary
+    pane.selection.refresh()
+    const summary = pane.selection.current.now.summary
     const { document } = entity
     for (let edit = 0; edit < 3; edit++) {
       const at = document.text.toString().indexOf('"demo:grown": {') + 15
       document.edit({ changes: [{ from: at, to: at, insert: document.text.create('\n') }] })
       expect(pane.view.scene.selectedWire).toBe(wireTo(pane, 'demo:adult'))
-      expect(pane.selection.now.summary).toBe(summary)
+      expect(pane.selection.current.now.summary).toBe(summary)
     }
   })
 
   it('has no wire selected after deleting one', async () => {
     const { pane, json } = await openFlowPane(TWO)
-    pane.select([])
+    pane.selection.select([])
     pane.view.scene.selectedWire = wireTo(pane, 'demo:adult')
-    pane.selected()
-    pane.deleteSelection()
-    pane.deleteSelection()
+    pane.selection.refresh()
+    pane.editing.deleteSelection()
+    pane.editing.deleteSelection()
     expect(json().events['demo:grown']).toEqual({ add: { component_groups: ['demo:baby'] } })
-    expect(pane.selection.now).toMatchObject({ wire: NONE, summary: '' })
+    expect(pane.selection.current.now).toMatchObject({ wire: NONE, summary: '' })
   })
 
   it('moves the start of a wire to a component, instead of copying the wire', async () => {
@@ -968,9 +990,9 @@ describe('what happens around an edit', () => {
 
   it('stays as it is when another entity gets a layout', async () => {
     const { pane, card, layout } = await openFlowPane()
-    pane.select([card('demo:grown')])
-    pane.nudge(500, 0)
-    pane.addNamed('events', 'demo:first', { x: 3000, y: 2000 })
+    pane.selection.select([card('demo:grown')])
+    pane.arranging.nudge(500, 0)
+    pane.adding.addNamed('events', 'demo:first', { x: 3000, y: 2000 })
     const node = card('demo:first')
     const { box } = pane.flow.graph
     const before = [box[node * 4], box[node * 4 + 1]]
@@ -1006,7 +1028,7 @@ describe('edits from somewhere else', () => {
     const { graph } = pane.flow
     const wire = graph.firstWire[leftPin(header('demo:born'))]!
     pane.moveWire(wire, rightPin(graph.firstRow[card('on_death')]!), graph.wireTo(wire))
-    if (pane.overlay.now) pick(pane, '')
+    if (pane.overlays.current.now) pick(pane, '')
     expect(entity.document.text.toString()).toBe(before)
   })
 
@@ -1014,31 +1036,31 @@ describe('edits from somewhere else', () => {
     const { pane, card, json, entity } = await openFlowPane()
     const node = card('health')
     const row = pane.flow.graph.firstRow[node]! + 1
-    pane.select([node], row)
-    pane.edit(row)
+    pane.selection.select([node], row)
+    pane.editing.edit(row)
     insert(entity, '"value": 10', '"min": 1, ')
-    expect(pane.commitValue(15)).toBe(true)
+    expect(pane.editing.commitValue(15)).toBe(true)
     expect(json().components['minecraft:health']).toEqual({ min: 1, value: 15, max: 20 })
-    pane.close()
+    pane.overlays.close()
     insert(entity, '"min": 1', '"low": 1, ')
-    pane.deleteSelection()
+    pane.editing.deleteSelection()
     expect(json().components['minecraft:health']).toEqual({ low: 1, min: 1, max: 20 })
   })
 
   it('goes on with the next row after Delete, and never with the card', async () => {
     const { pane, card, json } = await openFlowPane()
     const node = card('health')
-    pane.select([node], pane.flow.graph.firstRow[node]! + 1)
-    for (let count = 0; count < 4; count++) pane.deleteSelection()
+    pane.selection.select([node], pane.flow.graph.firstRow[node]! + 1)
+    for (let count = 0; count < 4; count++) pane.editing.deleteSelection()
     expect(json().components).toEqual({ 'minecraft:health': {} })
   })
 
   it('closes lists and refuses menus that were about another text', async () => {
     const { pane, header, card, entity } = await openFlowPane(WITH_DEATH)
-    pane.add(rightPin(header('demo:born')), 0, 0)
+    pane.adding.add(rightPin(header('demo:born')), 0, 0)
     insert(entity, '"demo:born"', '"demo:new": {}, ')
-    expect(pane.overlay.now).toBeNull()
-    pane.select([card('demo:born')])
+    expect(pane.overlays.current.now).toBeNull()
+    pane.selection.select([card('demo:born')])
     pane.menu(new MouseEvent('contextmenu'), card('demo:born'), NONE, NONE, 0, 0)
     const remove = pane.menuItems.now.flat().find(({ id }) => id === 'delete')!
     insert(entity, '"demo:new"', '"demo:other": {}, ')
@@ -1050,12 +1072,12 @@ describe('edits from somewhere else', () => {
 
   it('keeps its form while the text is broken', async () => {
     const { pane, card, entity } = await openFlowPane()
-    pane.edit(pane.flow.graph.firstRow[card('health')]!, true)
-    const { now } = pane.overlay
+    pane.editing.edit(pane.flow.graph.firstRow[card('health')]!, true)
+    const { now } = pane.overlays.current
     insert(entity, '20 }', '2-0', 2)
-    expect(pane.overlay.now).toBe(now)
+    expect(pane.overlays.current.now).toBe(now)
     insert(entity, '2-0', '30', 3)
-    expect(pane.overlay.now).toBe(now)
+    expect(pane.overlays.current.now).toBe(now)
   })
 })
 
@@ -1063,9 +1085,9 @@ describe('saving places', () => {
   it('keeps the cards of all files that are saved at the same time', async () => {
     const { pane, entity, layout, places } = await openFlowPane()
     const other = new FlowPane({ filePath: 'entities/pig.json', source: entity, layout })
-    pane.addNamed('events', 'demo:one', { x: 3000, y: 2000 })
-    other.addNamed('events', 'demo:two', { x: 5000, y: 4000 })
-    await Promise.all([pane.flush(), other.flush()])
+    pane.adding.addNamed('events', 'demo:one', { x: 3000, y: 2000 })
+    other.adding.addNamed('events', 'demo:two', { x: 5000, y: 4000 })
+    await Promise.all([pane.files.flush(), other.files.flush()])
     const { layouts } = JSON.parse(places())
     const one = '/minecraft:entity/events/demo:one'
     expect(layouts['entities/cow.json'].cards[one]).toEqual([3000, 2000])
@@ -1075,19 +1097,63 @@ describe('saving places', () => {
 
   it('goes on after its pane has closed, and lets a move at the same moment win', async () => {
     const { pane, card, places } = await openFlowPane()
-    pane.addNamed('events', 'demo:one', { x: 3000, y: 2000 })
-    const saved = pane.flush()
-    pane.select([card('demo:one')])
-    pane.nudge(10, 0)
+    pane.adding.addNamed('events', 'demo:one', { x: 3000, y: 2000 })
+    const saved = pane.files.flush()
+    pane.selection.select([card('demo:one')])
+    pane.arranging.nudge(10, 0)
     await saved
     const place = () =>
       JSON.parse(places()).layouts['entities/cow.json'].cards['/minecraft:entity/events/demo:one']
     expect(place()).toEqual([3010, 2000])
     pane.flow.graph.moveNode(card('demo:one'), 100, 200)
-    const last = pane.flush()
+    const last = pane.files.flush()
     pane.dispose()
     await last
     expect(place()).toEqual([100, 200])
+  })
+})
+
+describe('the end of a pane', () => {
+  it('writes nothing once it is closing, and takes nothing back', async () => {
+    const { pane, entity, layout, card, places } = await openFlowPane()
+    pane.selection.select([card('demo:grown')])
+    pane.arranging.nudge(10, 0)
+    const saved = places()
+    pane.handle.beforeClose!()
+    pane.arranging.nudge(10, 0)
+    pane.adding.addNamed('events', 'demo:late', here)
+    pane.arranging.arrange()
+    await pane.files.flush()
+    expect(await pane.handle.undo!()).toBe(false)
+    expect(entity.document.text.toString()).toBe(ENTITY)
+    expect(places()).toBe(saved)
+    expect(layout.transactionEntries('undo')).toHaveLength(1)
+  })
+})
+
+describe('a layout file that changes elsewhere', () => {
+  it('moves the cards, and keeps them while it is broken', async () => {
+    const { pane, layout, card, places } = await openFlowPane()
+    const { box } = pane.flow.graph
+    const node = card('demo:grown')
+    pane.selection.select([node])
+    pane.arranging.nudge(10, 0)
+    const place = () => [box[node * 4], box[node * 4 + 1]]
+    const before = place()
+    const other = JSON.parse(places())
+    other.layouts['entities/cow.json'].cards['/minecraft:entity/events/demo:grown'] = [700, 800]
+    const write = (text: string) =>
+      layout.document.edit({
+        changes: [
+          { from: 0, to: layout.document.text.length, insert: layout.document.text.create(text) }
+        ]
+      })
+    write('{ "version": ')
+    expect(pane.files.layoutError.now).toBeTruthy()
+    expect(place()).toEqual(before)
+    write(JSON.stringify(other))
+    expect(pane.files.layoutError.now).toBeNull()
+    expect(place()).toEqual([700, 800])
   })
 })
 
@@ -1100,10 +1166,10 @@ describe('the menu of a group', () => {
     } as typeof pane.catalogs.catalog.now)
     flush()
     const node = card('demo:baby', GROUP)
-    pane.select([node])
+    pane.selection.select([node])
     const items = flowMenu(pane, { node, pin: NONE, wire: NONE, ...here }).flat()
     items.find(({ id }) => id === 'component')!.onSelect!()
-    expect(pane.overlay.now).toMatchObject(here)
+    expect(pane.overlays.current.now).toMatchObject(here)
     expect(listed(pane).map(({ id }) => id)).toEqual(['component minecraft:scale'])
     pick(pane, 'scale')
     expect(json().component_groups['demo:baby']).toHaveProperty('minecraft:scale')
@@ -1114,7 +1180,7 @@ describe('the menu of a group', () => {
       '[]'
     )
     const { pane, card, entity } = await openFlowPane(source)
-    pane.addComponent('minecraft:scale', {}, here, card('demo:baby', GROUP))
+    pane.adding.addComponent('minecraft:scale', {}, here, card('demo:baby', GROUP))
     expect(message()).toContain("can't have components")
     expect(entity.document.text.toString()).toBe(source)
   })

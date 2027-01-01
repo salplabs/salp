@@ -1,26 +1,23 @@
-import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { whenSettled } from '~/runtime/settled'
 import { createEffect, createMemo, onCleanup, onSettled, setContext } from '@solidjs/signals'
 import { untrack } from '@solidjs/signals'
-import { bindProjectEditorServices } from './projectEditorServices'
-import { useWorkbenchEditorActivation } from './useWorkbenchEditorActivation'
+import { useEditorServices, type EditorServicesInput } from './projectEditorServices'
 
-import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { getAssetDocumentBytes } from '~/shared/preview/assetStore'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { DiscardedEdits } from '../resources/discardedEdits'
-import type { DocumentResource, ProjectResourceServices } from '../resources/editorResources'
+import type { DocumentResource } from '../resources/editorResources'
 import { hasUnsavedResourceChangesNow } from '@salplabs/ide-core/workspace'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { sameDocumentPath } from './documentIdentity'
-import { isSourceDocumentTab, type IdeTab } from './ideTabs'
+import { isSourceDocumentTab } from './ideTabs'
 import { TabGroupsKey } from './tabGroups'
-import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import { isFormattableDocumentPath } from '../lsp/documentPathKinds'
 import { formatOnSaveEnabled } from './formatOnSave'
 import { useHorizontalSplitSizes } from '../panels/useHorizontalSplitSizes'
 import { MAX_EDITOR_GROUPS } from './ideGroups'
 import { bindEditorDropTarget, installFileDropMonitor, type TabSplitDropHandlers } from './dnd'
-import type { useSalpEditorGroup } from './useSalpEditorGroup'
+import type { MountedGroup } from './groupInput'
+import { isReadonlyTab } from '../resources/resourceAccess'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import type { FooterHint } from '../panels/footerHints'
 import { flushResourceWork, hasPendingResourceWork } from '../resources/resourcePendingWork'
@@ -29,11 +26,8 @@ import type { EditorPaneHandle } from './editorRegistry'
 
 type WorkspaceApi = ReturnType<typeof useIdeWorkspace>
 
-export type SalpEditorWorkspaceInput = {
-  readonly: boolean
+export type SalpEditorWorkspaceInput = EditorServicesInput & {
   documents: WorkspaceApi
-  /** Connected LSP client for the active project. */
-  lspClient: IdeLanguageClient | null
   lspConnection: LanguageServerConnection | null
   /** Map a project-relative path to a stable file URI. */
   toFileUri: ((path: string) => string) | null
@@ -47,33 +41,6 @@ export type SalpEditorWorkspaceInput = {
   formatOnSaveMcfunction: boolean
   formatOnSaveScript: boolean
   resolveFileIcon: ((path: string) => { icon: string; color?: string }) | null
-  /** Explicit project source/subscription port, independent of feature contexts. */
-  projectResourceServices?: ProjectResourceServices | null
-  /** Canonical project-selection events revoke/rebind services before another command. */
-  subscribeProjectChange?: (
-    listener: (previous: OpenedProject | null, next: OpenedProject | null) => void
-  ) => () => void
-  /** Definition-owned contexts made available to session factories. */
-  editorContexts: Record<string, unknown> | null
-  parseJsonc?: ProjectResourceServices['parseJsonc']
-  /** Awaitable persistence boundary used by host-owned resource saves. */
-  saveText: NonNullable<ProjectResourceServices['saveText']>
-  saveBytes: NonNullable<ProjectResourceServices['saveBytes']>
-  publishOverlay?: ProjectResourceServices['publishOverlay']
-  publishBinaryOverlay?: ProjectResourceServices['publishBinaryOverlay']
-  /** Project reads used when a session is explicitly discarded. */
-  readExternalText?: ProjectResourceServices['readExternalText']
-  readExternalBytes?: ProjectResourceServices['readExternalBytes']
-  parseMcstructure?: ProjectResourceServices['parseMcstructure']
-  assembleJigsawPreview?: ProjectResourceServices['assembleJigsawPreview']
-  openMcstructureSession?: ProjectResourceServices['openMcstructureSession']
-  /** Project file listing used by panes that scan pack documents. */
-  listProjectFiles?: () => Promise<string[]> | string[]
-  /** Web project folder handle for runtimes backed by File System Access. */
-  webProjectRoot?: () =>
-    | Promise<FileSystemDirectoryHandle | null>
-    | FileSystemDirectoryHandle
-    | null
 }
 
 export type EditorWorkspaceActions = {
@@ -96,199 +63,30 @@ export function useSalpEditorWorkspace(
   const docs = props.documents
   setContext(TabGroupsKey, () => docs.tabGroups)
 
-  function createProjectPorts() {
-    const captured = { ...props }
-    const controller = docs.controller
-    const activation = controller.captureOperation()
-    const authoredProject = captured.projectResourceServices?.authoredProject
-    if (authoredProject) controller.bindAuthoredProject(authoredProject)
-    const operation = controller.captureOperation(
-      () => !authoredProject || controller.ownsAuthoredProject(authoredProject)
-    )
-    const ports = {
-      importExternalFile: (path: string) =>
-        captured.projectResourceServices?.importExternalFile?.(path) ??
-        Promise.reject(new Error('File import is unavailable')),
-      authoredProject,
-      lspClient: captured.lspClient,
-      getContext: (key: string) => props.editorContexts?.[key] ?? null,
-      listFiles: () =>
-        captured.listProjectFiles?.() ?? docs.resources.documents().map(document => document.path),
-      webProjectRoot: () => captured.webProjectRoot?.() ?? null,
-      subscribeBytes: (path: string, listener: (bytes: Uint8Array) => void) =>
-        captured.projectResourceServices?.subscribeBytes?.(path, listener) ?? (() => undefined),
-      subscribeProjectChanges: (listener: (path: string) => void) =>
-        captured.projectResourceServices?.subscribeProjectChanges?.(listener) ?? (() => undefined),
-      previewEdit: captured.projectResourceServices?.previewEdit,
-      publishOverlay: (path: string, source: DraftSource, dirty: boolean) => {
-        return publishSourceOverlay(docs, captured.publishOverlay, { path, source, dirty })
-      },
-      publishBinaryOverlay: (path: string, bytes: Uint8Array, dirty: boolean) =>
-        captured.publishBinaryOverlay?.(path, bytes, dirty),
-      saveText: captured.saveText,
-      saveBytes: captured.saveBytes,
-      createText: async (path: string, source: string) => {
-        const context = captured.projectResourceServices
-        if (!context?.createText) throw new Error(`Creating files is not available for ${path}.`)
-        await context.createText(path, source)
-      },
-      createBytes: async (path: string, bytes: Uint8Array) => {
-        const context = captured.projectResourceServices
-        if (!context?.createBytes) throw new Error(`Creating files is not available for ${path}.`)
-        await context.createBytes(path, bytes)
-      },
-      formatText: async (path: string, source: string) =>
-        (await captured.projectResourceServices?.formatText?.(path, source)) ?? source,
-      deleteFile: async (path: string, discarded?: DiscardedEdits) => {
-        const context = captured.projectResourceServices
-        if (!context?.deleteFile) throw new Error(`Deleting is not available for ${path}.`)
-        await context.deleteFile(path, discarded)
-      },
-      readText: async (path: string) => {
-        const live = await docs.readResourceSource(path)
-        if (live !== undefined) return live
-        const context = captured.projectResourceServices
-        if (context?.readText) return context.readText(path)
-        throw new Error(`Text lookup is not available for ${path}.`)
-      },
-      readBytes: async (path: string) => {
-        const live = getAssetDocumentBytes(docs.controller.sources, path)
-        if (live) return live
-        const context = captured.projectResourceServices
-        if (context?.readBytes) return context.readBytes(path)
-        throw new Error(`Byte lookup is not available for ${path}.`)
-      },
-      readExternalText: async (path: string) => {
-        if (captured.readExternalText) return captured.readExternalText(path)
-        const context = captured.projectResourceServices
-        if (context?.readText) return context.readText(path)
-        throw new Error(`Text lookup is not available for ${path}.`)
-      },
-      readExternalBytes: async (path: string) => {
-        if (captured.readExternalBytes) return captured.readExternalBytes(path)
-        return ports.readBytes(path)
-      },
-      parseMcstructure: captured.parseMcstructure,
-      assembleJigsawPreview: captured.assembleJigsawPreview,
-      openMcstructureSession: captured.openMcstructureSession,
-      parseJsonc: async (source: string) => {
-        if (captured.parseJsonc) return captured.parseJsonc(source)
-        const context = captured.projectResourceServices
-        if (context?.parseJsonc) return context.parseJsonc(source)
-        return JSON.parse(source)
-      },
-      parseTextureSet: async (source: string) => {
-        const context = captured.projectResourceServices
-        if (context?.parseTextureSet) return context.parseTextureSet(source)
-        return JSON.parse(source)
-      },
-      get assetStore() {
-        return captured.projectResourceServices?.assetStore
-      }
-    }
-
-    return {
-      ports,
-      controller,
-      activation,
-      resourceContext: captured.projectResourceServices,
-      ownsProject: operation.isCurrent
-    }
-  }
-  let servicePorts = createProjectPorts()
-  let serviceOwner = bindProjectEditorServices(servicePorts.ports, servicePorts.ownsProject)
-  let editorServices = serviceOwner.services
-
-  // The language service is created after a project is opened. Keep the
-  // definition-owned services object live so a tree tab mounted before LSP
-  // startup can still acquire the shared headless document owner.
-  createEffect(
-    () => props.lspClient,
-    client => {
-      editorServices.lspClient = client
-    },
-    { defer: true }
-  )
+  useEditorServices(props, docs)
   docs.tabHost.configureRegistry(editorCatalog())
-  docs.resources.bindServices(editorServices)
 
   const { groups, tabs, focusedGroupId, tabHost } = docs
 
-  const synchronizeActivation = useWorkbenchEditorActivation({
-    documents: docs,
-    subscribeProjectChange: props.subscribeProjectChange,
-    suspend: () => serviceOwner.rebind(null),
-    synchronize() {
-      const next = props.projectResourceServices
-      const { controller } = servicePorts
-      const sameActivation = controller === docs.controller && servicePorts.activation.isCurrent()
-      if (sameActivation && servicePorts.resourceContext === next) return
-      const nextPorts = createProjectPorts()
-      const nextProject = next?.authoredProject
-      const retainingAuthoredProject =
-        sameActivation &&
-        controller.authoredProject &&
-        (next === null || (nextProject && controller.ownsAuthoredProject(nextProject)))
-      if (retainingAuthoredProject) {
-        // Open documents keep their `editorServices`. Newer services of the same project let
-        // running requests finish. Without services, running requests fail.
-        serviceOwner.rebind(next === null ? null : nextPorts.ports, nextPorts.ownsProject)
-        if (nextProject) servicePorts = nextPorts
-      } else {
-        serviceOwner.revoke()
-        servicePorts = nextPorts
-        serviceOwner = bindProjectEditorServices(servicePorts.ports, servicePorts.ownsProject)
-        editorServices = serviceOwner.services
-      }
-      docs.resources.bindServices(editorServices)
-    }
-  })
-  // Handles services that change through props. Closing or switching a project goes through
-  // `useWorkbenchEditorActivation` above. Not deferred: after a switch, the project can arrive
-  // between this mount and the first run.
-  createEffect(
-    () => props.projectResourceServices,
-    () => synchronizeActivation()
-  )
-
-  type Group = Pick<
-    ReturnType<typeof useSalpEditorGroup>,
-    | 'pane'
-    | 'openTabMenu'
-    | 'canOpenTabMenu'
-    | 'runTabCommand'
-    | 'canRunTabCommand'
-    | 'localActionGroups'
-    | 'runEditorAction'
-    | 'canRunEditorAction'
-    | 'getHistoryController'
-    | 'getFooterHints'
-  >
-  type HiddenPanes = () => ReadonlyMap<string, EditorPaneHandle> | undefined
-  const mounted = new Map<string, Group>()
-  /** Of each group, the panes that stay built while another tab shows. */
-  const hiddenPanes = new Map<string, HiddenPanes>()
-  function bindGroup(id: string, group: Group, hidden?: HiddenPanes) {
+  const mounted = new Map<string, MountedGroup>()
+  function bindGroup(id: string, group: MountedGroup) {
     mounted.set(id, group)
-    if (hidden) hiddenPanes.set(id, hidden)
     return () => {
-      if (mounted.get(id) !== group) return
-      mounted.delete(id)
-      hiddenPanes.delete(id)
+      if (mounted.get(id) === group) mounted.delete(id)
     }
   }
   function paneOf(tabId: string): EditorPaneHandle | null | undefined {
     const owner = groups().find(group => group.activeTabId === tabId)
-    if (owner) return mounted.get(owner.id)?.pane()
-    for (const hidden of hiddenPanes.values()) {
-      const pane = hidden()?.get(tabId)
+    if (owner) return mounted.get(owner.id)?.handleNow()
+    for (const group of mounted.values()) {
+      const pane = group.hiddenNow().get(tabId)
       if (pane) return pane
     }
   }
-  const allPanes = () => [
-    ...[...mounted.values()].flatMap(group => group.pane() ?? []),
-    ...[...hiddenPanes.values()].flatMap(hidden => [...(hidden()?.values() ?? [])])
-  ]
+  const allPanes = () =>
+    [...mounted.values()].flatMap(group =>
+      [group.handleNow() ?? [], ...group.hiddenNow().values()].flat()
+    )
 
   const paneCount = createMemo(() => groups().length)
   const splits = useHorizontalSplitSizes({
@@ -323,9 +121,7 @@ export function useSalpEditorWorkspace(
     return mounted.get(docs.groupStore.getFocusedGroupId())
   }
 
-  function focusedEditor() {
-    return focusedGroup()?.pane()
-  }
+  const focusedEditorNow = () => focusedGroup()?.handleNow()
 
   /** UI effects release caches after canonical commands have changed membership. */
   const fileMembership = () => {
@@ -358,18 +154,6 @@ export function useSalpEditorWorkspace(
     }
   )
 
-  /** Canonical selection/host admission, revoked in the same command as departure. */
-  function isCurrentTab(groupId: string, tab: IdeTab): boolean {
-    return docs.groupStore.getTab(tab.id) === tab && docs.groupStore.getActiveTab(groupId) === tab
-  }
-  /** Whether a tab is open in a group, whether or not it shows. */
-  function isOpenTab(groupId: string, tab: IdeTab): boolean {
-    return (
-      docs.groupStore.getTab(tab.id) === tab &&
-      !!docs.groupStore.getGroup(groupId)?.tabIds.includes(tab.id)
-    )
-  }
-
   function onGroupFocus(groupId: string) {
     if (docs.groupStore.getFocusedGroupId() === groupId) {
       return
@@ -377,7 +161,7 @@ export function useSalpEditorWorkspace(
     docs.focusGroup(groupId)
     void whenSettled(() => {
       if (groupId === docs.groupStore.getFocusedGroupId())
-        actions.setHints(mounted.get(groupId)?.getFooterHints() ?? [])
+        actions.setHints(mounted.get(groupId)?.footerHints() ?? [])
     })
   }
 
@@ -401,27 +185,6 @@ export function useSalpEditorWorkspace(
 
   function requestClose(tabIds: readonly string[]) {
     actions.requestClose([...new Set(tabIds.flatMap(id => docs.tabGroups.closeTabIds(id)))])
-  }
-
-  async function publishSourceOverlay(
-    owner: WorkspaceApi,
-    publish: ProjectResourceServices['publishOverlay'],
-    payload: { path: string; source: DraftSource; dirty?: boolean }
-  ) {
-    if (owner.getResource(payload.path)) {
-      owner.pinFile(payload.path)
-    } else {
-      // Visual editors can originate from a model tab without an open text tab.
-      // Materialize the source as a shared document so Save/Save All and
-      // Build overlays use the same path and document resource as the code editor.
-      const overlayDirty = payload.dirty ?? true
-      owner.openInBackground({
-        path: payload.path,
-        content: payload.source.toString(),
-        dirty: overlayDirty
-      })
-    }
-    await publish?.(payload.path, payload.source, payload.dirty ?? true)
   }
 
   function onCursor(payload: { line: number; column: number }, groupId: string) {
@@ -494,7 +257,7 @@ export function useSalpEditorWorkspace(
 
   async function saveActive(options: { format?: boolean } = {}) {
     const activeTab = docs.groupStore.getActiveTab(docs.groupStore.getFocusedGroupId())
-    await focusedGroup()?.pane()?.flush?.()
+    await focusedEditorNow()?.flush?.()
     const initialFile = isSourceDocumentTab(activeTab) ? docs.getResource(activeTab.path) : null
     if (activeTab && options.format !== false) {
       // A studio settles its own edits before its files show them.
@@ -530,7 +293,7 @@ export function useSalpEditorWorkspace(
           const shown = await pane()
           canRevert = docs.unsavedWithinNow().every(resource => discarded?.includes(resource))
           if (!canRevert) return
-          if (shown?.revert) await shown.revert()
+          if (shown?.revert && !isReadonlyTab(tab)) await shown.revert()
           else await docs.tabHost.revert(tab.id)
         }
       })
@@ -567,32 +330,18 @@ export function useSalpEditorWorkspace(
     if (tab) await docs.tabHost.close(tab.id)
   }
 
-  function focusEditor() {
-    focusedEditor()?.focusEditor?.()
+  /** The group with the focus if its file can change. */
+  function editableGroup() {
+    const group = focusedGroup()
+    return group?.isReadonly() ? undefined : group
   }
 
   function canFormat() {
-    return focusedEditor()?.canFormat?.() ?? false
+    return editableGroup()?.handle()?.canFormat?.() ?? false
   }
 
   function format(scope: 'auto' | 'document' = 'auto') {
-    return focusedEditor()?.format?.(scope) ?? Promise.resolve(false)
-  }
-
-  function canRunClipboardAction(action: 'copySelection' | 'cutSelection' | 'pasteClipboard') {
-    const capability =
-      action === 'copySelection'
-        ? 'canCopySelection'
-        : action === 'cutSelection'
-          ? 'canCutSelection'
-          : 'canPasteClipboard'
-    const editor = focusedEditor()
-    const canRun = editor?.[capability]
-    return typeof canRun === 'function' ? canRun() : false
-  }
-
-  function runClipboardAction(action: 'copySelection' | 'cutSelection' | 'pasteClipboard') {
-    return focusedEditor()?.[action]?.()
+    return editableGroup()?.handleNow()?.format?.(scope) ?? Promise.resolve(false)
   }
 
   async function revealPath(
@@ -614,7 +363,7 @@ export function useSalpEditorWorkspace(
     const ownsReveal = () =>
       !!target && docs.groupStore.getActiveTab() === target && isCurrent?.() !== false
     await whenSettled()
-    if (ownsReveal()) focusedEditor()?.revealPosition?.(line, column, ownsReveal)
+    if (ownsReveal()) focusedGroup()?.revealPosition(line, column, ownsReveal)
   }
 
   async function flushTab(tabId: string): Promise<void> {
@@ -737,11 +486,8 @@ export function useSalpEditorWorkspace(
     uninstallSplitMonitor?.()
     uninstallSplitMonitor = null
   })
-  onCleanup(() => {
-    serviceOwner.revoke()
-    // The panes save their state to the sessions first.
-    return Promise.resolve().then(() => docs.tabHost.clear())
-  })
+  // The panes save their state to the sessions first.
+  onCleanup(() => Promise.resolve().then(() => docs.tabHost.clear()))
 
   const commands = {
     openTabMenu: () => focusedGroup()?.openTabMenu() ?? false,
@@ -758,33 +504,29 @@ export function useSalpEditorWorkspace(
     saveAll,
     canFormat,
     format,
-    canCopySelection: () => canRunClipboardAction('copySelection'),
-    canCutSelection: () => canRunClipboardAction('cutSelection'),
-    canPasteClipboard: () => canRunClipboardAction('pasteClipboard'),
-    copySelection: () => runClipboardAction('copySelection'),
-    cutSelection: () => runClipboardAction('cutSelection'),
-    pasteClipboard: () => runClipboardAction('pasteClipboard'),
+    canCopySelection: () => focusedGroup()?.handle()?.canCopySelection?.() ?? false,
+    canCutSelection: () => editableGroup()?.handle()?.canCutSelection?.() ?? false,
+    canPasteClipboard: () => editableGroup()?.handle()?.canPasteClipboard?.() ?? false,
+    copySelection: () => focusedEditorNow()?.copySelection?.(),
+    cutSelection: () => editableGroup()?.handleNow()?.cutSelection?.(),
+    pasteClipboard: () => editableGroup()?.handleNow()?.pasteClipboard?.(),
     flushTab,
     saveTabs,
     discardTabs,
     hasPendingEdits,
-    focusEditor,
+    focusEditor: () => focusedGroup()?.focusEditor(),
     revealPath,
-    getActionGroups: () => focusedGroup()?.localActionGroups() ?? [],
-    runEditorAction: (id: string) => focusedGroup()?.runEditorAction(id) ?? false,
-    canRunEditorAction: (id: string) => focusedGroup()?.canRunEditorAction(id) ?? false,
-    canUndo: () => focusedEditor()?.canUndo?.() ?? false,
-    canRedo: () => focusedEditor()?.canRedo?.() ?? false,
-    selectAll: () => focusedEditor()?.selectAll?.(),
-    getHistoryController: () => focusedGroup()?.getHistoryController(),
-    getFooterHints: () => focusedGroup()?.getFooterHints() ?? []
+    getActionGroups: () => focusedGroup()?.toolbar() ?? [],
+    canUndo: () => focusedGroup()?.history.canUndo ?? false,
+    canRedo: () => focusedGroup()?.history.canRedo ?? false,
+    selectAll: () => focusedEditorNow()?.selectAll?.(),
+    getHistoryController: () => focusedGroup()?.history,
+    getFooterHints: () => focusedGroup()?.footerHints() ?? []
   }
 
   return {
     commands,
-    /** External hosts admit a service/store replacement through this command. */
-    configureActivation: synchronizeActivation,
-    parseSourceJsonc: (source: string) => editorServices.parseJsonc!(source),
+    parseSourceJsonc: (source: string) => docs.resources.services.parseJsonc!(source),
     tabHost,
     groups,
     tabs,
@@ -792,11 +534,6 @@ export function useSalpEditorWorkspace(
     splits,
     splitSizeStyle,
     canSplitGroup,
-    isCurrentTab,
-    isOpenTab,
-    tabsNow: () => docs.groupStore.listTabs(),
-    groupNow: (id: string) => docs.groupStore.getGroup(id),
-    focusedGroupIdNow: () => docs.groupStore.getFocusedGroupId(),
     otherGroupsFor,
     onGroupFocus,
     onGroupFooterHintsChange,

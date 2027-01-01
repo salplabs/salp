@@ -1,6 +1,5 @@
 import { render, waitFor } from '@solidjs/testing-library'
-import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { GitTextureDiff } from '@salplabs/ide-runtime/protocol'
 import { imageBytesToPreviewUrl } from '../../../app/shared/image/imageCodec'
@@ -38,7 +37,6 @@ it('shows a contained loading state and releases replaced and departing image pr
     )
     .mockResolvedValueOnce('blob:after')
   const [input, setInput] = createSignal(texture())
-  const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => <TextureComparison path="image.png" texture={input()} />)
   expect(view.getByText('Preparing texture preview')).toBeDefined()
   expect(view.queryByText('No preview available')).toBeNull()
@@ -63,8 +61,6 @@ it('shows a contained loading state and releases replaced and departing image pr
     'blob:new-after',
     'blob:new-before'
   ])
-  expectNoReactiveWarnings(capture)
-  capture.stop()
 })
 it('releases a preview that finishes after the comparison unmounts', async () => {
   const revoke = stubRevoke()

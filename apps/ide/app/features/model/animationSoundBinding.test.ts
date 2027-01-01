@@ -293,7 +293,7 @@ it('retires an uncancellable animation lookup with its project without publishin
     completed = true
   })
   await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
-  owner.reset()
+  owner.end()
   await vi.waitFor(() => expect(completed).toBe(true))
   expect(state.binding.clips.animateStatus).toBeNull()
   finish(['RP/entity/hero.json'])
@@ -386,8 +386,6 @@ it('stops active sound voices after an unsubscribe failure while a sibling pane 
     Object.assign(state.context, {
       captureOperation: (isCurrent: () => boolean) =>
         captureOwnedOperation({
-          owner: state.context,
-          generation: 0,
           isCurrent,
           signal: retirement.signal,
           onCleanupError

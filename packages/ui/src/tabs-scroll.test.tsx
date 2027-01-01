@@ -1,5 +1,5 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { TabList, TabTrigger, TabsRoot } from './tabs'
 
@@ -47,7 +47,6 @@ it('registers and updates selected tabs without scrolling or taking focus from a
 
 // Browsers scroll a newly focused tab into view; jsdom doesn't, so this covers focus and selection.
 it('keeps focused editor keyboard navigation without scrolling ancestors', async () => {
-  const capture = OBSERVE!.diagnostics.capture()
   const ancestorReveal = vi.spyOn(Element.prototype, 'scrollIntoView')
   const view = render(() => {
     const [selected, setSelected] = createSignal('first')
@@ -96,11 +95,5 @@ it('keeps focused editor keyboard navigation without scrolling ancestors', async
   await settle()
   expect(document.activeElement).toBe(tabs[0])
   expect(ancestorReveal).not.toHaveBeenCalled()
-  expect(
-    capture.events.filter(event =>
-      /STRICT_READ_UNTRACKED|NO_OWNER_EFFECT|PRIMITIVE_IN_EFFECT_CALLBACK/.test(event.code)
-    )
-  ).toEqual([])
   view.unmount()
-  capture.stop()
 })

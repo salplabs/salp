@@ -1,27 +1,27 @@
-import { savesBytes, savesText } from '../../../test/savedFiles'
 import { render } from '@solidjs/testing-library'
 import { createComponent } from 'solid-js'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
-import { createEffect, createRoot, createSignal, mapArray } from '@solidjs/signals'
+import { createEffect, createRoot, mapArray } from '@solidjs/signals'
 import '../../../test/installEditors'
 
-const flushPromises = () => new Promise<void>(resolve => setTimeout(resolve, 0))
 import { singleSelection, Text } from '@salplabs/pegea'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
 import type { CodeEditorHost } from '~/workbench/codeEditor/types'
 import { restoreLayoutOf, restoreSelectionOf } from './restorePlan'
-import { createWorkbenchWorkspace } from './workspace'
+import {
+  bindStrip,
+  cleanups,
+  closeWorkspaces,
+  flushPromises,
+  openWorkspace
+} from './workspace.fixture'
 import { TextEditorPane } from '../../editor/TextEditorPane'
-import type { EditorWorkspaceDependencies } from '../serviceContracts'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
-import { installFeatureTabProject } from '../../../test/featureTabProject'
 import { followChanges } from '../../testState'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { dragOnto } from '~/workbench/editor/dndTesting'
-import type { EditorGroup } from '../editor/group'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 
@@ -37,122 +37,11 @@ const geometry = rangeGeometry()
 beforeEach(geometry.install)
 
 const project = { id: 'one', name: 'One' }
-const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
-  document.body.replaceChildren()
+  await closeWorkspaces()
   geometry.restore()
   vi.restoreAllMocks()
 })
-
-/** A tab strip bound to a group; each tab is 100px wide, so its middle half groups tabs. */
-async function bindStrip(group: EditorGroup, tabIds: readonly string[]) {
-  const strip = document.body.appendChild(document.createElement('div'))
-  strip.dataset.salpTabStrip = ''
-  const tabs = strip.appendChild(document.createElement('div'))
-  for (const id of tabIds) {
-    const tab = tabs.appendChild(document.createElement('div'))
-    tab.dataset.tabId = id
-    tab.getBoundingClientRect = () => new DOMRect(0, 0, 100, 30)
-  }
-  const pane = document.body.appendChild(document.createElement('div'))
-  const unbind = group.bind({
-    tabs,
-    insertLine: strip.appendChild(document.createElement('span')),
-    content: document.body.appendChild(document.createElement('div')),
-    pane
-  })
-  await whenSettled()
-  return { pane, tab: (id: string) => strip.querySelector(`[data-tab-id="${id}"]`)!, unbind }
-}
-
-async function setup() {
-  const scope = createLifetime()
-  const fixture = scope.run(() => {
-    const documents = useIdeWorkspace()
-    const first = documents.open({ path: 'one.txt', content: '{"one":1}', preview: false }).tab
-    const second = documents.open({ path: 'two.txt', content: '{"two":2}', preview: false }).tab
-    const close = vi.fn(),
-      saveText = vi.fn(async () => true)
-    const [editor, setEditor] = createSignal<EditorCommands | null>(null)
-    const owner = {}
-    const [revision, setRevision] = createSignal(1)
-    installFeatureTabProject(
-      documents,
-      () => owner,
-      () => String(revision())
-    )
-    const session = {
-      setEditor,
-      shell: {},
-      editor: {
-        documents,
-        colorMode: 'dark',
-        theme: null,
-        prefs: {
-          fontSize: createSignal(13)[0],
-          tabSize: createSignal(4)[0],
-          indentSpaces: () => null
-        },
-        idePrefs: {
-          formatOnSaveJson: () => false,
-          formatOnSaveJsonc: () => false,
-          formatOnSaveMcfunction: () => false,
-          formatOnSaveScript: () => false
-        },
-        language: {
-          client: () => null,
-          connection: () => null,
-          workspace: () => null
-        },
-        toFileUri: null,
-        contexts: {},
-        resourceServices: null,
-        saveText: savesText(saveText),
-        saveBytes: savesBytes(async () => true),
-        listFiles: () => documents.resources.documents().map(file => file.path),
-        webRoot: () => null,
-        onOverlay: vi.fn(),
-        onImageOverlay: vi.fn(),
-        requestClose: close,
-        openPath: vi.fn(),
-        selectTab: (select: () => void) => {
-          back.push(documents.groupStore.getActiveTab()?.id)
-          select()
-        },
-        openSource: vi.fn(),
-        openWith: vi.fn(),
-        revealPath: vi.fn()
-      },
-      command: { resolveProjectFileIcon: null },
-      status: { cursor: null, setHints: vi.fn() },
-      runtime: {}
-    } as unknown as EditorWorkspaceDependencies
-    const back: (string | undefined)[] = []
-    const workspace = createWorkbenchWorkspace(session)
-    const group = (id = documents.focusedGroupId()) =>
-      workspace.groups().find(group => group.id === id)!
-    return {
-      documents,
-      setRevision,
-      first,
-      second,
-      workspace,
-      group,
-      back,
-      close,
-      saveText,
-      editor
-    }
-  })!
-  const wrapper = { unmount: () => scope.dispose() }
-  cleanups.push(
-    () => fixture.documents.clear(),
-    () => scope.dispose()
-  )
-  await flushPromises()
-  return { ...fixture, wrapper }
-}
 
 /** Opens files the way the explorer does. */
 function openersFor(
@@ -178,7 +67,7 @@ describe('the editor workspace', () => {
   it.each([false, true])(
     'publishes once when clicking into a different group (grouped: %s)',
     async grouped => {
-      const { documents, group, first, second, back } = await setup()
+      const { documents, group, first, second, back } = await openWorkspace()
       const store = documents.groupStore
       const left = store.getFocusedGroupId()
       if (grouped) documents.tabGroups.merge(second.id, first.id)
@@ -199,7 +88,7 @@ describe('the editor workspace', () => {
   )
 
   it('builds the pane and the toolbar once for a file that was never open', async () => {
-    const { documents, group } = await setup()
+    const { documents, group } = await openWorkspace()
     // Text of a model has a button for the studio.
     documents.open({ path: 'RP/models/one.geo.json', content: '{}', preview: false })
     await bindStrip(group(), [])
@@ -224,7 +113,7 @@ describe('the editor workspace', () => {
   })
 
   it('goes to a diff without a loading state in between', async () => {
-    const { documents, group } = await setup()
+    const { documents, group } = await openWorkspace()
     await bindStrip(group(), [])
     const panes: (string | undefined)[] = []
     const watching = createLifetime()
@@ -240,7 +129,7 @@ describe('the editor workspace', () => {
   })
 
   it('shows no error in a group that is new, or that opens its first file', async () => {
-    const { documents, first, second, group } = await setup()
+    const { documents, first, second, group } = await openWorkspace()
     const panes: (string | undefined)[] = []
     const watching = createLifetime()
     cleanups.push(() => watching.dispose())
@@ -269,7 +158,7 @@ describe('the editor workspace', () => {
   })
 
   it('gives a new group its file, line and focus also if they come before its editor', async () => {
-    const { documents, group, editor } = await setup()
+    const { documents, group, editor } = await openWorkspace()
     documents.splitRight()
     await whenSettled()
     const beside = group()
@@ -304,7 +193,7 @@ describe('the editor workspace', () => {
   })
 
   it('updates only the two tabs that a selection changes', async () => {
-    const { documents, first, second, group } = await setup()
+    const { documents, first, second, group } = await openWorkspace()
     const third = documents.open({ path: 'three.txt', content: '3', preview: false }).tab
     documents.setActiveTab(documents.focusedGroupId(), first.id)
     await whenSettled()
@@ -343,7 +232,7 @@ describe('the editor workspace', () => {
   })
 
   it('reaches only the tabs that a selection, a new file or an edit is about, however many there are', async () => {
-    const { documents, group } = await setup()
+    const { documents, group } = await openWorkspace()
     const open = (path: string) => documents.open({ path, content: '1', preview: false }).tab
     const tabs = Array.from({ length: 20 }, (_, index) => open(`more/${index}.txt`))
     const pane = documents.focusedGroupId()
@@ -361,6 +250,7 @@ describe('the editor workspace', () => {
           tab => {
             createEffect(
               () => [
+                tab().title(),
                 tab().selected(),
                 tab().dirty(),
                 tab().label(),
@@ -371,7 +261,7 @@ describe('the editor workspace', () => {
                 tab().preview(),
                 tab().count()
               ],
-              () => void reached.push(tab().title())
+              ([title]) => void reached.push(title as string)
             )
           },
           { keyed: tab => tab.id }
@@ -396,7 +286,7 @@ describe('the editor workspace', () => {
   })
 
   it('looks up as many paths for a new file with 20 open files as with two', async () => {
-    const { documents } = await setup()
+    const { documents } = await openWorkspace()
     const lookups = vi.spyOn(documents.tabHost.resources, 'forPath')
     const open = async (path: string) => {
       lookups.mockClear()
@@ -411,7 +301,7 @@ describe('the editor workspace', () => {
   })
 
   it('tells only the tab that a menu is about', async () => {
-    const { first, second, group } = await setup()
+    const { first, second, group } = await openWorkspace()
     const { menu } = group()
     const changed = await followChanges({
       first: () => menu!.shownFor(first.id)?.open,
@@ -423,7 +313,7 @@ describe('the editor workspace', () => {
   })
 
   it('saves only the selection when another tab is selected', async () => {
-    const { documents, first, second, workspace } = await setup()
+    const { documents, first, second, workspace } = await openWorkspace()
     const saved = await followChanges({
       layout: () => restoreLayoutOf(project, workspace),
       selection: () => restoreSelectionOf(project, workspace)
@@ -435,7 +325,7 @@ describe('the editor workspace', () => {
   })
 
   it('reaches only the unsaved mark of a tab that someone types in, once', async () => {
-    const { documents, setRevision, first, workspace, group } = await setup()
+    const { documents, setRevision, first, workspace, group } = await openWorkspace()
     const [tab, other] = group()
       .sections()
       .flatMap(section => section.tabs())
@@ -472,7 +362,7 @@ describe('the editor workspace', () => {
   })
 
   it('keeps controlled split layouts in the canonical ratio owner and persists only a committed one', async () => {
-    const fixture = await setup()
+    const fixture = await openWorkspace()
     const { workspace } = fixture
     fixture.group().split()
     await whenSettled()
@@ -495,7 +385,7 @@ describe('the editor workspace', () => {
   })
 
   it('revalidates canonical tab commands after the closed popup snapshot is cleared', async () => {
-    const { documents, first, second, group, close } = await setup()
+    const { documents, first, second, group, close } = await openWorkspace()
     const service = group()
     const capture = async (label: string) => {
       service.menu!.show(first.id)
@@ -540,7 +430,7 @@ describe('the editor workspace', () => {
   })
 
   it('groups a tab that is dropped on another one', async () => {
-    const fixture = await setup()
+    const fixture = await openWorkspace()
     const { documents, first, second } = fixture
     const groupId = documents.focusedGroupId()
     const service = fixture.group(groupId)
@@ -557,7 +447,7 @@ describe('the editor workspace', () => {
   })
 
   it('moves a focused tab along its strip with Alt and the arrows', async () => {
-    const fixture = await setup()
+    const fixture = await openWorkspace()
     const { documents, first, second } = fixture
     const groupId = documents.focusedGroupId()
     const service = fixture.group(groupId)
@@ -580,7 +470,7 @@ describe('the editor workspace', () => {
   })
 
   it('drops a tab beside a grouped tab into its group, marking the gap rather than the tab', async () => {
-    const fixture = await setup()
+    const fixture = await openWorkspace()
     const { documents, first, second } = fixture
     const destination = documents.focusedGroupId()
     const service = fixture.group(destination)
@@ -614,7 +504,7 @@ describe('the editor workspace', () => {
   })
 
   it('merges a dragged tab from a retired pane into a collapsed group without replacing its document owner', async () => {
-    const fixture = await setup()
+    const fixture = await openWorkspace()
     const { documents, first, second } = fixture
     const destination = documents.focusedGroupId()
     const service = fixture.group(destination)
@@ -648,7 +538,7 @@ describe('the editor workspace', () => {
   })
 
   it('keeps canonical groups, dirty-close expansion, collapse and split operations in the existing owners', async () => {
-    const fixture = await setup()
+    const fixture = await openWorkspace()
     const { documents, first, second } = fixture
     const groupId = documents.focusedGroupId()
     const service = fixture.group(groupId)
@@ -674,7 +564,7 @@ describe('the editor workspace', () => {
   })
 
   it('mounts the canonical text binding in an externally owned native element and preserves edits, history and selection across switches', async () => {
-    const fixture = await setup()
+    const fixture = await openWorkspace()
     const { documents, first, second } = fixture
     const groupId = documents.focusedGroupId()
     const root = document.createElement('div')

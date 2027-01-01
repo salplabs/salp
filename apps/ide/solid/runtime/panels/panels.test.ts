@@ -249,8 +249,6 @@ function fixture() {
       return {
         fs: admitted.fs,
         ...captureOwnedOperation({
-          owner: admitted,
-          generation: admitted.revision,
           isCurrent: () => workspace.projectNow() === admitted
         })
       }

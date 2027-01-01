@@ -1,12 +1,11 @@
 import type { WorkspaceController } from '@salplabs/ide-core/workspace'
-import type { DiskRead } from '~/workbench/resources/diskState'
 
 /** What the writer asks a document while it saves it. */
 export type SavedDocument = {
   /** A running save keeps the file from being moved. */
   readonly path: string
-  /** What the document knows about the file on disk. */
-  diskBaseline(): DiskRead
+  /** Whether the save may replace this text of the file. Null if the file doesn't exist. */
+  isExpected(disk: string | null): boolean
   snapshot(): { readonly source: string }
 }
 
@@ -19,11 +18,11 @@ export type SavedBinary = {
 }
 
 /** How a save ended. One that failed rejects, before or after the text was written. */
-export type SaveResult =
-  /** The text is on disk. `published` ends when the rest of the app knows about it. */
+export type SaveResult<C = string> =
+  /** The file is on disk. `published` ends when the rest of the app knows about it. */
   | { kind: 'written'; published: Promise<void> }
   /** The file isn't what the document knows, and was left alone. Null if it is gone. */
-  | { kind: 'conflict'; disk: string | null }
+  | { kind: 'conflict'; disk: C | null }
 
 /** Where files are stored: in the open project, or where the user opened them without one. */
 export type DocumentStorage = {
@@ -45,8 +44,7 @@ export function saveDocument(
   const turn = storage.controller.write(path, async () => {
     // Another program can still write between this read and the write.
     const disk = await storage.read(path)
-    if (disk !== (document.diskBaseline() ?? null) && disk !== text)
-      return resolve({ kind: 'conflict', disk })
+    if (!document.isExpected(disk) && disk !== text) return resolve({ kind: 'conflict', disk })
     await storage.write(path, text)
     const published = storage.publish(path, text)
     resolve({ kind: 'written', published })

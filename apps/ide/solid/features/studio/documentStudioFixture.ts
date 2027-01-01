@@ -4,7 +4,7 @@ import { whenSettled } from '../../../app/runtime/settled'
 import type { EditorSession } from '../../../app/workbench/editor/editorDefinitions'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import { createDocumentResource } from '../../../app/workbench/resources/editorResources'
-import { showSession } from '../../runtime/editor/sessionPane.fixture'
+import { showSession } from '../../runtime/editor/pane.fixture'
 import type { DocumentStudioModel } from './documentStudio'
 import { documentStudioPane } from './documentStudioPane'
 

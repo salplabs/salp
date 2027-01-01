@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { captureSolidAttribution } from '../../test/solidAttribution'
+import { takeSolidWarnings } from '../../../../packages/ui/test/solidWarnings'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -37,6 +38,7 @@ describe('native attribution canaries', () => {
         await whenSettled()
       }
       expect(capture.findings().some(event => event.code === 'EFFECT_RELAY_TEAR')).toBe(true)
+      expect(takeSolidWarnings()).toEqual(['EFFECT_RELAY_TEAR'])
     } finally {
       scope.dispose()
       capture.stop()
@@ -78,6 +80,7 @@ describe('native attribution canaries', () => {
       third.resolve('Done')
       await view.findByText('Done')
       expect(capture.findings().some(event => event.code === 'ASYNC_WATERFALL')).toBe(true)
+      expect(takeSolidWarnings()).toEqual(['ASYNC_WATERFALL'])
     } finally {
       view.unmount()
       capture.stop()

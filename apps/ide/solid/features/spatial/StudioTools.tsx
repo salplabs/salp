@@ -149,14 +149,14 @@ function NumberOption(props: {
 
 /** The active tool's options; the tool rail morphs into them behind the active tool like every studio. */
 export function StudioToolOptions(props: { runtime: SpatialRuntime }) {
-  const s = props.runtime.studio,
-    options = s.persisted.options
+  const s = props.runtime.studio
+  const options = () => s.persisted.options
   return (
     <>
       <Show when={s.persisted.tool === 'pencil'}>
         <ChoiceOption
           label="Pencil mode"
-          value={options.pencil.mode}
+          value={options().pencil.mode}
           options={MODES}
           onChange={value =>
             s.updatePersisted(draft => {
@@ -164,10 +164,10 @@ export function StudioToolOptions(props: { runtime: SpatialRuntime }) {
             })
           }
         />
-        <Show when={isDirectionalBlock(s.activeBlock()) && options.pencil.mode !== 'erase'}>
+        <Show when={isDirectionalBlock(s.activeBlock()) && options().pencil.mode !== 'erase'}>
           <ChoiceOption
             label="Block facing"
-            value={options.pencil.facing}
+            value={options().pencil.facing}
             options={FACINGS}
             onChange={value =>
               s.updatePersisted(draft => {
@@ -180,7 +180,7 @@ export function StudioToolOptions(props: { runtime: SpatialRuntime }) {
       <Show when={s.persisted.tool === 'brush'}>
         <ChoiceOption
           label="Brush mode"
-          value={options.brush.mode}
+          value={options().brush.mode}
           options={MODES}
           onChange={value =>
             s.updatePersisted(draft => {
@@ -190,7 +190,7 @@ export function StudioToolOptions(props: { runtime: SpatialRuntime }) {
         />
         <ChoiceOption
           label="Brush shape"
-          value={options.brush.shape}
+          value={options().brush.shape}
           options={BRUSH_SHAPES}
           onChange={value =>
             s.updatePersisted(draft => {
@@ -202,8 +202,8 @@ export function StudioToolOptions(props: { runtime: SpatialRuntime }) {
           label="Size"
           icon="diameter"
           slider
-          value={options.brush.radius}
-          display={options.brush.radius * 2 + 1}
+          value={options().brush.radius}
+          display={options().brush.radius * 2 + 1}
           min={0}
           max={16}
           onChange={value =>
@@ -217,7 +217,7 @@ export function StudioToolOptions(props: { runtime: SpatialRuntime }) {
         <NumberOption
           label="Thickness"
           icon="diameter"
-          value={options.line.thickness}
+          value={options().line.thickness}
           min={1}
           max={9}
           step={2}
@@ -231,7 +231,7 @@ export function StudioToolOptions(props: { runtime: SpatialRuntime }) {
       <Show when={s.persisted.tool === 'shape'}>
         <ChoiceOption
           label="Shape"
-          value={options.shape.kind}
+          value={options().shape.kind}
           options={SHAPES}
           onChange={value =>
             s.updatePersisted(draft => {
@@ -243,19 +243,19 @@ export function StudioToolOptions(props: { runtime: SpatialRuntime }) {
           label="Hollow"
           icon="square-dashed"
           size="sm"
-          pressed={options.shape.hollow || options.shape.kind === 'walls'}
-          disabled={options.shape.kind === 'walls'}
+          pressed={options().shape.hollow || options().shape.kind === 'walls'}
+          disabled={options().shape.kind === 'walls'}
           onPressedChange={value =>
             s.updatePersisted(draft => {
               draft.options.shape.hollow = value
             })
           }
         />
-        <Show when={options.shape.hollow || options.shape.kind === 'walls'}>
+        <Show when={options().shape.hollow || options().shape.kind === 'walls'}>
           <NumberOption
             label="Wall"
             icon="diameter"
-            value={options.shape.thickness}
+            value={options().shape.thickness}
             min={1}
             max={16}
             onChange={value =>
@@ -269,7 +269,7 @@ export function StudioToolOptions(props: { runtime: SpatialRuntime }) {
       <Show when={s.persisted.tool === 'fill'}>
         <ChoiceOption
           label="Fill spread"
-          value={options.fill.connected}
+          value={options().fill.connected}
           options={FILL_SPREAD}
           onChange={value =>
             s.updatePersisted(draft => {
@@ -282,7 +282,7 @@ export function StudioToolOptions(props: { runtime: SpatialRuntime }) {
           tooltip="Fill air"
           icon="wind"
           size="sm"
-          pressed={options.fill.replaceAir}
+          pressed={options().fill.replaceAir}
           onPressedChange={value =>
             s.updatePersisted(draft => {
               draft.options.fill.replaceAir = value

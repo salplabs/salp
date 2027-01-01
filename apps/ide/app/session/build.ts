@@ -285,9 +285,7 @@ export function createBuildTargets(options: {
   }
   // The device link serves the builds of one project, so stop it when another one opens.
   onCleanup(
-    workspace.subscribeProjectChange((previous, next) => {
-      // Renaming a project also triggers this event. The link stays active then.
-      if (previous?.locationKey === next?.locationKey) return
+    workspace.subscribeProjectChange(() => {
       buildSource.select(null)
       exportStatus.forget()
       if (untrack(deviceLink.status).running) void deviceLink.stop()

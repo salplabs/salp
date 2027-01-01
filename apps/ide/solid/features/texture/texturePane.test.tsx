@@ -9,7 +9,7 @@ import {
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { expect, it, vi } from 'vitest'
 import type { EditorSession } from '../../../app/workbench/editor/editorDefinitions'
-import { showSession } from '../../runtime/editor/sessionPane.fixture'
+import { showSession } from '../../runtime/editor/pane.fixture'
 import type { TexturePaneModel } from './contracts'
 import { texturePane } from './texturePane'
 

@@ -4,7 +4,7 @@ import { createFileTab, createMediaTab } from './ideTabs'
 
 const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
 afterEach(async () => {
-  for (const workspace of workspaces.splice(0)) await workspace.clear()
+  for (const workspace of workspaces.splice(0)) await workspace.disposeActivation()
 })
 function setup() {
   const workspace = useIdeWorkspace()

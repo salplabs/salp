@@ -7,6 +7,7 @@ export {
   checkWebCatalogProject,
   takeWebStartup,
   type CheckedWebProject,
+  chooseProjectFolder,
   openDirectFolder,
   createOpfsProject,
   importArchiveProject,

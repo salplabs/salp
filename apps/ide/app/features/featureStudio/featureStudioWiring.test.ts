@@ -5,6 +5,9 @@ import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { FEATURE_PINS_FILE } from './featurePins'
 import { useFeatureStudioWiring } from './featureStudioWiring'
+import { trackLifetimes } from '../../../test/lifetimes'
+
+const createLifetime = trackLifetimes()
 
 const pin = (path: string) => ({ kind: 'entity', source: 'vanilla' as const, path })
 
@@ -35,27 +38,29 @@ function harness() {
   const workspace = createTestProjectWorkspace<typeof project | null>(project)
   const documents = createIdeDocuments()
   const showEditor = vi.fn()
-  const wiring = useFeatureStudioWiring({
-    showEditor,
-    workspace: workspace as never,
-    documents,
-    publisher: {
-      scheduleWatchBuild: vi.fn(),
-      captureFileChangeNotifications: () => vi.fn(async () => undefined),
-      emitAssetChange: vi.fn(),
-      markProjectIndexDirty: vi.fn()
-    },
-    packRoots: () => ({ behaviorPack: 'BP', resourcePack: 'RP' }),
-    projectNamespace: () => 'demo',
-    openExplorerFile: vi.fn(),
-    toast: { add: vi.fn() },
-    projectFeatureGroup: vi.fn() as never,
-    projectFeatureCatalog: vi.fn(async () => []),
-    listFiles: async () => [],
-    fileType: () => null,
-    openExplorerFileFromEditor: vi.fn(),
-    created: vi.fn()
-  })
+  const wiring = createLifetime().run(() =>
+    useFeatureStudioWiring({
+      showEditor,
+      workspace: workspace as never,
+      documents,
+      publisher: {
+        scheduleWatchBuild: vi.fn(),
+        captureFileChangeNotifications: () => vi.fn(async () => undefined),
+        emitAssetChange: vi.fn(),
+        markProjectIndexDirty: vi.fn()
+      },
+      packRoots: () => ({ behaviorPack: 'BP', resourcePack: 'RP' }),
+      projectNamespace: () => 'demo',
+      openExplorerFile: vi.fn(),
+      toast: { add: vi.fn() },
+      projectFeatureGroup: vi.fn() as never,
+      projectFeatureCatalog: vi.fn(async () => []),
+      listFiles: async () => [],
+      fileType: () => null,
+      openExplorerFileFromEditor: vi.fn(),
+      created: vi.fn()
+    })
+  )
   return {
     files,
     pending,

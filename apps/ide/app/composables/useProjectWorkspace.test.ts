@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { taskProgress } from '~/shared/taskProgress'
+import { flush } from '@solidjs/signals'
 import { flushPromises, mountOwner } from '../../test/owner'
 import { opfsEntry as entry } from '../../test/projectCatalog'
 
@@ -15,7 +16,7 @@ import { decodeFrame, encodeFrame } from '@salplabs/protocol'
 import { prebootNativeWorkspace } from '@salplabs/ide-runtime/desktop/startup'
 import { useProjectWorkspace, type ProjectWorkspaceOptions } from './useProjectWorkspace'
 import { createIdeDocuments } from './useIdeDocuments'
-import { createProjectDocumentLifetime } from '~/utils/projectDocumentLifetime'
+import { createOpenProject, type OpenProject } from '~/utils/openProject'
 import { captureProjectOperation } from '~/utils/projectOperation'
 
 const ports = vi.hoisted(() => ({
@@ -119,15 +120,42 @@ afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
 })
 
-function setup(options: ProjectWorkspaceOptions = {}) {
-  let workspace!: ReturnType<typeof useProjectWorkspace>
+type Workspace = ReturnType<typeof useProjectWorkspace>
+const openProjects = new WeakMap<Workspace, OpenProject>()
+
+function setup({
+  openProject = createOpenProject(createIdeDocuments()),
+  ...options
+}: Partial<ProjectWorkspaceOptions> = {}) {
+  let workspace!: Workspace
   mounted.push(
     mountOwner(() => {
-      workspace = useProjectWorkspace(options)
+      workspace = useProjectWorkspace({ openProject, ...options })
     })
   )
+  openProjects.set(workspace, openProject)
   return workspace
 }
+
+/** What components show, once Solid has settled. */
+function shown(workspace: Workspace) {
+  flush()
+  return {
+    catalogProjects: workspace.catalogProjects(),
+    libraries: workspace.libraries(),
+    catalog: workspace.catalog(),
+    catalogBusy: workspace.catalogBusy(),
+    scaffoldCatalog: workspace.scaffoldCatalog(),
+    loading: workspace.loading(),
+    error: workspace.error(),
+    buildMode: workspace.buildMode(),
+    buildProfile: workspace.buildProfile()
+  }
+}
+
+/** Opens a project that is ready. */
+const activate = (workspace: Workspace, project: OpenedProject) =>
+  openProjects.get(workspace)!.begin()(project)
 
 it('loads project listings on mount without initializing WASM for creation metadata', async () => {
   const workspace = setup()
@@ -135,8 +163,8 @@ it('loads project listings on mount without initializing WASM for creation metad
   expect(ports.projects).toHaveBeenCalledOnce()
   expect(ports.catalog).not.toHaveBeenCalled()
   expect(ports.capabilities).not.toHaveBeenCalled()
-  expect(workspace.snapshot().catalogBusy).toBe(false)
-  expect(workspace.snapshot().scaffoldCatalog).toBeNull()
+  expect(shown(workspace).catalogBusy).toBe(false)
+  expect(shown(workspace).scaffoldCatalog).toBeNull()
   // Hub ready → idle-prefetch build WASM (worker path; mocked here).
   expect(ports.scheduleIdleBuildWasmPrefetch).toHaveBeenCalledOnce()
 })
@@ -184,7 +212,7 @@ it('allows creation metadata to retry after failure while keeping project listin
   await expect(workspace.ensureScaffoldCatalog()).resolves.toEqual(catalog)
   await flushPromises()
   expect(ports.catalog).toHaveBeenCalledTimes(2)
-  expect(workspace.snapshot().catalogBusy).toBe(false)
+  expect(shown(workspace).catalogBusy).toBe(false)
 })
 
 type Catalog = { projects: ProjectCatalogEntry[]; libraries: [] }
@@ -196,8 +224,8 @@ it('shows deletion failures and keeps the browser project in the library', async
   await flushPromises()
   await workspace.removeFromCatalog('saved', true)
   await flushPromises()
-  expect(workspace.snapshot().error).toBe('File is open')
-  expect(workspace.snapshot().catalogProjects).toEqual([entry('saved')])
+  expect(shown(workspace).error).toBe('File is open')
+  expect(shown(workspace).catalogProjects).toEqual([entry('saved')])
 })
 
 it('refreshes permission and validity after opening a saved browser folder', async () => {
@@ -214,12 +242,12 @@ it('refreshes permission and validity after opening a saved browser folder', asy
   ports.openCatalog.mockResolvedValueOnce({ ...preparedProject('saved'), ...saved })
   const workspace = setup()
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects[0]?.permission).toBe('prompt')
+  expect(shown(workspace).catalogProjects[0]?.permission).toBe('prompt')
 
   await workspace.openProject('saved')
   await flushPromises()
-  expect(workspace.snapshot().project?.id).toBe('saved')
-  expect(workspace.snapshot().catalogProjects[0]).toMatchObject({
+  expect(workspace.projectNow()?.id).toBe('saved')
+  expect(shown(workspace).catalogProjects[0]).toMatchObject({
     permission: 'granted',
     valid: true
   })
@@ -234,18 +262,18 @@ it('publishes saved browser cards before scanning finishes and keeps readiness t
   })
   const workspace = setup()
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects.map(project => project.id)).toEqual(['saved'])
-  expect(workspace.snapshot().catalog).toBe('refreshing')
-  expect(workspace.snapshot().catalogBusy).toBe(true)
-  expect(workspace.snapshot().loading).toBe(false)
+  expect(shown(workspace).catalogProjects.map(project => project.id)).toEqual(['saved'])
+  expect(shown(workspace).catalog).toBe('refreshing')
+  expect(shown(workspace).catalogBusy).toBe(true)
+  expect(shown(workspace).loading).toBe(false)
   expect(ports.markStartup).not.toHaveBeenCalled()
   scan.resolve({ projects: [entry('saved'), entry('discovered')], libraries: [] })
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects.map(project => project.id)).toEqual([
+  expect(shown(workspace).catalogProjects.map(project => project.id)).toEqual([
     'saved',
     'discovered'
   ])
-  expect(workspace.snapshot().catalogBusy).toBe(false)
+  expect(shown(workspace).catalogBusy).toBe(false)
   expect(ports.markStartup).toHaveBeenCalledWith('catalog-ready')
 })
 
@@ -253,13 +281,13 @@ it('keeps the initial metadata state pending until saved browser metadata arrive
   const scan = Promise.withResolvers<Catalog>()
   ports.projects.mockReturnValue(scan.promise)
   const workspace = setup()
-  expect(workspace.snapshot().catalog).toBe('loading')
-  expect(workspace.snapshot().catalogBusy).toBe(true)
-  expect(workspace.snapshot().loading).toBe(false)
+  expect(shown(workspace).catalog).toBe('loading')
+  expect(shown(workspace).catalogBusy).toBe(true)
+  expect(shown(workspace).loading).toBe(false)
   scan.resolve({ projects: [], libraries: [] })
   await flushPromises()
-  expect(workspace.snapshot().catalog).toBe('idle')
-  expect(workspace.snapshot().catalogBusy).toBe(false)
+  expect(shown(workspace).catalog).toBe('idle')
+  expect(shown(workspace).catalogBusy).toBe(false)
 })
 
 it.each(['success', 'failure'] as const)(
@@ -275,9 +303,9 @@ it.each(['success', 'failure'] as const)(
     if (outcome === 'success') oldScan.resolve({ projects: [entry('stale')], libraries: [] })
     else oldScan.reject(new Error('Stale failure'))
     await flushPromises()
-    expect(workspace.snapshot().catalogProjects.map(project => project.id)).toEqual(['latest'])
-    expect(workspace.snapshot().catalogBusy).toBe(false)
-    expect(workspace.snapshot().error).toBeNull()
+    expect(shown(workspace).catalogProjects.map(project => project.id)).toEqual(['latest'])
+    expect(shown(workspace).catalogBusy).toBe(false)
+    expect(shown(workspace).error).toBeNull()
   }
 )
 
@@ -288,14 +316,14 @@ it('retains saved browser cards after a scan fails and permits a later refresh',
   })
   const workspace = setup()
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects).toEqual([entry('saved')])
-  expect(workspace.snapshot().error).toBe('Folder unavailable')
-  expect(workspace.snapshot().catalog).toBe('idle')
-  expect(workspace.snapshot().catalogBusy).toBe(false)
+  expect(shown(workspace).catalogProjects).toEqual([entry('saved')])
+  expect(shown(workspace).error).toBe('Folder unavailable')
+  expect(shown(workspace).catalog).toBe('idle')
+  expect(shown(workspace).catalogBusy).toBe(false)
   ports.projects.mockResolvedValue({ projects: [entry('recovered')], libraries: [] })
   await workspace.refreshCatalog()
-  expect(workspace.snapshot().catalogProjects).toEqual([entry('recovered')])
-  expect(workspace.snapshot().error).toBeNull()
+  expect(shown(workspace).catalogProjects).toEqual([entry('recovered')])
+  expect(shown(workspace).error).toBeNull()
 })
 
 it('preserves foreground failures when a background refresh succeeds', async () => {
@@ -306,7 +334,7 @@ it('preserves foreground failures when a background refresh succeeds', async () 
   await expect(workspace.ensureScaffoldCatalog()).rejects.toThrow('Creation unavailable')
   scan.resolve({ projects: [entry('saved')], libraries: [] })
   await flushPromises()
-  expect(workspace.snapshot().error).toBe('Creation unavailable')
+  expect(shown(workspace).error).toBe('Creation unavailable')
 })
 
 it('invalidates scans during foreground edits and refreshes without blocking the edit', async () => {
@@ -324,16 +352,16 @@ it('invalidates scans during foreground edits and refreshes without blocking the
   const toggle = workspace.toggleFavorite('saved')
   oldScan.resolve({ projects: [entry('stale')], libraries: [] })
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects).toEqual([entry('saved')])
+  expect(shown(workspace).catalogProjects).toEqual([entry('saved')])
   expect(ports.projects).toHaveBeenCalledOnce()
   save.resolve(undefined)
   await toggle
-  expect(workspace.snapshot().catalogProjects[0]?.favorite).toBe(true)
+  expect(shown(workspace).catalogProjects[0]?.favorite).toBe(true)
   expect(ports.projects).toHaveBeenCalledTimes(2)
-  expect(workspace.snapshot().catalogBusy).toBe(true)
+  expect(shown(workspace).catalogBusy).toBe(true)
   refreshScan.resolve({ projects: [{ ...entry('saved'), favorite: true }], libraries: [] })
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects[0]?.favorite).toBe(true)
+  expect(shown(workspace).catalogProjects[0]?.favorite).toBe(true)
 })
 
 it('ignores browser scan completion after unmount', async () => {
@@ -343,7 +371,7 @@ it('ignores browser scan completion after unmount', async () => {
   mounted.pop()!.unmount()
   scan.resolve({ projects: [entry('late')], libraries: [] })
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects).toEqual([])
+  expect(shown(workspace).catalogProjects).toEqual([])
   expect(ports.markStartup).not.toHaveBeenCalled()
   expect(ports.scheduleIdleBuildWasmPrefetch).not.toHaveBeenCalled()
 })
@@ -453,33 +481,33 @@ it('publishes native recents before permission and directory checks finish', asy
   const workspace = setup()
   await vi.dynamicImportSettled()
   await flushPromises()
-  expect(workspace.snapshot().error).toBeNull()
-  expect(workspace.snapshot().catalog).toBe('refreshing')
-  expect(workspace.snapshot().catalogBusy).toBe(true)
-  expect(workspace.snapshot().catalogProjects[0]).toMatchObject({
+  expect(shown(workspace).error).toBeNull()
+  expect(shown(workspace).catalog).toBe('refreshing')
+  expect(shown(workspace).catalogBusy).toBe(true)
+  expect(shown(workspace).catalogProjects[0]).toMatchObject({
     id: 'native',
     favorite: true,
     libraryId: 'library',
     permission: 'unknown'
   })
-  expect(workspace.snapshot().catalogProjects[0]?.valid).toBeUndefined()
-  expect(workspace.snapshot().libraries[0]?.permission).toBe('unknown')
+  expect(shown(workspace).catalogProjects[0]?.valid).toBeUndefined()
+  expect(shown(workspace).libraries[0]?.permission).toBe('unknown')
   expect(ports.list).not.toHaveBeenCalled()
   permission.resolve(true)
   await flushPromises()
   expect(ports.list).toHaveBeenCalledWith('projects')
-  expect(workspace.snapshot().catalogProjects[0]?.name).toBe('Saved native project')
+  expect(shown(workspace).catalogProjects[0]?.name).toBe('Saved native project')
   scan.resolve([{ kind: 'directory', name: 'demo', path: 'projects/demo' }])
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects).toHaveLength(1)
-  expect(workspace.snapshot().catalogProjects[0]).toMatchObject({
+  expect(shown(workspace).catalogProjects).toHaveLength(1)
+  expect(shown(workspace).catalogProjects[0]).toMatchObject({
     id: 'native',
     name: 'Saved native project',
     favorite: true,
     valid: true,
     permission: 'granted'
   })
-  expect(workspace.snapshot().catalogBusy).toBe(false)
+  expect(shown(workspace).catalogBusy).toBe(false)
   expect(ports.scheduleIdleBuildWasmPrefetch).not.toHaveBeenCalled()
 })
 
@@ -488,15 +516,15 @@ it('reconciles a missing native library without dropping saved projects', async 
   ports.exists.mockResolvedValue(false)
   const workspace = setup()
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects[0]).toMatchObject({
+  expect(shown(workspace).catalogProjects[0]).toMatchObject({
     id: 'native',
     permission: 'missing',
     valid: false,
     error: 'Project folder is missing.'
   })
-  expect(workspace.snapshot().libraries[0]?.permission).toBe('missing')
+  expect(shown(workspace).libraries[0]?.permission).toBe('missing')
   expect(ports.list).not.toHaveBeenCalled()
-  expect(workspace.snapshot().catalogBusy).toBe(false)
+  expect(shown(workspace).catalogBusy).toBe(false)
 })
 
 it('checks selected native project access while the catalog scan is still pending', async () => {
@@ -514,8 +542,8 @@ it('checks selected native project access while the catalog scan is still pendin
     { kind: 'native', path: '/library/projects/demo' },
     { mode: 'debug' }
   )
-  expect(workspace.snapshot().project).toBeNull()
-  expect(workspace.snapshot().error).toBe('Permission denied')
+  expect(workspace.projectNow()).toBeNull()
+  expect(shown(workspace).error).toBe('Permission denied')
   expect(ports.saveRecent).not.toHaveBeenCalled()
   permission.resolve(true)
   await flushPromises()
@@ -529,7 +557,7 @@ it('marks a standalone native recent missing when its folder was deleted', async
   )
   const workspace = setup()
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects[0]).toMatchObject({
+  expect(shown(workspace).catalogProjects[0]).toMatchObject({
     id: 'native',
     permission: 'missing',
     valid: false,
@@ -547,12 +575,12 @@ it('restores the remembered native project without repeating folder checks or th
   // The restore checked `config.json`; opening right after trusts that check.
   expect(ports.exists).toHaveBeenCalledExactlyOnceWith('config.json', '/library/projects/demo')
   await workspace.openProject('native')
-  expect(workspace.snapshot().project?.id).toBe('native')
+  expect(workspace.projectNow()?.id).toBe('native')
   expect(ports.exists).not.toHaveBeenCalledWith('', '/library/projects/demo')
   await flushPromises()
   // Activating a listed project only reorders the recents in memory.
   expect(ports.recent).toHaveBeenCalledOnce()
-  expect(workspace.snapshot().catalogProjects[0]?.lastOpenedAt).toBeGreaterThan(2)
+  expect(shown(workspace).catalogProjects[0]?.lastOpenedAt).toBeGreaterThan(2)
 })
 
 it('restores from the folders the shell verified at launch without asking again', async () => {
@@ -576,13 +604,13 @@ it('refuses to open a native project whose folder was deleted after the scan', a
   ports.libraries.mockResolvedValue([])
   const workspace = setup()
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects[0]?.permission).toBe('granted')
+  expect(shown(workspace).catalogProjects[0]?.permission).toBe('granted')
   ports.exists.mockResolvedValue(false)
   await workspace.openProject('native')
   expect(ports.openSession).not.toHaveBeenCalled()
-  expect(workspace.snapshot().project).toBeNull()
-  expect(workspace.snapshot().error).toContain('was moved or deleted')
-  expect(workspace.snapshot().catalogProjects[0]).toMatchObject({
+  expect(workspace.projectNow()).toBeNull()
+  expect(shown(workspace).error).toContain('was moved or deleted')
+  expect(shown(workspace).catalogProjects[0]).toMatchObject({
     permission: 'missing',
     valid: false
   })
@@ -596,7 +624,7 @@ it('points a missing standalone project at its new folder and moves its favorite
   )
   const workspace = setup()
   await flushPromises()
-  expect(workspace.snapshot().catalogProjects[0]?.permission).toBe('missing')
+  expect(shown(workspace).catalogProjects[0]?.permission).toBe('missing')
   ports.pickImport.mockResolvedValue('/moved/demo')
   ports.recent.mockResolvedValue([
     {
@@ -619,7 +647,7 @@ it('points a missing standalone project at its new folder and moves its favorite
   })
   expect(ports.setNativeFavorite).toHaveBeenCalledWith('/moved/demo', true)
   expect(ports.setNativeFavorite).toHaveBeenCalledWith('/library/projects/demo', false)
-  expect(workspace.snapshot().catalogProjects[0]).toMatchObject({
+  expect(shown(workspace).catalogProjects[0]).toMatchObject({
     id: 'native',
     locationKey: '/moved/demo',
     permission: 'granted',
@@ -635,17 +663,17 @@ it('closes the open native project when its folder is gone after the window rega
   const workspace = setup()
   await flushPromises()
   await workspace.openProject('native')
-  expect(workspace.snapshot().project?.id).toBe('native')
+  expect(workspace.projectNow()?.id).toBe('native')
   window.dispatchEvent(new Event('focus'))
   await flushPromises()
-  expect(workspace.snapshot().project?.id).toBe('native')
+  expect(workspace.projectNow()?.id).toBe('native')
   ports.exists.mockResolvedValue(false)
   window.dispatchEvent(new Event('focus'))
   await flushPromises()
   expect(session.dispose).toHaveBeenCalled()
-  expect(workspace.snapshot().project).toBeNull()
-  expect(workspace.snapshot().error).toContain('was moved or deleted')
-  expect(workspace.snapshot().catalogProjects[0]?.permission).toBe('missing')
+  expect(workspace.projectNow()).toBeNull()
+  expect(shown(workspace).error).toContain('was moved or deleted')
+  expect(shown(workspace).catalogProjects[0]?.permission).toBe('missing')
 })
 
 it('keeps a project open when the user declines closing it and does not ask again', async () => {
@@ -665,8 +693,8 @@ it('keeps a project open when the user declines closing it and does not ask agai
   await flushPromises()
   expect(closeMissingProject).toHaveBeenCalledTimes(1)
   expect(session.dispose).not.toHaveBeenCalled()
-  expect(workspace.snapshot().project?.id).toBe('native')
-  expect(workspace.snapshot().error).toContain('was moved or deleted')
+  expect(workspace.projectNow()?.id).toBe('native')
+  expect(shown(workspace).error).toContain('was moved or deleted')
 })
 
 it('keeps the open project when the folder check itself fails', async () => {
@@ -681,7 +709,7 @@ it('keeps the open project when the folder check itself fails', async () => {
   window.dispatchEvent(new Event('focus'))
   await flushPromises()
   expect(session.dispose).not.toHaveBeenCalled()
-  expect(workspace.snapshot().project?.id).toBe('native')
+  expect(workspace.projectNow()?.id).toBe('native')
 })
 
 it('keeps the favorite when a missing project is located at its original path', async () => {
@@ -716,10 +744,10 @@ it('refuses to locate a project in a folder without config.json or used by anoth
   await flushPromises()
   ports.pickImport.mockResolvedValue('/plain')
   await workspace.locateProject('native')
-  expect(workspace.snapshot().error).toContain('no config.json')
+  expect(shown(workspace).error).toContain('no config.json')
   ports.pickImport.mockResolvedValue('/other')
   await workspace.locateProject('native')
-  expect(workspace.snapshot().error).toContain('"Other" already uses that folder')
+  expect(shown(workspace).error).toContain('"Other" already uses that folder')
   expect(ports.saveRecent).not.toHaveBeenCalled()
 })
 
@@ -728,12 +756,11 @@ it('switches the build mode in place without replacing the project or its docume
   const session = { dispose: vi.fn(async () => {}), setMode: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValueOnce(session)
   const documents = createIdeDocuments()
-  const lifetime = createProjectDocumentLifetime(documents)
-  const workspace = setup({ beforeReleaseCurrent: lifetime.beforeReleaseCurrent })
+  const workspace = setup({ openProject: createOpenProject(documents) })
   await flushPromises()
   await workspace.openProject('native')
   await flushPromises()
-  const opened = workspace.snapshot().project
+  const opened = workspace.projectNow()
   const projectChanged = vi.fn()
   const stop = workspace.subscribeProjectChange(projectChanged)
   documents.openInBackground({ path: 'shared.json', content: '{}' })
@@ -745,10 +772,10 @@ it('switches the build mode in place without replacing the project or its docume
   expect(ports.openSession).toHaveBeenCalledOnce()
   expect(session.dispose).not.toHaveBeenCalled()
   expect(projectChanged).not.toHaveBeenCalled()
-  expect(workspace.snapshot().project).toBe(opened)
-  expect(workspace.snapshot().project?.buildMode).toBe('production')
-  expect(workspace.snapshot().buildMode).toBe('production')
-  expect(workspace.snapshot().loading).toBe(false)
+  expect(workspace.projectNow()).toBe(opened)
+  expect(workspace.projectNow()?.buildMode).toBe('production')
+  expect(shown(workspace).buildMode).toBe('production')
+  expect(shown(workspace).loading).toBe(false)
   expect(documents.getResource('shared.json')).toBe(resource)
   stop()
   await workspace.clear()
@@ -766,11 +793,11 @@ it('keeps the active mode when the session cannot switch', async () => {
   const workspace = setup()
   await flushPromises()
   await workspace.openProject('native')
-  const active = workspace.snapshot().project?.session
+  const active = workspace.projectNow()?.session
   await expect(workspace.setBuildMode('production')).rejects.toThrow('Cannot switch mode')
-  expect(workspace.snapshot().buildMode).toBe('debug')
-  expect(workspace.snapshot().error).toBe('Cannot switch mode')
-  expect(workspace.snapshot().project?.session).toBe(active)
+  expect(shown(workspace).buildMode).toBe('debug')
+  expect(shown(workspace).error).toBe('Cannot switch mode')
+  expect(workspace.projectNow()?.session).toBe(active)
   await workspace.clear()
 })
 
@@ -779,21 +806,19 @@ it('revokes project operations on unmount and drains canonical resources before 
   const session = { dispose: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValue(session)
   const documents = createIdeDocuments()
-  const lifetime = createProjectDocumentLifetime(documents)
-  const workspace = setup({ beforeReleaseCurrent: lifetime.beforeReleaseCurrent })
+  const workspace = setup({ openProject: createOpenProject(documents) })
   await flushPromises()
   await workspace.openProject('native')
   documents.openInBackground({ path: 'shared.json', content: '{}' })
   const resource = documents.getResource('shared.json')!
   await resource.flush()
   const controller = documents.controller
-  const operation = captureProjectOperation(() => workspace.snapshot().project, documents)!
+  const operation = captureProjectOperation(() => workspace.projectNow(), documents)!
   const draining = Promise.withResolvers<undefined>()
   vi.spyOn(resource, 'flush').mockReturnValue(draining.promise)
 
   mounted.pop()!.unmount()
-  expect(workspace.snapshot().project).toBeNull()
-  expect(workspace.snapshot().hasProject).toBe(false)
+  expect(workspace.projectNow()).toBeNull()
   expect(operation.isCurrent()).toBe(false)
   await flushPromises()
   expect(session.dispose).not.toHaveBeenCalled()
@@ -816,8 +841,7 @@ it('releases a prepared project that finishes opening after unmount', async () =
   mounted.pop()!.unmount()
   preparing.resolve(session)
   await opening
-  expect(workspace.snapshot().project).toBeNull()
-  expect(workspace.snapshot().hasProject).toBe(false)
+  expect(workspace.projectNow()).toBeNull()
   expect(session.dispose).toHaveBeenCalledOnce()
 })
 
@@ -841,16 +865,16 @@ it('keeps the current project open while a browser archive imports, then activat
   ports.projects.mockResolvedValue({ projects: [entry('current')], libraries: [] })
   const workspace = setup()
   await flushPromises()
-  await workspace.activateProject(current)
+  await activate(workspace, current)
   const bytes = new Uint8Array([1, 2, 3])
   const importing = workspace.importArchive('Example.brproject', bytes)
   await vi.waitFor(() => expect(ports.importArchive).toHaveBeenCalledOnce())
   expect(ports.importArchive).toHaveBeenCalledWith('Example.brproject', bytes, {
     mode: 'debug'
   })
-  expect(workspace.snapshot().project).toBe(current)
+  expect(workspace.projectNow()).toBe(current)
   expect(current.session.dispose).not.toHaveBeenCalled()
-  expect(workspace.snapshot().loading).toBe(true)
+  expect(shown(workspace).loading).toBe(true)
   ports.projects.mockResolvedValue({
     projects: [entry('imported'), entry('current')],
     libraries: []
@@ -858,15 +882,15 @@ it('keeps the current project open while a browser archive imports, then activat
   ready.resolve(imported)
   expect(await importing).toBe(imported)
   await flushPromises()
-  expect(workspace.snapshot().project).toBe(imported)
+  expect(workspace.projectNow()).toBe(imported)
   expect(current.session.dispose).toHaveBeenCalledOnce()
   expect(imported.session.dispose).not.toHaveBeenCalled()
-  expect(workspace.snapshot().catalogProjects.map(project => project.id)).toEqual([
+  expect(shown(workspace).catalogProjects.map(project => project.id)).toEqual([
     'imported',
     'current'
   ])
-  expect(workspace.snapshot().loading).toBe(false)
-  expect(workspace.snapshot().error).toBeNull()
+  expect(shown(workspace).loading).toBe(false)
+  expect(shown(workspace).error).toBeNull()
 })
 
 it('stops loading when creating the first browser project fails', async () => {
@@ -876,8 +900,8 @@ it('stops loading when creating the first browser project fails', async () => {
   await flushPromises()
   const result = await workspace.createBrowserProject({ name: 'test' } as ScaffoldOptions)
   expect(result).toMatchObject({ kind: 'failed', message: 'OPFS project "test" already exists.' })
-  expect(workspace.snapshot().project).toBeNull()
-  expect(workspace.snapshot().loading).toBe(false)
+  expect(workspace.projectNow()).toBeNull()
+  expect(shown(workspace).loading).toBe(false)
 })
 
 it('keeps loading while another load is still running after a create fails', async () => {
@@ -891,10 +915,10 @@ it('keeps loading while another load is still running after a create fails', asy
   const first = workspace.createBrowserProject({ name: 'first' } as ScaffoldOptions)
   await vi.waitFor(() => expect(ports.createOpfs).toHaveBeenCalledOnce())
   await workspace.createBrowserProject({ name: 'test' } as ScaffoldOptions)
-  expect(workspace.snapshot().loading).toBe(true)
+  expect(shown(workspace).loading).toBe(true)
   pending.resolve(preparedProject('first'))
   await first
-  expect(workspace.snapshot().loading).toBe(false)
+  expect(shown(workspace).loading).toBe(false)
 })
 
 it.each(['failure', 'cancel'] as const)(
@@ -909,16 +933,16 @@ it.each(['failure', 'cancel'] as const)(
     ports.projects.mockResolvedValue({ projects: [entry('current')], libraries: [] })
     const workspace = setup()
     await flushPromises()
-    await workspace.activateProject(current)
+    await activate(workspace, current)
     const importing = workspace.importArchive('Example.mcaddon', new Uint8Array())
     if (outcome === 'failure') await expect(importing).rejects.toBe(cause)
     else await expect(importing).resolves.toBeNull()
     await flushPromises()
-    expect(workspace.snapshot().project).toBe(current)
+    expect(workspace.projectNow()).toBe(current)
     expect(current.session.dispose).not.toHaveBeenCalled()
-    expect(workspace.snapshot().catalogProjects.map(project => project.id)).toEqual(['current'])
-    expect(workspace.snapshot().error).toBe(outcome === 'failure' ? 'Invalid archive' : null)
-    expect(workspace.snapshot().loading).toBe(false)
+    expect(shown(workspace).catalogProjects.map(project => project.id)).toEqual(['current'])
+    expect(shown(workspace).error).toBe(outcome === 'failure' ? 'Invalid archive' : null)
+    expect(shown(workspace).loading).toBe(false)
   }
 )
 
@@ -929,13 +953,13 @@ it('disposes a browser archive candidate if the workspace closes before import f
   ports.importArchive.mockReturnValueOnce(ready.promise)
   const workspace = setup()
   await flushPromises()
-  await workspace.activateProject(current)
+  await activate(workspace, current)
   const importing = workspace.importArchive('Example.mcpack', new Uint8Array())
   await vi.waitFor(() => expect(ports.importArchive).toHaveBeenCalledOnce())
   await workspace.clear()
   ready.resolve(imported)
   expect(await importing).toBeNull()
-  expect(workspace.snapshot().project).toBeNull()
+  expect(workspace.projectNow()).toBeNull()
   expect(current.session.dispose).toHaveBeenCalledOnce()
   expect(imported.session.dispose).toHaveBeenCalledOnce()
 })
@@ -962,16 +986,16 @@ it('preserves the active project when the native archive destination picker is c
   const current = preparedProject('current')
   const workspace = setup()
   await flushPromises()
-  await workspace.activateProject(current)
+  await activate(workspace, current)
   await expect(workspace.importArchive('Example.mcaddon', new Uint8Array())).resolves.toBeNull()
-  expect(workspace.snapshot().project).toBe(current)
+  expect(workspace.projectNow()).toBe(current)
   expect(current.session.dispose).not.toHaveBeenCalled()
   expect(ports.createDirectory).not.toHaveBeenCalled()
   expect(ports.importMcaddon).not.toHaveBeenCalled()
   expect(ports.openSession).not.toHaveBeenCalled()
   expect(ports.saveRecent).not.toHaveBeenCalled()
-  expect(workspace.snapshot().error).toBeNull()
-  expect(workspace.snapshot().loading).toBe(false)
+  expect(shown(workspace).error).toBeNull()
+  expect(shown(workspace).loading).toBe(false)
 })
 
 it.each([
@@ -995,7 +1019,7 @@ it.each([
     )
     const workspace = setup()
     await flushPromises()
-    await workspace.activateProject(current)
+    await activate(workspace, current)
     const bytes = new Uint8Array([1, 2, 3])
     const importing = workspace.importArchive('Example.mcaddon', bytes)
     await vi.waitFor(() => expect(ports.importMcaddon).toHaveBeenCalledOnce())
@@ -1010,7 +1034,7 @@ it.each([
       taskProgress.tasks().find(task => task.label === 'Import Example.mcaddon')
     ).toMatchObject({ detail: 'Extracting archive into a new project' })
     expect(ports.openSession).not.toHaveBeenCalled()
-    expect(workspace.snapshot().project).toBe(current)
+    expect(workspace.projectNow()).toBe(current)
     expect(current.session.dispose).not.toHaveBeenCalled()
     complete.resolve(['config.json'])
     const activated = await importing
@@ -1025,20 +1049,20 @@ it.each([
     expect(
       taskProgress.tasks().some(task => task.label === 'Import Example.mcaddon' && !task.error)
     ).toBe(false)
-    expect(workspace.snapshot().project).toMatchObject({
+    expect(workspace.projectNow()).toMatchObject({
       name: 'Example (3)',
       origin: 'native',
       locationKey: path,
       session
     })
-    expect(activated).toBe(workspace.snapshot().project)
-    expect(workspace.snapshot().catalogProjects).toContainEqual(
+    expect(activated).toBe(workspace.projectNow())
+    expect(shown(workspace).catalogProjects).toContainEqual(
       expect.objectContaining({ name: 'Example (3)', locationKey: path })
     )
     expect(current.session.dispose).toHaveBeenCalledOnce()
     expect(session.dispose).not.toHaveBeenCalled()
     expect(ports.remove).not.toHaveBeenCalled()
-    expect(workspace.snapshot().loading).toBe(false)
+    expect(shown(workspace).loading).toBe(false)
   }
 )
 
@@ -1049,7 +1073,7 @@ it('removes only the new native destination and keeps the active project when ar
   const current = preparedProject('current')
   const workspace = setup()
   await flushPromises()
-  await workspace.activateProject(current)
+  await activate(workspace, current)
   await expect(workspace.importArchive('Example.mcaddon', new Uint8Array())).rejects.toThrow(
     'Unsafe archive path'
   )
@@ -1057,10 +1081,10 @@ it('removes only the new native destination and keeps the active project when ar
   expect(ports.remove).toHaveBeenCalledExactlyOnceWith('/imports', 'Example (2)')
   expect(ports.openSession).not.toHaveBeenCalled()
   expect(ports.saveRecent).not.toHaveBeenCalled()
-  expect(workspace.snapshot().project).toBe(current)
+  expect(workspace.projectNow()).toBe(current)
   expect(current.session.dispose).not.toHaveBeenCalled()
-  expect(workspace.snapshot().error).toBe('Unsafe archive path')
-  expect(workspace.snapshot().loading).toBe(false)
+  expect(shown(workspace).error).toBe('Unsafe archive path')
+  expect(shown(workspace).loading).toBe(false)
 })
 
 it('releases an imported native session if saving its catalog identity fails before activation', async () => {
@@ -1071,16 +1095,16 @@ it('releases an imported native session if saving its catalog identity fails bef
   ports.saveRecent.mockRejectedValueOnce(new Error('Cannot save recent projects'))
   const workspace = setup()
   await flushPromises()
-  await workspace.activateProject(current)
+  await activate(workspace, current)
   await expect(workspace.importArchive('Example.mcaddon', new Uint8Array())).rejects.toThrow(
     'Cannot save recent projects'
   )
   expect(session.dispose).toHaveBeenCalledOnce()
-  expect(workspace.snapshot().project).toBe(current)
+  expect(workspace.projectNow()).toBe(current)
   expect(current.session.dispose).not.toHaveBeenCalled()
   expect(ports.remove).not.toHaveBeenCalled()
-  expect(workspace.snapshot().error).toBe('Cannot save recent projects')
-  expect(workspace.snapshot().loading).toBe(false)
+  expect(shown(workspace).error).toBe('Cannot save recent projects')
+  expect(shown(workspace).loading).toBe(false)
 })
 
 it('publishes project departure synchronously before session release can await', async () => {
@@ -1091,12 +1115,12 @@ it('publishes project departure synchronously before session release can await',
   const workspace = setup()
   await flushPromises()
   await workspace.openProject('native')
-  const previous = workspace.snapshot().project!
+  const previous = workspace.projectNow()!
   const changed = vi.fn()
   const stop = workspace.subscribeProjectChange(changed)
   try {
     const closing = workspace.clear()
-    expect(workspace.snapshot().project).toBeNull()
+    expect(workspace.projectNow()).toBeNull()
     expect(changed).toHaveBeenCalledExactlyOnceWith(previous, null)
     expect(session.dispose).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(session.dispose).toHaveBeenCalledOnce())
@@ -1113,8 +1137,8 @@ it('resolves an absent remembered workspace before catalog metadata arrives', as
   ports.projects.mockReturnValue(scan.promise)
   const workspace = setup({ initialProjectId: null })
   await expect(workspace.initialProjectPlan).resolves.toBeNull()
-  expect(workspace.snapshot().catalog).toBe('loading')
-  expect(workspace.snapshot().catalogBusy).toBe(true)
+  expect(shown(workspace).catalog).toBe('loading')
+  expect(shown(workspace).catalogBusy).toBe(true)
   expect(ports.inspect).not.toHaveBeenCalled()
   scan.resolve({ projects: [], libraries: [] })
   await flushPromises()
@@ -1142,7 +1166,7 @@ it('verifies only the remembered browser project before unrelated catalog discov
   })
   // It waits until the restored project leaves the main thread idle.
   await vi.waitFor(() => expect(discovery).toHaveBeenCalledOnce())
-  expect(workspace.snapshot().catalogBusy).toBe(true)
+  expect(shown(workspace).catalogBusy).toBe(true)
   scan.resolve({ projects: [saved, entry('unrelated')], libraries: [] })
   await flushPromises()
 })
@@ -1176,14 +1200,14 @@ it('restores a browser project from one check and leaves the running scan alone'
   )
   expect(ports.projects).toHaveBeenCalledOnce()
   expect(signal!.aborted).toBe(false)
-  expect(workspace.snapshot().catalogProjects[0]!.lastOpenedAt).toBeGreaterThan(saved.lastOpenedAt)
+  expect(shown(workspace).catalogProjects[0]!.lastOpenedAt).toBeGreaterThan(saved.lastOpenedAt)
   scan.resolve({ projects: [saved], libraries: [] })
   await flushPromises()
 
   // The user opening it again is a new question.
   await workspace.openProject(saved.id)
   await flushPromises()
-  expect(ports.openCatalog).toHaveBeenLastCalledWith(saved.id, { mode: 'debug' })
+  expect(ports.openCatalog).toHaveBeenLastCalledWith(saved.id, { mode: 'debug' }, undefined)
   expect(ports.projects).toHaveBeenCalledTimes(2)
 })
 
@@ -1201,7 +1225,7 @@ it('reads a browser project again if its check is from long before the restore',
   const workspace = setup({ initialProjectId: saved.id })
   await workspace.initialProjectPlan
   await workspace.openProject(saved.id)
-  expect(ports.openCatalog).toHaveBeenCalledExactlyOnceWith(saved.id, { mode: 'debug' })
+  expect(ports.openCatalog).toHaveBeenCalledExactlyOnceWith(saved.id, { mode: 'debug' }, undefined)
 })
 
 it('does not restore a saved grant that now requires a user gesture', async () => {
@@ -1229,7 +1253,7 @@ it('asks before making a picked folder of packs a project', async () => {
   expect(confirmFolderSetup).toHaveBeenCalledExactlyOnceWith({ name: 'Ruby', packs: ['Ruby BP'] })
   expect(ports.adoptPacks).not.toHaveBeenCalled()
   expect(ports.openSession).not.toHaveBeenCalled()
-  expect(workspace.snapshot().error).toBeNull()
+  expect(shown(workspace).error).toBeNull()
 
   confirmFolderSetup.mockResolvedValue(true)
   await workspace.openFolder()
@@ -1286,19 +1310,19 @@ it('switches the open session to a profile in place and keeps the old one when i
   const workspace = setup()
   await flushPromises()
   await workspace.openProject('native')
-  const opened = workspace.snapshot().project
+  const opened = workspace.projectNow()
 
   await workspace.setBuildProfile('dist', 'production')
   expect(session.configure).toHaveBeenCalledWith({ profile: 'dist' })
   expect(ports.openSession).toHaveBeenCalledOnce()
-  expect(workspace.snapshot().project).toBe(opened)
-  expect(workspace.snapshot().buildProfile).toBe('dist')
-  expect(workspace.snapshot().buildMode).toBe('production')
-  expect(workspace.snapshot().project?.buildMode).toBe('production')
+  expect(workspace.projectNow()).toBe(opened)
+  expect(shown(workspace).buildProfile).toBe('dist')
+  expect(shown(workspace).buildMode).toBe('production')
+  expect(workspace.projectNow()?.buildMode).toBe('production')
 
   await expect(workspace.setBuildProfile('broken', 'debug')).rejects.toThrow('Unknown profile')
-  expect(workspace.snapshot().buildProfile).toBe('dist')
-  expect(workspace.snapshot().buildMode).toBe('production')
+  expect(shown(workspace).buildProfile).toBe('dist')
+  expect(shown(workspace).buildMode).toBe('production')
   await workspace.clear()
 })
 
@@ -1312,12 +1336,33 @@ it('keeps the open project when the user wants to stay after the next one has lo
   workspace.onReplace(confirmReplace)
   await flushPromises()
   await workspace.openProject('native')
-  const opened = workspace.snapshot().project
+  const opened = workspace.projectNow()
   expect(opened).not.toBeNull()
   confirmReplace.mockResolvedValueOnce(false)
   await workspace.openProject('native')
-  expect(workspace.snapshot()).toMatchObject({ loading: false, error: null })
-  expect(workspace.snapshot().project).toBe(opened)
+  expect(shown(workspace)).toMatchObject({ loading: false, error: null })
+  expect(workspace.projectNow()).toBe(opened)
   expect(first.dispose).not.toHaveBeenCalled()
   expect(second.dispose).toHaveBeenCalledOnce()
 })
+
+it.each(['folder', 'new project', 'import'])(
+  'still opens a slow project if the picker for a %s is cancelled meanwhile',
+  async kind => {
+    nativeCatalog()
+    const session = Promise.withResolvers<{ dispose: () => Promise<void> }>()
+    ports.openSession.mockReturnValueOnce(session.promise)
+    ports.pickImport.mockRejectedValueOnce(new DOMException('Cancelled', 'AbortError'))
+    const workspace = setup()
+    await flushPromises()
+    const opening = workspace.openProject('native')
+    await vi.waitFor(() => expect(ports.openSession).toHaveBeenCalledOnce())
+    if (kind === 'folder') await workspace.openFolder()
+    else if (kind === 'import') await workspace.importArchive('a.mcaddon', new Uint8Array())
+    else await workspace.createNativeProject({ name: 'New' } as never)
+    expect(ports.pickImport).toHaveBeenCalledOnce()
+    session.resolve({ dispose: vi.fn(async () => {}) })
+    await opening
+    expect(workspace.projectNow()?.id).toBe('native')
+  }
+)

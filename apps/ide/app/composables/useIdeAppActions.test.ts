@@ -21,11 +21,8 @@ import { createLifetime } from '~/runtime/owner'
 import { menuSectionsFromEntries } from '~/utils/contextMenu'
 import { launchMinecraft, openMinecraftWorld } from '@salplabs/ide-runtime/browser/shell'
 import { nativeMenuGroups } from '../../solid/nativeMenu'
-import {
-  browserTabReservesTabKeys,
-  useIdeAppActions,
-  type IdeAppActionsOptions
-} from './useIdeAppActions'
+import { browserTabReservesTabKeys } from './appActions/tabActions'
+import { useIdeAppActions, type IdeAppActionsOptions } from './useIdeAppActions'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
   launchMinecraft: vi.fn(async () => {}),

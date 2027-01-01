@@ -1,4 +1,4 @@
-import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import type { PaneCommands } from '~/workbench/editor/editorRegistry'
 import { TEXTURE_KEYBINDS } from './textureKeybinds'
 import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorActions'
 import {
@@ -33,7 +33,7 @@ const TGA_VIEWS: readonly (readonly [TgaViewMode, string, string])[] = [
 
 export function createTextureEditorActions(
   state: TextureActionState | null,
-  image: EditorPaneHandle | null
+  image: PaneCommands | null
 ): EditorActionGroup[] {
   const tool = (
     name: ToolId,
@@ -50,7 +50,7 @@ export function createTextureEditorActions(
     // Paint tools live on the canvas tool rail; they stay commands with shortcuts.
     surfaces: { tabBar: false },
     pressed: () => state?.tool === name,
-    run: image ? () => image.capabilities?.texture?.setTool?.(name) : undefined
+    run: image ? () => image()?.capabilities?.texture?.setTool?.(name) : undefined
   })
 
   const groups: EditorActionGroup[] = [
@@ -86,7 +86,7 @@ export function createTextureEditorActions(
           disabled: () => !state?.hasSelection,
           run: image
             ? () => {
-                void image.capabilities?.texture?.copySelection?.()
+                void image()?.capabilities?.texture?.copySelection?.()
               }
             : undefined
         },
@@ -100,7 +100,7 @@ export function createTextureEditorActions(
           disabled: () => !state?.hasSelection,
           run: image
             ? () => {
-                void image.capabilities?.texture?.cutSelection?.()
+                void image()?.capabilities?.texture?.cutSelection?.()
               }
             : undefined
         },
@@ -114,7 +114,7 @@ export function createTextureEditorActions(
           disabled: () => !state?.clipboardReady,
           run: image
             ? () => {
-                void image.capabilities?.texture?.pasteClipboard?.()
+                void image()?.capabilities?.texture?.pasteClipboard?.()
               }
             : undefined
         },
@@ -125,7 +125,7 @@ export function createTextureEditorActions(
           category: 'Texture Studio',
           surfaces: { tabBar: false },
           defaultKeybind: TEXTURE_KEYBINDS.selectAll,
-          run: image ? () => image.capabilities?.texture?.selectAll?.() : undefined
+          run: image ? () => image()?.capabilities?.texture?.selectAll?.() : undefined
         },
         {
           id: 'texture.deselect',
@@ -135,7 +135,7 @@ export function createTextureEditorActions(
           surfaces: { tabBar: false },
           defaultKeybind: { key: 'd', primary: true },
           disabled: () => !state?.hasSelection,
-          run: image ? () => image.capabilities?.texture?.deselect?.() : undefined
+          run: image ? () => image()?.capabilities?.texture?.deselect?.() : undefined
         },
         {
           id: 'texture.invertSelection',
@@ -144,7 +144,7 @@ export function createTextureEditorActions(
           category: 'Texture Studio',
           surfaces: { tabBar: false },
           defaultKeybind: { key: 'i', primary: true, shift: true },
-          run: image ? () => image.capabilities?.texture?.invertSelection?.() : undefined
+          run: image ? () => image()?.capabilities?.texture?.invertSelection?.() : undefined
         },
         {
           id: 'texture.deleteSelection',
@@ -154,7 +154,7 @@ export function createTextureEditorActions(
           surfaces: { tabBar: false },
           defaultKeybind: { key: 'delete' },
           disabled: () => !state?.hasSelection,
-          run: image ? () => image.capabilities?.texture?.deleteSelection?.() : undefined
+          run: image ? () => image()?.capabilities?.texture?.deleteSelection?.() : undefined
         },
         {
           id: 'texture.colorFilters',
@@ -172,7 +172,7 @@ export function createTextureEditorActions(
                   icon: 'i-lucide-palette',
                   category: 'Texture Studio',
                   run: image
-                    ? () => image.capabilities?.texture?.openAdjustmentDialog?.('hue')
+                    ? () => image()?.capabilities?.texture?.openAdjustmentDialog?.('hue')
                     : undefined
                 },
                 {
@@ -181,7 +181,7 @@ export function createTextureEditorActions(
                   icon: 'i-lucide-droplets',
                   category: 'Texture Studio',
                   run: image
-                    ? () => image.capabilities?.texture?.openAdjustmentDialog?.('saturation')
+                    ? () => image()?.capabilities?.texture?.openAdjustmentDialog?.('saturation')
                     : undefined
                 },
                 {
@@ -190,7 +190,7 @@ export function createTextureEditorActions(
                   icon: 'i-lucide-sun',
                   category: 'Texture Studio',
                   run: image
-                    ? () => image.capabilities?.texture?.openAdjustmentDialog?.('brightness')
+                    ? () => image()?.capabilities?.texture?.openAdjustmentDialog?.('brightness')
                     : undefined
                 },
                 {
@@ -199,7 +199,7 @@ export function createTextureEditorActions(
                   icon: 'i-lucide-contrast',
                   category: 'Texture Studio',
                   run: image
-                    ? () => image.capabilities?.texture?.openAdjustmentDialog?.('contrast')
+                    ? () => image()?.capabilities?.texture?.openAdjustmentDialog?.('contrast')
                     : undefined
                 }
               ]
@@ -211,28 +211,28 @@ export function createTextureEditorActions(
           title: 'Resize canvas…',
           icon: 'i-lucide-crop',
           category: 'Texture Studio',
-          run: image ? () => image.capabilities?.texture?.openResizeCanvasDialog?.() : undefined
+          run: image ? () => image()?.capabilities?.texture?.openResizeCanvasDialog?.() : undefined
         },
         {
           id: 'texture.flipHorizontal',
           title: 'Flip horizontal',
           icon: 'i-lucide-flip-horizontal',
           category: 'Texture Studio',
-          run: image ? () => image.capabilities?.texture?.flip?.('horizontal') : undefined
+          run: image ? () => image()?.capabilities?.texture?.flip?.('horizontal') : undefined
         },
         {
           id: 'texture.flipVertical',
           title: 'Flip vertical',
           icon: 'i-lucide-flip-vertical',
           category: 'Texture Studio',
-          run: image ? () => image.capabilities?.texture?.flip?.('vertical') : undefined
+          run: image ? () => image()?.capabilities?.texture?.flip?.('vertical') : undefined
         },
         {
           id: 'texture.rotateClockwise',
           title: 'Rotate 90°',
           icon: 'i-lucide-rotate-cw',
           category: 'Texture Studio',
-          run: image ? () => image.capabilities?.texture?.rotate?.(1) : undefined
+          run: image ? () => image()?.capabilities?.texture?.rotate?.(1) : undefined
         },
         {
           id: 'texture.rotateCounterClockwise',
@@ -240,7 +240,7 @@ export function createTextureEditorActions(
           icon: 'i-lucide-rotate-ccw',
           category: 'Texture Studio',
           surfaces: { tabBar: false },
-          run: image ? () => image.capabilities?.texture?.rotate?.(3) : undefined
+          run: image ? () => image()?.capabilities?.texture?.rotate?.(3) : undefined
         },
         {
           id: 'texture.swapColors',
@@ -249,7 +249,7 @@ export function createTextureEditorActions(
           category: 'Texture Studio',
           surfaces: { tabBar: false },
           defaultKeybind: TEXTURE_KEYBINDS.swapColors,
-          run: image ? () => image.capabilities?.texture?.swapColors?.() : undefined
+          run: image ? () => image()?.capabilities?.texture?.swapColors?.() : undefined
         },
         {
           id: 'texture.toggleGrid',
@@ -260,7 +260,7 @@ export function createTextureEditorActions(
           category: 'Texture Studio',
           surfaces: { tabBar: false },
           defaultKeybind: { key: "'" },
-          run: image ? () => image.capabilities?.texture?.toggleGrid?.() : undefined
+          run: image ? () => image()?.capabilities?.texture?.toggleGrid?.() : undefined
         },
         {
           id: 'texture.toggleTilePreview',
@@ -271,7 +271,7 @@ export function createTextureEditorActions(
           category: 'Texture Studio',
           surfaces: { tabBar: false },
           defaultKeybind: { key: 't' },
-          run: image ? () => image.capabilities?.texture?.toggleTilePreview?.() : undefined
+          run: image ? () => image()?.capabilities?.texture?.toggleTilePreview?.() : undefined
         }
       ]
     },
@@ -289,7 +289,7 @@ export function createTextureEditorActions(
               // The canvas view bar shows the layer picker.
               surfaces: { tabBar: false },
               pressed: () => state?.tgaView === mode,
-              run: image ? () => image.capabilities?.texture?.setTgaView?.(mode) : undefined
+              run: image ? () => image()?.capabilities?.texture?.setTgaView?.(mode) : undefined
             }))
           }
         ]
@@ -304,7 +304,7 @@ export function createTextureEditorActions(
       {
         category: 'Texture Studio',
         namespace: 'texture',
-        controller: image ? () => image.panels : undefined
+        controller: image ? () => image()?.panels : undefined
       }
     )
   ]

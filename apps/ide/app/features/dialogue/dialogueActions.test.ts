@@ -30,7 +30,7 @@ function actionsFor(overrides: Partial<DialogueEditorActionState> = {}) {
       assetLinks: { openSource: vi.fn() }
     }
   }
-  const groups = createDialogueEditorActions(state(overrides), pane)
+  const groups = createDialogueEditorActions(state(overrides), () => pane)
   return { pane, groups, actions: groups.flatMap(group => group.actions) }
 }
 

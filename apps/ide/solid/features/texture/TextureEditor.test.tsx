@@ -446,6 +446,18 @@ it('looks for the models of a texture once, however often it is edited', async (
   view.unmount()
 })
 
+it('asks for the biome tints again when the project index has changed', async () => {
+  const [revision, setRevision] = createSignal(0)
+  const requestBiomeTints = vi.fn(async () => ({ atlasKeys: [], usages: [] }))
+  const { view } = await openTexture({ revision, requestBiomeTints })
+  expect(requestBiomeTints).toHaveBeenCalledOnce()
+  setRevision(1)
+  flush()
+  await settledTick()
+  expect(requestBiomeTints).toHaveBeenCalledTimes(2)
+  view.unmount()
+})
+
 it('stands still while hidden, and plays on when it shows again', async () => {
   const [isShown, show] = createSignal(true)
   const { view, source } = await openTexture({}, 2, isShown)

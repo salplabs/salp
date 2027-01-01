@@ -1,166 +1,407 @@
 import {
   createEffect,
   createMemo,
-  createProjection,
   createSignal,
-  getContext,
-  mapArray,
-  onCleanup
+  onCleanup,
+  setContext,
+  untrack
 } from '@solidjs/signals'
-import { createKeySet } from '@salplabs/ui/key-set'
+import { useToast } from '~/composables/useToast'
+import { whenSettled } from '~/runtime/settled'
+import { actionContextKey, type ActionContext } from '~/utils/actions'
+import type { EditorActionGroup } from '~/workbench/editor/editorActions'
+import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import type {
-  SalpEditorGroupInput,
-  useSalpEditorGroup
-} from '../../../app/workbench/editor/useSalpEditorGroup'
-import type { TabGroupSection } from '../../../app/workbench/editor/tabGroups'
-import type { EditorCode, EditorGroupElements } from '~/workbench/editor/paneInput'
-import { shallowEqual } from '~/utils/shallowEqual'
-import { AgentControllerKey } from '~/workbench/agent/agentKey'
-import type { EditorPane } from '~/workbench/editor/editorPane'
-import { THREAD_TONES } from '../../agent/threadTone'
-import type { GroupBinding, GroupStudio } from './groupPanes'
+  EditorPaneActionBridge,
+  EditorPaneEvent,
+  EditorPaneServices
+} from '~/workbench/editor/editorRegistry'
+import { useEditorSessionBinding } from '~/workbench/editor/editorSessionContext'
+import type {
+  EditorGroupActions,
+  EditorGroupInput,
+  MountedGroup
+} from '~/workbench/editor/groupInput'
+import { createHistoryController } from '~/workbench/editor/history'
+import { isSourceDocumentTab, type IdeTab } from '~/workbench/editor/ideTabs'
+import { externalImportGroups } from '~/workbench/editor/localActionSources'
+import { claimFocus } from '~/workbench/editor/openingFocus'
+import type { EditorGroupElements } from '~/workbench/editor/paneInput'
+import { tabCommandTargets, type EditorTabCommand } from '~/workbench/editor/tabCommands'
+import { createTabDrag } from '~/workbench/editor/tabDrag'
+import { createTabLabels } from '~/workbench/editor/tabLabels'
+import { createTabMenu } from '~/workbench/editor/tabMenu'
+import { useTabSession } from '~/workbench/editor/useTabSession'
+import { controlHints } from '~/workbench/panels/controls'
+import {
+  createFooterHintApi,
+  type FooterHint,
+  type FooterHintApi
+} from '~/workbench/panels/footerHints'
+import { isReadonlyTab } from '~/workbench/resources/resourceAccess'
 import { createFeatureMenu, type FeatureMenu } from './featureMenu'
+import { createGroupPanes } from './groupPanes'
+import type { KeptStudios } from './keptStudios'
+import { paneKey } from './pane'
+import { createTabStrip } from './tabStrip'
 
-type Tab = SalpEditorGroupInput['tabs'][number]
-
-/** An editor group as it shows: its tabs, its action bar and its pane. */
+/**
+ * An editor group: its tabs, its toolbar and the editor of the tab that shows. `view` is for its
+ * components, `commands` for the workspace.
+ */
 export function createEditorGroup(
-  props: SalpEditorGroupInput,
-  api: ReturnType<typeof useSalpEditorGroup>,
-  actions: { focus(): void; split(): void; selectTab(select: () => void): void }
+  props: EditorGroupInput,
+  actions: EditorGroupActions,
+  keptStudios: KeptStudios
 ) {
-  const tab = (id: string) => (props.tabsNow?.() ?? props.tabs).find(entry => entry.id === id)
-  /** A command for the tab with an id, as long as the tab is there. */
-  const onTab =
-    <Args extends unknown[]>(run: (tab: Tab, ...args: Args) => unknown) =>
-    (id: string, ...args: Args) => {
-      const target = tab(id)
-      if (target) run(target, ...args)
-    }
-
-  const agent = getContext(AgentControllerKey)
-  // All by id, so that a change reaches only the tabs that it is about.
-  const published = createProjection<Record<string, Tab>>(
-    draft => {
-      const tabs = new Map(props.tabs.map(tab => [tab.id, tab]))
-      for (const id in draft) if (!tabs.has(id)) delete draft[id]
-      for (const [id, tab] of tabs) draft[id] = tab
-    },
-    {},
-    { shallow: true }
-  )
-  const selected = createKeySet(() => {
-    const { activeTabId } = props.group
-    return activeTabId ? [activeTabId] : []
+  const toast = useToast()
+  const { store, tabHost } = props
+  const id = untrack(() => props.group.id)
+  const [actionStateRevision, setActionStateRevision] = createSignal(0)
+  const actionContext = (): ActionContext => ({
+    hasProject: true,
+    dirtyCount: tabHost.resources.unsavedCount(),
+    editorFocused: true,
+    actionRevision: actionStateRevision()
   })
-  const tabsThat = (are: (tab: Tab) => boolean) =>
-    createKeySet(() =>
-      api
-        .groupTabs()
-        .filter(are)
-        .map(tab => tab.id)
-    )
-  const dirty = tabsThat(api.tabDirty)
-  const saving = tabsThat(api.tabSaving)
-  /** Lives as long as its tab is in the strip, so a change reaches only what shows it. */
-  const createTab = (current: () => Tab, id: string, record: () => TabGroupSection['group']) => {
-    // The strip holds the tabs themselves, which change in place. What they say is published.
-    const entry = createMemo(() => published[id] ?? current())
-    const icon = createMemo(() => api.tabIcon(entry()), { equals: shallowEqual })
-    return {
-      id,
-      label: () => api.tabLabel(entry()),
-      kind: () => api.tabKind(entry()),
-      title: () => entry().title,
-      path: () => api.tabPath(entry()),
-      icon: () => icon().name,
-      color: () => icon().color,
-      backIcon: () => api.tabBackIcon(entry())?.name,
-      preview: () => !!entry().preview,
-      dirty: () => !!dirty[id],
-      saving: () => !!saving[id],
-      /** What an agent thread needs. */
-      status: createMemo(() => {
-        const tab = entry()
-        const status = tab.kind === 'agent' && agent?.()?.states.statuses()[tab.threadId]
-        return status
-          ? {
-              label: status.label,
-              tone: THREAD_TONES[status.kind],
-              busy: status.kind === 'working'
-            }
-          : null
-      }),
-      selected: () => !!selected[id],
-      menu: () => api.featureNavigation.available(entry()) || !!record(),
-      collapsed: () => record()?.expanded === false,
-      count: () => record()?.tabIds.length ?? 1
+  setContext(actionContextKey, actionContext)
+
+  const labels = createTabLabels(props)
+  const { featureNavigation, groupTabs } = labels
+  const drag = createTabDrag(props, labels, actions)
+  const menu = createTabMenu(props, labels, actions, {
+    groupActionContext: actionContext,
+    toggleTabGroup,
+    reloadPreviewForTab,
+    moveTabBy: drag.moveTabBy
+  })
+  const strip = createTabStrip(props, labels, menu, drag, actions, toggleTabGroup)
+
+  function toggleTabGroup(tab: IdeTab) {
+    const state = featureNavigation.state?.()
+    const group = state?.groupForTab(tab.id)
+    if (!state || !group) return
+    featureNavigation.setOpen(tab, false)
+    state.toggleExpanded(group.id)
+    void whenSettled(strip.focusActive)
+  }
+
+  const activeTab = createMemo(() => {
+    const { activeTabId } = props.group
+    return (activeTabId && props.tabs.find(tab => tab.id === activeTabId)) || null
+  })
+  /** The tab for commands. It changes with them, before the published one. */
+  const activeTabNow = () => store.getActiveTab(id) ?? null
+  const tabSession = useTabSession(activeTab, tabHost, tab => store.getTab(tab.id) ?? null)
+  const { session } = tabSession
+  const sessionNow = () => {
+    const tab = activeTabNow()
+    return (tab && tabHost.get(tab.id, tab)) ?? null
+  }
+
+  const hintApis = new Map<string, FooterHintApi>()
+  function hintsOf(tabId: string): FooterHintApi {
+    const existing = hintApis.get(tabId)
+    if (existing) return existing
+    const api = createFooterHintApi(() => {
+      if (activeTabNow()?.id === tabId) actions.setHints(api.get())
+    })
+    hintApis.set(tabId, api)
+    return api
+  }
+  /** Editors that declare `controls` surface them in the controls dialog while their tab is active. */
+  createEffect(
+    () => ({ controls: session()?.definition.controls, tabId: activeTab()?.id }),
+    ({ controls, tabId }) => {
+      if (controls && tabId) return hintsOf(tabId).register(() => controlHints(controls(), tabId))
+    }
+  )
+  createEffect(
+    () => props.group.tabIds.slice(),
+    tabIds => {
+      const open = new Set(tabIds)
+      for (const tabId of hintApis.keys()) if (!open.has(tabId)) hintApis.delete(tabId)
+    },
+    { defer: true }
+  )
+  onCleanup(() => hintApis.clear())
+  const footerHints = (): FooterHint[] => {
+    const { activeTabId } = props.group
+    return activeTabId ? hintsOf(activeTabId).get() : []
+  }
+
+  function onPaneEvent(event: EditorPaneEvent, tabId?: string) {
+    const target = tabId ? tabHost.get(tabId) : session()
+    if (!target) return
+    const { actionAdapter } = target.definition
+    switch (event.type) {
+      case 'state-change':
+        if (target.updateViewState)
+          target.updateViewState(draft => actionAdapter.writeState(draft, event.state))
+        else actionAdapter.writeState(target.viewState, event.state)
+        setActionStateRevision(previous => previous + 1)
+        return
+      case 'open-path':
+        actions.openPath({ path: event.path, preview: event.preview })
+        return
+      case 'open-source':
+        actions.openSource(event.path, event.position)
+        return
+      case 'open-with':
+        actions.openWith({
+          openerId: event.openerId,
+          path: event.path,
+          split: event.split,
+          options: event.options
+        })
     }
   }
-  const sections = mapArray(
-    () => api.tabSections(),
-    section => {
-      const tabs = mapArray(
-        () => section().tabs,
-        entry => createTab(entry, entry().id, () => section().group),
-        { keyed: tab => tab.id }
-      )
-      const grouped = createMemo(() => !!section().group)
-      // Read only while the section is a group.
-      const record = () => section().group!
-      const group = {
-        id: () => record().id,
-        label: () => record().label,
-        expanded: () => record().expanded,
-        count: () => record().tabIds.length,
-        dirty: () => api.tabGroupDirty(record().tabIds),
-        color: () => tabs()[0]?.color()
-      }
-      return { id: section().id, group: () => (grouped() ? group : null), tabs }
-    },
-    { keyed: section => section.id }
-  )
+  const paneActions = createMemo<EditorPaneActionBridge>(() => {
+    const current = session()
+    const tab = activeTab()
+    return {
+      state: current?.definition.actionAdapter.getState(current.viewState, current) ?? null,
+      footerHints: tab ? hintsOf(tab.id) : null,
+      emit: onPaneEvent
+    }
+  })
+  const paneServices = createMemo<EditorPaneServices>(() => {
+    const tab = activeTab()
+    const hasSource = isSourceDocumentTab(tab) || tab?.lifecycle?.languageSource
+    return {
+      readonly: !!tab && isReadonlyTab(tab),
+      lspClient: props.lspClient,
+      lspConnection: props.lspConnection,
+      parseJsonc: props.parseJsonc,
+      // Embedded inputs need the URI of the source that their tab edits.
+      lspUri: tab && hasSource && props.toFileUri ? props.toFileUri(tab.path) : null,
+      fontSize: props.fontSize,
+      tabSize: props.tabSize,
+      indentSpaces: props.indentSpaces,
+      onCursor: actions.updateCursor
+    }
+  })
+  const isReadonly = () => paneServices().readonly
 
   const [elements, setElements] = createSignal<EditorGroupElements | null>(null)
   createEffect(elements, elements => {
-    if (!elements) return
-    return api.bindTabStrip(elements.tabs, elements.insertLine)
+    if (elements) return drag.bindTabStrip(elements.tabs, elements.insertLine)
   })
-  const [pane, showPane] = createSignal<EditorPane | null>(null, { ownedWrite: true })
-  const [studios, showStudios] = createSignal<readonly GroupStudio[]>([], { ownedWrite: true })
-  const [code, showCode] = createSignal<EditorCode | null>(null, { ownedWrite: true })
-  onCleanup(() => {
-    showPane(null)
-    showStudios([])
-    showCode(null)
+  /** They live as long as the group has elements to show them in. */
+  const panes = createMemo(() => {
+    if (!elements()) return null
+    return untrack(() =>
+      createGroupPanes({
+        get tab() {
+          return activeTab()
+        },
+        session: tabSession,
+        get services() {
+          return paneServices()
+        },
+        get actions() {
+          return paneActions()
+        },
+        tabHost,
+        tabIds: () => props.group.tabIds,
+        isCurrentTab: tab => activeTabNow() === tab,
+        openTabNow: tabId =>
+          store.getGroup(id)?.tabIds.includes(tabId) ? store.getTab(tabId) : undefined,
+        keptStudios
+      })
+    )
   })
-  const binding: GroupBinding = {
-    elements,
-    showPane: value => void showPane(value),
-    showCode: value => void showCode(value),
-    showStudios: value => void showStudios(value)
+  /** The commands of the editor that shows, or null until it has connected. */
+  const handle = createMemo(() => panes()?.shown().handle() ?? null)
+  /** The same for running one. Null as soon as the tab is gone. */
+  const handleNow = () => untrack(() => panes()?.shown())?.handleNow() ?? null
+
+  type Waiting = {
+    key: string | null
+    mayFocus?(): boolean
+    reload?: { session: EditorSession | null }
+    reveal?: { line?: number; column?: number; isCurrent?(): boolean }
+  }
+  const shownKey = createMemo(() => {
+    const tab = activeTab()
+    return tab && paneKey(tabHost, tab)
+  })
+  let waiting: Waiting | null = null
+  /** For when the editor connects. Leaving the tab drops it, so a later visit does none of it. */
+  function wait(request: Omit<Waiting, 'key'>) {
+    const key = untrack(shownKey)
+    waiting = { ...(waiting?.key === key ? waiting : null), ...request, key }
+  }
+  createEffect(
+    () => ({ handle: handle(), key: shownKey(), focused: props.focused }),
+    ({ handle, key, focused }) => {
+      if (waiting?.key !== key) waiting = null
+      if (!waiting) return
+      if (!focused) delete waiting.reveal
+      if (!handle) return
+      const { mayFocus, reload, reveal } = waiting
+      waiting = null
+      if (focused && mayFocus?.()) handle.focusEditor?.()
+      if (reload && (!reload.session || reload.session === sessionNow())) void handle.reload?.()
+      if (reveal && reveal.isCurrent?.() !== false)
+        handle.revealPosition?.(reveal.line, reveal.column)
+    }
+  )
+  onCleanup(() => (waiting = null))
+
+  function focusEditor() {
+    const current = handleNow()
+    if (!current) wait({ mayFocus: claimFocus() })
+    else if (current.focusEditor) current.focusEditor()
+    else untrack(elements)?.pane.focus()
+  }
+  function revealPosition(line?: number, column?: number, isCurrent?: () => boolean) {
+    if (isCurrent?.() === false) return
+    const current = handleNow()
+    if (current) current.revealPosition?.(line, column)
+    else wait({ reveal: { line, column, isCurrent } })
+  }
+  function reload(tab: IdeTab, session = tabHost.get(tab.id, tab)) {
+    if (!tab.lifecycle?.reloadable || activeTabNow() !== tab) return
+    if (session && session !== sessionNow()) return
+    const current = handleNow()
+    if (current) void current.reload?.()
+    else wait({ reload: { session: session ?? null } })
+  }
+  function reloadPreviewForTab({ id, kind }: IdeTab) {
+    const isShown = id === props.group.activeTabId
+    if (!isShown) actions.activateTab(id)
+    const tab = activeTabNow()
+    if (tab?.id !== id || tab.kind !== kind) return
+    // The pane follows the selection once that is published.
+    if (isShown) reload(tab)
+    else void whenSettled(() => reload(tab))
   }
 
-  return {
-    id: props.group.id,
-    binding,
+  createEffect(
+    () => ({ tabId: props.group.activeTabId, focused: props.focused, hints: footerHints() }),
+    ({ tabId, focused, hints }, previous) => {
+      let departed = false
+      actions.setHints(hints)
+      strip.scrollToActive()
+      if (tabId && tabId !== previous?.tabId && focused && !props.preservesFocus())
+        void whenSettled(() => {
+          if (!departed && activeTabNow()?.id === tabId && store.getFocusedGroupId() === id)
+            focusEditor()
+        })
+      return () => {
+        departed = true
+      }
+    }
+  )
+  createEffect(groupTabs, strip.scrollToActive)
+
+  const toolbar = createMemo<EditorActionGroup[]>(() => {
+    void actionStateRevision()
+    const current = session()
+    const tab = activeTab()
+    if (!current || !tab) return []
+    const { actionAdapter } = current.definition
+    return [
+      ...externalImportGroups(tab.path, tabHost.resources.services.importExternalFile, cause =>
+        toast.add({
+          title: 'Could not import file',
+          description: cause instanceof Error ? cause.message : String(cause),
+          color: 'error'
+        })
+      ),
+      ...actionAdapter.createGroups(
+        {
+          session: current,
+          activeTab: tab,
+          pane: handle,
+          onOpenSource: path => actions.openPath({ path, preview: false }),
+          onOpenWith: actions.openWith,
+          onReloadPreview: () => reload(current.tab, current)
+        },
+        actionAdapter.getState(current.viewState, current)
+      )
+    ]
+  })
+  const controls = createMemo(() => {
+    const current = session()
+    return current?.definition.toolbarControls?.(current, handle) ?? []
+  })
+
+  // An editor can have a history of its own. All others share that of their session.
+  const sessionHistory = useEditorSessionBinding(session, sessionNow)
+  const history = createHistoryController({
+    canUndo: () => !isReadonly() && !!(handle()?.canUndo?.() || sessionHistory.canUndo()),
+    canRedo: () => !isReadonly() && !!(handle()?.canRedo?.() || sessionHistory.canRedo()),
+    undo() {
+      if (isReadonly()) return
+      const current = handleNow()
+      if (current?.undo) current.undo()
+      else void sessionHistory.undo()
+    },
+    redo() {
+      if (isReadonly()) return
+      const current = handleNow()
+      if (current?.redo) current.redo()
+      else void sessionHistory.redo()
+    }
+  })
+
+  const canOpenTabMenu = () => {
+    const tab = activeTab()
+    return !!tab && props.focused && (featureNavigation.available(tab) || !!labels.tabGroup(tab))
+  }
+  const targetsOf = (command: EditorTabCommand) =>
+    tabCommandTargets(command, groupTabs(), activeTab())
+  const commands: MountedGroup = {
+    handle,
+    handleNow,
+    hiddenNow: () => untrack(panes)?.hiddenNow() ?? new Map(),
+    isReadonly,
+    focusEditor,
+    revealPosition,
+    history,
+    toolbar,
+    footerHints,
+    canOpenTabMenu,
+    openTabMenu() {
+      if (!canOpenTabMenu()) return false
+      menu.setTabMenuOpen(activeTab()!, true)
+      return true
+    },
+    canRunTabCommand: command => !!targetsOf(command),
+    runTabCommand(command) {
+      const targets = targetsOf(command)
+      if (!targets) return false
+      if (command === 'next' || command === 'previous') {
+        actions.activateTab(targets[0]!.id)
+        strip.scrollToActive()
+      } else if (command === 'close') actions.requestClose(targets[0]!.id)
+      else actions.requestCloseMany(targets.map(tab => tab.id))
+      return true
+    }
+  }
+
+  const view = {
+    id,
     activeTabId: () => props.group.activeTabId,
     focused: () => props.focused,
     focus: actions.focus,
     canSplit: () => props.canSplit,
-    split: actions.split,
+    split: actions.splitRight,
     fontSize: () => props.fontSize,
     /** `restoring`: saved tabs shown while the workspace restore loads them. */
     kind: (): 'file' | 'feature' | 'empty' | 'restoring' => {
-      const current = api.activeTab()
+      const current = activeTab()
       if (!current) return 'empty'
       return current.kind === 'file' ? 'file' : 'feature'
     },
     /** What its active tab opens in, such as `file` or `agent`. */
-    editor: () => api.activeTab()?.kind ?? null,
-    pane,
-    studios,
-    code,
+    editor: () => activeTab()?.kind ?? null,
+    /** What the shared pane shows. A studio has its own, and this one is empty meanwhile. */
+    pane: () => panes()?.shared.pane() ?? null,
+    studios: () => panes()?.studios() ?? [],
+    code: () => panes()?.shared.code() ?? null,
     /** Lends the group its elements until the returned function runs. */
     bind(next: EditorGroupElements) {
       setElements(() => next)
@@ -168,36 +409,23 @@ export function createEditorGroup(
         setElements(current => (current === next ? null : current))
       }
     },
-    dropHint: api.dropHint,
-
-    sections,
-    select: onTab(api.onSelectTab),
-    pin: onTab(api.onPinTab),
-    close: onTab(api.requestClose),
-    toggleGroup: onTab(api.toggleTabGroup),
-    onTabMouseDown: api.onTabMouseDown,
-    onTabClick: onTab((tab, event: MouseEvent) => api.onTabClick(event, tab)),
-    onTabKeyDown: onTab((tab, event: KeyboardEvent) => api.onTabKeydown(event, tab)),
-    onTabPointerDown: onTab((tab, event: PointerEvent) => api.startTabDrag(event, tab)),
-    renaming: api.renameGroup,
-    rename: api.submitGroupName,
-    cancelRename: api.cancelRename,
+    dropHint: drag.dropHint,
+    ...strip.view,
     /** Null while saved tabs are restored. */
-    menu: createFeatureMenu(props, api, tab, actions.selectTab) as FeatureMenu | null,
+    menu: createFeatureMenu(props, labels, menu, actions) as FeatureMenu | null,
 
-    toolbar: api.localActionGroups,
+    toolbar,
     /** Its tab still loads, so the place of the toolbar that was there stays. */
     keepsToolbar: () => {
-      // A studio has its own pane, and that of the group is empty meanwhile.
-      const studio = studios().find(studio => studio.isShown())
-      const shown = studio ? studio.pane() : pane()
-      return !!api.activeTab() && (!shown || shown.type === 'loading')
+      const shown = panes()?.shown().pane()
+      return !!activeTab() && (!shown || shown.type === 'loading')
     },
-    controls: api.toolbarControls,
-    actionContext: api.actionContext
+    controls,
+    actionContext
   }
+  return { view, commands }
 }
-export type EditorGroup = ReturnType<typeof createEditorGroup>
+export type EditorGroup = ReturnType<typeof createEditorGroup>['view']
 export type EditorSection = ReturnType<EditorGroup['sections']>[number]
 export type EditorTab = ReturnType<EditorSection['tabs']>[number]
 

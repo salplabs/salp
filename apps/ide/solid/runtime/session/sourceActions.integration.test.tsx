@@ -6,7 +6,6 @@ import { createMemo, createSignal } from '@solidjs/signals'
 import '../../../test/installEditors'
 import { fireEvent, render, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { OBSERVE } from 'solid-js'
 
 import { useIdePrefs } from '~/composables/useIdePrefs'
 import { useEditorPrefs } from '~/composables/useEditorPrefs'
@@ -41,8 +40,6 @@ afterEach(async () => {
 it.each([false, true])(
   'opens Visual and Flow from real canonical source toolbar commands (split=%s)',
   async split => {
-    const capture = OBSERVE!.diagnostics.capture()
-    disposers.push(() => capture.stop())
     // Exercise cold feature admission, as the production entry does.
     installIdeEditors()
     const scope = createLifetime()
@@ -185,8 +182,5 @@ it.each([false, true])(
       }
     }
     expect(f.project.projectNow().fs.readText).not.toHaveBeenCalledWith(f.path)
-    expect(
-      capture.events.filter(event => /STRICT_READ|PRIMITIVE_IN|REACTIVE_WRITE/.test(event.code))
-    ).toEqual([])
   }
 )

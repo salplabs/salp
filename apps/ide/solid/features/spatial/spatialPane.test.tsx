@@ -6,7 +6,7 @@ import { createEditorPanelLayout } from '../../../app/workbench/panels/createEdi
 import { VOXEL_STUDIO_PANEL_DESCRIPTORS } from '../../../app/features/voxel-studio/studioPanels'
 import type { EditorSession } from '../../../app/workbench/editor/editorDefinitions'
 import type { SpatialPaneModel } from './contracts'
-import { showSession } from '../../runtime/editor/sessionPane.fixture'
+import { showSession } from '../../runtime/editor/pane.fixture'
 import { spatialPane } from './spatialPane'
 
 vi.mock('../../../app/composables/useIdePrefs', () => ({

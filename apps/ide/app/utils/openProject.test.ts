@@ -1,0 +1,273 @@
+import { expect, it, vi } from 'vitest'
+
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
+import { createIdeDocuments } from '~/composables/useIdeDocuments'
+import { resolveBedrockFileType } from './bedrockFileTypes'
+import { createOpenProject } from './openProject'
+import { captureProjectOperation } from './projectOperation'
+
+vi.mock('@salplabs/ide-runtime/browser', () => ({
+  classifyBedrockFile: async (_path: string, source: string) => {
+    if (source.includes('minecraft:geometry')) return 'geometry'
+    if (source.includes('particle_effect')) return 'particle'
+    return null
+  }
+}))
+
+function project(id: string, dispose = async () => {}) {
+  return {
+    id,
+    name: id,
+    fs: { readText: vi.fn(async () => `{"project":"${id}"}`) },
+    session: { dispose: vi.fn(dispose) }
+  } as unknown as OpenedProject
+}
+
+function setup() {
+  const documents = createIdeDocuments()
+  const openedFiles = { clear: vi.fn() }
+  const selection = createOpenProject(documents, openedFiles)
+  return { documents, openedFiles, selection, current: selection.projectNow }
+}
+
+it('classifies a shared path from the new project after switching', async () => {
+  const { selection } = setup()
+  await selection.begin()(project('first'))
+  expect(await resolveBedrockFileType('loose.json', '{"minecraft:geometry":[]}')).toBe('geometry')
+  await selection.begin()(project('next'))
+  expect(await resolveBedrockFileType('loose.json')).toBeNull()
+  expect(await resolveBedrockFileType('loose.json', '{"particle_effect":{}}')).toBe('particle')
+  await selection.close()
+})
+
+it('keeps the next project unavailable until real canonical documents finish draining', async () => {
+  const { documents, selection, current } = setup()
+  const first = project('first')
+  const next = project('next')
+  await selection.begin()(first)
+  documents.openInBackground({ path: 'shared.json', content: '{"owner":"first"}' })
+  const oldController = documents.controller
+  const resource = documents.getResource('shared.json')!
+  await resource.flush()
+  let finish!: () => void
+  const gate = new Promise<void>(resolve => {
+    finish = resolve
+  })
+  const originalFlush = resource.flush
+  vi.spyOn(resource, 'flush').mockImplementation(async () => {
+    await gate
+    await originalFlush()
+  })
+  const switching = selection.begin()(next)
+  await vi.waitFor(() => expect(resource.flush).toHaveBeenCalled())
+  expect(current()).toBeNull()
+  expect(captureProjectOperation(current, documents)).toBeNull()
+  expect(next.session.dispose).not.toHaveBeenCalled()
+  finish()
+  expect(await switching).toBe(true)
+  expect(documents.controller).not.toBe(oldController)
+  expect(documents.getResource('shared.json')).toBeUndefined()
+  expect(await captureProjectOperation(current, documents)!.readText('shared.json')).toBe(
+    '{"project":"next"}'
+  )
+  await selection.close()
+})
+
+it('rejects admission after a real document flush failure, closes old resources and can retry', async () => {
+  const { documents, selection, current } = setup()
+  const first = project('first')
+  const failed = project('failed')
+  await selection.begin()(first)
+  documents.openInBackground({ path: 'shared.json', content: '{}' })
+  const oldController = documents.controller
+  const resource = documents.getResource('shared.json')!
+  await resource.flush()
+  vi.spyOn(resource, 'flush').mockRejectedValueOnce(new Error('Cannot flush old source'))
+  await expect(selection.begin()(failed)).rejects.toThrow('Could not close project')
+  expect(current()).toBeNull()
+  expect(first.session.dispose).toHaveBeenCalledOnce()
+  expect(failed.session.dispose).toHaveBeenCalledOnce()
+  expect(oldController.sources.active).toBe(false)
+  expect(documents.resources.list()).toEqual([])
+  expect(documents.getResource('shared.json')).toBeUndefined()
+  const retry = project('retry')
+  expect(await selection.begin()(retry)).toBe(true)
+  expect(current()).toBe(retry)
+  await selection.close()
+})
+
+it('keeps its documents, operations and session when the project gets another name', async () => {
+  const { documents, selection, current } = setup()
+  const first = project('same')
+  await selection.begin()(first)
+  const changed = vi.fn()
+  const ended = vi.fn()
+  selection.subscribeProjectChange(changed)
+  documents.subscribeActivation(ended)
+  documents.openInBackground({ path: 'shared.json', content: '{}' })
+  const { controller } = documents
+  const resource = documents.getResource('shared.json')!
+  await resource.commit('{"dirty":true}', { allowInvalid: true })
+  const operation = captureProjectOperation(current, documents)!
+  selection.rename('Renamed project')
+  expect(current()).toBe(first)
+  await vi.waitFor(() => expect(selection.project()?.name).toBe('Renamed project'))
+  expect(changed).not.toHaveBeenCalled()
+  expect(ended).not.toHaveBeenCalled()
+  expect(operation.isCurrent()).toBe(true)
+  expect(documents.controller).toBe(controller)
+  expect(documents.getResource('shared.json')).toBe(resource)
+  expect(first.session.dispose).not.toHaveBeenCalled()
+  await resource.undo()
+  expect(resource.source.value).toBe('{}')
+  await selection.close()
+})
+
+it('never retires a live project document when only an obsolete candidate finishes', async () => {
+  const { documents, selection, current } = setup()
+  await selection.begin()(project('first'))
+  const obsolete = selection.begin()
+  const latest = project('latest')
+  await selection.begin()(latest)
+  documents.openInBackground({ path: 'shared.json', content: '{"owner":"latest"}' })
+  const resource = documents.getResource('shared.json')!
+  const oldCandidate = project('obsolete')
+  expect(await obsolete(oldCandidate)).toBe(false)
+  expect(current()).toBe(latest)
+  expect(oldCandidate.session.dispose).toHaveBeenCalledOnce()
+  expect(documents.getResource('shared.json')).toBe(resource)
+  expect(resource.source.value).toBe('{"owner":"latest"}')
+  await selection.close()
+})
+
+it('closes files that were opened without a project when the first project opens', async () => {
+  const { documents, openedFiles, selection, current } = setup()
+  documents.open({
+    path: '__opened__/particle.json',
+    content: '{"particle_effect":{}}',
+    preview: false
+  })
+  await documents.controller.flush()
+  const loose = documents.controller
+  const imported = project('imported')
+  expect(await selection.begin()(imported)).toBe(true)
+  expect(current()).toBe(imported)
+  expect(documents.controller.project).toBe(imported)
+  expect(loose.sources.active).toBe(false)
+  expect(documents.tabs()).toEqual([])
+  expect(openedFiles.clear).toHaveBeenCalledOnce()
+  expect(await captureProjectOperation(current, documents)!.readText('BP/entity.json')).toBe(
+    '{"project":"imported"}'
+  )
+  await selection.close()
+  expect(openedFiles.clear).toHaveBeenCalledOnce()
+})
+
+it('reports the end of a project before anything of it closes, and then the next one', async () => {
+  const { documents, selection } = setup()
+  const first = project('first')
+  const next = project('next')
+  const changes: string[] = []
+  selection.subscribeProjectChange((previous, current) => {
+    const isOpen = documents.controller.sources.active
+    changes.push(`${previous?.id ?? '-'} to ${current?.id ?? '-'}, open: ${isOpen}`)
+  })
+  await selection.begin()(first)
+  const switching = selection.begin()(next)
+  expect(changes).toEqual(['- to first, open: true', 'first to -, open: true'])
+  await switching
+  await selection.close()
+  expect(changes.slice(2)).toEqual(['- to next, open: true', 'next to -, open: true'])
+})
+
+it('opens only the project of the latest request, and none after closing', async () => {
+  const { selection, current } = setup()
+  const [a, b, c] = ['a', 'b', 'c'].map(id => project(id)) as [
+    OpenedProject,
+    OpenedProject,
+    OpenedProject
+  ]
+  const first = selection.begin()
+  expect(await selection.begin()(b)).toBe(true)
+  expect(await first(a)).toBe(false)
+  expect(current()).toBe(b)
+  const late = selection.begin()
+  await selection.close()
+  expect(await late(c)).toBe(false)
+  expect(current()).toBeNull()
+  for (const { session } of [a, b, c]) expect(session.dispose).toHaveBeenCalledOnce()
+})
+
+it('waits for the session of the previous project when requests overlap', async () => {
+  const { selection, current } = setup()
+  const closed = Promise.withResolvers<void>()
+  const old = project('old', () => closed.promise)
+  await selection.begin()(old)
+  const a = project('a')
+  const b = project('b')
+  const openingA = selection.begin()(a)
+  const openingB = selection.begin()(b)
+  expect(current()).toBeNull()
+  await vi.waitFor(() => expect(old.session.dispose).toHaveBeenCalledOnce())
+  expect(current()).toBeNull()
+  closed.resolve()
+  expect(await openingA).toBe(false)
+  expect(await openingB).toBe(true)
+  expect(current()).toBe(b)
+  expect(a.session.dispose).toHaveBeenCalledOnce()
+  expect(old.session.dispose).toHaveBeenCalledOnce()
+})
+
+it('opens the next project after the session of the previous one failed to close', async () => {
+  const { selection, current } = setup()
+  await selection.begin()(project('old', () => Promise.reject(new Error('close failed'))))
+  const replacement = project('replacement')
+  await expect(selection.begin()(replacement)).rejects.toThrow('Could not close project')
+  expect(replacement.session.dispose).toHaveBeenCalledOnce()
+  const retry = project('retry')
+  expect(await selection.begin()(retry)).toBe(true)
+  expect(current()).toBe(retry)
+})
+
+it.each([true, false])(
+  'asks about the open project once the next one is ready (answer: %s)',
+  async answer => {
+    const { selection, current } = setup()
+    const old = project('old')
+    const next = project('next')
+    await selection.begin()(old)
+    const asked = Promise.withResolvers<boolean>()
+    const confirm = vi.fn(() => asked.promise)
+    selection.onReplace(confirm)
+    const opening = selection.begin()(next)
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(next)
+    expect(current()).toBe(old)
+    asked.resolve(answer)
+    expect(await opening).toBe(answer)
+    expect(current()).toBe(answer ? next : old)
+    expect((answer ? old : next).session.dispose).toHaveBeenCalledOnce()
+    expect((answer ? next : old).session.dispose).not.toHaveBeenCalled()
+  }
+)
+
+it('releases a project that is superseded while it asks, or that cannot ask', async () => {
+  const { selection, current } = setup()
+  const [old, a, b] = ['old', 'a', 'b'].map(id => project(id)) as [
+    OpenedProject,
+    OpenedProject,
+    OpenedProject
+  ]
+  await selection.begin()(old)
+  const asked = Promise.withResolvers<boolean>()
+  selection.onReplace(async next => {
+    if (next === b) throw new Error('cannot ask')
+    return asked.promise
+  })
+  const opening = selection.begin()(a)
+  await expect(selection.begin()(b)).rejects.toThrow('cannot ask')
+  asked.resolve(true)
+  expect(await opening).toBe(false)
+  expect(current()).toBe(old)
+  for (const { session } of [a, b]) expect(session.dispose).toHaveBeenCalledOnce()
+  expect(old.session.dispose).not.toHaveBeenCalled()
+})

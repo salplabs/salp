@@ -214,8 +214,8 @@ export class DocumentHistory
     }
   }
 
-  override reset(): void {
+  override markClean(): void {
     this.close()
-    super.reset()
+    super.markClean()
   }
 }

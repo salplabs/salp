@@ -19,7 +19,7 @@ import type { CreateProjectResult, LibraryCreateRequest } from '~/utils/libraryT
 import type { NotificationSink } from '~/utils/notifications'
 import { createOpenedFileStore } from '~/utils/openedFiles'
 import { readStored, writeStored, type PersistentStorage } from '~/utils/persistentStorage'
-import { createProjectDocumentLifetime } from '~/utils/projectDocumentLifetime'
+import { createOpenProject } from '~/utils/openProject'
 import { editProjectJson } from '~/utils/projectFiles'
 import { createProjectLifetime, type ProjectLifetime } from '~/utils/projectOperation'
 import { reportSave } from '~/utils/reportSave'
@@ -42,15 +42,11 @@ export function createProject(persistentStorage: PersistentStorage | null) {
   setContext(IdeDocumentsKey, documents)
   setContext(IdeActivationKey, documents.activation)
   setContext(VoxelClipboardKey, documents.voxelClipboard)
-  const documentLifetime = createProjectDocumentLifetime(documents)
   const initialProjectId = readStored(persistentStorage, 'salp-last-workspace-id')
   const folderSetup = useFolderSetupPrompt()
   const workspace = useProjectWorkspace({
     initialProjectId,
-    async beforeReleaseCurrent(current, next) {
-      await documentLifetime.beforeReleaseCurrent(current, next)
-      if (next) openedFiles.clear()
-    },
+    openProject: createOpenProject(documents, openedFiles),
     confirmFolderSetup: folderSetup.ask
   })
   const lifetime = createProjectLifetime(workspace, documents)
@@ -175,16 +171,12 @@ export function createProjectGuard(options: {
     if (!ok) {
       return false
     }
-    const originalProject = workspace.projectNow()
-    const controller = documents.controller
-    const activation = controller.captureOperation(() => documents.controller === controller)
+    const project = documents.controller.captureOperation(() => workspace.projectNow() !== null)
     try {
       await action(discarded ?? undefined)
     } finally {
       discarded = null
-      const reopened = workspace.projectNow()
-      const sameProject = originalProject && reopened && controller.ownsAuthoredProject(reopened)
-      if (sameProject && activation.isCurrent() && dirtyGuard.hasDirty()) await resumeDiscarded()
+      if (project.isCurrent() && dirtyGuard.hasDirty()) await resumeDiscarded()
     }
     return true
   }
@@ -234,12 +226,13 @@ export function createProjectGuard(options: {
       false
     )
   )
-  // Another session of the same project keeps its documents.
-  workspace.onReplace(async next => {
-    if (documents.controller.ownsAuthoredProject(next)) return true
-    const canReplace = await confirmReplace()
-    if (canReplace) await recovery.storeNow()
-    return canReplace
+  workspace.onReplace(async () => {
+    // Storing takes a moment, and the user can type meanwhile.
+    do {
+      if (!(await confirmReplace())) return false
+      await recovery.storeNow()
+    } while (editor()?.hasPendingEdits() || hasUndecidedNow())
+    return true
   })
   function resolveDirty(action: 'save' | 'discard' | 'cancel') {
     dirtyGuard.requestNow()?.resolve(action)

@@ -23,7 +23,7 @@ async function openFile(source: string) {
   const text = createDocumentResource({
     identity: 'BP/a.json'
   })
-  await text.load(source, true)
+  await text.load(source)
   const all = readers()
   all.openText.mockImplementation(path => (path === 'BP/a.json' ? text : undefined))
   const change = () => publishOutsideChanges({ paths: ['BP/a.json'], everything: false }, all)

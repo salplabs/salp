@@ -17,12 +17,12 @@ const generatorLabel = (value: number | null | undefined) =>
 function Facts(props: { entries: readonly (readonly [string, unknown])[] }) {
   return (
     <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-      <For each={props.entries}>
+      <For each={props.entries} keyed={([label]) => label}>
         {entry => (
           <>
-            <dt class="text-[var(--salp-text-muted)]">{entry[0]}</dt>
+            <dt class="text-[var(--salp-text-muted)]">{entry()[0]}</dt>
             <dd class="min-w-0 truncate tabular-nums text-[var(--salp-text)]">
-              {String(entry[1] ?? '—')}
+              {String(entry()[1] ?? '—')}
             </dd>
           </>
         )}

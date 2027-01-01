@@ -4,10 +4,10 @@ import { salpDrag, type SalpDragPayload } from '../drag'
 import { salpDropHover } from './dnd'
 import type { IdeTab } from './ideTabs'
 import type { TabLabels } from './tabLabels'
-import type { EditorGroupActions, SalpEditorGroupInput } from './useSalpEditorGroup'
+import type { EditorGroupActions, EditorGroupInput } from './groupInput'
 
 export function createTabDrag(
-  props: SalpEditorGroupInput,
+  props: EditorGroupInput,
   labels: TabLabels,
   actions: EditorGroupActions
 ) {

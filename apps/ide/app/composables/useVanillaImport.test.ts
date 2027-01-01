@@ -6,6 +6,9 @@ import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useVanillaImport, type VanillaImportSource } from './useVanillaImport'
 import type { VanillaPacksState } from '~/shared/vanillaPacks'
+import { trackLifetimes } from '../../test/lifetimes'
+
+const createLifetime = trackLifetimes()
 
 const version = { edition: 'stable' as const, version: '1.21.50', revision: 'r1' }
 const encode = (text: string) => new TextEncoder().encode(text)
@@ -104,7 +107,14 @@ function harness(
     imported: vi.fn(),
     source
   }
-  return { files, project, options, source, documents, importer: useVanillaImport(options) }
+  return {
+    files,
+    project,
+    options,
+    source,
+    documents,
+    importer: createLifetime().run(() => useVanillaImport(options))
+  }
 }
 
 async function until(check: () => boolean) {
@@ -273,14 +283,16 @@ describe('useVanillaImport', () => {
       installed = true
       return { version, files: [] }
     })
-    const importer = useVanillaImport({
-      ...test.options,
-      packs: {
-        state: () => ({ status: { kind: 'missing' }, install: { kind: 'idle' } }),
-        canDownload: () => true,
-        request
-      }
-    })
+    const importer = createLifetime().run(() =>
+      useVanillaImport({
+        ...test.options,
+        packs: {
+          state: () => ({ status: { kind: 'missing' }, install: { kind: 'idle' } }),
+          canDownload: () => true,
+          request
+        }
+      })
+    )
     importer.open('file')
     await until(() => !importer.snapshot().catalog.loading)
     expect(importer.snapshot().catalog).toMatchObject({ missing: true, files: [] })

@@ -24,7 +24,9 @@ export const flowActionAdapter: EditorActionAdapter<FlowEditorViewState> = {
   writeState: (viewState, state) => void Object.assign(viewState, state),
   createSettingsGroups: () => createFlowActionGroups(),
   createGroups: context =>
-    createFlowActionGroups(context.pane?.capabilities?.flow as FlowEditorCapabilities | undefined)
+    createFlowActionGroups(
+      context.pane?.()?.capabilities?.flow as FlowEditorCapabilities | undefined
+    )
 }
 
 export const flowSessionDefinition: SessionDefinition<IdeFlowTab> = {

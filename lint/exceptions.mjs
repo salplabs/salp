@@ -25,7 +25,6 @@ export default {
     'apps/ide/app/workbench/editor/tabState.ts',
     'apps/ide/app/workbench/resources/editorResourceStore.ts',
     'apps/ide/solid/nativeMenu.ownership.test.ts',
-    'apps/ide/solid/runtime/session/state.test.ts',
-    'apps/ide/solid/runtime/session/workspace.test.ts'
+    'apps/ide/solid/runtime/session/state.test.ts'
   ]
 }

@@ -4,7 +4,6 @@ import { createEffect, createMemo, createSignal, flush, untrack } from '@solidjs
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createEditorPane } from '../../../solid/runtime/editor/pane'
 import { replacePane } from '../../../test/editors'
-import type { EditorPaneBinding } from '~/workbench/editor/paneInput'
 import { createDocumentResource, type DocumentResource } from '../resources/editorResources'
 import type { SessionDefinition, EditorSessionFactoryContext } from './editorDefinitions'
 import type { EditorPaneActionBridge, EditorPaneHandle, EditorPaneServices } from './editorRegistry'
@@ -12,15 +11,6 @@ import { createFileTab, type IdeFileTab } from './ideTabs'
 import { EditorResourceRegistry } from '../resources/editorResourceStore'
 import { TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
-
-/** Where the user is. An opening may only take the focus if this is still the same. */
-const user = vi.hoisted(() => ({ place: 'tab' }))
-vi.mock('~/workbench/editor/openingFocus', () => ({
-  claimFocus() {
-    const { place } = user
-    return () => user.place === place
-  }
-}))
 
 let restorePane: (() => void) | undefined
 const owners: ReturnType<typeof createLifetime>[] = []
@@ -62,7 +52,6 @@ async function mountPane(
   actionBridge = actions,
   positionHandle?: () => EditorPaneHandle | null
 ) {
-  let source: (() => unknown) | undefined
   const emits: EditorPaneActionBridge['emit'][] = []
   restorePane = replacePane('file', {
     createPane({ session, connect, emit }) {
@@ -77,42 +66,29 @@ async function mountPane(
   owners.push(owner)
   let acceptedTab = tab
   const [readTab, publishTab] = createSignal(tab)
-  const [focused, setFocused] = createSignal(true)
   const props = {
     get tab() {
       return readTab()
     },
     session: owner.run(() => useTabSession(readTab, tabHost)),
     isCurrentTab: (tab: import('~/workbench/editor/ideTabs').IdeTab) => acceptedTab === tab,
-    get focused() {
-      return focused()
-    },
     services,
     actions: actionBridge,
-    tabHost,
-    binding: {
-      showPane(pane: import('~/workbench/editor/editorPane').EditorPane | null) {
-        source =
-          pane?.type === 'feature'
-            ? () => untrack((pane.model as { source(): unknown }).source)
-            : undefined
-      },
-      elements: () => null
-    } as unknown as EditorPaneBinding
+    tabHost
   }
-  const handle = owner.run(() => createEditorPane(props))!
+  const { pane, handle } = owner.run(() => createEditorPane(props))!
   await whenSettled()
   return {
     handle,
     emits,
-    source: () => source?.(),
+    source: () =>
+      untrack(() => {
+        const shown = pane()
+        return shown?.type === 'feature' && (shown.model as { source(): unknown }).source()
+      }),
     async setTab(next: IdeFileTab) {
       acceptedTab = next
       publishTab(next)
-      await whenSettled()
-    },
-    async setFocused(value: boolean) {
-      setFocused(value)
       await whenSettled()
     },
     unmount: () => owner.dispose()
@@ -120,13 +96,11 @@ async function mountPane(
 }
 
 describe('native pane resource ownership', () => {
-  it('saves the state of a pane once when it closes, and never when the focus moves', async () => {
+  it('saves the state of a pane once when it closes', async () => {
     const persist = vi.fn()
     const tab = createFileTab({ id: 'pane', path: 'one.json', preview: false })
     const handle: EditorPaneHandle = { persistTransientState: persist }
     const pane = await mountPane(createHost(), tab, actions, () => handle)
-    await pane.setFocused(false)
-    await pane.setFocused(true)
     expect(persist).not.toHaveBeenCalled()
     pane.unmount()
     expect(persist).toHaveBeenCalledOnce()
@@ -150,13 +124,11 @@ describe('native pane resource ownership', () => {
       createEditorPane({
         tab,
         session: useTabSession(() => tab, tabHost),
-        focused: true,
         services,
         actions: { ...actions, emit },
         tabHost,
         isCurrentTab: () => true,
-        isShown,
-        binding: { showPane() {}, elements: () => null } as unknown as EditorPaneBinding
+        isShown
       })
     )
     flush()
@@ -303,127 +275,15 @@ describe('native pane resource ownership', () => {
     await host.clear()
   })
 
-  it('forwards the native panel controller through the pane handle', async () => {
+  it('gives the editor that has connected as it is', async () => {
     const host = createHost()
-    const panels = {
-      toggle() {},
-      snapshot: () => ({ sizes: {}, collapsed: {}, open: {}, activeMobileTab: null }),
-      hasPanel: () => true
-    }
+    const handle: EditorPaneHandle = {}
     const tab = createFileTab({ id: 'panels', path: 'one.json', preview: false })
-    const pane = await mountPane(host, tab, actions, () => ({ panels }))
+    const pane = await mountPane(host, tab, actions, () => handle)
     await whenSettled()
-    expect(pane.handle.panels?.hasPanel?.('inspector')).toBe(true)
+    expect(pane.handle()).toBe(handle)
     pane.unmount()
     await host.clear()
-  })
-
-  it.each([true, false])(
-    'reloads only the requested session when it attaches (replaced: %s)',
-    async replaced => {
-      const host = createHost()
-      const tab = createFileTab({ id: 'preview', path: 'one.txt' })
-      const [handle, attach] = createSignal<EditorPaneHandle | null>(null)
-      const reload = vi.fn()
-      const pane = await mountPane(host, tab, actions, handle)
-      try {
-        pane.handle.reload?.()
-        if (replaced) await pane.setTab({ ...tab, path: 'two.txt' })
-        attach({ reload })
-        await whenSettled()
-        await pane.setFocused(false)
-        expect(reload).toHaveBeenCalledTimes(replaced ? 0 : 1)
-      } finally {
-        pane.unmount()
-        await host.clear()
-      }
-    }
-  )
-
-  it('reveals the requested position when the text editor first attaches', async () => {
-    const host = createHost()
-    const tab = createFileTab({ id: 'diagnostic', path: 'problem.txt' })
-    const [handle, attach] = createSignal<EditorPaneHandle | null>(null)
-    const revealPosition = vi.fn()
-    const pane = await mountPane(host, tab, actions, handle)
-    try {
-      pane.handle.revealPosition?.(7, 3)
-      expect(revealPosition).not.toHaveBeenCalled()
-      attach({ revealPosition })
-      await whenSettled()
-      expect(revealPosition).toHaveBeenCalledExactlyOnceWith(7, 3)
-    } finally {
-      pane.unmount()
-      await host.clear()
-    }
-  })
-
-  it.each(['tab changed', 'request expired'])(
-    'drops a pending reveal when the %s',
-    async reason => {
-      const host = createHost()
-      const tab = createFileTab({ id: 'diagnostic', path: 'problem.txt' })
-      const [handle, attach] = createSignal<EditorPaneHandle | null>(null)
-      const revealPosition = vi.fn()
-      const pane = await mountPane(host, tab, actions, handle)
-      let current = true
-      try {
-        pane.handle.revealPosition?.(7, 3, () => current)
-        if (reason === 'tab changed') await pane.setTab({ ...tab, path: 'replacement.txt' })
-        else current = false
-        attach({ revealPosition })
-        await whenSettled()
-        expect(revealPosition).not.toHaveBeenCalled()
-      } finally {
-        pane.unmount()
-        await host.clear()
-      }
-    }
-  )
-
-  it.each([false, true])(
-    'focuses a late editor only if its tab stayed active: left and returned %s',
-    async left => {
-      const host = createHost()
-      const tab = createFileTab({ id: 'late', path: 'one.txt' })
-      const [handle, attach] = createSignal<EditorPaneHandle | null>(null)
-      const focusEditor = vi.fn()
-      const pane = await mountPane(host, tab, actions, handle)
-      try {
-        pane.handle.focusEditor?.()
-        if (left) {
-          await pane.setTab({ ...tab, path: 'two.txt' })
-          await pane.setTab(tab)
-        }
-        attach({ focusEditor })
-        await whenSettled()
-        expect(focusEditor).toHaveBeenCalledTimes(left ? 0 : 1)
-      } finally {
-        pane.unmount()
-        await host.clear()
-      }
-    }
-  )
-
-  it('leaves the focus where the user went while the editor loaded', async () => {
-    const host = createHost()
-    const tab = createFileTab({ id: 'late', path: 'one.txt' })
-    const [handle, attach] = createSignal<EditorPaneHandle | null>(null)
-    const focusEditor = vi.fn()
-    const pane = await mountPane(host, tab, actions, handle)
-    try {
-      pane.handle.focusEditor?.()
-      user.place = 'palette'
-      attach({ focusEditor })
-      await whenSettled()
-      expect(focusEditor).not.toHaveBeenCalled()
-      // That was only about this opening. Choosing the tab again takes the focus.
-      pane.handle.focusEditor?.()
-      expect(focusEditor).toHaveBeenCalledOnce()
-    } finally {
-      pane.unmount()
-      await host.clear()
-    }
   })
 
   it('rejects captured actions after same-id replacement and activation disposal', async () => {

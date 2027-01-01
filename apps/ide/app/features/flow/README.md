@@ -4,17 +4,23 @@ Shows a behavior entity as a graph. Components, component groups and events are 
 
 ## Structure
 
-| Path                             | Contents                                                                            |
-| -------------------------------- | ----------------------------------------------------------------------------------- |
-| `packages/catena`                | Graph rendering and pointer input                                                   |
-| `packages/json-source`           | `Tape`, the incremental JSON reader shared with previews                            |
-| `packages/editor-flow`           | `FlowDocument` converts the tape to nodes, `FlowActions` converts gestures to edits |
-| `flowPane.ts`                    | An open editor with its commands, menus and lists                                   |
-| `flowPalettes.ts`, `flowMenu.ts` | Entries of lists and menus                                                          |
-| `flowCatalogs.ts`                | Data from the language server                                                       |
-| `solid/features/flow/`           | UI on top of the canvas: lists, values and forms                                    |
+| Path                                                                                                            | Contents                                                                            |
+| --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `packages/catena`                                                                                               | Graph rendering and pointer input                                                   |
+| `packages/json-source`                                                                                          | `Tape`, the incremental JSON reader shared with previews                            |
+| `packages/editor-flow`                                                                                          | `FlowDocument` converts the tape to nodes, `FlowActions` converts gestures to edits |
+| `flowPane.ts`                                                                                                   | An open editor. Connects the parts below, and answers the canvas and the workbench  |
+| `flowFiles.ts`                                                                                                  | The entity and the layout file: edits, places, undo, saving, reverting              |
+| `flowSelection.ts`, `flowOverlays.ts`, `flowHeaderButtons.ts`                                                   | What is selected, the open list or form, and the buttons in headers                 |
+| `flowAdding.ts`, `flowConnecting.ts`, `flowEditing.ts`, `flowArranging.ts`, `flowClipboard.ts`, `flowSearch.ts` | Commands, by topic                                                                  |
+| `flowMarks.ts`, `flowCards.ts`                                                                                  | Finding a row or wire again after an edit, and the names of cards                   |
+| `flowPalettes.ts`, `flowMenu.ts`                                                                                | Entries of lists and menus                                                          |
+| `flowCatalogs.ts`                                                                                               | Data from the language server                                                       |
+| `solid/features/flow/`                                                                                          | UI on top of the canvas: lists, values and forms                                    |
 
-Moving, zooming and typing don't run Solid code. The pane has a `Cell` for each UI element on top of the canvas.
+Moving, zooming and typing don't run Solid code. The pane and its parts have a `Cell` for each UI element on top of the canvas.
+
+The parts with state don't know the pane: they get what they need when they are created. Commands get the pane, because they use several parts.
 
 An edit is processed in these steps:
 

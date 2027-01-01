@@ -19,7 +19,6 @@
     "./local-ci": "./src/localCi.ts",
     "./lifecycle": "./src/pageLifecycle.ts",
     "./protocol": "./src/protocolEntry.ts",
-    "./selection": "./src/projectSelection.ts",
     "./vanilla-resource": "./src/vanillaResource.ts",
     "./service": "./src/serviceClient.ts",
     "./agent": "./src/nativeAgent.ts"

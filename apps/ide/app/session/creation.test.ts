@@ -4,6 +4,9 @@ import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { createCreation } from './creation'
+import { trackLifetimes } from '../../test/lifetimes'
+
+const createLifetime = trackLifetimes()
 
 const createStructure = vi.hoisted(() => vi.fn(async (..._input: unknown[]) => 'house.mcstructure'))
 vi.mock('~/utils/voxelCreation', () => ({ createStructure }))
@@ -14,13 +17,15 @@ it('creates a structure in the pack that was open when the user submitted', asyn
   const openWith = vi.fn()
   const workspace = createTestProjectWorkspace(project)
   const documents = createIdeDocuments()
-  const { structure } = createCreation({
-    project: { workspace, documents, lifetime: createProjectLifetime(workspace, documents) },
-    config: { packRoots: () => ({ behaviorPack }), projectNamespace: () => null },
-    fileOpeners: { openWith },
-    toast: { add: vi.fn() },
-    refreshExplorer: vi.fn()
-  } as never)
+  const { structure } = createLifetime().run(() =>
+    createCreation({
+      project: { workspace, documents, lifetime: createProjectLifetime(workspace, documents) },
+      config: { packRoots: () => ({ behaviorPack }), projectNamespace: () => null },
+      fileOpeners: { openWith },
+      toast: { add: vi.fn() },
+      refreshExplorer: vi.fn()
+    } as never)
+  )
   structure.show('structures', 'house')
   const input = { name: 'house' }
   const pending = structure.create(input as never)

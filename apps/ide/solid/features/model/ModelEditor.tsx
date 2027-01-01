@@ -180,6 +180,7 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
       value={{ filePath: () => api.animationTimeline.filePath, options: studio.codeOptions }}
     >
       <div
+        ref={studio.setRoot}
         aria-label="Model Studio"
         class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >

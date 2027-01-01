@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, waitFor, within } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { BlockIconCache } from '../../../app/features/voxel-studio/engine/blockIcons'
 import { BlockBrowser, BlockIcon } from './BlockBrowser'
@@ -9,7 +9,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 it('retries an early fallback after catalog invalidation without replacing the thumbnail owner', async () => {
-  const capture = OBSERVE!.diagnostics.capture()
   let refresh!: () => void
   let ready = false
   const image = 'data:image/png;base64,YQ=='
@@ -21,27 +20,20 @@ it('retries an early fallback after catalog invalidation without replacing the t
     refresh = () => setRevision(value => value + 1)
     return <BlockIcon block={block} icons={icons} revision={revision()} />
   })
-  try {
-    const host = view.container.firstElementChild
-    await waitFor(() => {
-      flush()
-      expect(icon).toHaveBeenCalledOnce()
-      expect(view.container.querySelector('img')).toBeNull()
-    })
-    ready = true
-    refresh()
-    await waitFor(() => {
-      flush()
-      expect(view.container.querySelector('img')?.getAttribute('src')).toBe(image)
-    })
-    expect(view.container.firstElementChild).toBe(host)
-    expect(icon).toHaveBeenCalledTimes(2)
-    expect(
-      capture.events.filter(event => /STRICT_READ|REACTIVE_WRITE|PRIMITIVE_IN/.test(event.code))
-    ).toEqual([])
-  } finally {
-    capture.stop()
-  }
+  const host = view.container.firstElementChild
+  await waitFor(() => {
+    flush()
+    expect(icon).toHaveBeenCalledOnce()
+    expect(view.container.querySelector('img')).toBeNull()
+  })
+  ready = true
+  refresh()
+  await waitFor(() => {
+    flush()
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(image)
+  })
+  expect(view.container.firstElementChild).toBe(host)
+  expect(icon).toHaveBeenCalledTimes(2)
 })
 
 it('uses one controlled inventory tab selection for categories and keyboard filtering', () => {

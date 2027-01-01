@@ -17,22 +17,19 @@ export function createWorldDiscovery(
   const [installed, setInstalled] = createSignal<WorldEntry[]>([])
   const [targets, setTargets] = createSignal<TemplateExportTarget[]>([])
   const [status, setStatus] = createSignal<WorldDiscoveryStatus>('searching')
-  let scope: { project: unknown; runtime: unknown } | null = null
+  let listed: { project: unknown } | null = null
   let latest = 0
 
   async function refresh() {
     const request = ++latest
     const opened = workspace.projectNow()
-    const runtime = workspace.snapshot().runtimeKind
+    const isNative = workspace.runtimeKind() === 'tauri'
     const operation = lifetime.capture()
     const stillCurrent = () =>
-      request === latest &&
-      workspace.snapshot().runtimeKind === runtime &&
-      (operation ? operation.isCurrent() : !workspace.projectNow())
-    // Clear the lists only for another project or runtime. Other refreshes keep them, to avoid
-    // flicker.
-    if (scope?.project !== opened || scope.runtime !== runtime) {
-      scope = { project: opened, runtime }
+      request === latest && (operation ? operation.isCurrent() : !workspace.projectNow())
+    // Clear the lists only for another project. Other refreshes keep them, to avoid flicker.
+    if (listed?.project !== opened) {
+      listed = { project: opened }
       setInstalled([])
       setTargets([])
       setStatus('searching')
@@ -42,10 +39,9 @@ export function createWorldDiscovery(
     async function projectTargets(): Promise<TemplateExportTarget[]> {
       if (!opened || !stillCurrent()) return []
       try {
-        const worlds =
-          runtime === 'tauri'
-            ? await listConfiguredWorlds(opened.locationKey)
-            : await listConfiguredWorlds(operation!.fs)
+        const worlds = isNative
+          ? await listConfiguredWorlds(opened.locationKey)
+          : await listConfiguredWorlds(operation!.fs)
         if (!stillCurrent()) return []
         return worlds.map(world => ({
           name: world.name,
@@ -58,7 +54,7 @@ export function createWorldDiscovery(
       }
     }
     const configured = projectTargets()
-    if (runtime !== 'tauri') {
+    if (!isNative) {
       setInstalled([])
       const targets = await configured
       if (!stillCurrent()) return
@@ -94,13 +90,7 @@ export function createWorldDiscovery(
   }
 
   createEffect(
-    () =>
-      [
-        allowed(),
-        workspace.runtimeKind(),
-        workspace.project(),
-        documents.activationRevision()
-      ] as const,
+    () => [allowed(), workspace.project(), documents.activationRevision()] as const,
     ([enabled]) => {
       if (enabled) void untrack(refresh)
     }

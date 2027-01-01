@@ -10,6 +10,8 @@ Rules with a name in parentheses are enforced by a lint rule.
 - `app/session/createSession.ts` creates the modules of `app/session/`. Each owns its signals and returns getters and commands. Create a module after everything it uses, also in callbacks (`no-use-before-define`). If an earlier module has to react to a later one, let the later one subscribe to an event or register a handler. Components use the modules through `SessionContext`.
 - Each file has one document, which all editors of the file share: its text, undo history, saved version and saves. Get it with `resources.acquireDocument(path)`, which loads the file, or find an open one with `documentAt(path)`. `missing` is true if the file doesn't exist yet. Moving a file keeps its document. Moving it to the path of another open document fails.
 - Save a document with `document.save()`. It passes itself to `saveText`, which writes the file or finds that somebody else has changed it, and then changes its own state with the result. `saveText` and `saveBytes` don't look for open documents. They report a failure by rejecting.
+- `fileSync.ts` decides for texts and binary files what a save, a reload, a conflict, a restored draft or a new version on disk means. `documentResource.ts` and `binaryResource.ts` only supply how to read, compare and replace their contents. `subscribeBytes` reports changes on disk, and leaves out what editors publish.
+- `app/utils/openProject.ts` opens, switches and closes the project. `documents.controller` is the open project with its unsaved files, running writes and abort signal. The next project gets a new one after the documents and the session of the previous one are closed. A new name or build mode changes it in place. `useProjectWorkspace` prepares the projects that it opens, and `useProjectCatalog` has the list of projects and linked folders.
 - `app/composables/` has one module for each step of an edit in a project: `useProjectOverlays` tells builds, diagnostics and previews about unsaved edits, `useProjectSaves` writes files, and `useCloseRequests` closes tabs and asks about unsaved changes. `useProjectDocumentServices` connects them, and also handles files that were opened without a project.
 - New editors call `sourceResource(path)` in their session factory. Read project services from `resources.services` there and not later, because they change with the project. Pass `{ readsJson: true }` only if the editor uses `parsed`, since the JSON is parsed only while such an editor is open.
 - Components read a document with `resource.read()`, which keeps the last valid value while the JSON is invalid. Commands use `resource.snapshot()`, whose `parsed` is null in that case.
@@ -25,7 +27,8 @@ Rules with a name in parentheses are enforced by a lint rule.
 - Read the props of a studio through their accessor and look up callbacks when an event occurs, so that new props don't create the studio again.
 - For lookups by ID from many rows, create one `createMemo(() => new Map(…))` next to the list instead of calling `list().find(…)` in each row.
 - Create list items with `mapArray`, a key and getters, so that a change updates one row and keeps focus.
-- In `createEffect(compute, apply)`, read all values in `compute`. Fields read in `apply` aren't tracked.
+- In `createEffect(compute, apply)`, read all values in `compute`. Fields read in `apply` aren't tracked. If `apply` runs a command that needs the current value of something else, call it in `untrack`.
+- A warning from Solid fails the test that causes it (`packages/ui/test/solidWarnings.ts`). A test that causes one on purpose takes it with `takeSolidWarnings`. Create effects in a test under an owner that the test disposes, such as `mountOwner` or `trackLifetimes`.
 - Return a cleanup function from `onSettled` for listeners, timers and observers.
 - Use `children(() => props.children)` if you read a slot more than once. Each read can create its content again.
 - Load data with `createMemo(() => promise)` inside `Loading` and `Errored`, and retry with `refresh`. Set a `loadingValue` if setup code reads the memo immediately.
@@ -64,10 +67,11 @@ An editor consists of a folder in `solid/features/` and one line in `solid/featu
 5. Connect the three with `editorParts({ session, createPane, component })`. It doesn't compile if the pane makes another model than the component takes.
 6. Describe the editor with `defineEditor` in `definition.ts`. This file is part of the startup bundle: pass a large editor as `load`, which imports its parts, and a small one as `parts` with a `lazy` component.
 
-- The editor group gets the session and releases it. A pane lasts as long as its session is shown, and the old pane closes before the new one opens, so that the new one reads what the old one saved.
+- `solid/runtime/editor/group.ts` is the editor group. It gets the session and releases it, and `pane.ts` opens the editor for it. A pane lasts as long as its session is shown, and the old pane closes before the new one opens, so that the new one reads what the old one saved.
 - Create memos in the pane function and not in `open`, which runs in an effect. Hidden studios can't create memos there. Clean up what `open` creates with `onCleanup`.
 - Read `pane.context()` in memos and effects, so that a new font size or connection doesn't create the editor again. In commands that continue after an `await`, check `pane.isCurrentNow()`.
 - `pane.connect(handle)` gives the workbench the commands of the editor, such as `flush`. Report changes with `pane.emit`. Both do nothing once the pane is closed.
+- Actions and toolbar controls get these commands as `pane()`, which is null until the editor has connected. Call it when the action runs, because the editor can connect after the action was created.
 
 ## Studios that stay open
 
@@ -91,7 +95,7 @@ A studio is an editor whose code loads on first use. If its `EditorPaneHandle` h
 - Components that appear many times render one element. List their attributes and forward the rest with `applyRest` instead of `omit` and `{...rest}` (`salp/no-row-spread`). For a hint, use `hintRef(props)` as the `ref` instead of a `Tooltip`.
 - Menus create their items when they open. Pass `groups` as an expression, not as the value of a memo that runs while the menu is closed.
 - Define getters in the object literal under a fixed name. Chrome leaks the first getter that is added to an object with other properties through `get [name]()` or `Object.defineProperty`.
-- `useIdeAppActions` recreates its list when a value it reads directly changes. Read frequently changing state inside the functions of an action, such as `disabled` or `pressed`.
+- The commands of the app are in `app/composables/appActions/`, one module per topic. `useIdeAppActions` joins them and recreates the list when a value that a topic reads directly changes. Read frequently changing state inside the functions of an action, such as `disabled` or `pressed`.
 - Pass menu icons by name (`iconName`). Icons created in an event handler don't work.
 - When you add a ref to a trigger button, keep the existing one: `[ownRef, attributes.ref]`. The menu is positioned with it.
 - Wrap related menu buttons in a `MenuGroup` to switch between open menus on hover.

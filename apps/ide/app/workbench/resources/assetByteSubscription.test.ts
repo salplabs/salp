@@ -23,8 +23,8 @@ function fixture() {
     reads,
     received,
     unsubscribe,
-    emit: (revision: number, content?: Uint8Array, path = 'RP/asset.bin') => {
-      listener?.({ path, kind: 'unknown', revision, content } satisfies AssetChange)
+    emit: (revision: number, content?: Uint8Array, path = 'RP/asset.bin', isOverlay = false) => {
+      listener?.({ path, kind: 'unknown', revision, content, isOverlay } satisfies AssetChange)
     }
   }
 }
@@ -42,6 +42,16 @@ describe('asset byte subscription', () => {
     f.reads[0]!(new Uint8Array([1]))
     await settleRead()
     expect(f.received).toEqual([[2]])
+    f.unsubscribe()
+  })
+
+  it('leaves out what editors publish, and keeps the read of an earlier change', async () => {
+    const f = fixture()
+    f.emit(1)
+    f.emit(2, new Uint8Array([9]), 'RP/asset.bin', true)
+    f.reads[0]!(new Uint8Array([1]))
+    await settleRead()
+    expect(f.received).toEqual([[1]])
     f.unsubscribe()
   })
 

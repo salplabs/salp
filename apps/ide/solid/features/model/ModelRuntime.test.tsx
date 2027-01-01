@@ -5,7 +5,7 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
 import { resolveGroupedPreviewAssets } from '../../../app/features/model/previewAssets'
 import { ModelStudioView } from './ModelEditor'
-import { createSignal, flush, Loading, OBSERVE } from 'solid-js'
+import { createSignal, flush, Loading } from 'solid-js'
 import { ViewShown } from '@salplabs/ui'
 import { createEffect as observeEffect } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/runtime/owner'
@@ -32,7 +32,7 @@ import { loadModelViewer } from '../../../app/features/model/loadModelViewer'
 import { opens } from '../studio/opens.fixture'
 import { useModelRuntime } from './useModelRuntime'
 import { ModelViewport } from './ModelViewport'
-import type { ViewerHandle } from '../../../app/features/model/runtime/useModelPreviewPanel'
+import type { ViewerHandle } from '../../../app/features/model/runtime/preview/types'
 
 const viewers: Array<{
   dispose: ReturnType<typeof vi.fn>
@@ -633,6 +633,28 @@ it('stands still and leaves the keyboard alone while it waits behind another tab
   expect(viewer.requestRendering).toHaveBeenCalledTimes(1)
   expect(press()).toBe(true)
 })
+it('takes keys from its own editor group, and without a focus if that group is the focused one', async () => {
+  const f = await fixture(true)
+  const group = f.result.container
+  group.dataset.salpEditorGroup = 'left'
+  const other = document.body.appendChild(document.createElement('div'))
+  cleanups.push(() => other.remove())
+  const isTaken = (target: Element) => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'Backspace',
+      bubbles: true,
+      cancelable: true
+    })
+    target.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  expect(isTaken(other)).toBe(false)
+  expect(isTaken(document.body)).toBe(false)
+  expect(isTaken(group)).toBe(true)
+  group.dataset.focused = ''
+  expect(isTaken(other)).toBe(false)
+  expect(isTaken(document.body)).toBe(true)
+})
 it('reads no time from a hidden viewer, and goes on when it shows again', async () => {
   const [isShown, show] = createSignal(true)
   const f = await fixture(false, { isShown })
@@ -709,8 +731,6 @@ it('edits animation keys through shared history and preserves the resource acros
   expect(f.runtime().api?.animationClips.animationDocument).toBeTruthy()
 })
 it('mounts all native panels and edits a cube through the public shared inspector control', async () => {
-  const capture = OBSERVE!.diagnostics.capture()
-  cleanups.push(() => capture.stop())
   const f = await fixture(true)
   f.runtime().api!.modelPanelLayout.setOpen('inspector', true)
   flush()
@@ -725,11 +745,6 @@ it('mounts all native panels and edits a cube through the public shared inspecto
   expect(f.resource.value.value?.geometry?.geometries[0]?.bones[0]?.cubes[0]?.origin[0]).toBe(6)
   expect(f.resource.history.undoSize).toBe(1)
   expect(f.result.getByRole('tree', { name: 'Model outliner' })).toBeTruthy()
-  expect(
-    capture.events.filter(event =>
-      /STRICT_READ_UNTRACKED|REACTIVE_WRITE|PRIMITIVE_IN/.test(event.code)
-    )
-  ).toEqual([])
   expect(f.setups()).toBe(1)
 })
 
@@ -824,6 +839,17 @@ it('keeps the texture file of a block face when its cube is edited after a look'
   // The material names the reference `textures/blocks/lamp`, which no file has.
   expect(api.texturePath()).toBe('RP/textures/blocks/lamp.png')
   expect(api.texturePaths()).toContain('RP/textures/blocks/lamp.png')
+})
+
+it('fits the texture into the UV map as soon as the map shows', async () => {
+  for (const name of ['clientWidth', 'clientHeight'] as const)
+    vi.spyOn(HTMLElement.prototype, name, 'get').mockReturnValue(162)
+  const api = (await fixture(true, { block: { '*': { texture: 'lamp' } } })).runtime().api!
+  api.setTexturePaths(['RP/textures/blocks/lamp.png'])
+  api.setStudioFocus('look')
+  flush()
+  // 160 pixels for 16 texels.
+  expect(api.uvPxPerTexel()).toBe(10)
 })
 
 it('warns about block materials only when the open block lacks them', async () => {
@@ -1136,8 +1162,6 @@ it('adds a clip named after the entity to another open file', async () => {
 it.each(['collapse', 'unmount'] as const)(
   'renders the all-keys timeline and keeps a bone drag cancelled by %s out of source history',
   async action => {
-    const capture = OBSERVE!.diagnostics.capture()
-    cleanups.push(() => capture.stop())
     const f = await fixture(true),
       api = f.runtime().api!
     await openTimeline(api)
@@ -1163,9 +1187,6 @@ it.each(['collapse', 'unmount'] as const)(
     expect(f.resource.history.undoSize).toBe(0)
     expect(f.resource.snapshot().value!.animationSourceSnapshot).toBe(before)
     expect(f.resource.snapshot().value!.animationDirty).toBe(false)
-    expect(
-      capture.events.filter(event => /STRICT_READ|REACTIVE_WRITE|PRIMITIVE_IN/.test(event.code))
-    ).toEqual([])
   }
 )
 

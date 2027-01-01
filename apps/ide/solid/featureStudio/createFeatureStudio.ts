@@ -190,7 +190,7 @@ export function createFeatureStudio(model: FeatureStudioModel) {
       catalog.clear()
       scrolls.clear()
       if (untrack(busy)) restartPending = true
-      else untrack(() => restart(null))
+      else restart(null)
     },
     { defer: true }
   )
@@ -249,19 +249,22 @@ export function createFeatureStudio(model: FeatureStudioModel) {
   function restart(kind: string | null) {
     clearTimeout(searchTimer)
     setDraft(null)
-    update({
-      phase: 'browse',
-      input: '',
-      query: '',
-      narrowed: false,
-      error: null,
-      overwrite: null,
-      discard: null,
-      created: null,
-      returnTo: null,
-      ...(kind ? { kind } : {})
+    const ids = untrack(() => kinds().map(entry => entry.id))
+    setView(view => {
+      Object.assign(view, {
+        phase: 'browse',
+        input: '',
+        query: '',
+        narrowed: false,
+        error: null,
+        overwrite: null,
+        discard: null,
+        created: null,
+        returnTo: null,
+        ...(kind ? { kind } : {})
+      } satisfies Partial<FeatureStudioView>)
+      if (!ids.includes(view.kind)) view.kind = ids[0] ?? 'entity'
     })
-    if (!kinds().some(entry => entry.id === view.kind)) update({ kind: kinds()[0]?.id ?? 'entity' })
   }
 
   const keys = (): BaseListKeys => ({

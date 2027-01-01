@@ -28,7 +28,7 @@ const state: ModelEditActionState = {
 
 describe('Model Studio actions', () => {
   it('keeps the requested group order and removes Orbit', () => {
-    const groups = createModelEditorActions(state, {})
+    const groups = createModelEditorActions(state, () => ({}))
     expect(groups.map(group => group.id)).toEqual([
       'model.structure',
       'model.positioning',
@@ -45,7 +45,9 @@ describe('Model Studio actions', () => {
   })
 
   it('keeps transport actions in the local group for timeline rendering while hiding them from the tab bar', () => {
-    const panel = createModelEditorActions(state, {}).find(group => group.id === 'model.panels')!
+    const panel = createModelEditorActions(state, () => ({})).find(
+      group => group.id === 'model.panels'
+    )!
     const transport = panel.actions.filter(action => action.id.startsWith('model.animate.'))
     expect(transport.map(action => action.id)).toEqual([
       'model.animate.togglePlayback',
@@ -70,7 +72,7 @@ describe('Model Studio actions', () => {
         playingIds: ['idle']
       }
     }
-    const panel = createModelEditorActions(animateState, {}).find(
+    const panel = createModelEditorActions(animateState, () => ({})).find(
       group => group.id === 'model.panels'
     )!
     const stop = panel.actions.find(action => action.id === 'model.animate.stop')!
@@ -79,7 +81,7 @@ describe('Model Studio actions', () => {
   })
 
   it('updates playback labels/icons from state', () => {
-    const groups = createModelEditorActions(state, {})
+    const groups = createModelEditorActions(state, () => ({}))
     const playback = groups
       .find(group => group.id === 'model.panels')!
       .actions.find(action => action.id === 'model.animate.togglePlayback')!
@@ -96,9 +98,9 @@ describe('Model Studio actions', () => {
     expect(resolveActionValue(deleteSelection.disabled, true)).toBe(true)
   })
   it('exposes Perspective as a nested action group', () => {
-    const perspective = createModelEditorActions(state, {
+    const perspective = createModelEditorActions(state, () => ({
       capabilities: { model: { setCameraView: () => {} } }
-    })
+    }))
       .find(group => group.id === 'model.positioning')!
       .actions.find(action => action.id === 'model.camera.view')!
     expect(perspective.run).toBeDefined()
@@ -115,7 +117,7 @@ describe('Model Studio actions', () => {
 
   it('resolves model capabilities when an action runs', () => {
     const pane: EditorPaneHandle = {}
-    const groups = createModelEditorActions(state, pane)
+    const groups = createModelEditorActions(state, () => pane)
     const setTool = vi.fn()
     pane.capabilities = { model: { setTool } }
 
@@ -144,7 +146,7 @@ it('exposes live explicit toggle semantics for model tools, viewport and playbac
     },
     animate: { ...state.animate!, playing: false }
   }
-  const groups = createModelEditorActions(current, {})
+  const groups = createModelEditorActions(current, () => ({}))
   const actions = groups.flatMap(group => group.actions)
   const camera = actions.find(action => action.id === 'model.camera.view')!
   const nested = resolveActionGroups(camera).flatMap(group => group.actions)

@@ -137,7 +137,7 @@ function PopoverLayer(own: {
     // Focus that moved on since then stays where it is.
     const active = document.activeElement
     if (active && active !== document.body && !element.contains(active)) return
-    ;(props.returnFocus?.() ?? trigger())?.focus({ preventScroll: true })
+    untrack(() => props.returnFocus?.() ?? trigger())?.focus({ preventScroll: true })
   }
   /** A press decides itself what it closes, and in Safari it can focus a parent of the trigger. */
   let pressing = false

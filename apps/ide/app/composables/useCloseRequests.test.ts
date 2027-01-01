@@ -42,7 +42,7 @@ it.each(['group', 'all', 'members'] as const)(
       ])
     } else expect(changed).not.toHaveBeenCalled()
     stop()
-    await documents.clear()
+    await documents.disposeActivation()
   }
 )
 

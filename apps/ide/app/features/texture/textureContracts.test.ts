@@ -139,7 +139,10 @@ describe('Texture feature tab ownership', () => {
     )
     expect(settings.every(action => action.run === undefined)).toBe(true)
     const runtime = flattenActionGroups(
-      textureActionAdapter.createGroups({ pane: {} } as never, textureActionAdapter.getState({}))
+      textureActionAdapter.createGroups(
+        { pane: () => ({}) } as never,
+        textureActionAdapter.getState({})
+      )
     )
     expect(runtime.length).toBeGreaterThan(0)
     expect(runtime.every(action => action.requiresEditorFocus)).toBe(true)

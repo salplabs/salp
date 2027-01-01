@@ -19,7 +19,7 @@ function actionsFor(state: ParticleEditorActionState) {
     },
     reload: vi.fn()
   }
-  const groups = createParticleEditorActions(state, pane)
+  const groups = createParticleEditorActions(state, () => pane)
   return { pane, groups, actions: groups.flatMap(group => group.actions) }
 }
 
@@ -77,7 +77,7 @@ describe('Particle Studio actions', () => {
         cameraView: 'perspective',
         texturePath: null
       },
-      pane
+      () => pane
     )
     const toggle = vi.fn()
     pane.panels = { toggle }
