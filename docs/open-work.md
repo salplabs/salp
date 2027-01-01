@@ -17,6 +17,13 @@ Known gaps and ideas. None of this is promised. Remove an entry when it is done.
 - Server panel: show which server version a project is pinned to.
 - Add tests for autocomplete in Dialogue Studio, deleted and binary files in agent reviews, and setting up the debugger.
 
+**Renderer** ([Pyrosome](../packages/pyrosome/README.md))
+
+- Two WebGL2 views at once, one with a large model and one with terrain, need more than 6 ms of GPU time per frame.
+- 50,000 moving particles need more than 4 ms of CPU time per frame on a slow computer.
+- Compare previews with captures from Minecraft. So far we only compare our own pictures.
+- Measure 120 Hz on a real screen, and a real phone. Test losing the device in galleries, item previews and worlds.
+
 **Agent**
 
 - Measure whether a change to the tools helps agents.
