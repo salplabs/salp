@@ -7,28 +7,6 @@ import { ensureNativeProtocol } from './nativeProtocol'
 import type { ServiceClient } from './serviceClient'
 import { createDesktopServiceClient } from './tauriServiceTransport'
 
-type PrewarmedSession = {
-  path: string
-  sessionId: string
-  rootUri: string
-}
-
-async function claimPrewarmedNativeSession(
-  path: string
-): Promise<{ sessionId: string; rootUri: string } | undefined> {
-  try {
-    const matched = await nativeInvoke<PrewarmedSession | null>('take_prewarmed_lsp_session', {
-      path
-    })
-    if (matched && matched.sessionId && matched.rootUri) {
-      return { sessionId: matched.sessionId, rootUri: matched.rootUri }
-    }
-  } catch {
-    // Tests or older hosts without prewarming fall through to normal openSession.
-  }
-  return undefined
-}
-
 type Options = OpenLanguageServerOptions & { projectPath: string }
 
 /** Desktop language session: the native service runs it behind `salp_dispatch`. */
@@ -61,9 +39,11 @@ async function openSession(
   if (useDefaultClient) {
     const [, claimed] = await Promise.all([
       ensureNativeProtocol(['language']),
-      claimPrewarmedNativeSession(options.projectPath)
+      nativeInvoke<{ sessionId: string; rootUri: string } | null>('take_prewarmed_lsp_session', {
+        path: options.projectPath
+      })
     ])
-    existingSession = claimed
+    existingSession = claimed ?? undefined
     // A claimed session belongs to this opening, which has to dispose it.
     if (!claimed) options.signal?.throwIfAborted()
   }

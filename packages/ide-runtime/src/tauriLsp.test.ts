@@ -43,6 +43,21 @@ const calls = (invoke: ReturnType<typeof service>, type: string) =>
   invoke.mock.calls.filter(([envelope]) => envelope.request.type === type)
 
 describe('desktop language session', () => {
+  it('reports failure to claim a prewarmed session instead of opening a second one', async () => {
+    const native = await import('./nativeInvoke')
+    const invoke = vi.spyOn(native, 'nativeInvoke').mockRejectedValue(new Error('Claim failed'))
+    vi.stubGlobal('location', { protocol: 'tauri:' })
+    try {
+      await expect(openTauriLanguageServer({ projectPath: '/workspace' })).rejects.toThrow(
+        'Claim failed'
+      )
+      expect(invoke).toHaveBeenCalledOnce()
+    } finally {
+      invoke.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('awaits native session release and returns a canonical close promise', async () => {
     let finish!: () => void
     const gate = new Promise<void>(resolve => {
