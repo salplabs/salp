@@ -1,6 +1,5 @@
 //! Everything that follows an open project shares one watcher of its files.
 
-use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -18,22 +17,23 @@ use crate::watch::{is_relevant, ProjectWatcher, WatchedPath, Watching};
 type Batches = mpsc::UnboundedReceiver<Vec<WatchedPath>>;
 
 struct Listener {
+    id: usize,
     excluded: Vec<Utf8PathBuf>,
     batches: mpsc::UnboundedSender<Vec<WatchedPath>>,
 }
 
 #[derive(Clone, Default)]
-struct Listeners(Arc<Mutex<BTreeMap<usize, Listener>>>);
+struct Listeners(Arc<Mutex<Vec<Listener>>>);
 
 impl Listeners {
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<usize, Listener>> {
+    fn lock(&self) -> MutexGuard<'_, Vec<Listener>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The folders each listener ignores.
     fn excluded(&self) -> Vec<Vec<Utf8PathBuf>> {
         let listeners = self.lock();
-        listeners.values().map(|one| one.excluded.clone()).collect()
+        listeners.iter().map(|one| one.excluded.clone()).collect()
     }
 }
 
@@ -54,7 +54,7 @@ impl WatchedProject {
             .name("salp-project-watch".into())
             .spawn(move || {
                 while let Ok(paths) = events.next_paths(|| told.excluded()) {
-                    for listener in told.lock().values() {
+                    for listener in told.lock().iter() {
                         let wanted = |changed: &&WatchedPath| {
                             is_relevant(changed.path.as_std_path(), &root, &listener.excluded)
                         };
@@ -88,14 +88,12 @@ impl Follower {
         let (sender, batches) = mpsc::unbounded();
         let id = {
             let mut listeners = project.listeners.lock();
-            let id = listeners.last_key_value().map_or(0, |(last, _)| last + 1);
-            listeners.insert(
+            let id = listeners.last().map_or(0, |last| last.id + 1);
+            listeners.push(Listener {
                 id,
-                Listener {
-                    excluded,
-                    batches: sender,
-                },
-            );
+                excluded,
+                batches: sender,
+            });
             id
         };
         Self {
@@ -107,7 +105,8 @@ impl Follower {
 
     /// Ignore other folders from now on.
     pub(crate) fn exclude(&self, roots: Vec<Utf8PathBuf>) {
-        if let Some(listener) = self.project.listeners.lock().get_mut(&self.id) {
+        let mut listeners = self.project.listeners.lock();
+        if let Some(listener) = listeners.iter_mut().find(|one| one.id == self.id) {
             listener.excluded = roots;
         }
     }
@@ -122,7 +121,10 @@ impl Follower {
 
 impl Drop for Follower {
     fn drop(&mut self) {
-        self.project.listeners.lock().remove(&self.id);
+        self.project
+            .listeners
+            .lock()
+            .retain(|one| one.id != self.id);
     }
 }
 
