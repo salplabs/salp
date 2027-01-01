@@ -34,7 +34,7 @@ export const overlayStyles = {
   popoverBody: 'salp-popover-body min-h-0 overflow-auto',
   tooltipTrigger: 'salp-tooltip-trigger',
   tooltip:
-    'salp-tooltip fixed inset-auto m-0 w-max max-w-[min(20rem,var(--available-width,calc(100vw-1rem)))] rounded-md border border-[var(--salp-border)] bg-[var(--salp-surface)] px-2.5 py-1.5 text-xs font-medium leading-[1.125rem] text-[var(--salp-text)] [font-family:var(--salp-font)] shadow-[var(--salp-shadow-overlay)] motion-safe:animate-[salp-overlay-in_var(--salp-motion-fast)_var(--salp-ease-out)]',
+    'salp-tooltip pointer-events-none fixed inset-auto m-0 w-max max-w-[min(20rem,var(--available-width,calc(100vw-1rem)))] rounded-md border border-[var(--salp-border)] bg-[var(--salp-surface)] px-2.5 py-1.5 text-xs font-medium leading-[1.125rem] text-[var(--salp-text)] [font-family:var(--salp-font)] shadow-[var(--salp-shadow-overlay)] motion-safe:animate-[salp-overlay-in_var(--salp-motion-fast)_var(--salp-ease-out)]',
   tooltipText: 'salp-tooltip-text',
   tooltipShortcuts: 'salp-tooltip-shortcuts ms-2 inline-flex gap-0.5',
   // Menu bars sit in tight chrome, so compact triggers are a little shorter than an xs button.

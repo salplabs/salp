@@ -515,7 +515,7 @@ it('lists what fires the effect, leads back to Model Studio and duplicates a sha
   expect(view.getByText(/^2 entities use this effect/)).toBeTruthy()
   expect(view.getByText('No clip or controller fires it.')).toBeTruthy()
   const user = view.getByRole('button', { name: 'demo:imp' })
-  fireEvent.pointerOver(user, { pointerType: 'mouse' })
+  fireEvent.pointerOver(user, { pointerType: 'mouse', clientX: 8 })
   const hint = await within(document.body).findByRole('tooltip')
   expect(hint.textContent).toBe('RP/entity/imp.json')
   fireEvent.click(user)
