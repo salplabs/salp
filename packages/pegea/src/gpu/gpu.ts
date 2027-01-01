@@ -21,22 +21,20 @@ export let connected: TextGpu | null = null
  * calls it while it starts has nothing left to wait for when the first editor opens.
  */
 export function connectGpu(): Promise<TextGpu | null> {
-  return (shared ??= connect()
-    .catch(error => {
-      console.warn('The DOM draws the code editor, because the GPU did not start.', error)
-      return null
-    })
-    .then(gpu => (connected = gpu)))
+  return (shared ??= connect().catch(error => {
+    console.warn('WebGPU unavailable for the editor.', error)
+    shared = undefined
+    return null
+  }))
 }
 
 async function connect(): Promise<TextGpu | null> {
   const gpu = await connectShared()
-  if (!gpu) return null
-  const { device, format } = gpu
-  void device.lost.then(() => {
+  if (!gpu) {
     shared = undefined
-    connected = null
-  })
+    return null
+  }
+  const { device, format } = gpu
   const { VERTEX, FRAGMENT } = GPUShaderStage
   const layout = device.createBindGroupLayout({
     entries: [
@@ -78,7 +76,11 @@ async function connect(): Promise<TextGpu | null> {
   // While the GPU compiles its programs, this has nothing else to do.
   prepareGlyphs(gpu, atlases)
   const [boxPipeline, glyphPipeline] = await pipelines
-  return { gpu, layout, boxPipeline, glyphPipeline, atlases }
+  void device.lost.then(() => {
+    shared = undefined
+    connected = null
+  })
+  return (connected = { gpu, layout, boxPipeline, glyphPipeline, atlases })
 }
 
 /** The glyphs of the last connection. Fonts that finish loading change them. */
