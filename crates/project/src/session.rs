@@ -909,7 +909,8 @@ impl ProjectBuildHost {
         )
         .await;
         let stats = stats?;
-        if crate::build::partial::collides(&self.inner, &plan)
+        if !crate::build::stamp::still_owned(&self.inner, &plan.checked_outputs)
+            || crate::build::partial::collides(&self.inner, &plan)
             || crate::build::partial::reaches_unloaded(&self.inner, &plan)
             || crate::build::partial::omits(&self.inner, &plan)
             || crate::build::partial::rebundles(&self.inner, &plan)

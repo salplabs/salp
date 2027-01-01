@@ -30,8 +30,7 @@ use super::session::{validate_pack_ownership, BuildHost};
 use super::types::{BuildError, BuildOptions, BuildPipeline, BuildStats};
 use crate::cache::{BuildCache, CachedOutput};
 
-// Older stamps may pair one build's inputs with another build's outputs.
-pub(crate) const STAMP_VERSION: u8 = 8;
+pub(crate) const STAMP_VERSION: u8 = 9;
 /// How much older than the read an input's modification time must be to trust it.
 /// Covers coarse filesystem timestamps (FAT keeps two seconds).
 #[cfg(not(target_arch = "wasm32"))]
@@ -470,6 +469,12 @@ fn outputs_digest(owned: &[(&str, &CachedOutput)]) -> String {
     digest.finish()
 }
 
+/// Preparation reloads ownership after the partial build checked the outputs.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn still_owned(host: &BuildHost, checked: &str) -> bool {
+    outputs_digest(&owned_outputs(&host.cache, &host.targets)) == checked
+}
+
 /// When every output is intact, return the times to confirm after reading.
 async fn outputs_intact(
     fs: &dyn ProjectFs,
@@ -651,7 +656,7 @@ pub(crate) async fn outputs_match(
     targets: &OutputTargets,
     options: &BuildOptions,
     key: &str,
-) -> Option<crate::cache::OutputTimes<CachedOutput>> {
+) -> Option<(String, crate::cache::OutputTimes<CachedOutput>)> {
     let stamp = CacheCatalog::project()
         .build()
         .load_versioned::<BuildStamp>(source_fs, &stamp_name(options), STAMP_VERSION, key)
@@ -662,7 +667,7 @@ pub(crate) async fn outputs_match(
         return None;
     }
     let times = outputs_intact(output_fs, &cache, &owned).await?;
-    Some(times.with_records(&owned))
+    Some((stamp.outputs, times.with_records(&owned)))
 }
 
 #[cfg(test)]

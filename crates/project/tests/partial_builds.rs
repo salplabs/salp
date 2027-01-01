@@ -486,3 +486,64 @@ async fn a_base_saved_during_a_build_reaches_everything_that_extends_it() {
     assert_eq!(during, full);
     assert_eq!(afterwards, full);
 }
+
+#[tokio::test]
+async fn a_partial_build_checks_the_ownership_it_reloads() {
+    struct Interleaved {
+        inner: NativeFs,
+        cleared: tokio::sync::Notify,
+        paused: std::sync::atomic::AtomicBool,
+        resume: tokio::sync::Notify,
+    }
+    impl ProjectFs for Interleaved {
+        salp_fs::delegate_project_fs!(inner; read, write, metadata, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
+        fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
+            Box::pin(async move {
+                self.inner.remove_file(path).await?;
+                if path.ends_with("production_stamp.json")
+                    && !self.paused.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    self.cleared.notify_one();
+                    self.resume.notified().await;
+                }
+                Ok(())
+            })
+        }
+    }
+
+    let dir = entities();
+    let root = dir.path();
+    build(root).await;
+    write(root, EDIT, r#"{"id":"edited"}"#, 90);
+    let fs = Arc::new(Interleaved {
+        inner: NativeFs::new(root),
+        cleared: Default::default(),
+        paused: Default::default(),
+        resume: Default::default(),
+    });
+    let config = parse_project_config(CONFIG).unwrap();
+    let mut session = ProjectBuildHost::open(
+        fs.clone(),
+        Arc::new(NativeFs::new(root)),
+        &config,
+        support::options(),
+    )
+    .await
+    .unwrap();
+    let pipeline = BuiltinPipeline::new();
+    let first = session.build(&pipeline);
+    tokio::pin!(first);
+    tokio::select! {
+        _ = &mut first => panic!("the build never cleared its stamp"),
+        () = fs.cleared.notified() => {}
+    }
+    let other = "BP/entities/other-7.json";
+    write(root, other, r#"{"id":777}"#, 60);
+    build(root).await;
+    assert_eq!(output(root, other)["id"], 777);
+    write(root, other, r#"{"id":7}"#, 120);
+    fs.resume.notify_one();
+    first.await.unwrap();
+    build(root).await;
+    assert_eq!(output(root, other)["id"], 7);
+}

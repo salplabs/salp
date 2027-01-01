@@ -53,6 +53,7 @@ mod native {
     /// A partial build's scope with the records it merges into afterwards.
     pub(crate) struct PartialPlan {
         pub(crate) scope: ColdScope,
+        pub(crate) checked_outputs: String,
         recorded: TrustedSources,
         graph: GraphRecord,
         /// Every source of the project, by its place in `recorded`.
@@ -240,7 +241,7 @@ mod native {
             return None;
         }
         // Outputs it doesn't rebuild must be exactly what the last build left.
-        let observed =
+        let (checked_outputs, observed) =
             stamp::outputs_match(source_fs, output_fs, &targets, options, &stamp_key).await?;
         // Every module that imports a changed one, transitively, builds again.
         let mut dependents = BTreeMap::<&str, Vec<&str>>::new();
@@ -341,6 +342,7 @@ mod native {
             .collect();
         Some((
             PartialPlan {
+                checked_outputs,
                 scope: ColdScope {
                     load,
                     emit,
