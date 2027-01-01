@@ -429,15 +429,22 @@ impl BuildCache {
         }
     }
 
-    /// Replace this mode's file of `publishing`, or remove it once it is empty.
+    /// Bring this mode's file of `publishing` up to date, or remove it once it is
+    /// empty. Other processes note what they publish there as well.
     async fn write_note(&self, fs: &dyn ProjectFs) -> Result<(), salp_cache::CacheError> {
         let store = CacheCatalog::project().build();
         let name = publishing_filename(self.mode);
-        let noted = self.publishing.iter();
-        let noted = noted.filter(|(path, _)| self.noted.contains(*path));
-        let manifests = noted
-            .map(|(path, outputs)| (path.clone(), outputs.clone()))
-            .collect::<BTreeMap<_, _>>();
+        let _lock = lock(fs, &store.path(LOCK)).await;
+        let mut manifests = load_publishing(fs, self.mode).await.unwrap_or_default();
+        for path in &self.noted {
+            let ours = self.publishing.get(path).map_or(&[][..], Vec::as_slice);
+            let outputs = manifests.entry(path.clone()).or_default();
+            outputs.retain(|output| !ours.contains(output));
+            if !self.settled.contains(path) {
+                outputs.extend(ours);
+            }
+        }
+        manifests.retain(|_, outputs| !outputs.is_empty());
         if manifests.is_empty() {
             return Ok(fs.remove_file(&store.path(&name)).await?);
         }
@@ -652,13 +659,12 @@ impl BuildCache {
             self.touched.clear();
             self.inherited.clear();
         }
-        let settled = std::mem::take(&mut self.settled);
-        self.noted.retain(|path| !settled.contains(path));
-        self.publishing.retain(|path, _| self.noted.contains(path));
-        if !settled.is_empty() && self.write_note(fs).await.is_err() {
-            // Try again with the next save.
-            self.settled = settled;
+        // If this fails, the next save tries again.
+        if !self.settled.is_empty() && self.write_note(fs).await.is_ok() {
+            let settled = std::mem::take(&mut self.settled);
+            self.noted.retain(|path| !settled.contains(path));
         }
+        self.publishing.retain(|path, _| self.noted.contains(path));
     }
 
     /// Add what changed to this mode's file, or replace the file once its log
@@ -955,6 +961,30 @@ mod tests {
             ["out", "out/BP/a.json"].map(Utf8PathBuf::from)
         );
         assert_eq!(cache.outputs_under(Utf8Path::new(".")).len(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_save_keeps_what_another_process_noted_meanwhile() {
+        let fs = MemFs::default();
+        let (ours, other) = ("other/BP/manifest.json", "out/BP/manifest.json");
+        let (ours, other) = (Utf8Path::new(ours), Utf8Path::new(other));
+        let mut cache = BuildCache::load(&fs, BuildMode::Production).await;
+        let mut killed = BuildCache::load(&fs, BuildMode::Production).await;
+        let writes = || [(other, b"killed".as_slice())].into_iter();
+        killed.note_publishing(&fs, &fs, writes()).await;
+        drop(killed);
+
+        let writes = || [(ours, b"new".as_slice())].into_iter();
+        cache.note_publishing(&fs, &fs, writes()).await;
+        let noted = BuildCache::load(&fs, BuildMode::Production).await;
+        assert!(noted.owns_bytes(other, b"killed"));
+        assert!(noted.owns_bytes(ours, b"new"));
+
+        let record = (ours.to_owned(), CachedOutput::from_bytes(b"new"));
+        cache.record_published(&[record], &BTreeSet::new());
+        cache.save(&fs).await;
+        let noted = load_publishing(&fs, BuildMode::Production).await.unwrap();
+        assert_eq!(noted.keys().collect::<Vec<_>>(), [other.as_str()]);
     }
 
     #[tokio::test]
