@@ -1,4 +1,5 @@
 import type { EditorDocument } from '../model/document'
+import { startsPair } from '../text/columns'
 import type { Text } from '../text/text'
 
 /** Small enough that taking in one part never delays a frame. */
@@ -64,7 +65,7 @@ export function toBlob(text: Text, ending: LineEnding = '\n'): Blob {
   for (const chunk of text.chunks()) {
     // Blob encodes each part separately, even when a character spans two chunks.
     const part = high + (ending === '\n' ? chunk : chunk.replaceAll('\n', ending))
-    high = (part.charCodeAt(part.length - 1) & 0xfc00) === 0xd800 ? part.slice(-1) : ''
+    high = startsPair(part, part.length - 1) ? part.slice(-1) : ''
     parts.push(high ? part.slice(0, -1) : part)
   }
   if (high) parts.push(high)

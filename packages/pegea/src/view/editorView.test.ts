@@ -93,7 +93,7 @@ describe('another document in the same view', () => {
     const next = modelOf('two')
     view.open(next)
     expect(field.value).toBe('')
-    expect(view.input.composing).toBe(false)
+    expect(view.input.composed).toBeUndefined()
     field.dispatchEvent(new Event('compositionend', { bubbles: true }))
     expect([model.text.toString(), next.text.toString()]).toEqual(['one', 'two'])
     view.dispose()

@@ -304,7 +304,6 @@ describe.each(['WebGPU', 'DOM'])('the field that has the keyboard with %s', rend
     compose('compositionupdate', 'k')
     change(6, 6, 'k', 'insertCompositionText')
     model.document.edit({ changes: [{ from: 6, to: 7, insert: model.text.create('b') }] })
-    expect.soft(view.input.composing).toBe(false)
     expect.soft(view.input.composed).toBeUndefined()
     expect.soft(field.value).toBe('{"a":"b"}')
     compose('compositionupdate', 'か')

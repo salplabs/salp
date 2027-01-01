@@ -21,19 +21,27 @@ export let connected: TextGpu | null = null
  * calls it while it starts has nothing left to wait for when the first editor opens.
  */
 export function connectGpu(): Promise<TextGpu | null> {
-  return (shared ??= connect().catch(error => {
-    console.warn('WebGPU unavailable for the editor.', error)
-    shared = undefined
-    return null
-  }))
+  return (shared ??= connect()
+    .catch(error => {
+      console.warn('The code editor runs without the GPU.', error)
+      return null
+    })
+    .then(gpu => {
+      connected = gpu
+      // The next editor tries again once there is no connection.
+      const release = () => {
+        shared = undefined
+        connected = null
+      }
+      if (gpu) void gpu.gpu.device.lost.then(release)
+      else release()
+      return gpu
+    }))
 }
 
 async function connect(): Promise<TextGpu | null> {
   const gpu = await connectShared()
-  if (!gpu) {
-    shared = undefined
-    return null
-  }
+  if (!gpu) return null
   const { device, format } = gpu
   const { VERTEX, FRAGMENT } = GPUShaderStage
   const layout = device.createBindGroupLayout({
@@ -76,11 +84,7 @@ async function connect(): Promise<TextGpu | null> {
   // While the GPU compiles its programs, this has nothing else to do.
   prepareGlyphs(gpu, atlases)
   const [boxPipeline, glyphPipeline] = await pipelines
-  void device.lost.then(() => {
-    shared = undefined
-    connected = null
-  })
-  return (connected = { gpu, layout, boxPipeline, glyphPipeline, atlases })
+  return { gpu, layout, boxPipeline, glyphPipeline, atlases }
 }
 
 /** The glyphs of the last connection. Fonts that finish loading change them. */

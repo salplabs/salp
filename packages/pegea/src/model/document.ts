@@ -1,6 +1,6 @@
 import { plainText, type Language } from '../language/language'
 import { Text } from '../text/text'
-import { addInverse, invertChanges, sortChanges, type Changes } from './changes'
+import { addInverse, invertChanges, movePast, sortChanges, type Changes } from './changes'
 import { mapSelection, type Selection } from './selection'
 
 /** Typing pauses longer than this start a new undo step. */
@@ -205,25 +205,6 @@ function rebaseSteps(steps: HistoryStep[], outside: Changes): void {
     }
     if (step.selection) step.selection = mapSelection(step.selection, outside)
   }
-}
-
-/** Move two disjoint edits past one another. At a shared insertion point undo goes first. */
-function movePast(changes: Changes, other: Changes, after: boolean): Changes | null {
-  let index = 0,
-    shift = 0
-  const moved = []
-  for (const { from, to, insert } of changes) {
-    for (; index < other.length; index++) {
-      const change = other[index]!
-      if (change.to > from || (!after && from === to && change.from === from)) {
-        if (change.from < to) return null
-        break
-      }
-      shift += change.insert.length - (change.to - change.from)
-    }
-    moved.push({ from: from + shift, to: to + shift, insert })
-  }
-  return moved
 }
 
 function restore(

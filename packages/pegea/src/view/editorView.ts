@@ -1197,7 +1197,7 @@ export class EditorView {
     this.#readBrackets()
     const { widestColumn } = rows
     // The browser owns the row that it edits until the composition ends.
-    if (!this.input.composing || !this.nativeSelection)
+    if (!this.input.composed || !this.nativeSelection)
       rows.update(text, this.plan, this.#textChanged)
     this.#textChanged = false
     if (rows.widestColumn !== widestColumn && !this.#columns) {

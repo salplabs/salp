@@ -1,6 +1,6 @@
-import { moveByCharacter, moveSelection } from '../model/commands'
+import { charBeside, moveByCharacter, moveSelection } from '../model/commands'
 import type { SelectionRange } from '../model/selection'
-import { columnAt, offsetAt } from '../text/columns'
+import { columnAt, offsetAt, startsPair } from '../text/columns'
 import type { EditorView } from './editorView'
 import { LONGEST_WHOLE_LINE } from './row'
 
@@ -18,24 +18,18 @@ export function moveByRows(
   const { text } = model
   const { ranges } = model.selection
   const indent = (line: number, segment: number) => (segment && view.breaksOf(line)?.indent) || 0
-  /** Measure up to the caret, or stop at the offset nearest the requested column. */
+  /** The column at the end of a part of a line, or the offset in it that is nearest to `aim`. */
   const measure = (from: number, to: number, aim?: number) => {
     let column = 0
     while (from < to) {
-      const end = Math.min(to, from + LONGEST_WHOLE_LINE * 2)
-      let part = text.slice(from, end)
-      // Leave both halves of a surrogate pair for the next piece.
-      if (end < to && (part.charCodeAt(part.length - 1) & 0xfc00) === 0xd800)
-        part = part.slice(0, -1)
-      if (aim === undefined || end < to) {
-        const next = columnAt(part, part.length, tabSize, 0, column)
-        if (aim === undefined || next <= aim) {
-          column = next
-          from += part.length
-          continue
-        }
-      }
-      return from + offsetAt(part, aim, tabSize, 0, column)
+      let end = Math.min(to, from + LONGEST_WHOLE_LINE * 2)
+      // Both halves of a pair belong to the next piece.
+      if (end < to && startsPair(charBeside(text, end, -1))) end--
+      const part = text.slice(from, end)
+      const next = columnAt(part, part.length, tabSize, 0, column)
+      if (next > aim!) return from + offsetAt(part, aim!, tabSize, 0, column)
+      column = next
+      from = end
     }
     return aim === undefined ? column : to
   }
