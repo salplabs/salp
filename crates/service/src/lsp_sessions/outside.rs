@@ -186,7 +186,8 @@ impl Plan {
                 // Windows reports the folder of every changed file. Those that
                 // still have their size and time need no reading.
                 let read = text.and_then(|text| sources.saved_text_metadata(&file, &text));
-                if now.modified_ns.is_some() && read == Some(now) {
+                let same = read.is_some_and(|read| read.same_contents(&now));
+                if now.modified_ns.is_some() && same {
                     unchanged.insert(file);
                 }
             }
