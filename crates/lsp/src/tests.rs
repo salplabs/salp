@@ -1124,7 +1124,10 @@ fn typed_references_and_rename_keep_kinds_apart() {
     assert_eq!(changes.len(), 4);
     let closed = changes.keys().filter(|uri| *uri != entity_uri);
     let sources = edit["sources"].as_object().unwrap();
-    assert!(closed.eq(sources.keys()), "{sources:?}");
+    assert_eq!(
+        sources.keys().collect::<BTreeSet<_>>(),
+        closed.collect::<BTreeSet<_>>()
+    );
     assert!(!changes.contains_key("file:///salp/project/BP/items/zombie.json"));
     let client_edits = changes["file:///salp/project/RP/entity/zombie.entity.json"]
         .as_array()
