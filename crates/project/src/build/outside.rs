@@ -70,19 +70,19 @@ pub(crate) async fn observed(host: &BuildHost, read_started_ns: u128) -> Option<
     let mut found = BTreeMap::<&Utf8Path, Found<'_>>::new();
     let mut listed = BTreeSet::new();
     for (entry, observed) in host.capture.script_observations() {
+        let graph = host.capture.script_graph(entry);
+        if let Some(graph) = graph {
+            listed.extend(graph.listed_subfolders());
+        }
         for (path, subtree) in observed {
             if *subtree {
-                // A bundle sees ignored files even inside a pack.
-                if !in_packs(host, path) {
-                    return None;
-                }
                 listed.insert(path);
                 continue;
             }
             if in_packs(host, path) {
                 continue;
             }
-            let here = host.capture.script_graph(entry)?.found(path)?;
+            let here = graph?.found(path)?;
             let known = found.entry(path).or_insert(here);
             // One bundle may read what another only looks for. Any other
             // difference means it changed between the two.
@@ -97,6 +97,10 @@ pub(crate) async fn observed(host: &BuildHost, read_started_ns: u128) -> Option<
     let fs = host.source_fs.as_ref();
     let mut inputs = Vec::with_capacity(found.len() + listed.len());
     for path in listed {
+        // A bundle sees ignored files even inside a pack.
+        if !in_packs(host, path) {
+            return None;
+        }
         let metadata = fs.metadata(path).await.ok()?;
         let modified = metadata.modified_ns?;
         if !metadata.is_dir

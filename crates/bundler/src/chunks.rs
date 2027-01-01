@@ -39,17 +39,25 @@ pub(super) fn dynamic_root(
     }
     Ok(parts.join("/").into())
 }
+
+/// A change anywhere below the root affects the search. For timestamps we
+/// need each subfolder too, since only a file's immediate parent changes.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Listing {
+    pub root: Utf8PathBuf,
+    pub subfolders: std::sync::Arc<[Utf8PathBuf]>,
+}
+
 pub(super) async fn candidates(
     fs: &dyn salp_fs::ProjectFs,
     root: &Utf8Path,
-    observed: &mut Vec<Utf8PathBuf>,
+    observed: &mut Vec<Listing>,
 ) -> Result<BTreeSet<Utf8PathBuf>, BundleError> {
     let mut pending = vec![root.to_owned()];
+    let mut subfolders = Vec::new();
     let mut visited = BTreeSet::new();
     let mut files = BTreeSet::new();
     while let Some(directory) = pending.pop() {
-        // A new file changes only its immediate parent's modification time.
-        observed.push(directory.clone());
         let canonical = match fs.canonicalize(&directory).await {
             Ok(path) => path,
             Err(salp_fs::FsError::NotFound { .. }) => continue,
@@ -69,6 +77,7 @@ pub(super) async fn candidates(
                     entry.name.as_str(),
                     "node_modules" | ".git" | "__salp_chunks"
                 ) {
+                    subfolders.push(entry.path.clone());
                     pending.push(entry.path);
                 }
             } else {
@@ -76,6 +85,10 @@ pub(super) async fn candidates(
             }
         }
     }
+    observed.push(Listing {
+        root: root.to_owned(),
+        subfolders: subfolders.into(),
+    });
     Ok(files)
 }
 pub(super) fn is_script(path: &Utf8Path) -> bool {

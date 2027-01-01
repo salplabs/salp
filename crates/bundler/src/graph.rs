@@ -108,14 +108,21 @@ struct NodeEdges {
     /// Dynamic pattern edges in deterministic order.
     dynamic_edges: Vec<(Arc<str>, Arc<str>)>,
     /// Subtree roots scanned by this node's globs.
-    glob_roots: Vec<Utf8PathBuf>,
+    glob_roots: Vec<chunks::Listing>,
     /// Subtree roots scanned by this node's dynamic imports.
-    dynamic_roots: Vec<Utf8PathBuf>,
+    dynamic_roots: Vec<chunks::Listing>,
     /// Non-config file probes made when resolving this node's dynamic edges.
     dynamic_probes: Vec<Utf8PathBuf>,
 }
 
 impl NodeEdges {
+    fn roots(&self) -> impl Iterator<Item = &Utf8PathBuf> {
+        self.glob_roots
+            .iter()
+            .chain(&self.dynamic_roots)
+            .map(|listing| &listing.root)
+    }
+
     fn all_file_probes(&self) -> impl Iterator<Item = &Utf8PathBuf> {
         self.static_edges
             .iter()
@@ -190,7 +197,7 @@ async fn expand_module_globs(
     raw: &Arc<CompiledModule>,
     external: &BTreeSet<String>,
     ctx: &BundleContext<'_>,
-) -> Result<(Arc<CompiledModule>, Vec<Utf8PathBuf>), BundleError> {
+) -> Result<(Arc<CompiledModule>, Vec<chunks::Listing>), BundleError> {
     if let Some(error) = &raw.glob_error {
         return Err(BundleError::other(format!("{path}: {error}")));
     }
@@ -269,7 +276,7 @@ async fn resolve_dynamic_edges(
 ) -> Result<
     (
         Vec<(Arc<str>, Arc<str>)>,
-        Vec<Utf8PathBuf>,
+        Vec<chunks::Listing>,
         Vec<Utf8PathBuf>,
     ),
     BundleError,
@@ -365,7 +372,7 @@ async fn resolve_dynamic_edges(
         // ProjectFs only exposes a link's final target. An intermediate
         // link anywhere in the project can redirect a listed source.
         if roots.is_empty() {
-            roots.push(Utf8PathBuf::new());
+            roots.push(chunks::Listing::default());
         }
     }
     if !unlisted.is_empty() {
@@ -577,15 +584,28 @@ impl EntryGraph {
         &self.payloads[id].effective
     }
 
+    /// Folders below the observed roots whose listings a stamp must check.
+    pub fn listed_subfolders(&self) -> impl Iterator<Item = &Utf8PathBuf> {
+        let topology = &self.topology;
+        let globs = topology
+            .glob_nodes
+            .iter()
+            .flat_map(move |&id| &topology.edges[id].glob_roots);
+        let dynamic = topology
+            .dynamic_nodes
+            .iter()
+            .flat_map(move |&id| &topology.edges[id].dynamic_roots);
+        globs
+            .chain(dynamic)
+            .flat_map(|listing| listing.subfolders.iter())
+    }
+
     /// Every `(path, subtree)` observation owned by this entry graph.
     pub fn observations(&self) -> BTreeSet<(Utf8PathBuf, bool)> {
         let mut obs = BTreeSet::new();
         for (payload, edges) in self.payloads.iter().zip(&self.topology.edges) {
             obs.insert((Utf8PathBuf::from(payload.path.as_ref()), false));
-            for root in &edges.glob_roots {
-                obs.insert((root.clone(), true));
-            }
-            for root in &edges.dynamic_roots {
+            for root in edges.roots() {
                 obs.insert((root.clone(), true));
             }
         }
@@ -895,7 +915,7 @@ impl EntryGraph {
                 node_edges
                     .glob_roots
                     .iter()
-                    .any(|root| p.starts_with(root) || root.starts_with(p))
+                    .any(|listing| p.starts_with(&listing.root) || listing.root.starts_with(p))
             }) {
                 dirty_glob_nodes.insert(node_id);
             }
@@ -911,7 +931,7 @@ impl EntryGraph {
                 node_edges
                     .dynamic_roots
                     .iter()
-                    .any(|root| p.starts_with(root) || root.starts_with(p))
+                    .any(|listing| p.starts_with(&listing.root) || listing.root.starts_with(p))
             }) {
                 dirty_dynamic_nodes.insert(node_id);
             }
@@ -1424,10 +1444,7 @@ async fn assemble_dfs(
             .await?
         }
     };
-    for root in &entry_built.edges.glob_roots {
-        failed_obs.push((root.clone(), true));
-    }
-    for root in &entry_built.edges.dynamic_roots {
+    for root in entry_built.edges.roots() {
         failed_obs.push((root.clone(), true));
     }
     let entry_targets: Vec<Arc<str>> = entry_built
@@ -1475,10 +1492,7 @@ async fn assemble_dfs(
                 build_node(fs, utf8, None, external, dynamic_imports, resolver, ctx).await?
             }
         };
-        for root in &built.edges.glob_roots {
-            failed_obs.push((root.clone(), true));
-        }
-        for root in &built.edges.dynamic_roots {
+        for root in built.edges.roots() {
             failed_obs.push((root.clone(), true));
         }
         let id = payloads.len();

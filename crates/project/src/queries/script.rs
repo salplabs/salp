@@ -38,6 +38,17 @@ pub(crate) struct ScriptInputs {
     skip_output: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    static SUBTREE_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn overlaps(root: &PathKey, path: &Utf8Path) -> bool {
+    #[cfg(test)]
+    SUBTREE_COMPARISONS.set(SUBTREE_COMPARISONS.get() + 1);
+    path.starts_with(root.as_path()) || root.as_path().starts_with(path)
+}
+
 impl ScriptInputs {
     fn index_observation(&mut self, entry: &PathKey, path: &Utf8Path, subtree: bool) {
         let key = PathKey::from(path);
@@ -251,7 +262,7 @@ impl SourceCapture {
         self.scripts
             .observed_subtrees
             .keys()
-            .any(|root| changed.starts_with(root.as_path()) || root.as_path().starts_with(changed))
+            .any(|root| overlaps(root, changed))
     }
 
     /// Entries whose resolution or candidate enumeration observed a changed path.
@@ -273,7 +284,7 @@ impl SourceCapture {
                 }
             }
             for (root, entries) in &self.scripts.observed_subtrees {
-                if path.starts_with(root.as_path()) || root.as_path().starts_with(path) {
+                if overlaps(root, path) {
                     affected.extend(entries.iter().cloned());
                 }
             }
@@ -851,6 +862,42 @@ mod tests {
             }
             assert!(capture.scripts.outputs.is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn glob_events_compare_only_the_root_of_a_walk() {
+        let fs = salp_fs::MemFs::with_files(
+            (0..64).map(|i| (format!("BP/features/{i}/readme.txt"), "")),
+        );
+        let entry = Utf8Path::new("BP/main.ts");
+        let mut capture = SourceCapture::new();
+        let session = ScriptSession::new(&mut capture);
+        salp_bundler::bundle_with_compiler(
+            &fs,
+            entry,
+            br#"console.log(import.meta.globEager("./features/**/*.ts"));"#,
+            &Default::default(),
+            None,
+            Some(&session),
+        )
+        .await
+        .unwrap();
+        session.finish(entry);
+        drop(session);
+
+        let changes = (0..128)
+            .map(|i| Utf8PathBuf::from(format!("BP/elsewhere/{i}.ts")))
+            .collect::<Vec<_>>();
+        SUBTREE_COMPARISONS.set(0);
+        assert!(changes
+            .iter()
+            .all(|path| !capture.path_affects_script(path)));
+        assert!(capture.script_affected_entries(&changes).is_empty());
+        assert_eq!(SUBTREE_COMPARISONS.get(), 2 * changes.len());
+        assert_eq!(
+            capture.script_affected_entries(&["BP/features/17/new.ts".into()]),
+            BTreeSet::from([entry.into()])
+        );
     }
 
     #[test]
