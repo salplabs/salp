@@ -112,8 +112,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # One job, as waiting for a second of these Macs takes longer than using one twice.
-          - { os: macos-15, asset: darwin-aarch64, products: CLI and desktop }
+          # One job, as waiting for a second of these Macs takes longer than using one twice. Older
+          # and newer images than that of `macos-latest` have few machines, and jobs wait for long.
+          - { os: macos-26, asset: darwin-aarch64, products: CLI and desktop }
           - { os: ubuntu-22.04, asset: linux-x86_64, products: CLI }
           - { os: ubuntu-22.04, asset: linux-x86_64, products: desktop }
           - { os: windows-2022, asset: windows-x86_64, products: CLI }
@@ -217,6 +218,7 @@ jobs:
         include:
           - { os: ubuntu-22.04, asset: linux-x86_64, target: linux-x64 }
           - { os: windows-2022, asset: windows-x86_64, target: win32-x64 }
+          # The oldest system that we support.
           - { os: macos-15, asset: darwin-aarch64, target: darwin-arm64 }
     runs-on: ${{ matrix.os }}
     steps:
