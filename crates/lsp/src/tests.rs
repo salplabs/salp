@@ -154,7 +154,8 @@ fn agent_schema_scratch_documents_preserve_exact_filename_schemas() {
         }));
         let models = server
             .analysis()
-            .json_editor_models(&uri, &[String::new()], false, true);
+            .json_editor_models(&uri, &[String::new()], false, true, None)
+            .models;
         let model = models[0].as_ref().expect("scratch document model");
         assert_eq!(model.file_type.as_deref(), Some(expected), "path={path}");
         assert!(!model.properties.is_empty(), "path={path}");
@@ -198,38 +199,33 @@ fn json_editor_model_exposes_entity_component_catalog_at_components_pointer() {
         "params": { "textDocument": { "uri": uri, "languageId": "json", "version": 1, "text": source } }
     }));
 
-    let model = server
+    let pointer = "/minecraft:entity/components";
+    let single = server
         .analysis()
-        .json_editor_model(uri, "/minecraft:entity/components", true)
-        .unwrap();
-    let properties = model.get("properties").and_then(Value::as_array).unwrap();
+        .json_editor_models(uri, &[pointer.into()], true, false, None);
+    let model = single.models[0].as_ref().unwrap();
     assert!(
-        properties
+        model
+            .properties
             .iter()
-            .any(|property| property.get("name") == Some(&json!("minecraft:health"))),
-        "model={model}"
+            .any(|property| property.name == "minecraft:health"),
+        "model={model:?}"
     );
 
     // Batched models share a request-wide budget while preserving root names and order.
-    let models = server.analysis().json_editor_models(
-        uri,
-        &["".into(), "/minecraft:entity/components".into()],
-        true,
-        false,
-    );
+    let models = server
+        .analysis()
+        .json_editor_models(uri, &["".into(), pointer.into()], true, false, None)
+        .models;
     assert_eq!(models.len(), 2);
-    let batched = serde_json::to_value(models[1].as_ref().unwrap()).unwrap();
-    assert_eq!(batched["pointer"], model["pointer"]);
-    let names = |model: &Value| {
-        model["properties"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|property| property["name"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(names(&batched), names(&model));
-    assert_eq!(batched["truncated"], true);
+    let batched = models[1].as_ref().unwrap();
+    assert_eq!(batched.pointer, model.pointer);
+    assert!(batched
+        .properties
+        .iter()
+        .map(|property| &property.name)
+        .eq(model.properties.iter().map(|property| &property.name)));
+    assert!(batched.truncated);
     assert!(models[0].is_some());
 }
 
@@ -2017,30 +2013,26 @@ fn json_editor_model_exposes_event_references_for_wiring() {
         "jsonrpc": "2.0", "method": "textDocument/didOpen",
         "params": { "textDocument": { "uri": uri, "languageId": "json", "version": 1, "text": source } }
     }));
-    let model = server
-        .analysis()
-        .json_editor_model(
-            uri,
-            "/minecraft:entity/components/minecraft:damage_sensor/triggers/on_damage",
-            false,
-        )
-        .unwrap();
-    let properties = model.get("properties").and_then(Value::as_array).unwrap();
+    let models = server.analysis().json_editor_models(
+        uri,
+        &["/minecraft:entity/components/minecraft:damage_sensor/triggers/on_damage".into()],
+        false,
+        false,
+        None,
+    );
+    let model = models.models[0].as_ref().unwrap();
     let property = |name: &str| {
-        properties
+        model
+            .properties
             .iter()
-            .find(|property| property.get("name") == Some(&json!(name)))
-            .cloned()
+            .find(|property| property.name == name)
+            .unwrap_or_else(|| panic!("model={model:?}"))
     };
-    let event = property("event").unwrap_or_else(|| panic!("model={model}"));
-    assert_eq!(
-        event.get("reference"),
-        Some(&json!({ "kind": "entity", "key": "event", "scope": "document" }))
-    );
-    assert_eq!(
-        property("filters").and_then(|filters| filters.get("reference").cloned()),
-        Some(Value::Null)
-    );
+    let event = property("event").reference.as_ref().unwrap();
+    assert_eq!(event.kind, "entity");
+    assert_eq!(event.key, "event");
+    assert_eq!(event.scope, "document");
+    assert!(property("filters").reference.is_none());
 }
 
 #[cfg(not(target_arch = "wasm32"))]

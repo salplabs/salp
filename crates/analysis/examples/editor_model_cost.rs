@@ -32,14 +32,16 @@ fn main() {
     ] {
         for run in 0..runs {
             let start = Instant::now();
-            let model = analysis.json_editor_model(uri, pointer, recursive).unwrap();
-            let encoded = serde_json::to_vec(&model).unwrap();
+            let models =
+                analysis.json_editor_models(uri, &[pointer.into()], recursive, false, None);
+            let model = models.models[0].as_deref().unwrap();
+            let encoded = serde_json::to_vec(model).unwrap();
             let micros = start.elapsed().as_micros();
             println!(
                 "{}",
                 serde_json::json!({"case": name,"run":run,"elapsedMicros":micros,
-                "bytes":encoded.len(),"properties":model["properties"].as_array().unwrap().len(),
-                "truncated":model.get("truncated").and_then(serde_json::Value::as_bool).unwrap_or(false)})
+                "bytes":encoded.len(),"properties":model.properties.len(),
+                "truncated":model.truncated})
             );
         }
     }

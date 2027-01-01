@@ -204,10 +204,11 @@ pub fn seeded_demo_workspace() -> WorkspaceSnapshot {
 
 /// The JSON editor model at `pointer`, through the typed query API.
 pub fn json_editor_model(server: &Dispatcher, uri: &str, pointer: &str, recursive: bool) -> Value {
-    server
-        .analysis()
-        .json_editor_model(uri, pointer, recursive)
-        .unwrap_or(Value::Null)
+    let answer =
+        server
+            .analysis()
+            .json_editor_models(uri, &[pointer.into()], recursive, false, None);
+    serde_json::to_value(&answer.models[0]).unwrap()
 }
 
 /// Completion items from either response shape (array or `CompletionList`).

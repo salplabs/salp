@@ -2531,7 +2531,14 @@ fn batched_editor_models_can_skip_validation_without_changing_schema_metadata() 
     let load = |skip_validation: Option<bool>| {
         server
             .analysis()
-            .json_editor_models(uri, &["".into()], false, skip_validation.unwrap_or(false))
+            .json_editor_models(
+                uri,
+                &["".into()],
+                false,
+                skip_validation.unwrap_or(false),
+                None,
+            )
+            .models
             .remove(0)
             .map(|model| serde_json::to_value(model.as_ref()).unwrap())
             .unwrap()

@@ -453,19 +453,21 @@ mod minecraft_samples_tests {
             .project_source("behavior_packs/example/items/sword.json")
             .unwrap();
         analysis.open_document(uri.into(), "json".into(), 1, source.to_string(), false);
-        let model = analysis
-            .json_editor_model(uri, "/minecraft:item/components", false)
-            .unwrap();
-        assert_eq!(model["fileType"], "item", "{model}");
+        let pointers = ["/minecraft:item/components".into()];
+        let model = |analysis: &Analysis| {
+            analysis
+                .json_editor_models(uri, &pointers, false, false, None)
+                .models
+                .remove(0)
+                .unwrap()
+        };
+        assert_eq!(model(&analysis).file_type.as_deref(), Some("item"));
         analysis.apply_workspace_file_change(
             "config.json",
             Some(r#"{"name":"sample","packs":{"resourcePack":"behavior_packs/example"}}"#),
             None,
         );
-        let model = analysis
-            .json_editor_model(uri, "/minecraft:item/components", false)
-            .unwrap();
-        assert_eq!(model["fileType"], "clientItem", "{model}");
+        assert_eq!(model(&analysis).file_type.as_deref(), Some("clientItem"));
         let snapshot = analysis.document(uri).unwrap().ensure_analysis_with_db(
             &analysis.bedrock,
             Some(&analysis.db),

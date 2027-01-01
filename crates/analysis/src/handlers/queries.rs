@@ -3,8 +3,7 @@
 use crate::{analysis::Analysis, documents::Language, transformer::TransformerInfo};
 use salp_editor_types::SchemaReferencePlace;
 use salp_json::{TextRange, TransformerArgument, TransformerComment as ParsedTransformerComment};
-use serde_json::Value;
-use std::{ops::Range, sync::Arc};
+use std::ops::Range;
 
 /// Parsed source directives retain byte spans; adapters choose their position encoding.
 #[derive(Debug, Clone)]
@@ -42,28 +41,8 @@ pub struct TranslationMatch {
 }
 
 impl Analysis {
-    /// Schema-backed model for one pointer in the current JSON document overlay.
-    pub fn json_editor_model(&self, uri: &str, pointer: &str, recursive: bool) -> Option<Value> {
-        self.json_editor_models(uri, &[pointer.into()], recursive, false)
-            .pop()
-            .flatten()
-            .map(|model| serde_json::to_value(model.as_ref()).expect("editor model serializes"))
-    }
-
-    /// Compatibility adapter for native callers; hosts schedule the typed prepared job.
+    /// Schema-backed editor models, omitting shapes the client already has.
     pub fn json_editor_models(
-        &self,
-        uri: &str,
-        pointers: &[String],
-        recursive: bool,
-        skip_validation: bool,
-    ) -> Vec<Option<Arc<crate::JsonEditorModel>>> {
-        self.json_editor_models_without(uri, pointers, recursive, skip_validation, None)
-            .models
-    }
-
-    /// The same without the models whose shapes a client has.
-    pub fn json_editor_models_without(
         &self,
         uri: &str,
         pointers: &[String],
