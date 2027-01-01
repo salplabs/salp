@@ -1,10 +1,4 @@
-import {
-  createEditorPanelLayoutState,
-  defineEditorPanels,
-  type EditorPanelActionState,
-  type EditorPanelDescriptor,
-  type EditorPanelLayoutState
-} from '~/workbench/panels/editorPanels'
+import { defineEditorPanels, type EditorPanelDescriptor } from '~/workbench/panels/editorPanels'
 
 const VIEWPORT: EditorPanelDescriptor = {
   id: 'preview',
@@ -76,12 +70,6 @@ export const jigsawPanelDescriptors = (defined: boolean) =>
   defined
     ? JIGSAW_PANEL_DESCRIPTORS
     : JIGSAW_PANEL_DESCRIPTORS.filter(panel => panel.id !== 'parts')
-
-export function voxelStudioPanelState(
-  saved?: Partial<EditorPanelLayoutState> | null
-): EditorPanelActionState {
-  return createEditorPanelLayoutState(VOXEL_STUDIO_PANEL_DESCRIPTORS, saved)
-}
 
 export const VOXEL_STUDIO_PANELS = {
   world: defineEditorPanels(VOXEL_STUDIO_PANEL_DESCRIPTORS, {

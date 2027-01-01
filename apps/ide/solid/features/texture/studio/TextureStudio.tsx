@@ -127,8 +127,6 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
   const [spaceHeld, setSpaceHeld] = createSignal(false)
   let controls: CanvasControls | null = null
   let dialogs: StudioDialogsApi | null = null
-  const panelCache = model.commands.panelCache
-  const restored = panelCache?.load()
   const panelOptions = createMemo(
     () => ({
       canAnimate: studio.canAnimate(),
@@ -142,12 +140,9 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
         before.hasBiomeTint === next.hasBiomeTint
     }
   )
-  const layout = createEditorPanelLayout(
-    () => studioPanelDescriptors(panelOptions()),
-    restored,
-    { cache: panelCache },
-    restored
-  )
+  const layout = createEditorPanelLayout(() => studioPanelDescriptors(panelOptions()), {
+    memory: model.commands.panelMemory
+  })
   createEffect(panelOptions, () => layout.refreshDescriptors(), { defer: true })
   const [isTintKnown, setTintKnown] = createSignal(false)
   const [areModelsKnown, setModelsKnown] = createSignal(false)
@@ -197,7 +192,6 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       selection: !!studio.selection(),
       view: studio.view(),
       tgaView: studio.tgaView.mode(),
-      panels: layout.snapshot(),
       options: panelOptions()
     }),
     state =>
@@ -210,8 +204,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
         hasAnimation: state.options.canAnimate,
         hasTextureSet: state.options.hasTextureSet,
         hasBiomeTint: state.options.hasBiomeTint,
-        tgaView: state.tgaView,
-        panels: state.panels
+        tgaView: state.tgaView
       })
   )
 

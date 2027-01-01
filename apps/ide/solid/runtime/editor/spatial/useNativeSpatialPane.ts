@@ -7,7 +7,7 @@ import {
   untrack
 } from '@solidjs/signals'
 import { createNativePaneOwner } from '../nativePaneOwner'
-import { editorPanelCacheForSession } from '../../../../app/workbench/panels/editorPanelLayoutCache'
+import { rememberEditorPanels } from '../../../../app/workbench/panels/editorPanelLayoutCache'
 import { useIdePrefs } from '../../../../app/composables/useIdePrefs'
 import { VoxelClipboardKey } from '../../../../app/shared/voxelClipboardModel'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
@@ -72,7 +72,7 @@ export function useNativeSpatialPane(
       getSnapshot: () => untrack(snapshot),
       subscribe: lifetime.subscribe,
       commands: {
-        panelCache: editorPanelCacheForSession(session),
+        panelMemory: rememberEditorPanels(session),
         clipboard,
         isCurrent: current,
         persist(patch) {

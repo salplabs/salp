@@ -1,6 +1,7 @@
 import { useToast } from '~/composables/useToast'
 import { useIdePrefs } from '~/composables/useIdePrefs'
 import { createEditorPanelLayout } from '~/workbench/panels/createEditorPanelLayout'
+import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
 import { useFooterHintBinding } from '~/workbench/panels/useFooterHintBinding'
 import { usePreviewResourceBinding } from '~/workbench/resources/usePreviewResourceBinding'
 import { useFeatureTranslations } from '../../../../solid/features/studio/useFeatureTranslations'
@@ -19,13 +20,11 @@ export function featureStateRuntime(
       if (viewState) edit(viewState)
     },
     preview: usePreviewResourceBinding,
-    panels: (descriptors, saved, options) =>
-      createEditorPanelLayout(
-        typeof descriptors === 'function' ? descriptors : () => descriptors,
-        saved,
-        options,
-        saved
-      ),
+    panels: (descriptors, options) =>
+      createEditorPanelLayout(typeof descriptors === 'function' ? descriptors : () => descriptors, {
+        ...options,
+        memory: { load: () => editorPanelsOf(viewState) ?? null, save() {} }
+      }),
     footerHints: useFooterHintBinding,
     expressionVariables: () => {},
     notify: message => useToast().add(message as never),

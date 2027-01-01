@@ -90,16 +90,11 @@ function createModelRuntime(source: ModelPaneModel) {
     viewState: createMemo(() => publication().viewState),
     // The pane saves its last state while its tab is already in the background.
     updateViewState: source.commands.updateViewState,
-    panels: (descriptors, initial, options) => {
-      const view = source.commands.viewState()?.modelView as { layout?: unknown } | undefined
-      const restored = view?.layout ? initial : (source.commands.panelCache?.load() ?? initial)
-      return createEditorPanelLayout(
-        () => descriptors,
-        restored,
-        { ...options, cache: source.commands.panelCache },
-        restored
-      )
-    },
+    panels: (descriptors, options) =>
+      createEditorPanelLayout(() => descriptors, {
+        ...options,
+        memory: source.commands.panelMemory
+      }),
     footerHints: useFooterHintBinding,
     biomeTint: useBiomeTintPreviewState,
     preview: usePreviewResourceBinding

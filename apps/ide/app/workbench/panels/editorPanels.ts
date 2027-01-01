@@ -147,8 +147,6 @@ type EditorPanelSetOptions = {
 
 type EditorPanelSet = {
   readonly descriptors: readonly EditorPanelDescriptor[]
-  /** Complete, normalized layout state (fills defaults for missing/partial caches). */
-  layoutState: (saved?: Partial<EditorPanelLayoutState> | null) => EditorPanelLayoutState
   /** Tab action bar toggles bound to the pane's live panel controller. */
   actionGroup: (
     saved: Partial<EditorPanelLayoutState> | null | undefined,
@@ -167,13 +165,10 @@ export function defineEditorPanels(
   options: EditorPanelSetOptions
 ): EditorPanelSet {
   validateEditorPanels(descriptors)
-  const layoutState = (saved?: Partial<EditorPanelLayoutState> | null) =>
-    createEditorPanelLayoutState(descriptors, saved)
   return {
     descriptors,
-    layoutState,
     actionGroup: (saved, pane) => {
-      const state = layoutState(saved)
+      const state = createEditorPanelLayoutState(descriptors, saved)
       return {
         ...createEditorPanelActionGroup(descriptors, state, {
           namespace: options.namespace,

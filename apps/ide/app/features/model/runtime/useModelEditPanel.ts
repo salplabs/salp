@@ -498,7 +498,6 @@ export function useModelEditPanel(
       texturePath: resolveTextureFilePath(),
       cameraView: cameraView[0](),
       viewport: { ...viewport[0]() },
-      panels: modelPanelLayout.snapshot(),
       animate:
         sidePanelValue2 === 'animate'
           ? {

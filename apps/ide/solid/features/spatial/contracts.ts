@@ -1,4 +1,4 @@
-import type { EditorPanelCachePort } from '../../../app/workbench/panels/editorPanelLayoutCache'
+import type { EditorPanelMemory } from '../../../app/workbench/panels/editorPanelLayoutCache'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import type { EditorPanelLayoutModel } from '../../../app/workbench/panels/createEditorPanelLayout'
 import type { StructurePreviewContext } from '../../../app/features/structure/structureResource'
@@ -31,7 +31,7 @@ export type SpatialPaneModel = {
   getSnapshot(): SpatialProps
   subscribe(listener: () => void): () => void
   commands: {
-    panelCache?: EditorPanelCachePort
+    panelMemory?: EditorPanelMemory
     clipboard: VoxelClipboardStore | null
     isCurrent(): boolean
     persist(patch: Record<string, unknown>): void

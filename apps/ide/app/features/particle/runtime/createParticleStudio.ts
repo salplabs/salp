@@ -124,12 +124,7 @@ export function createParticleStudio(
   /** Known once the parts were read; the panel layout exists before them. */
   const linked = createSignal(false)
   const panelDescriptors = createMemo(() => particlePanelDescriptors(linked[0]()))
-  const layout = features.panels(panelDescriptors, actionState()?.panels ?? null, {
-    onChange: () => {
-      saveSession()
-      scheduleEmitState()
-    }
-  })
+  const layout = features.panels(panelDescriptors)
   const view = createSignal<ParticleView>(isParticleView(stored?.view) ? stored.view : 'recipe')
   const [openSections, setOpenSections] = createStore(particleOpenSections(stored?.sections))
   /** The event whose actions the Events section shows. */
@@ -504,7 +499,6 @@ export function createParticleStudio(
     if (undecided()) return
     emit('stateChange', {
       view: view[0](),
-      panels: layout.snapshot(),
       playing: transport.playing[0](),
       ready: transport.ready(),
       time: transport.time[0](),
@@ -516,16 +510,6 @@ export function createParticleStudio(
       ...patch
     })
     footerHints.invalidate()
-  }
-
-  /** Panel resizes fire on every drag tick; publish at most once per frame. */
-  let pendingFrame: number | null = null
-  function scheduleEmitState() {
-    if (pendingFrame !== null) return
-    pendingFrame = requestAnimationFrame(() => {
-      pendingFrame = null
-      emitState()
-    })
   }
 
   // Each request to test on an entity is a new object, and answers once.
@@ -754,7 +738,6 @@ export function createParticleStudio(
     void untrack(load)
   })
   onCleanup(() => {
-    if (pendingFrame !== null) cancelAnimationFrame(pendingFrame)
     document.dispose()
     saveSession()
   })

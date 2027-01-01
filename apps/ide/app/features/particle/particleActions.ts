@@ -10,7 +10,7 @@ import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 
 export type ParticleEditorActionState = {
   view: ParticleView
-  panels: EditorPanelActionState
+  panels?: EditorPanelActionState
   projection?: 'perspective' | 'orthographic'
   ready?: boolean
   playing: boolean
@@ -20,9 +20,6 @@ export type ParticleEditorActionState = {
   diagnostics?: ParticleDiagnostic[]
   previewSettings?: ParticlePreviewSettings
 }
-
-/** Keep action-bar state complete even while a particle pane is mounting. */
-export const particlePanelLayoutState = PARTICLE_PANELS.layoutState
 
 export function createParticleEditorActions(
   state: ParticleEditorActionState | null,

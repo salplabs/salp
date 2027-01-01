@@ -5,13 +5,12 @@ import type {
   EditorSessionSetup
 } from '~/workbench/editor/editorDefinitions'
 import type { EditorPaneDefinition } from '~/workbench/editor/editorRegistry'
-import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
+import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
 import {
   createRuntimeLocalActionGroups,
   markGroupsRequiresEditorFocus
 } from '~/workbench/editor/localActionSources'
 import '../voxel-studio/studioContracts'
-import { voxelStudioPanelState } from '~/features/voxel-studio/studioPanels'
 import {
   createVoxelStudioActions,
   type VoxelStudioActionState
@@ -60,16 +59,14 @@ function createStructureSession(context: EditorSessionFactoryContext): EditorSes
 
 export const structureActionAdapter: EditorActionAdapter<VoxelStudioActionState> = {
   getState: (viewState, session) => ({
-    panels: voxelStudioPanelState(
-      viewState.panelLayout as Partial<EditorPanelActionState> | undefined
-    ),
+    panels: editorPanelsOf(viewState),
     layer: viewState.selectedLayer === 'secondary' ? 'secondary' : 'primary',
     tool: studioToolOf(viewState),
     editable: session?.tab.kind === 'structure' && session.tab.mode === 'edit',
     inspectOnly: session?.tab.kind === 'structure' && !/\.mcstructure$/i.test(session.tab.path)
   }),
   writeState: (viewState, state) => {
-    Object.assign(viewState, { selectedLayer: state.layer, panelLayout: state.panels })
+    viewState.selectedLayer = state.layer
   },
   createGroups: (context, state) =>
     markGroupsRequiresEditorFocus([

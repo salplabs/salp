@@ -13,8 +13,7 @@ export function modelStateRuntime(viewState?: Record<string, unknown>): ModelRun
     updateViewState: edit => {
       if (viewState) edit(viewState)
     },
-    panels: (descriptors, saved, options) =>
-      createEditorPanelLayout(() => descriptors, saved, options, saved),
+    panels: (descriptors, options) => createEditorPanelLayout(() => descriptors, options),
     footerHints: useFooterHintBinding,
     preview: usePreviewResourceBinding,
     biomeTint: useBiomeTintPreviewState

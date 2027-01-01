@@ -16,7 +16,8 @@ export async function canonicalFeatureFixture<P extends object>(
   source: string,
   propsFor: (source: string) => P,
   initiallyReady = true,
-  parse: (source: string) => unknown = JSON.parse
+  parse: (source: string) => unknown = JSON.parse,
+  opened: Partial<EditorSession> = {}
 ) {
   let saved = source
   const resource = createDocumentResource<unknown>({
@@ -36,7 +37,8 @@ export async function canonicalFeatureFixture<P extends object>(
       resources: [resource],
       viewState,
       snapshotViewState: () => viewState,
-      updateViewState: (edit: (draft: Record<string, unknown>) => void) => edit(viewState)
+      updateViewState: (edit: (draft: Record<string, unknown>) => void) => edit(viewState),
+      ...opened
     } as unknown as EditorSession | null
     const session = createSignal(selectedSession)
     const selectSession = (next: EditorSession | null) => {
@@ -58,9 +60,9 @@ export async function canonicalFeatureFixture<P extends object>(
         : null
     })
     const props = createMemo(() => ({
-      ...propsFor(resource.source.value),
       actionState: context() && chrome[0]()?.panels?.snapshot?.(),
-      onStateChange: (...args: unknown[]) => events.push(args)
+      onStateChange: (...args: unknown[]) => events.push(args),
+      ...propsFor(resource.source.value)
     }))
     const adapter = useCanonicalFeaturePane(
       {

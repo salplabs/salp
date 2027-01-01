@@ -11,7 +11,7 @@ import {
   snapshot as commandSnapshot
 } from 'solid-js'
 import { ViewShown } from '@salplabs/ui'
-import { type EditorPanelCommands } from '@salplabs/ui/editor-panel-model'
+import type { EditorPanelCommands } from '@salplabs/ui/editor-panel-model'
 import { createEditorPanelLayout } from '../../../app/workbench/panels/createEditorPanelLayout'
 import {
   jigsawPanelDescriptors,
@@ -67,20 +67,13 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     setPreferences(draft => {
       draft.layer = value
     })
-  const restored = saved.panelLayout ?? model.commands.panelCache?.load()
   const [defined, setDefined] = createSignal(true)
   const descriptors = createMemo(() =>
     isJigsaw ? jigsawPanelDescriptors(defined()) : VOXEL_STUDIO_PANEL_DESCRIPTORS
   )
-  const layout = createEditorPanelLayout(
-    descriptors,
-    restored as never,
-    {
-      cache: model.commands.panelCache,
-      onChange: panelLayout => model.commands.persist({ panelLayout })
-    },
-    restored as never
-  )
+  const layout = createEditorPanelLayout(descriptors, {
+    memory: model.commands.panelMemory
+  })
   // Seed the async graph before construction reads it. Initial async memos are
   // loading, not pending: isPending alone cannot supply their first value.
   // A block texture or definition appearing (saved, or as an unsaved buffer)

@@ -5,7 +5,12 @@ import {
   type EditorPanelDescriptor
 } from '@salplabs/ui/editor-panel-model'
 import { createEditorPanelLayout } from './createEditorPanelLayout'
-import { createEditorPanelLayoutCache, editorPanelWorkspaceKey } from './editorPanelLayoutCache'
+import {
+  createEditorPanelLayoutCache,
+  editorPanelLayoutCache,
+  editorPanelWorkspaceKey,
+  rememberEditorPanels
+} from './editorPanelLayoutCache'
 
 const descriptors: EditorPanelDescriptor[] = [
   {
@@ -32,17 +37,10 @@ const key = (resource = 'BP/test.json', workspace = 'project-one', editor = 'jso
   editor,
   resource
 })
-function controller(
-  cache: ReturnType<typeof createEditorPanelLayoutCache>,
-  resource = key(),
-  restored?: Parameters<typeof createEditorPanelLayout>[3]
-) {
-  const cell = { value: createEditorPanelLayoutState(descriptors) }
-  const port = {
-    load: () => cache.load(resource),
-    save: (state: typeof cell.value) => cache.save(resource, state)
-  }
-  return createEditorPanelLayout(() => descriptors, cell.value, { cache: port }, restored)
+function controller(cache: ReturnType<typeof createEditorPanelLayoutCache>, resource = key()) {
+  return createEditorPanelLayout(() => descriptors, {
+    memory: { load: () => cache.load(resource), save: state => cache.save(resource, state) }
+  })
 }
 
 describe('file-scoped editor panel layouts', () => {
@@ -80,13 +78,23 @@ describe('file-scoped editor panel layouts', () => {
     expect(cache.load(key())!.open.outline).toBe(false)
   })
 
-  it('honors explicit restored session state before the file cache and supports deferred initialization', () => {
-    const cache = createEditorPanelLayoutCache({ storage: storage() })
-    controller(cache).setSize('outline', 350)
-    const restored = controller(cache, key(), { sizes: { outline: 125 } })
-    expect(restored.snapshot().sizes.outline).toBe(125)
-    restored.sync(null)
-    expect(restored.snapshot().sizes.outline).toBe(350)
+  it('opens panels as their tab left them, and in a new tab as the last one of the file did', () => {
+    const open = (viewState: Record<string, unknown>, path = 'BP/test.json') =>
+      createEditorPanelLayout(() => descriptors, {
+        memory: rememberEditorPanels({
+          workspaceKey: 'project:one',
+          tab: { kind: 'json-form', path },
+          viewState,
+          updateViewState: edit => edit(viewState)
+        })
+      })
+    const first = {}
+    open(first).setSize('outline', 125)
+    open({}).setSize('outline', 350)
+    expect(open(first).snapshot().sizes.outline).toBe(125)
+    expect(open({}).snapshot().sizes.outline).toBe(350)
+    expect(open({}, 'BP/other.json').snapshot().sizes.outline).toBe(200)
+    editorPanelLayoutCache().clear()
   })
 
   it('evicts least recently used entries, disables at zero, and clears one workspace or the complete cache', () => {
@@ -150,9 +158,8 @@ describe('file-scoped editor panel layouts', () => {
     const cache = createEditorPanelLayoutCache({ storage: storage() })
     cache.save(key(), createEditorPanelLayoutState(descriptors, { sizes: { settings: 375 } }))
     const available = descriptors.filter(panel => panel.id !== 'settings')
-    const cell = { value: createEditorPanelLayoutState(available) }
-    const layout = createEditorPanelLayout(() => available, cell.value, {
-      cache: { load: () => cache.load(key()), save: state => cache.save(key(), state) }
+    const layout = createEditorPanelLayout(() => available, {
+      memory: { load: () => cache.load(key()), save: state => cache.save(key(), state) }
     })
     layout.setSize('outline', 315)
     expect(controller(cache).snapshot().sizes.settings).toBe(375)

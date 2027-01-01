@@ -133,7 +133,6 @@ describe('editor action adapters', () => {
     const current = session(viewState, 'document', null)
     particleActionAdapter.writeState(viewState, {
       view: 'scenario',
-      panels: {} as never,
       playing: false,
       time: 2,
       cameraView: 'front',
@@ -149,19 +148,11 @@ describe('editor action adapters', () => {
     expect(viewState).not.toHaveProperty('particleActionState')
   })
 
-  it('normalizes the initial particle panel layout before actions render', () => {
-    const viewState: EditorViewState = { view: 'file', panels: null }
+  it('falls back to the Recipe for a view this version does not know', () => {
+    const viewState: EditorViewState = { view: 'file' }
     const state = particleActionAdapter.getState(viewState, session(viewState, 'document', null))
 
-    // A view this version does not know falls back to the Recipe.
     expect(state.view).toBe('recipe')
-    expect(state.panels.open).toEqual({
-      preview: true,
-      parts: true,
-      recipe: true,
-      timeline: true
-    })
-    expect(state.panels.activeMobileTab).toBe('preview')
   })
 
   it('keeps texture action state with texture view preferences', () => {

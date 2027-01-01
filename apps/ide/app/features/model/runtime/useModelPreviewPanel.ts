@@ -418,7 +418,7 @@ async function readJson(context: ModelPreviewContext, path: string): Promise<unk
 export function useModelPreviewPanel(
   props: ModelPreviewPanelProps,
   emit: import('./runtime').Emit<ModelPreviewPanelEmits>,
-  runtime: ModelRuntime
+  runtime: Omit<ModelRuntime, 'panels'>
 ) {
   const owner = getOwner()
   const moduleLifetime = new AbortController()

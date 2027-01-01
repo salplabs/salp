@@ -83,7 +83,7 @@ describe('editor panel controller', () => {
     const transitions = vi.fn()
     const persisted = vi.fn()
     const layout = scope.run(() =>
-      createEditorPanelLayout(() => panels, undefined, {
+      createEditorPanelLayout(() => panels, {
         onTransition: transitions,
         onChange: persisted
       })
@@ -140,7 +140,7 @@ describe('editor panel controller', () => {
     const scope = createLifetime()
     const completed = vi.fn()
     const layout = scope.run(() =>
-      createEditorPanelLayout(() => panels, undefined, { onResizeEnd: completed })
+      createEditorPanelLayout(() => panels, { onResizeEnd: completed })
     )
     layout.notifyResizeEnd()
     expect(completed).toHaveBeenCalledOnce()
@@ -177,8 +177,10 @@ describe('editor panel controller', () => {
     const definitions = createSignal(panels.filter(panel => panel.id !== 'timeline'))
     const layout = scope.run(() =>
       createEditorPanelLayout(definitions[0], {
-        sizes: { timeline: 375 },
-        open: { timeline: true, animate: true, texture: false }
+        restore: () => ({
+          sizes: { timeline: 375 },
+          open: { timeline: true, animate: true, texture: false }
+        })
       })
     )!
     definitions[1](() => panels)

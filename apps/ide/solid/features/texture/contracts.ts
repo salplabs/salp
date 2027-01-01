@@ -1,4 +1,4 @@
-import type { EditorPanelCachePort } from '../../../app/workbench/panels/editorPanelLayoutCache'
+import type { EditorPanelMemory } from '../../../app/workbench/panels/editorPanelLayoutCache'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import type { EditorPanelLayoutModel } from '../../../app/workbench/panels/createEditorPanelLayout'
 import type {
@@ -33,7 +33,7 @@ export type TexturePaneModel = {
   getSnapshot(): { props: ImageEditPanelProps }
   subscribe(listener: () => void): () => void
   commands: {
-    panelCache?: EditorPanelCachePort
+    panelMemory?: EditorPanelMemory
     resource(): TextureResource | TextureSetResource | undefined
     viewState(): Readonly<Record<string, unknown>> | null | undefined
     updateViewState(edit: (draft: Record<string, unknown>) => void): void

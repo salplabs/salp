@@ -1,7 +1,7 @@
 import type { EditorActionAdapter } from '~/workbench/editor/editorDefinitions'
 import { markGroupsRequiresEditorFocus } from '~/workbench/editor/localActionSources'
 import { storedActionState } from '~/workbench/editor/editorActionAdapters'
-import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
+import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
 import { textureCreateTargetForPath } from '~/shared/assets/textureCreateTarget'
 import { isBiomeTintAlbedoPath } from '~/features/biome'
 import { createTextureEditorActions, type TextureActionState } from './textureActions'
@@ -27,7 +27,7 @@ export const textureActionAdapter: EditorActionAdapter<TextureActionState> = {
       // Block albedo textures can always simulate a tint, before the studio has looked.
       hasBiomeTint: Boolean(view.hasBiomeTint ?? (blockTexture && isBiomeTintAlbedoPath(path))),
       tgaView: storedTgaView(viewState),
-      panels: view.panelLayout as EditorPanelActionState | undefined
+      panels: editorPanelsOf(viewState)
     }
   },
   writeState: (viewState, state) => {
@@ -41,8 +41,7 @@ export const textureActionAdapter: EditorActionAdapter<TextureActionState> = {
       hasAnimation: state.hasAnimation,
       hasTextureSet: state.hasTextureSet,
       hasBiomeTint: state.hasBiomeTint,
-      tgaView: state.tgaView,
-      panelLayout: state.panels ?? view.panelLayout
+      tgaView: state.tgaView
     }
   },
   createGroups: (context, state) =>

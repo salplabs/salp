@@ -3,7 +3,7 @@ import { EditorDocument } from '@salplabs/pegea/document'
 import { Edits } from '@salplabs/json-source/tape'
 import { DialogueSource, type RowPatch } from './dialogueSource'
 import { type SceneRows } from './dialogueRows'
-import { createSignal, createMemo, onCleanup, deep, untrack } from '@solidjs/signals'
+import { createSignal, createMemo, onCleanup, untrack } from '@solidjs/signals'
 import { requestTranslationFiles } from '@salplabs/ide-runtime/browser'
 import { loadScaffoldCatalog } from '@salplabs/ide-runtime/browser/hub'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
@@ -45,9 +45,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
   const actionState = createMemo(
     () => props.actionState as DialogueEditorActionState | null | undefined
   )
-  const layout = runtime.panels(DIALOGUE_PANEL_DESCRIPTORS, actionState()?.panels ?? null, {
-    onChange: () => emitState()
-  })
+  const layout = runtime.panels(DIALOGUE_PANEL_DESCRIPTORS)
   const sceneQuery = createSignal('')
   const commandTab = createSignal<'open' | 'close'>('open')
   const sourceError = createSignal<string | null>(null)
@@ -240,20 +238,8 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     return tag ? `scene “${tag}”` : `scene ${diagnostic.sceneIndex + 1}`
   }
 
-  function emitState() {
-    untrack(() =>
-      props.onStateChange?.({
-        panels: layout.snapshot(),
-        selectedSceneIndex: selectedSceneIndex[0](),
-        sceneCount: scenes().length,
-        hasSelectedScene: selectedScene() !== null
-      })
-    )
-  }
-
   createEffect(
     () => ({
-      panels: deep(layout.state),
       selectedSceneIndex: selectedSceneIndex[0](),
       sceneCount: scenes().length,
       hasSelectedScene: selectedScene() !== null

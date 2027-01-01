@@ -8,7 +8,7 @@ import type {
 import type { ModelResource } from '../../../app/features/model/modelEditorResource'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import type { EditorPanelLayoutModel } from '../../../app/workbench/panels/createEditorPanelLayout'
-import type { EditorPanelCachePort } from '../../../app/workbench/panels/editorPanelLayoutCache'
+import type { EditorPanelMemory } from '../../../app/workbench/panels/editorPanelLayoutCache'
 
 type ModelPaneEvents = ModelEditPanelEmits & {
   'selection-change': [ModelPreviewSelection | null]
@@ -26,7 +26,7 @@ export type ModelPaneModel = NativeFeatureModel<
     viewState(): Record<string, unknown> | null
     updateViewState(edit: (draft: Record<string, unknown>) => void): void
     emit<K extends keyof ModelPaneEvents>(event: K, ...args: ModelPaneEvents[K]): void
-    panelCache?: EditorPanelCachePort
+    panelMemory?: EditorPanelMemory
     connect(handle: EditorPaneHandle, panels: EditorPanelLayoutModel | undefined): () => void
   }
 >

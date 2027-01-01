@@ -130,12 +130,11 @@ function CoordinateContent(props: { model: CanonicalFeatureModel<ServerCoordinat
       return Reflect.get(input, key)
     }
   })
-  const ports: ModelRuntime = {
+  const ports: Omit<ModelRuntime, 'panels'> = {
     isShown: () => true,
     resource: () => null,
     viewState: feature.runtime.viewState,
     updateViewState: feature.runtime.updateViewState,
-    panels: feature.runtime.panels,
     footerHints: feature.runtime.footerHints,
     preview: feature.runtime.preview,
     biomeTint: useBiomeTintPreviewState
@@ -149,9 +148,7 @@ function CoordinateContent(props: { model: CanonicalFeatureModel<ServerCoordinat
       ports
     )
   )
-  const layout = untrack(() =>
-    feature.runtime.panels(PANELS, feature.runtime.viewState()?.panels as never)
-  )
+  const layout = untrack(() => feature.runtime.panels(PANELS))
   createEffect(data, value =>
     untrack(() => {
       // The data resource is separate from the WebGL viewer's generation owner.

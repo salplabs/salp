@@ -3,23 +3,16 @@ import {
   createRuntimeLocalActionGroups,
   markGroupsRequiresEditorFocus
 } from '~/workbench/editor/localActionSources'
-import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
+import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
-import {
-  createParticleEditorActions,
-  particlePanelLayoutState,
-  type ParticleEditorActionState
-} from './particleActions'
+import { createParticleEditorActions, type ParticleEditorActionState } from './particleActions'
 import { isParticleView } from './particleViews'
 
 export const particleActionAdapter: EditorActionAdapter<ParticleEditorActionState> = {
   getState: viewState => {
-    const panels = particlePanelLayoutState(
-      viewState.panels as Partial<EditorPanelActionState> | null | undefined
-    )
     return {
       view: isParticleView(viewState.view) ? viewState.view : 'recipe',
-      panels,
+      panels: editorPanelsOf(viewState),
       projection: viewState.projection as ParticleEditorActionState['projection'],
       ready: viewState.ready as boolean | undefined,
       playing: Boolean(viewState.playing ?? true),
@@ -33,7 +26,6 @@ export const particleActionAdapter: EditorActionAdapter<ParticleEditorActionStat
   writeState: (viewState, state) => {
     Object.assign(viewState, {
       view: state.view,
-      panels: state.panels,
       playing: state.playing,
       ready: state.ready,
       projection: state.projection,

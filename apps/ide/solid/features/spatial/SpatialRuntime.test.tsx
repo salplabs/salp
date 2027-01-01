@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { WorldPreviewResource } from '../../../app/features/world/worldResource'
 import type { StructureResource } from '../../../app/features/structure/structureResource'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
+import { rememberEditorPanels } from '../../../app/workbench/panels/editorPanelLayoutCache'
 import { createStructureStudioSource } from '../../../app/features/voxel-studio/adapters/structureStudioSourceModel'
 import { createWorldStudioSource } from '../../../app/features/voxel-studio/adapters/worldStudioSourceModel'
 import type { CreateSpatialSource } from '../../../app/features/voxel-studio/adapters/spatialSource'
@@ -152,6 +153,11 @@ function fixture(initialState: Record<string, unknown> = {}) {
     commands: {
       isCurrent: () => true,
       clipboard: null,
+      panelMemory: rememberEditorPanels({
+        tab: props,
+        viewState: saved,
+        updateViewState: edit => edit(saved)
+      }),
       persist: patch => Object.assign(saved, patch),
       openPath() {},
       openSource() {},
@@ -420,9 +426,10 @@ it('settles restored World admission when summary status republishes the same re
     resource,
     context: null,
     worldRenderDistance: 8,
-    viewState: { panelLayout: { activeMobileTab: 'inspector' } }
+    viewState: {}
   }
   const model = worldPane(listeners, () => ({ ...props }))
+  model.commands.panelMemory = { load: () => ({ activeMobileTab: 'inspector' }), save() {} }
   let runtime!: SpatialRuntime
   function Probe() {
     runtime = useSpatialRuntime(model)

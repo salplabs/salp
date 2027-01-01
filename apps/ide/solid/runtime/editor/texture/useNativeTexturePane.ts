@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, getOwner, onCleanup, untrack } from 'solid-js'
 import { createNativePaneOwner } from '../nativePaneOwner'
-import { editorPanelCacheForSession } from '../../../../app/workbench/panels/editorPanelLayoutCache'
+import { rememberEditorPanels } from '../../../../app/workbench/panels/editorPanelLayoutCache'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
 import type { ImageEditPanelProps } from '../../../../app/features/texture/texturePane'
 import type {
@@ -113,7 +113,7 @@ export function useNativeTexturePane(input: NativePaneAdapterInput) {
       getSnapshot: () => snapshot,
       subscribe: lifetime.subscribe,
       commands: {
-        panelCache: editorPanelCacheForSession(session),
+        panelMemory: rememberEditorPanels(session),
         resource,
         viewState: () => session.viewState,
         updateViewState: edit => {

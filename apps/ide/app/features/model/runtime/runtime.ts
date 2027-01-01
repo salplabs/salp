@@ -1,4 +1,4 @@
-import type { EditorPanelDescriptor, EditorPanelLayoutState } from '@salplabs/ui/editor-panel-model'
+import type { EditorPanelDescriptor } from '@salplabs/ui/editor-panel-model'
 import type { BiomeTintPreviewState } from '~/features/biome/model/biomeTintStore'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import type {
@@ -23,7 +23,6 @@ export type ModelRuntime = {
   updateViewState(edit: (draft: Record<string, unknown>) => void): void
   panels(
     descriptors: readonly EditorPanelDescriptor[],
-    initial?: Partial<EditorPanelLayoutState>,
     options?: PanelLayoutOptions
   ): EditorPanelLayoutModel
   footerHints(
