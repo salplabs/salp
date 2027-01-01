@@ -6,9 +6,9 @@ A tag such as `v0.2.0` or `v0.2.0-alpha.1` publishes the CLI, the desktop app an
 
 | File                         | Platform             | Oldest tested system         |
 | ---------------------------- | -------------------- | ---------------------------- |
-| `salp-darwin-aarch64.tar.gz` | macOS, Apple Silicon | macOS 15                     |
+| `salp-darwin-aarch64.tar.gz` | macOS, Apple Silicon | macOS 26                     |
 | `salp-linux-x86_64.tar.gz`   | Linux x64            | Ubuntu 22.04 (glibc 2.35)    |
-| `salp-windows-x86_64.tar.gz` | Windows x64          | Windows 10 22H2, Server 2022 |
+| `salp-windows-x86_64.tar.gz` | Windows x64          | Windows 10 22H2, Server 2025 |
 
 There are no builds for Intel Macs, Linux on ARM, Windows on ARM or musl.
 

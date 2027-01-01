@@ -11,7 +11,7 @@ jobs:
   # Every other job needs this one, so a fork skips the whole release.
   verify-tag:
     if: ${{ !github.event.repository.private && github.repository == 'salplabs/salp' }}
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     outputs:
       data: ${{ steps.data.outputs.commit }}
       web: ${{ steps.web.outputs.web }}
@@ -74,7 +74,7 @@ jobs:
     if: ${{ !github.event.repository.private && github.repository == 'salplabs/salp' }}
     needs: [verify-tag, tested, packages]
     name: Tag salplabs/data
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: Publish Data
     steps:
@@ -100,7 +100,7 @@ jobs:
   publish:
     if: ${{ !github.event.repository.private }}
     needs: [verify-tag, tag-data]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
@@ -162,7 +162,7 @@ jobs:
     needs: publish
     if: ${{ github.repository == 'salplabs/salp' }}
     name: Publish Pegea to npm
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: Publish npm
     permissions:
@@ -187,7 +187,7 @@ jobs:
     if: ${{ github.repository == 'salplabs/salp' }}
     needs: publish
     name: Publish the VS Code extension
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     environment: Publish VS Code
     permissions:
       contents: read
@@ -211,7 +211,7 @@ jobs:
     if: ${{ needs.verify-tag.outputs.web == 'true' && github.repository == 'salplabs/salp' }}
     needs: [verify-tag, publish]
     name: Deploy ${{ matrix.host }}
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:
       name: Deploy Web
@@ -269,7 +269,7 @@ jobs:
       github.repository == 'salplabs/salp' }}
     needs: [verify-tag, publish, web]
     name: Update salplabs/actions
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: Publish Actions
     steps:
