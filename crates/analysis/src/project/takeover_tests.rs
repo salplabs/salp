@@ -112,6 +112,22 @@ impl Editor {
 }
 
 #[test]
+fn sharing_edits_tickets_only_the_paths_changed_since_the_last_batch() {
+    let mut editor = Editor::new(false);
+    let project = editor.analysis.project.as_mut().unwrap();
+    project.note_edit(BASE);
+    project.note_edit(GENERATOR);
+    project.note_edit(BASE);
+    project.share_edits(|| 1);
+    project.share_edits(|| panic!("nothing to share"));
+    project.note_edit(BASE);
+    assert_eq!(project.effective.edits[BASE], u64::MAX);
+    project.share_edits(|| 2);
+    assert_eq!(project.effective.edits[BASE], 2);
+    assert_eq!(project.effective.edits[GENERATOR], 1);
+}
+
+#[test]
 fn changed_outputs_leave_the_project_as_all_outputs_do() {
     let mut seed = 0x2545_f491_u32;
     let mut random = move |bound: usize| {

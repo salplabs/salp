@@ -602,6 +602,7 @@ impl LspSessionState {
                         edited = Some(uri.clone())
                     }
                 }
+                (Some("completionItem/resolve"), _) => {}
                 (Some(method), _)
                     if method.starts_with("textDocument/") && !type_inputs_changed(method) => {}
                 _ => reconcile = true,

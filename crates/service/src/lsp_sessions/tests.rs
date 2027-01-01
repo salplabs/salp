@@ -4316,6 +4316,27 @@ fn shared_overlay_cost() {
 }
 
 #[test]
+fn resolving_a_completion_leaves_shared_documents_alone() {
+    let mut state = test_state();
+    let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+    state.bind_sources(sources.clone(), "editor".into());
+    sources.update_overlays(
+        "editor",
+        std::iter::once((
+            "BP/manifest.json".into(),
+            Some(salp_workspace::SourceContent::Text("{}".into())),
+        )),
+    );
+    state
+        .send_batch(vec![serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "completionItem/resolve",
+            "params": {"label": "format_version"}
+        })])
+        .unwrap();
+    assert!(sources.has_overlays("editor"));
+}
+
+#[test]
 fn shared_overlay_keeps_the_surviving_alias_after_a_single_path_edit() {
     use serde_json::json;
     let first = "file:///Work/Pack/BP/scripts/main.ts";

@@ -258,7 +258,9 @@ struct EffectiveView {
     revision: u64,
     /// The files whose editor text changed, by ticket: `u64::MAX` until builds
     /// can read the change.
-    edits: BTreeMap<String, u64>,
+    edits: BTreeMap<Arc<str>, u64>,
+    /// Paths waiting for the next shared ticket, once each.
+    unshared: Vec<Arc<str>>,
     /// `edits` changed since `outdated` was found.
     edits_changed: bool,
     /// The generation of the store's outputs this view reflects.
@@ -498,7 +500,7 @@ impl Project {
         };
         // Their text may differ from what the outputs held were built from.
         for path in opened {
-            project.effective.edits.entry(path).or_insert(0);
+            project.effective.edits.entry(path.into()).or_insert(0);
         }
         project.effective.edits_changed = true;
         project.effective.relisted = true;
@@ -711,21 +713,24 @@ impl Project {
     /// The workspace now holds the editor text noted so far, so builds that
     /// start later read it.
     pub(crate) fn share_edits(&mut self, ticket: impl Fn() -> u64) {
-        let mut shared = None;
-        for changed in self.effective.edits.values_mut() {
-            if *changed == u64::MAX {
-                *changed = *shared.get_or_insert_with(&ticket);
-            }
+        if self.effective.unshared.is_empty() {
+            return;
+        }
+        let shared = ticket();
+        for path in self.effective.unshared.drain(..) {
+            *self.effective.edits.get_mut(&path).unwrap() = shared;
         }
     }
 
     fn note_edit(&mut self, path: &str) {
-        if let Some(ticket) = self.effective.edits.get_mut(path) {
-            *ticket = u64::MAX;
-        } else {
-            self.effective.edits.insert(path.to_owned(), u64::MAX);
-        }
         self.effective.edits_changed = true;
+        let path = match self.effective.edits.get_key_value(path) {
+            Some((_, &u64::MAX)) => return,
+            Some((held, _)) => Arc::clone(held),
+            None => Arc::from(path),
+        };
+        self.effective.edits.insert(Arc::clone(&path), u64::MAX);
+        self.effective.unshared.push(path);
     }
 
     /// Tell the index whether the project is built. Returns whether that
