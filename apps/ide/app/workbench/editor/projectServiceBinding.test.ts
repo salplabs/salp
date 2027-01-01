@@ -190,6 +190,31 @@ it('formats the focused file on Save but not on Save without Formatting', async 
   }
 })
 
+it('saves the tab Save was pressed in when another tab is opened meanwhile', async () => {
+  const documents = useIdeWorkspace()
+  const { tab } = documents.open({ path: 'first.txt', content: 'first', preview: false })
+  let view!: SalpEditorWorkspaceView
+  const wrapper = mountOwner(() => {
+    view = useSalpEditorWorkspace(
+      { documents, ...workspaceDefaults(), projectResourceServices: null },
+      vi.fn()
+    )
+  })
+  const settled = Promise.withResolvers<void>()
+  view.setGroupRef(0, { getEditor: () => null, flush: () => settled.promise })
+  const save = vi.spyOn(documents.tabHost, 'save').mockResolvedValue(true)
+  try {
+    const saving = view.__exposed.saveActive()
+    documents.open({ path: 'second.txt', content: 'second', preview: false })
+    settled.resolve()
+    await saving
+    expect(save).toHaveBeenCalledExactlyOnceWith(tab.id)
+  } finally {
+    wrapper.unmount()
+    await documents.disposeActivation()
+  }
+})
+
 it('does not redirect a command to another pane while the focused pane has not mounted', async () => {
   const documents = useIdeWorkspace()
   const first = documents.groupStore.getFocusedGroupId()

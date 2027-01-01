@@ -618,10 +618,8 @@ export function useSalpEditorWorkspace(
   }
 
   async function saveActive(options: { format?: boolean } = {}) {
-    const index = focusedGroupIndex()
-    const group = groupRefs[index]
-    await group?.flush?.()
     const activeTab = docs.groupStore.getActiveTab(docs.groupStore.getFocusedGroupId())
+    await groupRefs[focusedGroupIndex()]?.flush?.()
     const initialFile = isSourceDocumentTab(activeTab) ? docs.getByPath(activeTab.path) : null
     if (activeTab && options.format !== false) {
       // A studio settles its own edits before its files show them.
