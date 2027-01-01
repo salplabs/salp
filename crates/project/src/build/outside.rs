@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_bundler::{Found, FoundKind};
-use salp_fs::ProjectFs;
+use salp_fs::{PathKey, PathMapExt, ProjectFs};
 use serde::{Deserialize, Serialize};
 
 use super::session::BuildHost;
@@ -64,9 +64,14 @@ pub(crate) fn in_packs(host: &BuildHost, path: &Utf8Path) -> bool {
     host.exclusions.ignore().is_pack_source_path(path)
 }
 
-/// What the script bundles of `host` found beyond the discovered files,
-/// or `None` when it can't be checked again later.
-pub(crate) async fn observed(host: &BuildHost, read_started_ns: u128) -> Option<Vec<OutsideInput>> {
+/// What the script bundles of `host` found beyond the files `discovered` in the
+/// project, or `None` when it can't be checked again later.
+pub(crate) async fn observed<V: Sync>(
+    host: &BuildHost,
+    discovered: &BTreeMap<PathKey, V>,
+    read_started_ns: u128,
+) -> Option<Vec<OutsideInput>> {
+    let fs = host.source_fs.as_ref();
     let mut found = BTreeMap::<&Utf8Path, Found<'_>>::new();
     let mut listed = BTreeSet::new();
     for (entry, observed) in host.capture.script_observations() {
@@ -81,11 +86,16 @@ pub(crate) async fn observed(host: &BuildHost, read_started_ns: u128) -> Option<
                 listed.insert(path);
                 continue;
             }
-            let here = graph.and_then(|graph| graph.found(path));
-            // A file that appears in a pack is discovered, except when it is a
-            // link to an ignored one. So look at a missing place here as well.
-            if in_packs(host, path) && here.is_none_or(|here| here.kind != FoundKind::Missing) {
-                continue;
+            let mut here = graph.and_then(|graph| graph.found(path));
+            if in_packs(host, path) {
+                here = match here {
+                    // Loaders look for a manifest and its entries on their own.
+                    None if !discovered.contains_path(path) => Some(without_file(fs, path).await),
+                    // A file that appears in a pack is discovered, except when it is a
+                    // link to an ignored one. So look at a missing place here as well.
+                    Some(here) if here.kind == FoundKind::Missing => Some(here),
+                    _ => continue,
+                };
             }
             let here = here?;
             let known = found.entry(path).or_insert(here);
@@ -99,7 +109,6 @@ pub(crate) async fn observed(host: &BuildHost, read_started_ns: u128) -> Option<
             known.read = known.read.or(here.read);
         }
     }
-    let fs = host.source_fs.as_ref();
     let mut inputs = Vec::with_capacity(found.len() + listed.len());
     for path in listed {
         // A bundle sees ignored files even inside a pack.
@@ -127,6 +136,20 @@ pub(crate) async fn observed(host: &BuildHost, read_started_ns: u128) -> Option<
         inputs.push(record(fs, path, found, read_started_ns).await?);
     }
     Some(inputs)
+}
+
+/// A place where discovery found no file: nothing is there, or a folder.
+async fn without_file(fs: &dyn ProjectFs, path: &Utf8Path) -> Found<'static> {
+    let is_dir = fs.metadata(path).await.is_ok_and(|found| found.is_dir);
+    Found {
+        kind: if is_dir {
+            FoundKind::Dir
+        } else {
+            FoundKind::Missing
+        },
+        link: None,
+        read: None,
+    }
 }
 
 /// `recorded` with what a partial build found now, or `None` when the two
