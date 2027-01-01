@@ -343,13 +343,13 @@ async fn dropping_a_scripts_last_import_restores_the_strict_warning() {
     let root = dir.path();
     std::fs::remove_file(root.join("BP/scripts/helper.ts")).unwrap();
     let config = parse_project_config(r#"{"name":"test","packs":{"behaviorPack":"BP","resourcePack":"RP"},"salp":{"build":{"loaders":["json","script"],"finalizers":[]}}}"#).unwrap();
-    let build_strict = || async {
+    let open_strict = || async {
         let fs = Arc::new(NativeFs::new(root));
         let mut session = ProjectBuildHost::open(fs.clone(), fs, &config, support::options())
             .await
             .unwrap();
         session.set_strict(true);
-        session.build(&BuiltinPipeline::new()).await
+        session
     };
     write(
         root,
@@ -362,12 +362,25 @@ async fn dropping_a_scripts_last_import_restores_the_strict_warning() {
         "BP/scripts/main.ts",
         "import '../../RP/shared.ts'; console.log('entry');",
     );
-    build_strict().await.unwrap();
+    let pipeline = BuiltinPipeline::new();
+    let mut session = open_strict().await;
+    session.build(&pipeline).await.unwrap();
     write(root, "BP/scripts/main.ts", "console.log('entry');");
-    assert!(
-        matches!(build_strict().await, Err(salp_project::BuildError::Strict { warnings })
-        if warnings.iter().any(|warning| warning.contains("RP/shared.ts")))
-    );
+    session
+        .apply_changes(&[salp_project::BuildChange::Upsert(
+            "BP/scripts/main.ts".into(),
+        )])
+        .await
+        .unwrap();
+    for result in [
+        open_strict().await.build(&pipeline).await,
+        session.build(&pipeline).await,
+    ] {
+        assert!(
+            matches!(result, Err(salp_project::BuildError::Strict { warnings })
+            if warnings.iter().any(|warning| warning.contains("RP/shared.ts")))
+        );
+    }
 }
 
 #[tokio::test]

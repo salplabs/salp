@@ -521,21 +521,30 @@ impl BuildHost {
                 .flat_map(|set| set.iter().cloned())
                 .collect();
             for source in previous_bundled_sources.difference(&bundled_sources) {
-                if self
-                    .graph
-                    .get(source)
-                    .is_some_and(|node| !node.dependency_only && node.loader != "script")
-                {
-                    let paths = std::iter::once(source.clone())
-                        .chain(self.graph.generated_children(source))
-                        .collect::<Vec<_>>();
-                    for path in paths {
-                        if let Some(node) = self.graph.get_mut(&path) {
-                            node.source_omitted = false;
-                            node.omitted = false;
-                        }
-                        dirty.extend(self.graph.file_id(&path));
+                let Some(node) = self.graph.get(source).filter(|node| !node.dependency_only) else {
+                    continue;
+                };
+                if node.loader == "script" {
+                    // A bundle can hide a warning about a missing script module.
+                    // Check the manifest again when the last importer goes away.
+                    if node.source_omitted {
+                        let stats = self.full_rebuild(pipeline, publication, None).await?;
+                        return Ok(RebuildResult {
+                            stats,
+                            delta: RebuildGraphDelta::default(),
+                        });
                     }
+                    continue;
+                }
+                let paths = std::iter::once(source.clone())
+                    .chain(self.graph.generated_children(source))
+                    .collect::<Vec<_>>();
+                for path in paths {
+                    if let Some(node) = self.graph.get_mut(&path) {
+                        node.source_omitted = false;
+                        node.omitted = false;
+                    }
+                    dirty.extend(self.graph.file_id(&path));
                 }
             }
             for source in &bundled_sources {
