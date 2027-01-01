@@ -537,7 +537,7 @@ impl LspSessionState {
         if covered_stamps.is_empty() {
             return None;
         }
-        let diagnostics = self.server.export_workspace_diagnostics();
+        let diagnostics = self.server.export_workspace_diagnostics()?;
         self.snapshot_persisted = true;
         Some((key, covered_stamps, diagnostics))
     }

@@ -504,8 +504,8 @@ impl Dispatcher {
             .seed_cached_diagnostics(entries, skip_sweep)
     }
 
-    /// Snapshot currently published closed-file diagnostic wire payloads for caching.
-    pub fn export_workspace_diagnostics(&self) -> Vec<(String, String, Vec<u8>)> {
+    /// Only a complete sweep can supply closed-file diagnostics for a startup snapshot.
+    pub fn export_workspace_diagnostics(&self) -> Option<Vec<(String, String, Vec<u8>)>> {
         self.workspace_diagnostics.export_published_diagnostics()
     }
 

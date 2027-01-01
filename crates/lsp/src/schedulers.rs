@@ -1025,6 +1025,8 @@ impl WorkspaceDiagnosticScheduler {
             self.files.get_mut(id).in_flight = None;
             // The next change of the file or the project gets another try.
             let Some(result) = finished.result else {
+                // A failed sweep cannot be persisted or reused on the next edit.
+                self.swept = None;
                 self.files.release(id);
                 continue;
             };
@@ -1095,15 +1097,18 @@ impl WorkspaceDiagnosticScheduler {
 
     /// Export currently published closed-file diagnostics as `(path, uri, wire_json)`
     /// tuples suitable for persisting in `salp_cache::WorkspaceStartupSnapshot`.
-    pub(crate) fn export_published_diagnostics(&self) -> Vec<(String, String, Vec<u8>)> {
-        self.files
-            .ids()
-            .filter_map(|id| {
-                let file = self.files.get(id);
-                let (uri, payload) = file.cached_wire.as_ref()?;
-                Some((self.files.key(id).to_owned(), uri.clone(), payload.clone()))
-            })
-            .collect()
+    pub(crate) fn export_published_diagnostics(&self) -> Option<Vec<(String, String, Vec<u8>)>> {
+        self.swept.as_ref()?;
+        Some(
+            self.files
+                .ids()
+                .filter_map(|id| {
+                    let file = self.files.get(id);
+                    let (uri, payload) = file.cached_wire.as_ref()?;
+                    Some((self.files.key(id).to_owned(), uri.clone(), payload.clone()))
+                })
+                .collect(),
+        )
     }
 
     #[cfg(test)]
@@ -1891,6 +1896,34 @@ mod tests {
             assert!(!scheduler.has_work());
             assert_eq!(scheduler.take_submitted().len(), 1);
         }
+    }
+
+    #[test]
+    fn a_failed_sweep_must_recheck_unchanged_files_before_persistence() {
+        let mut analysis = entity_project();
+        analysis.apply_workspace_file_change("BP/entities/a.json", Some("{"), None);
+        analysis.commit_project();
+        let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.enable_with_workers(1);
+        scheduler.worker = Some(WorkerPool::spawn(
+            "failing",
+            |_| panic!("test"),
+            1,
+            BackgroundWake::default(),
+        ));
+        drain(&mut scheduler, &analysis);
+        assert_eq!(scheduler.take_submitted().len(), 1);
+        assert!(!scheduler.has_work());
+        assert!(!scheduler.is_swept(analysis.sweep_inputs().as_ref()));
+        assert!(scheduler.export_published_diagnostics().is_none());
+
+        scheduler.release_jobs();
+        drain(&mut scheduler, &analysis);
+        assert_eq!(scheduler.take_submitted().len(), 1);
+        assert_eq!(
+            scheduler.export_published_diagnostics().unwrap()[0].0,
+            "BP/entities/a.json"
+        );
     }
 
     #[test]
