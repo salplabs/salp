@@ -169,11 +169,21 @@ export function attachInput(view: EditorView): InputHandler {
     if (typed) view.onTyped?.(typed)
   })
 
-  const applyInput = (change: Change, head = change.from + change.insert.length) =>
-    model.edit({ changes: [change], selection: singleSelection(head), group: 'type' })
+  const applyInput = (change: Change, head = change.from + change.insert.length) => {
+    isReading = true
+    const isApplied = model.edit({
+      changes: [change],
+      selection: singleSelection(head),
+      group: 'type'
+    })
+    isReading = false
+    return isApplied
+  }
 
   /** Takes over what the browser changed in the row that holds its caret. */
-  const readBack = (): Row | undefined => {
+  const readBack = (fromComposition: boolean): Row | undefined => {
+    // The browser can finish an IME update after another editor replaced its text.
+    if (fromComposition && !composed) return undefined
     const selection = getSelection()
     const row = view.rows.holding(selection?.focusNode ?? null)
     if (!selection?.focusNode || !row) return undefined
@@ -197,7 +207,7 @@ export function attachInput(view: EditorView): InputHandler {
 
   /** Takes over what the browser changed in the field. */
   const readField = (field: InputField, fromComposition: boolean) => {
-    // The browser can finish an IME update after another editor replaced its text.
+    // As above, and the field has to show what is there now.
     if (fromComposition && !composed) {
       field.open()
       return field.fill()
@@ -210,9 +220,7 @@ export function attachInput(view: EditorView): InputHandler {
     if (isStale && !composed) insertText(model, insert)
     else {
       const { from, to } = change
-      isReading = true
       if (!applyInput({ from, to, insert: model.text.create(insert) }, caret)) field.invalidate()
-      isReading = false
     }
     if (composed) {
       composed.from = Math.min(composed.from, change.from)
@@ -224,9 +232,9 @@ export function attachInput(view: EditorView): InputHandler {
 
   on('input', event => {
     view.columnGoals = undefined
-    if (field)
-      return readField(field, event.isComposing || event.inputType === 'insertCompositionText')
-    const row = readBack()
+    const fromComposition = event.isComposing || event.inputType === 'insertCompositionText'
+    if (field) return readField(field, fromComposition)
+    const row = readBack(fromComposition)
     if (!composed) view.repairRows(row)
   })
   on('compositionstart', () => {
@@ -243,15 +251,17 @@ export function attachInput(view: EditorView): InputHandler {
   })
   on('compositionupdate', event => (composedLength = event.data.length))
   on('compositionend', event => {
-    if (field) readField(field, true)
-    const row = field ? undefined : readBack()
+    if (field) {
+      readField(field, true)
+      composed = undefined
+      field.invalidate()
+      return view.requestRender()
+    }
+    const row = readBack(true)
     // WebKit drops a row that is empty for a moment, so the text ends up outside of all rows.
-    if (!field && !row && composed)
-      applyInput({ ...composed, insert: model.text.create(event.data) })
+    if (!row && composed) applyInput({ ...composed, insert: model.text.create(event.data) })
     composed = undefined
-    if (!field) return view.repairRows(row)
-    field.invalidate()
-    view.requestRender()
+    view.repairRows(row)
   })
 
   const setFocused = (value: boolean) => {
@@ -358,12 +368,12 @@ export function attachInput(view: EditorView): InputHandler {
       field.offerMenu(event)
     },
     follow(changes) {
-      if (!field || !composed || isReading) return
+      if (!composed || isReading) return
       const from = composed.from
       // Whoever replaces what the IME still changes ends the composition.
       composed = movePast([composed], changes, false)?.[0]
-      if (composed) field.shift(composed.from - from)
-      else field.fill()
+      if (composed) field?.shift(composed.from - from)
+      else field?.fill()
     },
     syncSelection,
     dispose() {
