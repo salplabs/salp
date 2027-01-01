@@ -28,7 +28,8 @@
 //! run queue exactly one more per editor. A saved change queues one for every
 //! editor of the root, because each reads the outputs of its own lane. Once the host has built once, a new edit also
 //! cancels the running prepare, which is superseded anyway; the cold first
-//! build is never cancelled, so continuous typing cannot starve it.
+//! build ignores edits so continuous typing cannot starve it. Closing the
+//! last editor cancels even that first build.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -359,15 +360,11 @@ impl Speculation {
                         let saved = std::mem::take(&mut queue.saved);
                         (owner, saved, artifacts.begin_outputs())
                     };
-                    build.run(&owner, saved, ticket).await;
+                    build.run(&owner, saved, ticket, &queue).await;
                     let Ok(mut state) = queue.lock() else {
                         return;
                     };
                     state.warmed = build.graph == Graph::Warm;
-                    // It closed during the run, which published for it again.
-                    if !state.owners.contains(&owner) {
-                        artifacts.forget_editor(&owner);
-                    }
                 }
             })
         })
@@ -378,6 +375,9 @@ impl Speculation {
         if let Ok(mut queue) = self.queue.lock() {
             queue.owners.remove(owner);
             queue.waiting.retain(|waiting| waiting != owner);
+            if queue.owners.is_empty() {
+                self.cancel.store(true, Ordering::Release);
+            }
         }
     }
 }
@@ -432,7 +432,7 @@ impl SpeculativeBuild {
     /// `false` while it does not read, parse or open, so nothing runs on the
     /// old configuration. A change retires the published outputs, which the
     /// old configuration produced.
-    async fn follow_config(&mut self) -> bool {
+    async fn follow_config(&mut self, queue: &Mutex<Queue>) -> bool {
         let config_path = camino::Utf8Path::new("config.json");
         let source = self
             .sources
@@ -444,14 +444,22 @@ impl SpeculativeBuild {
         {
             return self.config_ready;
         }
-        let previous = std::mem::replace(&mut self.config_source, source);
-        self.config_ready = false;
-        if let Some(config) = previous.and_then(|source| source.shared_text()) {
-            self.artifacts.publish_outputs(
-                self.artifacts.begin_outputs(),
-                salp_source::OutputProvenance::RetiredConfig(config),
-                Vec::new(),
-            );
+        {
+            let Ok(_guard) = queue.lock() else {
+                return false;
+            };
+            if self.cancel.load(Ordering::Acquire) {
+                return false;
+            }
+            let previous = std::mem::replace(&mut self.config_source, source);
+            self.config_ready = false;
+            if let Some(config) = previous.and_then(|source| source.shared_text()) {
+                self.artifacts.publish_outputs(
+                    self.artifacts.begin_outputs(),
+                    salp_source::OutputProvenance::RetiredConfig(config),
+                    Vec::new(),
+                );
+            }
         }
         self.reopen().await
     }
@@ -710,13 +718,16 @@ impl SpeculativeBuild {
 
     /// One speculative prepare of what changed, or of everything the first
     /// time. `ticket` was reserved before any source it reads.
-    async fn run(&mut self, owner: &str, saved: SavedChanges, ticket: u64) {
+    async fn run(&mut self, owner: &str, saved: SavedChanges, ticket: u64, queue: &Mutex<Queue>) {
         if !saved.is_empty() && self.graph == Graph::Failed {
             self.graph = Graph::Cold;
         }
         self.saved.merge(saved);
         salp_std::reset_script_hosts();
-        let mut ready = self.follow_config().await;
+        let mut ready = self.follow_config(queue).await;
+        if self.cancel.load(Ordering::Acquire) {
+            return;
+        }
         // A saved file, such as a plugin, can be what kept it from opening.
         if self.saved.everything
             || self.removed_path_remains().await
@@ -739,7 +750,7 @@ impl SpeculativeBuild {
             Graph::Failed => false,
             Graph::Cold => self.build_saved().await,
         };
-        if !warm {
+        if !warm || self.cancel.load(Ordering::Acquire) {
             return;
         }
         // A saved path that does not read must not block every later run.
@@ -760,9 +771,18 @@ impl SpeculativeBuild {
         let misses_held = |outputs: &salp_source::OutputList| {
             !self.held.is_empty() && outputs.iter().any(|output| output.global)
         };
+        // Close and publish in the same order, without holding the queue
+        // while the build collects its outputs.
+        let publishing = || {
+            queue.lock().ok().filter(|state| {
+                state.owners.contains(owner) && !self.cancel.load(Ordering::Acquire)
+            })
+        };
         if let Some(generation) = self.published_generation(owner) {
             if !misses_held(&self.artifacts.outputs().outputs) {
-                self.artifacts.confirm_outputs(ticket, generation);
+                if let Some(_guard) = publishing() {
+                    self.artifacts.confirm_outputs(ticket, generation);
+                }
             }
             return;
         }
@@ -772,6 +792,9 @@ impl SpeculativeBuild {
         if misses_held(&outputs) {
             return;
         }
+        let Some(_guard) = publishing() else {
+            return;
+        };
         self.artifacts.publish_outputs(
             ticket,
             salp_source::OutputProvenance::Development {
@@ -1471,15 +1494,44 @@ mod tests {
 
     #[tokio::test]
     async fn an_editor_that_closes_during_its_run_leaves_no_outputs() {
-        let project = Project::open(r#"{"own":0}"#).await;
-        project.speculation.request(OWNER).unwrap();
-        let waits = || !project.speculation.queue.lock().unwrap().waiting.is_empty();
-        while waits() {
-            tokio::task::yield_now().await;
+        struct CloseOnRead(Arc<dyn ProjectFs>, Weak<Speculation>);
+        impl ProjectFs for CloseOnRead {
+            salp_fs::delegate_project_fs!(0; read, write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
+
+            fn read_with_metadata<'a>(
+                &'a self,
+                path: &'a Utf8Path,
+            ) -> salp_fs::FsFuture<'a, (Vec<u8>, salp_fs::FsMetadata)> {
+                let session = self.1.upgrade().unwrap();
+                session.forget(OWNER);
+                session.artifacts.forget_editor(OWNER);
+                self.0.read_with_metadata(path)
+            }
         }
-        project.speculation.forget(OWNER);
-        project.artifacts.forget_editor(OWNER);
-        project.settle().await;
+
+        let project = Project::open(r#"{"own":0}"#).await;
+        let session = Arc::downgrade(&project.speculation);
+        project
+            .speculation
+            .actor
+            .call(move |build| {
+                Box::pin(async move {
+                    build.admitted_fs = Arc::new(CloseOnRead(build.admitted_fs.clone(), session));
+                })
+            })
+            .await
+            .unwrap();
+        let config = Utf8Path::new("config.json");
+        let mut bytes = project.fs.read(config).await.unwrap();
+        bytes.push(b'\n');
+        project.fs.write(config, &bytes).await.unwrap();
+        project.sources.invalidate(config);
+        let revision = project.artifacts.output_revision();
+        project.request().await;
+        assert_eq!(project.artifacts.output_revision(), revision);
+        assert!(project.speculation.cancel.load(Ordering::Acquire));
+        assert_eq!(project.full_builds().await, 0);
+        assert!(project.output().is_none());
         project.speculation.request("other").unwrap();
         project.settle().await;
         assert!(matches!(
