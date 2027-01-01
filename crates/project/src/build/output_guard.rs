@@ -9,10 +9,10 @@ use salp_project_config::{OutputTargets, ProjectConfig};
 
 use super::types::BuildError;
 
-/// Refuse outputs that are the project folder, or that a link leads into its
-/// packs or worlds. Folders the config itself puts there, such as `BP/target`,
-/// and links to anywhere else are fine. The filesystem itself refuses links
-/// below an output folder.
+/// Refuse outputs that are the project folder, or that a link leads to its packs
+/// or worlds, into them or above them. Folders the config itself puts there, such
+/// as `BP/target`, and links to anywhere else are fine. The filesystem itself
+/// refuses links below an output folder.
 pub(super) fn check_outputs(
     fs: &dyn ProjectFs,
     config: &ProjectConfig,
@@ -23,8 +23,15 @@ pub(super) fn check_outputs(
     };
     let project = physical(root);
     let mut authored = None;
-    for folder in targets.emit_roots() {
-        let found = physical(&root.join(&folder));
+    let roots = targets.emit_roots();
+    // Minecraft's folder may well hold the whole project. There, only the pack
+    // folders count, and a build leaves those that are links alone.
+    for folder in targets.owned_roots() {
+        let path = root.join(&folder);
+        if !roots.contains(&folder) && path.is_symlink() {
+            continue;
+        }
+        let found = physical(&path);
         let inside = folder.as_std_path();
         let inside = inside.strip_prefix(root).unwrap_or(inside);
         let refused = if found == project {
@@ -39,11 +46,9 @@ pub(super) fn check_outputs(
                     .map(|path| physical(&root.join(path)))
                     .collect::<Vec<_>>()
             });
-            // Minecraft's folder may well hold the whole project.
-            let holds_project = project.starts_with(&found);
             authored
                 .iter()
-                .any(|path| found.starts_with(path) || (path.starts_with(&found) && !holds_project))
+                .any(|path| found.starts_with(path) || path.starts_with(&found))
         };
         if refused {
             return Err(BuildError::Other(format!(

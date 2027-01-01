@@ -600,13 +600,20 @@ async fn withdrawing_a_prepared_addition_does_not_remove_an_unpublished_path() {
 async fn an_output_folder_that_became_a_link_to_the_sources_is_refused() {
     use std::os::unix::fs::symlink;
     let pipeline = BuiltinPipeline::new();
-    for (link, name) in [(".", "project"), ("BP", "pack"), ("worlds/Lobby", "world")] {
+    for (link, name) in [
+        (".", "project"),
+        ("BP", "pack"),
+        ("worlds/Lobby", "world"),
+        // The output of `BP/BP/entity.json` would be `BP/entity.json` itself.
+        ("..", "parent"),
+    ] {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        let root = &dir.path().join("BP");
         let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
         let sources = [
             ("BP/manifest.json", "{}"),
             ("BP/entity.json", r#"{"value":1}"#),
+            ("BP/BP/entity.json", r#"{"value":3}"#),
             ("worlds/Lobby/BP/entity.json", "world"),
         ];
         for (path, text) in sources {
