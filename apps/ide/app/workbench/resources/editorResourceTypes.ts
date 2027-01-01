@@ -210,7 +210,10 @@ export type DocumentResource<T> = Omit<
     flushEdits(): Promise<void>
     flush(): Promise<void>
     load(source: string, resetHistory?: boolean): Promise<boolean>
-    applyExternal(source: string): Promise<'applied' | 'conflict' | 'ignored'>
+    applyExternal(
+      source: string,
+      isCurrent?: () => boolean
+    ): Promise<'applied' | 'conflict' | 'ignored'>
     resolveConflict(useExternal: boolean, expectedRevision?: number): Promise<boolean>
     commit(source: string, options?: DocumentCommitOptions): Promise<boolean>
     commitSource(source: string, options?: DocumentCommitOptions): Promise<boolean>

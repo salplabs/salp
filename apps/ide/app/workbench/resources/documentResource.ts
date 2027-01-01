@@ -599,9 +599,10 @@ function createOwnedDocumentResource<T>(
   }
 
   async function applyExternalNow(
-    sourceValue: string
+    sourceValue: string,
+    isCurrent: () => boolean
   ): Promise<'applied' | 'conflict' | 'ignored'> {
-    if (lifecycle.isDisposed()) return 'ignored'
+    if (lifecycle.isDisposed() || !isCurrent()) return 'ignored'
     if (sourceValue === draft.source.toString()) {
       // A queued decision belongs to this conflict, not a future one.
       if (draft.sourceConflict) conflictGeneration++
@@ -612,7 +613,7 @@ function createOwnedDocumentResource<T>(
     }
     // A program may change a file in several places. What is between them stays where it is.
     const changesOf = document.text.length ? await loadLineChanges() : undefined
-    if (lifecycle.isDisposed()) return 'ignored'
+    if (lifecycle.isDisposed() || !isCurrent()) return 'ignored'
     if (snapshot().dirty) {
       draft.sourceConflict = true
       draft.externalSourceText = sourceValue
@@ -620,10 +621,10 @@ function createOwnedDocumentResource<T>(
       return 'conflict'
     }
     const { revision } = draft
-    if (await loadNow(sourceValue, true, undefined, changesOf)) return 'applied'
+    if (await loadNow(sourceValue, true, isCurrent, changesOf)) return 'applied'
     // Typing got in the way of the new version, so now the two are in conflict.
     if (!lifecycle.isDisposed() && draft.revision !== revision && snapshot().dirty)
-      return applyExternalNow(sourceValue)
+      return applyExternalNow(sourceValue, isCurrent)
     return 'ignored'
   }
 
@@ -884,8 +885,14 @@ function createOwnedDocumentResource<T>(
     return enqueueSource(() => withLoading(() => loadNow(sourceValue, resetHistory)))
   }
 
-  function applyExternal(sourceValue: string): Promise<'applied' | 'conflict' | 'ignored'> {
-    return enqueue(() => withLoading(() => applyExternalNow(sourceValue)), 'ignored' as const)
+  function applyExternal(
+    sourceValue: string,
+    isCurrent: () => boolean = () => true
+  ): Promise<'applied' | 'conflict' | 'ignored'> {
+    return enqueue(
+      () => withLoading(() => applyExternalNow(sourceValue, isCurrent)),
+      'ignored' as const
+    )
   }
 
   function resolveConflict(useExternal: boolean, expectedRevision?: number): Promise<boolean> {

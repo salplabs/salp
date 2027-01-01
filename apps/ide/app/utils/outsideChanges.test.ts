@@ -18,8 +18,8 @@ function readers() {
 }
 
 /** Readers with one file open in an editor. */
-async function openFile(source: string) {
-  const text = createDocumentResource<unknown>({ identity: 'BP/a.json', parse: async text => text })
+async function openFile(source: string, parse = async (text: string) => text) {
+  const text = createDocumentResource<unknown>({ identity: 'BP/a.json', parse })
   await text.load(source, true)
   const all = readers()
   all.openText.mockImplementation(path => (path === 'BP/a.json' ? text : undefined))
@@ -102,6 +102,23 @@ describe('changes of other programs', () => {
     await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledTimes(2))
     expect(text.snapshot().source).toBe('second')
     expect(shown).toHaveBeenCalledOnce()
+    text.dispose()
+  })
+
+  it('drops a pending parse when another program restores the original file', async () => {
+    const parse = vi.fn(async (source: string) => source)
+    const { all, text, change } = await openFile('old', parse)
+    let finish!: () => void
+    parse.mockImplementationOnce(source => new Promise(resolve => (finish = () => resolve(source))))
+    change()
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    all.readText.mockResolvedValue('old')
+    change()
+    await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledOnce())
+    finish()
+    await text.flush()
+    expect(text.snapshot().source).toBe('old')
+    expect(text.observedDisk()).toBe('old')
     text.dispose()
   })
 

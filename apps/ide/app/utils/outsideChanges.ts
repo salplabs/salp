@@ -32,15 +32,16 @@ const lastChange = new WeakMap<OpenText, object>()
  * the conflict. A file that is gone keeps its text on screen.
  */
 async function reloadText(text: OpenText, read: () => Promise<string>): Promise<void> {
-  const change = {}
-  lastChange.set(text, change)
+  const isCurrent = () => lastChange.get(text) === isCurrent
+  lastChange.set(text, isCurrent)
   if (hasUnsavedResourceChanges(text)) return
   const known = text.observedDisk()
   const source = await read().catch(() => known)
-  if (lastChange.get(text) !== change || hasUnsavedResourceChanges(text)) return
+  if (!isCurrent() || hasUnsavedResourceChanges(text)) return
   // The editor saved or loaded the file meanwhile, maybe after this read.
   if (text.observedDisk() !== known) return reloadText(text, read)
-  if (source !== null && source !== known) await text.applyExternal(source)
+  if (source !== null && source !== known)
+    await text.applyExternal(source, () => isCurrent() && text.observedDisk() === known)
 }
 
 /** Let everything that shows project files read those again that other programs changed. */
