@@ -244,7 +244,8 @@ impl WorldStores {
 fn structure_block_read_wire(
     read: salp_bedrock_formats::StructureBlockRead,
 ) -> Result<salp_protocol::WorldBlockReadResult, HostError> {
-    let palette = read.palette
+    let palette = read
+        .palette
         .into_iter()
         .map(|block| {
             serde_json::to_value(block)
@@ -383,7 +384,9 @@ pub(crate) async fn handle<H: Host>(
         WorldRequest::ApplyEdits(req) => {
             WorldResponse::EditSummary(preview::apply_world_edits(state, req).await?.into())
         }
-        WorldRequest::ReadBlocks(req) => WorldResponse::BlockRead(preview::read_world_blocks(state, req).await?),
+        WorldRequest::ReadBlocks(req) => {
+            WorldResponse::BlockRead(preview::read_world_blocks(state, req).await?)
+        }
         WorldRequest::SaveSession(req) => WorldResponse::Saved {
             revision: preview::save_world_session(state, req).await?,
         },

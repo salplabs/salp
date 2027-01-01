@@ -856,7 +856,12 @@ impl McStructureDocument {
             .collect::<Result<Vec<_>, _>>()?;
         // The last explicit paste at each cell replaces earlier actors. Keep
         // their original insertion order when the edits are applied below.
-        if !self.entities.values.is_empty() || attachments.iter().flatten().any(|data| !data.entities.is_empty()) {
+        if !self.entities.values.is_empty()
+            || attachments
+                .iter()
+                .flatten()
+                .any(|data| !data.entities.is_empty())
+        {
             let mut replaced = HashSet::new();
             for (edit, data) in edits.iter().zip(&mut attachments).rev() {
                 if edit.layer == StructureLayer::Primary {
@@ -869,7 +874,9 @@ impl McStructureDocument {
             }
             if !replaced.is_empty() {
                 self.entities.values.retain(|entity| {
-                    entity.as_compound().and_then(crate::voxel_data::entity_cell)
+                    entity
+                        .as_compound()
+                        .and_then(crate::voxel_data::entity_cell)
                         .is_none_or(|cell| !replaced.contains(&cell))
                 });
             }

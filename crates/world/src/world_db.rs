@@ -775,7 +775,11 @@ impl WorldDb {
 
     /// The keys of all sub-chunks, in no order, read with `helpers` more threads.
     /// `directory` must be canonical.
-    fn scan_sub_chunk_keys(&self, directory: &Path, helpers: usize) -> Result<Vec<(ChunkKey, bool)>> {
+    fn scan_sub_chunk_keys(
+        &self,
+        directory: &Path,
+        helpers: usize,
+    ) -> Result<Vec<(ChunkKey, bool)>> {
         let next = Arc::new(AtomicUsize::new(0));
         let (response, own) = mpsc::channel();
         self.requests
@@ -949,7 +953,9 @@ impl WorldDb {
 fn sub_chunk_index(keys: &[(ChunkKey, bool)]) -> SubChunkIndex {
     let mut index = SubChunkIndex::new();
     for (parsed, mismatch) in keys {
-        let column = index.entry((parsed.dimension, parsed.x, parsed.z)).or_default();
+        let column = index
+            .entry((parsed.dimension, parsed.x, parsed.z))
+            .or_default();
         column.mismatch |= *mismatch;
         column.heights.push(parsed.sub_chunk_index.unwrap());
     }
@@ -1091,8 +1097,20 @@ mod tests {
     fn persistent_index_round_trips_compact_dimension_entries() {
         let directory = tempfile::tempdir().unwrap();
         let mut index = SubChunkIndex::new();
-        index.insert((Dimension::Overworld, -7, 9), Column { heights: vec![-4, 0, 12], mismatch: false });
-        index.insert((Dimension::Custom(17), 3, -2), Column { heights: vec![1], mismatch: false });
+        index.insert(
+            (Dimension::Overworld, -7, 9),
+            Column {
+                heights: vec![-4, 0, 12],
+                mismatch: false,
+            },
+        );
+        index.insert(
+            (Dimension::Custom(17), 3, -2),
+            Column {
+                heights: vec![1],
+                mismatch: false,
+            },
+        );
         write_persistent_index(directory.path(), 42, &index).unwrap();
         assert_eq!(
             read_persistent_index(directory.path(), 42).unwrap(),
@@ -1447,8 +1465,15 @@ mod file_tests {
         expected.sort();
         let database = WorldDb::open_unlocked(&path).unwrap();
         for helpers in [0, 1, 7] {
-            let mut keys: Vec<_> = database.scan_sub_chunk_keys(&path, helpers).unwrap().into_iter()
-                .map(|(key, _)| ChunkKey::build(key.x, key.z, key.dimension, key.tag, key.sub_chunk_index).unwrap()).collect();
+            let mut keys: Vec<_> = database
+                .scan_sub_chunk_keys(&path, helpers)
+                .unwrap()
+                .into_iter()
+                .map(|(key, _)| {
+                    ChunkKey::build(key.x, key.z, key.dimension, key.tag, key.sub_chunk_index)
+                        .unwrap()
+                })
+                .collect();
             keys.sort();
             assert_eq!(keys, expected);
         }

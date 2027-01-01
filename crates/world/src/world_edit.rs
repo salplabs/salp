@@ -343,7 +343,11 @@ fn prepare_edits_with_interning<const INTERN_BATCHES: bool>(
                     }
                 };
                 if let Some(data) = &edit.voxel_data {
-                    if set_secondary(&mut sub, lx * 256 + lz * 16 + ly, data.secondary_block.as_deref())? {
+                    if set_secondary(
+                        &mut sub,
+                        lx * 256 + lz * 16 + ly,
+                        data.secondary_block.as_deref(),
+                    )? {
                         changed = true;
                         changed_voxels[lx * 16 + lz] |= 1 << ly;
                     }
@@ -403,13 +407,14 @@ fn set_secondary(
     }
     let layer = &mut sub.layers[1];
     let index = if let Some(block) = block {
-        let entry = WorldPaletteEntry::try_from(block).map_err(|error| WorldEditError::SubChunkEncode {
-            message: error.to_string(),
-        })?;
+        let entry =
+            WorldPaletteEntry::try_from(block).map_err(|error| WorldEditError::SubChunkEncode {
+                message: error.to_string(),
+            })?;
         intern_block(layer, &entry.compound)?
-    } else if let Some(index) = layer.palette.iter().position(|entry| {
-        matches!(entry.get("name"), Some(NbtTag::String(name)) if name == "minecraft:air")
-    }) {
+    } else if let Some(index) = layer.palette.iter().position(
+        |entry| matches!(entry.get("name"), Some(NbtTag::String(name)) if name == "minecraft:air"),
+    ) {
         index as u16
     } else {
         intern_block(layer, &air_palette_entry())?
@@ -512,44 +517,51 @@ pub fn read_blocks(
                 crate::subchunk::check_height(&bytes, sy as i8)?;
                 let sub = SubChunk::decode(&bytes, 2)?;
                 for (depth, layer) in sub.layers.iter().enumerate() {
-                let output = if depth == 0 { &mut indices } else {
-                    if secondary_indices.is_empty() {
-                        secondary_indices.resize(indices.len(), 0);
-                    }
-                    &mut secondary_indices
-                };
-                let mut remap: Vec<Option<u32>> = vec![None; layer.palette.len()];
-                for x in (cx * 16).max(min[0])..=(cx * 16 + 15).min(max[0]) {
-                    for z in (cz * 16).max(min[2])..=(cz * 16 + 15).min(max[2]) {
-                        let base_y = sy * SUBCHUNK_AXIS as i32;
-                        for y in base_y.max(min_y)..=(base_y + SUBCHUNK_AXIS as i32 - 1).min(max_y)
-                        {
-                            let position = (x & 15) * 256 + (z & 15) * 16 + (y & 15);
-                            let local = layer.indices[position as usize] as usize;
-                            let Some(entry) = layer.palette.get(local) else {
-                                continue;
-                            };
-                            let index = match remap[local] {
-                                Some(index) => index,
-                                None => {
-                                    let encoded = salp_bedrock_formats::nbt::write_nbt(entry)
-                                        .map_err(|error| WorldEditError::SubChunkDecode {
-                                            message: error.to_string(),
-                                        })?;
-                                    let index = *interned.entry(encoded).or_insert_with_key(|bytes| {
-                                        let block = read_palette_entry(entry, bytes);
-                                        palette.push(block);
-                                        (palette.len() - 1) as u32
-                                    });
-                                    remap[local] = Some(index);
-                                    index
-                                }
-                            };
-                            let offset = (((x - min[0]) as usize * size_y) + (y - min[1]) as usize)
-                                * size_z
-                                + (z - min[2]) as usize;
-                            output[offset] = index;
+                    let output = if depth == 0 {
+                        &mut indices
+                    } else {
+                        if secondary_indices.is_empty() {
+                            secondary_indices.resize(indices.len(), 0);
                         }
+                        &mut secondary_indices
+                    };
+                    let mut remap: Vec<Option<u32>> = vec![None; layer.palette.len()];
+                    for x in (cx * 16).max(min[0])..=(cx * 16 + 15).min(max[0]) {
+                        for z in (cz * 16).max(min[2])..=(cz * 16 + 15).min(max[2]) {
+                            let base_y = sy * SUBCHUNK_AXIS as i32;
+                            for y in
+                                base_y.max(min_y)..=(base_y + SUBCHUNK_AXIS as i32 - 1).min(max_y)
+                            {
+                                let position = (x & 15) * 256 + (z & 15) * 16 + (y & 15);
+                                let local = layer.indices[position as usize] as usize;
+                                let Some(entry) = layer.palette.get(local) else {
+                                    continue;
+                                };
+                                let index = match remap[local] {
+                                    Some(index) => index,
+                                    None => {
+                                        let encoded = salp_bedrock_formats::nbt::write_nbt(entry)
+                                            .map_err(|error| {
+                                            WorldEditError::SubChunkDecode {
+                                                message: error.to_string(),
+                                            }
+                                        })?;
+                                        let index =
+                                            *interned.entry(encoded).or_insert_with_key(|bytes| {
+                                                let block = read_palette_entry(entry, bytes);
+                                                palette.push(block);
+                                                (palette.len() - 1) as u32
+                                            });
+                                        remap[local] = Some(index);
+                                        index
+                                    }
+                                };
+                                let offset = (((x - min[0]) as usize * size_y)
+                                    + (y - min[1]) as usize)
+                                    * size_z
+                                    + (z - min[2]) as usize;
+                                output[offset] = index;
+                            }
                         }
                     }
                 }
@@ -660,7 +672,11 @@ fn intern_block(
     layer: &mut crate::BlockLayer,
     compound: &NbtCompound,
 ) -> std::result::Result<u16, WorldEditError> {
-    if let Some(index) = layer.palette.iter().position(|entry| same_bytes(entry, compound)) {
+    if let Some(index) = layer
+        .palette
+        .iter()
+        .position(|entry| same_bytes(entry, compound))
+    {
         return Ok(index as u16);
     }
     let wanted = salp_bedrock_formats::nbt::write_nbt(compound).map_err(|error| {
@@ -1158,7 +1174,14 @@ mod tests {
     fn undo_preserves_legacy_wool_and_unknown_tags_after_another_edit_and_save() {
         let temp = tempfile::tempdir().unwrap();
         let db_dir = seed_world(temp.path());
-        let key = crate::ChunkKey::build(3, -4, crate::Dimension::Overworld, ChunkKeyTag::SubChunkPrefix, Some(-1)).unwrap();
+        let key = crate::ChunkKey::build(
+            3,
+            -4,
+            crate::Dimension::Overworld,
+            ChunkKeyTag::SubChunkPrefix,
+            Some(-1),
+        )
+        .unwrap();
         let wool = NbtCompound::from_iter([
             ("name".into(), NbtTag::String("minecraft:wool".into())),
             ("val".into(), NbtTag::Short(14)),
@@ -1167,17 +1190,22 @@ mod tests {
         let mut db = WorldDb::open(&db_dir).unwrap();
         let mut sub = SubChunk::decode(&db.get(&key).unwrap().unwrap(), 2).unwrap();
         sub.layers[0].palette[0] = wool.clone();
-        db.commit_staged_records(&[(key.clone(), sub.encode().unwrap())]).unwrap();
+        db.commit_staged_records(&[(key.clone(), sub.encode().unwrap())])
+            .unwrap();
 
         let pos = [50, -5, -56];
         let before = read_blocks(&mut |key| Ok(db.get(key)?), 0, pos, pos).unwrap();
         let undo: salp_protocol::WorldBlockEditInput = serde_json::from_value(serde_json::json!({
             "x": 50, "y": -5, "z": -56, "block": before.palette[before.indices[0] as usize]
-        })).unwrap();
-        let paint = WorldBlockEdit::new(50, -5, -56).with_block("minecraft:stone", 1, NbtCompound::new());
+        }))
+        .unwrap();
+        let paint =
+            WorldBlockEdit::new(50, -5, -56).with_block("minecraft:stone", 1, NbtCompound::new());
         db.apply_edits(0, &[paint]).unwrap();
-        db.apply_edits(0, &[WorldBlockEdit::try_from(&undo).unwrap()]).unwrap();
-        db.apply_edits(0, &[WorldBlockEdit::new(51, -5, -56).erase()]).unwrap();
+        db.apply_edits(0, &[WorldBlockEdit::try_from(&undo).unwrap()])
+            .unwrap();
+        db.apply_edits(0, &[WorldBlockEdit::new(51, -5, -56).erase()])
+            .unwrap();
         drop(db);
 
         let db = WorldDb::open(&db_dir).unwrap();
@@ -1189,19 +1217,32 @@ mod tests {
     #[test]
     fn moves_the_water_layer_across_columns_and_restores_it_on_undo() {
         let mut records = HashMap::new();
-        let fence = WorldBlockEdit::new(15, 0, 0).with_block("minecraft:oak_fence", 1, NbtCompound::new());
-        let water = WorldBlockEdit::new(15, 0, 0).with_block("minecraft:water", 1, NbtCompound::new());
+        let fence =
+            WorldBlockEdit::new(15, 0, 0).with_block("minecraft:oak_fence", 1, NbtCompound::new());
+        let water =
+            WorldBlockEdit::new(15, 0, 0).with_block("minecraft:water", 1, NbtCompound::new());
         let wet = SubChunk {
             version: 9,
             signed_y: Some(0),
-            layers: [fence, water].into_iter().map(|edit| crate::BlockLayer {
-                indices: vec![0; SUBCHUNK_VOLUME],
-                palette: vec![edit.block.unwrap().compound],
-            }).collect(),
+            layers: [fence, water]
+                .into_iter()
+                .map(|edit| crate::BlockLayer {
+                    indices: vec![0; SUBCHUNK_VOLUME],
+                    palette: vec![edit.block.unwrap().compound],
+                })
+                .collect(),
         };
-        let key = crate::ChunkKey::build(0, 0, crate::Dimension::Overworld, ChunkKeyTag::SubChunkPrefix, Some(0)).unwrap();
+        let key = crate::ChunkKey::build(
+            0,
+            0,
+            crate::Dimension::Overworld,
+            ChunkKeyTag::SubChunkPrefix,
+            Some(0),
+        )
+        .unwrap();
         records.insert(key.clone(), wet.encode().unwrap());
-        let paint = WorldBlockEdit::new(14, 0, 0).with_block("minecraft:stone", 1, NbtCompound::new());
+        let paint =
+            WorldBlockEdit::new(14, 0, 0).with_block("minecraft:stone", 1, NbtCompound::new());
         let painted = prepare_edits(&mut |key| Ok(records.get(key).cloned()), 0, &[paint]).unwrap();
         records.extend(painted.records);
         let after = SubChunk::decode(&records[&key], 2).unwrap();
@@ -1211,24 +1252,44 @@ mod tests {
         let wire = serde_json::to_value(&before).unwrap();
         let secondary = wire["secondaryIndices"][0].as_u64().unwrap() as usize;
         let move_cell = |from, to| {
-            let input: salp_protocol::WorldBlockEditInput = serde_json::from_value(serde_json::json!({
-                "x": to, "y": 0, "z": 0, "block": before.palette[before.indices[0] as usize],
-                "voxelData": { "secondaryBlock": before.palette[secondary] }
-            })).unwrap();
+            let input: salp_protocol::WorldBlockEditInput =
+                serde_json::from_value(serde_json::json!({
+                    "x": to, "y": 0, "z": 0, "block": before.palette[before.indices[0] as usize],
+                    "voxelData": { "secondaryBlock": before.palette[secondary] }
+                }))
+                .unwrap();
             let mut clear = WorldBlockEdit::new(from, 0, 0).erase();
             clear.voxel_data = Some(Default::default());
             [clear, WorldBlockEdit::try_from(&input).unwrap()]
         };
         for (from, to) in [(15, 16), (16, 15)] {
-            let batch = prepare_edits(&mut |key| Ok(records.get(key).cloned()), 0, &move_cell(from, to)).unwrap();
+            let batch = prepare_edits(
+                &mut |key| Ok(records.get(key).cloned()),
+                0,
+                &move_cell(from, to),
+            )
+            .unwrap();
             assert_eq!(batch.summary.voxels_changed, 2);
             records.extend(batch.records);
             for (x, expected) in [(from, "minecraft:air"), (to, "minecraft:water")] {
-                let read = read_blocks(&mut |key| Ok(records.get(key).cloned()), 0, [x, 0, 0], [x, 0, 0]).unwrap();
+                let read = read_blocks(
+                    &mut |key| Ok(records.get(key).cloned()),
+                    0,
+                    [x, 0, 0],
+                    [x, 0, 0],
+                )
+                .unwrap();
                 let wire = serde_json::to_value(&read).unwrap();
                 let index = wire["secondaryIndices"][0].as_u64().unwrap_or_default() as usize;
                 assert_eq!(read.palette[index].name, expected);
-                assert_eq!(read.palette[read.indices[0] as usize].name, if x == from { "minecraft:air" } else { "minecraft:oak_fence" });
+                assert_eq!(
+                    read.palette[read.indices[0] as usize].name,
+                    if x == from {
+                        "minecraft:air"
+                    } else {
+                        "minecraft:oak_fence"
+                    }
+                );
             }
         }
     }
@@ -1237,7 +1298,14 @@ mod tests {
     fn refuses_a_column_with_key_zero_and_header_minus_one_at_either_height() {
         let temp = tempfile::tempdir().unwrap();
         let db_dir = seed_world(temp.path());
-        let key = crate::ChunkKey::build(0, 0, crate::Dimension::Overworld, ChunkKeyTag::SubChunkPrefix, Some(0)).unwrap();
+        let key = crate::ChunkKey::build(
+            0,
+            0,
+            crate::Dimension::Overworld,
+            ChunkKeyTag::SubChunkPrefix,
+            Some(0),
+        )
+        .unwrap();
         let payload = SubChunk {
             version: 9,
             signed_y: Some(-1),
@@ -1245,22 +1313,30 @@ mod tests {
                 indices: vec![0; SUBCHUNK_VOLUME],
                 palette: vec![air_palette_entry()],
             }],
-        }.encode().unwrap();
+        }
+        .encode()
+        .unwrap();
         let mut db = WorldDb::open(&db_dir).unwrap();
-        db.commit_staged_records(&[(key.clone(), payload.clone())]).unwrap();
+        db.commit_staged_records(&[(key.clone(), payload.clone())])
+            .unwrap();
         drop(db);
         let mut db = WorldDb::open(&db_dir).unwrap();
         for y in [0, -16, 16] {
-            let paint = WorldBlockEdit::new(0, y, 0).with_block("minecraft:stone", 1, NbtCompound::new());
+            let paint =
+                WorldBlockEdit::new(0, y, 0).with_block("minecraft:stone", 1, NbtCompound::new());
             assert!(db.apply_edits(0, &[paint]).is_err(), "edited at {y}");
         }
-        let record = crate::RawChunkRecord { key: crate::ChunkKey::parse(&key).unwrap(), payload: payload.clone() };
+        let record = crate::RawChunkRecord {
+            key: crate::ChunkKey::parse(&key).unwrap(),
+            payload: payload.clone(),
+        };
         assert!(crate::decode_chunk_column(0, 0, crate::Dimension::Overworld, &[record]).is_err());
         let get = &mut |k: &[u8]| Ok((k == key).then(|| payload.clone()));
         assert!(read_blocks(get, 0, [0; 3], [0; 3]).is_err());
         assert!(prepare_edits(get, 0, &[WorldBlockEdit::new(0, 0, 0).erase()]).is_err());
         assert_eq!(db.get(&key).unwrap(), Some(payload));
-        db.apply_edits(0, &[WorldBlockEdit::new(50, -5, -56).erase()]).unwrap();
+        db.apply_edits(0, &[WorldBlockEdit::new(50, -5, -56).erase()])
+            .unwrap();
     }
 
     #[test]

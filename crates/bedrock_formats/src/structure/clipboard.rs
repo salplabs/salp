@@ -219,22 +219,40 @@ mod tests {
         let mut document = McStructureDocument::create(
             McStructureSize { x: 128, y: 1, z: 1 },
             McStructureBlock::air(),
-        ).unwrap();
-        let actor = |x: i32, id| NbtCompound::from_iter([
-            ("UniqueID".into(), NbtTag::Long(id)),
-            ("Pos".into(), NbtTag::List(NbtList {
-                element_type: NbtTagType::Int,
-                values: vec![NbtTag::Int(x), NbtTag::Int(0), NbtTag::Int(0)],
-            })),
-        ]);
+        )
+        .unwrap();
+        let actor = |x: i32, id| {
+            NbtCompound::from_iter([
+                ("UniqueID".into(), NbtTag::Long(id)),
+                (
+                    "Pos".into(),
+                    NbtTag::List(NbtList {
+                        element_type: NbtTagType::Int,
+                        values: vec![NbtTag::Int(x), NbtTag::Int(0), NbtTag::Int(0)],
+                    }),
+                ),
+            ])
+        };
         document.entities.element_type = NbtTagType::Compound;
-        document.entities.values = (0..128).map(|x| NbtTag::Compound(actor(x, i64::from(x)))).collect();
-        let mut edits: Vec<_> = (0..64).map(|x| StructureEdit {
-            x, y: 0, z: 0, layer: StructureLayer::Primary, palette_index: 0, block: None,
-            voxel_data: Some(VoxelCellData::default()),
-        }).collect();
+        document.entities.values = (0..128)
+            .map(|x| NbtTag::Compound(actor(x, i64::from(x))))
+            .collect();
+        let mut edits: Vec<_> = (0..64)
+            .map(|x| StructureEdit {
+                x,
+                y: 0,
+                z: 0,
+                layer: StructureLayer::Primary,
+                palette_index: 0,
+                block: None,
+                voxel_data: Some(VoxelCellData::default()),
+            })
+            .collect();
         let replace = |id| StructureEdit {
-            voxel_data: Some(VoxelCellData { entities: vec![write_nbt(&actor(0, id)).unwrap()], ..Default::default() }),
+            voxel_data: Some(VoxelCellData {
+                entities: vec![write_nbt(&actor(0, id)).unwrap()],
+                ..Default::default()
+            }),
             ..edits[0].clone()
         };
         let replacements = [replace(300), replace(301)];
@@ -243,7 +261,10 @@ mod tests {
         document.apply_edits(&edits).unwrap();
         assert_eq!(document.entities.values.len(), 65);
         assert_eq!(document.entities.values[0], NbtTag::Compound(actor(64, 64)));
-        assert_eq!(document.entities.values[64], NbtTag::Compound(actor(0, 301)));
+        assert_eq!(
+            document.entities.values[64],
+            NbtTag::Compound(actor(0, 301))
+        );
         // Two incoming entities are validated, then the original list is filtered.
         assert_eq!(crate::voxel_data::ENTITY_READS.get(), 130);
     }

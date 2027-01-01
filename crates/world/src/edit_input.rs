@@ -40,11 +40,15 @@ impl TryFrom<&salp_protocol::BlockDefinition> for WorldPaletteEntry {
         let block = McStructureBlock::try_from(input)?;
         if let Some(bytes) = &input.palette_nbt {
             use salp_bedrock_formats::{read_nbt, NbtTag, PaletteDecodeMode};
-            let mut compound = read_nbt(bytes).map_err(|error| NbtStateJsonError::Json(error.to_string()))?;
-            let original = McStructureBlock::from_palette_compound(&compound, PaletteDecodeMode::Lenient)
-                .map_err(|error| NbtStateJsonError::Json(error.to_string()))?;
+            let mut compound =
+                read_nbt(bytes).map_err(|error| NbtStateJsonError::Json(error.to_string()))?;
+            let original =
+                McStructureBlock::from_palette_compound(&compound, PaletteDecodeMode::Lenient)
+                    .map_err(|error| NbtStateJsonError::Json(error.to_string()))?;
             if original.name != block.name || original.version != block.version {
-                return Err(NbtStateJsonError::Json("world palette entry does not match the block".into()));
+                return Err(NbtStateJsonError::Json(
+                    "world palette entry does not match the block".into(),
+                ));
             }
             // Rotations can change states without changing the rest of the entry.
             if salp_bedrock_formats::nbt_state_json::compound_to_json(&original.states)

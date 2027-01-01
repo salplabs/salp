@@ -22,11 +22,16 @@ pub(crate) type SubChunkIndex = std::collections::HashMap<(crate::Dimension, i32
 pub(crate) fn check_edit_column(index: &SubChunkIndex, key: &[u8]) -> Result<()> {
     if let Ok(key) = crate::ChunkKey::parse(key) {
         if key.tag == crate::ChunkKeyTag::SubChunkPrefix
-            && index.get(&(key.dimension, key.x, key.z)).is_some_and(|column| column.mismatch)
+            && index
+                .get(&(key.dimension, key.x, key.z))
+                .is_some_and(|column| column.mismatch)
         {
             return Err(WorldError::Io {
                 path: "world-edit".into(),
-                message: format!("chunk {},{} contains conflicting sub-chunk heights", key.x, key.z),
+                message: format!(
+                    "chunk {},{} contains conflicting sub-chunk heights",
+                    key.x, key.z
+                ),
             });
         }
     }

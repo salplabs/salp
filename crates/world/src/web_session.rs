@@ -318,7 +318,8 @@ pub async fn open_world_db_snapshot(
     let virtual_dir = PathBuf::from("db");
     let originals = load_snapshot_files(fs, db_dir, |relative, bytes| {
         seed_file(&env, &virtual_dir.join(relative), bytes)
-    }).await?;
+    })
+    .await?;
     let mut snapshot = WebWorldSnapshot {
         env,
         db_dir: virtual_dir,
