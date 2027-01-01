@@ -107,6 +107,29 @@ it('connects two cards from either end, and offers a wire that ends on the canva
   expect(calls.dropWire).toHaveBeenCalledWith(out, 400, 400, expect.anything())
 })
 
+it('keeps the loose end of a wire at the pointer, except next to a pin', () => {
+  const { graph, view, card, calls, send } = open()
+  const frame = card(80, 60, FRAME)
+  const out = rightPin(graph.firstRow[card(90, 100, 0, frame)]!)
+  const other = card(500, 100)
+  const into = leftPin(graph.firstRow[other]!)
+  const { scene } = view
+  const end = () => view.element.querySelector('path')!.getAttribute('d')!.split(' ').slice(-2)
+  send('pointermove', 290, 115)
+  send('pointerdown', 290, 115)
+  // Inside of its own frame, whose pin is far to the left.
+  send('pointermove', 270, 300)
+  expect([scene.wireTarget, ...end()]).toEqual([NONE, '270', '300'])
+  send('pointermove', 600, 130)
+  expect([scene.wireTarget, scene.hoveredNode, ...end()]).toEqual([into, other, '600', '130'])
+  send('pointermove', 505, 118)
+  expect([scene.wireTarget, ...end()]).toEqual([into, `${graph.pinX(into)}`, `${graph.pinY(into)}`])
+  send('pointermove', 270, 300)
+  send('pointerup', 270, 300)
+  expect(calls.connect).not.toHaveBeenCalled()
+  expect(calls.dropWire).toHaveBeenCalledWith(out, 270, 300, expect.anything())
+})
+
 it('moves one end of a wire, and removes the wire if it ends nowhere', () => {
   const { graph, card, calls, drag } = open()
   const [a, b, c] = [card(100, 100), card(500, 100), card(500, 400)]

@@ -318,19 +318,17 @@ export class GraphView {
   /** Draws what the pointer pulls. */
   #draft(): void {
     const { scene, graph } = this
-    const { scale, left, top, right, bottom, wirePin, wireTarget } = scene
+    const { scale, left, top, right, bottom, wirePin, wireX, wireY } = scene
     const { accent, pins } = this.#theme ?? {}
     let path = right > left ? `M${left} ${top}H${right}V${bottom}H${left}Z` : ''
     let look = `${accent};fill:${accent};fill-opacity:.12`
     // They are the same without a wire, and while a pin is only pressed.
-    if (wirePin !== wireTarget) {
+    if (wirePin !== scene.wireTarget) {
       const x0 = graph.pinX(wirePin)
       const y0 = graph.pinY(wirePin)
-      const x1 = wireTarget === NONE ? scene.wireX : graph.pinX(wireTarget)
-      const y1 = wireTarget === NONE ? scene.wireY : graph.pinY(wireTarget)
       // It leaves a pin at the left side to the left.
-      const reach = wireReach(x1 - x0, y1 - y0) * (isRight(wirePin) ? 1 : -1)
-      path = `M${x0} ${y0}C${x0 + reach} ${y0} ${x1 - reach} ${y1} ${x1} ${y1}`
+      const reach = wireReach(wireX - x0, wireY - y0) * (isRight(wirePin) ? 1 : -1)
+      path = `M${x0} ${y0}C${x0 + reach} ${y0} ${wireX - reach} ${wireY} ${wireX} ${wireY}`
       look = `${pins?.[graph.pinType(wirePin)]};fill:none;stroke-width:2.5`
     }
     if (path || this.#hasSketch) {
@@ -518,19 +516,17 @@ export class GraphView {
         if (wire !== NONE) this.host.disconnectPin?.(hoveredPin)
       } else {
         this.#gesture = Gesture.Wire
-        const isMoved = (event.metaKey || event.ctrlKey) && wire !== NONE && !!this.host.moveWire
-        // The other end stays where it is, and the wire hangs on the pointer.
-        scene.wirePin = !isMoved
-          ? hoveredPin
-          : isRight(hoveredPin)
-            ? graph.wireTo(wire)
-            : graph.wireFrom(wire)
-        scene.movedWire = isMoved ? wire : NONE
+        scene.wirePin = hoveredPin
+        if ((event.metaKey || event.ctrlKey) && wire !== NONE && this.host.moveWire) {
+          // The other end stays where it is, and the wire hangs on the pointer.
+          scene.wirePin = isRight(hoveredPin) ? graph.wireTo(wire) : graph.wireFrom(wire)
+          scene.movedWire = wire
+        }
         // Until the pointer moves, it ends where it was pressed.
-        scene.wireTarget = hoveredPin
+        this.#snap(hoveredPin)
         scene.legalTypes = this.host.legalTypes(scene.wirePin)
       }
-    } else if (hoveredNode !== NONE && this.#isHandle(hoveredNode)) {
+    } else if (!this.#isCanvas(hoveredNode)) {
       this.#gesture = Gesture.Press
       this.#pressed = hoveredNode
       const isSelected = graph.hasFlag(hoveredNode, SELECTED)
@@ -580,11 +576,15 @@ export class GraphView {
     this.#startY = y
   }
 
-  /** The inside of a frame belongs to the canvas, so that a selection can start there. */
-  #isHandle(node: number): boolean {
+  /** The inside of a frame belongs to the canvas, for selections that start and wires that end there. */
+  #isCanvas(node: number): boolean {
     const { graph } = this
-    if (!graph.hasFlag(node, FRAME) || graph.hasFlag(node, COLLAPSED)) return true
-    return this.#placeY - graph.box[node * 4 + 1]! < FRAME_HEADER
+    return (
+      node === NONE ||
+      (graph.hasFlag(node, FRAME) &&
+        !graph.hasFlag(node, COLLAPSED) &&
+        this.#placeY - graph.box[node * 4 + 1]! >= FRAME_HEADER)
+    )
   }
 
   readonly #onMove = (event: PointerEvent): void => {
@@ -594,9 +594,7 @@ export class GraphView {
       return
     }
     if (this.#gesture !== Gesture.None && event.pointerId !== this.#pointer) return
-    if (this.#gesture === Gesture.None && !this.#isInside) {
-      this.#findBounds()
-    }
+    if (this.#gesture === Gesture.None && !this.#isInside) this.#findBounds()
     this.#isInside = true
     this.#follow(event)
     this.invalidate()
@@ -647,7 +645,7 @@ export class GraphView {
         const to = isRight(pin) ? target : pin
         if (wire === NONE) host.connect(from, to, event)
         else host.moveWire!(wire, from, to, event)
-      } else if (nodeAt(this.graph, scene.wireX, scene.wireY) === NONE) {
+      } else if (this.#isCanvas(nodeAt(this.graph, scene.wireX, scene.wireY))) {
         if (wire === NONE) host.dropWire?.(pin, scene.wireX, scene.wireY, event)
         else host.disconnect?.(wire)
       }
@@ -734,7 +732,7 @@ export class GraphView {
     const x = this.#placeX
     const y = this.#placeY
     let node = nodeAt(graph, x, y)
-    if (node !== NONE && !this.#isHandle(node)) node = NONE
+    if (this.#isCanvas(node)) node = NONE
     this.host.open?.(node, rowAt(graph, node, y), x, y)
   }
 
@@ -815,10 +813,10 @@ export class GraphView {
     const y = this.#placeY
     const pin = nodeAt(graph, x, y, scene.visible, PIN_REACH / Math.max(scene.scale, 0.5))
     const node = pin === NONE ? nodeAt(graph, x, y, scene.visible) : graph.nodeOfRow(pinRow(pin))
-    const isOnCanvas = pin === NONE && (node === NONE || !this.#isHandle(node))
     scene.hoveredPin = pin
     scene.hoveredNode = node
-    scene.hoveredWire = isOnCanvas ? wireAt(scene, x, y, WIRE_REACH / scene.scale) : NONE
+    scene.hoveredWire =
+      pin === NONE && this.#isCanvas(node) ? wireAt(scene, x, y, WIRE_REACH / scene.scale) : NONE
   }
 
   /** Collects the selected nodes, and what is in the selected frames if it comes along. */
@@ -871,33 +869,48 @@ export class GraphView {
     return NONE
   }
 
-  /** Finds what a wire would connect to: the pin at the pointer, or the first one of the node there. */
+  /**
+   * Finds what a wire would connect to: the pin at the pointer, or the first one of the node there.
+   * The wire only snaps to the first kind. Otherwise it would jump on its way over other nodes.
+   */
   #aim(x: number, y: number): void {
     const { scene, graph } = this
-    scene.wireTarget = NONE
-    const reach = (PIN_REACH * 1.5) / Math.max(scene.scale, 0.5)
-    if (this.#take(nodeAt(graph, x, y, scene.visible, reach))) return
+    scene.wireTarget = scene.hoveredNode = NONE
+    const pin = nodeAt(graph, x, y, scene.visible, (PIN_REACH * 1.5) / Math.max(scene.scale, 0.5))
+    if (this.#take(pin)) return this.#snap(pin)
     const node = nodeAt(graph, x, y, scene.visible)
-    if (node === NONE) return
-    const side = isRight(scene.wirePin) ? 0 : 1
+    // A wire that leaves its own frame passes the inside of it.
+    if (node === NONE || node === graph.parent[graph.nodeOfRow(pinRow(scene.wirePin))]) return
+    const side = +!isRight(scene.wirePin)
     if (this.#take(leftPin(rowAt(graph, node, y)) + side)) return
     const first = graph.firstRow[node]!
     for (let row = first; row < first + graph.rowCount[node]!; row++)
       if (this.#take(leftPin(row) + side)) return
   }
 
+  /** Moves the loose end of the wire to a pin. */
+  #snap(pin: number): void {
+    const { scene, graph } = this
+    scene.wireTarget = pin
+    scene.wireX = graph.pinX(pin)
+    scene.wireY = graph.pinY(pin)
+  }
+
   /** Has the wire end at a pin, if it may. */
   #take(pin: number): boolean {
     const { scene, graph, host } = this
     const { wirePin } = scene
-    const type = graph.pinType(pin)
-    const isTaken =
-      type > 0 &&
-      isRight(pin) !== isRight(wirePin) &&
-      ((scene.legalTypes >> type) & 1) > 0 &&
-      ((isRight(pin) ? host.canConnect?.(pin, wirePin) : host.canConnect?.(wirePin, pin)) ?? true)
-    if (isTaken) scene.wireTarget = pin
-    return isTaken
+    const isOut = isRight(pin)
+    if (
+      isOut === isRight(wirePin) ||
+      // Without a pin, the type is 0, which is never legal.
+      !((scene.legalTypes >> graph.pinType(pin)) & 1) ||
+      host.canConnect?.(isOut ? pin : wirePin, isOut ? wirePin : pin) === false
+    )
+      return false
+    scene.wireTarget = pin
+    scene.hoveredNode = graph.nodeOfRow(pinRow(pin))
+    return true
   }
 
   /** Selects what was selected before the rectangle, and nothing else. */
