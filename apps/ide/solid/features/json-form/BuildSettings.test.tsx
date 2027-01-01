@@ -186,6 +186,19 @@ it('offers the events of the file for debug messages', async () => {
   expect(text()).toBe('/* @debug */\n')
 })
 
+it('writes an event whose name looks like a number as a name', async () => {
+  const json = '{"minecraft:entity":{"events":{"1e3":{},"true":{}}}}'
+  const { press, text } = await open('/* @debug */\n', { json })
+  press('button', 'Only some…')
+  fireEvent.click(await screen.findByRole('option', { name: '1e3' }))
+  flush()
+  expect(text()).toBe('/* @debug("1e3") */\n')
+  press('button', 'Add event…')
+  fireEvent.click(await screen.findByRole('option', { name: 'true' }))
+  flush()
+  expect(text()).toBe('/* @debug("1e3", "true") */\n')
+})
+
 it('shows and changes the events of all debug statements', async () => {
   const { press, text } = await open('/* @debug(bee:sting) @omit @debug(bee:sleep) */\n')
   press('button', 'Remove bee:sleep')
@@ -217,7 +230,7 @@ it('chooses a single animation by id, independently of event arguments', async (
 })
 
 it('offers the controllers of a file that has animations too, and keeps the focus', async () => {
-  const json = '{"animations":{"42":{}},"animation_controllers":{"controller.walk":{}}}'
+  const json = '{"animations":{"42":{},"true":{}},"animation_controllers":{"controller.walk":{}}}'
   const { press, text } = await open('/* @debug */\n', { json })
   const choice = screen.getByRole('combobox', { name: 'Animation' })
   choice.focus()
@@ -228,6 +241,9 @@ it('offers the controllers of a file that has animations too, and keeps the focu
   press('combobox', 'Animation')
   press('option', '42')
   expect(text()).toBe('/* @debug<id="42"> */\n')
+  press('combobox', 'Animation')
+  press('option', 'true')
+  expect(text()).toBe('/* @debug<id="true"> */\n')
 })
 
 it('shows the id of each controller statement, even for an unknown controller', async () => {
