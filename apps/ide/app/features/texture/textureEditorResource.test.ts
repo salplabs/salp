@@ -1,5 +1,6 @@
 import { StudioDelta, StudioSnapshot, textureEdit, type EditedImage } from './model/texturePixels'
 import { createRoot, flush as flushSignals } from '@solidjs/signals'
+import { Tape } from '@salplabs/json-source/tape'
 import { createTextureStudio } from './studio/createTextureStudio'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -10,11 +11,14 @@ import {
   sameTextureContent,
   sameTextureSetValue,
   textureSetMapPadding,
+  type TextureResource,
   type TextureResourceState
 } from './textureEditorResource'
+import { createEditorDefinitionRegistry, fileEditorStub } from '../../../test/editorRegistry'
+import { createFileTab } from '~/workbench/editor/ideTabs'
+import { TabHost } from '~/workbench/editor/tabHost'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'
 
@@ -91,34 +95,30 @@ describe('Texture Studio resource', () => {
     const colorPath = 'RP/textures/blocks/stone.tga'
     const normalPath = 'RP/textures/blocks/stone_normal.tga'
     const merPath = 'RP/textures/blocks/stone_mer.tga'
-    const handle = acquireTextureSetResource(
-      sourcePath,
-      store,
-      {
-        readText: async () =>
-          JSON.stringify({
-            format_version: '1.21.30',
-            'minecraft:texture_set': {
-              color: 'stone',
-              normal: 'stone_normal',
-              metalness_emissive_roughness: 'stone_mer'
-            }
-          }),
-        parseTextureSet: async source => textureSetFixture(source, { isReference: () => true }),
-        readBytes: async path => {
-          if (path === merPath && offline) throw new Error('MER map is unavailable')
-          if (path === normalPath && offline) throw new Error('normal map is unavailable')
-          return await bytes(1)
-        },
-        assetStore: {
-          resolveAssetReference: vi.fn(async (reference: string) => ({
-            resolvedPath: `RP/textures/blocks/${reference}.tga`,
-            release: vi.fn()
-          }))
-        } as unknown as PreviewAssetStore
+    store.bindServices({
+      readText: async () =>
+        JSON.stringify({
+          format_version: '1.21.30',
+          'minecraft:texture_set': {
+            color: 'stone',
+            normal: 'stone_normal',
+            metalness_emissive_roughness: 'stone_mer'
+          }
+        }),
+      parseTextureSet: async source => textureSetFixture(source, { isReference: () => true }),
+      readBytes: async path => {
+        if (path === merPath && offline) throw new Error('MER map is unavailable')
+        if (path === normalPath && offline) throw new Error('normal map is unavailable')
+        return await bytes(1)
       },
-      colorPath
-    )
+      assetStore: {
+        resolveAssetReference: vi.fn(async (reference: string) => ({
+          resolvedPath: `RP/textures/blocks/${reference}.tga`,
+          release: vi.fn()
+        }))
+      } as unknown as PreviewAssetStore
+    })
+    const handle = acquireTextureSetResource(sourcePath, store, colorPath)
 
     const resource = handle.resource
     expect(await resource.ensureLoaded()).toBe(true)
@@ -135,22 +135,17 @@ describe('Texture Studio resource', () => {
 
   it('retains unresolved map references and retries them before resizing', async () => {
     let offline = true
-    const handle = acquireTextureSetResource(
-      'RP/stone.texture_set.json',
-      new EditorResourceRegistry(),
-      {
-        readText: async () =>
-          JSON.stringify({
-            'minecraft:texture_set': { color: 'stone', normal: 'stone_normal', roughness: 0.4 }
-          }),
-        readBytes: async path => {
-          if (path === 'RP/stone.tga' || (!offline && path === 'RP/stone_normal.tga'))
-            return bytes(1)
-          throw new Error('Unavailable')
-        }
-      },
-      'RP/stone.tga'
-    )
+    const store = new EditorResourceRegistry({
+      readText: async () =>
+        JSON.stringify({
+          'minecraft:texture_set': { color: 'stone', normal: 'stone_normal', roughness: 0.4 }
+        }),
+      readBytes: async path => {
+        if (path === 'RP/stone.tga' || (!offline && path === 'RP/stone_normal.tga')) return bytes(1)
+        throw new Error('Unavailable')
+      }
+    })
+    const handle = acquireTextureSetResource('RP/stone.texture_set.json', store, 'RP/stone.tga')
     try {
       const set = handle.resource
       expect(await set.ensureLoaded()).toBe(true)
@@ -177,7 +172,7 @@ describe('Texture Studio resource', () => {
         context: () =>
           ({
             readText: async () => {
-              throw new Error('ENOENT')
+              throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
             },
             readBytes: async () => bytes(1)
           }) as never,
@@ -210,6 +205,65 @@ describe('Texture Studio resource', () => {
       studio.dispose()
       stop()
       handle.release()
+    }
+  })
+
+  it('parses a texture set once for each version of its text', async () => {
+    const wholeReads = vi.spyOn(Tape.prototype as never as { readAll(): boolean }, 'readAll')
+    const parseTextureSet = vi.fn(async (source: string) => textureSetFixture(source))
+    const store = new EditorResourceRegistry({
+      readText: async () => '{"minecraft:texture_set":{"color":"#ffffff"}}',
+      parseTextureSet
+    })
+    const handle = acquireTextureSetResource('RP/stone.texture_set.json', store)
+    try {
+      const set = handle.resource
+      await set.ensureLoaded()
+      expect(set.textureSetDocument.value?.layers.color?.value).toBe('#ffffff')
+      expect(parseTextureSet).toHaveBeenCalledTimes(1)
+      const document = set.sourceDocument.value!
+      await document.applyExternal('{"minecraft:texture_set":{"color":"#000000"}}')
+      await vi.waitFor(() =>
+        expect(set.textureSetDocument.value?.layers.color?.value).toBe('#000000')
+      )
+      expect(parseTextureSet).toHaveBeenCalledTimes(2)
+      expect(wholeReads).not.toHaveBeenCalled()
+    } finally {
+      wholeReads.mockRestore()
+      handle.release()
+      store.clear()
+    }
+  })
+
+  it('refuses to resize while the texture set file is missing', async () => {
+    const setPath = 'RP/stone.texture_set.json'
+    const source = '{"minecraft:texture_set":{"color":"stone"}}'
+    let disk: string | null = null
+    const store = new EditorResourceRegistry({
+      readExternalText: async () => disk as string,
+      readBytes: async path => {
+        if (path === 'RP/stone.tga') return bytes(1)
+        throw new Error('Unavailable')
+      }
+    })
+    const handle = acquireTextureSetResource(setPath, store, 'RP/stone.tga')
+    try {
+      const set = handle.resource
+      const document = set.sourceDocument.value!
+      expect(await set.ensureLoaded()).toBe(true)
+      expect(await set.resizeAllLayers(2, 1)).toBe(false)
+      expect(set.sourceError.value).toBe(`${setPath} does not exist.`)
+
+      await document.commit(source)
+      await document.revert()
+      expect(await set.resizeAllLayers(2, 1)).toBe(false)
+      disk = source
+      await document.revert()
+      expect(await set.resizeAllLayers(2, 1)).toBe(true)
+      expect(set.imageDataForLayer('color')?.width).toBe(2)
+    } finally {
+      handle.release()
+      store.clear()
     }
   })
 
@@ -267,12 +321,13 @@ describe('Texture Studio resource', () => {
     const store = new EditorResourceRegistry()
     const path = 'RP/textures/cow.tga'
     let disk = await bytes(1)
-    const handle = acquireTextureResource(path, store, {
+    store.bindServices({
       saveBytes: async (_, next) => {
         disk = next.slice()
         return true
       }
     })
+    const handle = acquireTextureResource(path, store)
     try {
       const resource = handle.resource
       await resource.load(disk)
@@ -305,7 +360,7 @@ describe('Texture Studio resource', () => {
     const path = 'RP/textures/burst.tga'
     const overlays: Uint8Array[] = []
     let disk = await bytes(1)
-    const handle = acquireTextureResource(path, store, {
+    store.bindServices({
       publishBinaryOverlay: (_, data) => {
         overlays.push(data)
       },
@@ -314,6 +369,7 @@ describe('Texture Studio resource', () => {
         return true
       }
     })
+    const handle = acquireTextureResource(path, store)
     try {
       const resource = handle.resource
       await resource.load(disk)
@@ -347,12 +403,12 @@ describe('Texture Studio resource', () => {
 
   it('keeps pixels and content revisions in one chronological history', async () => {
     const overlays: boolean[] = []
-    const store = new EditorResourceRegistry()
-    const handle = acquireTextureResource('RP/textures/cow.tga', store, {
+    const store = new EditorResourceRegistry({
       publishBinaryOverlay: (_path, _bytes, dirty) => {
         overlays.push(dirty)
       }
     })
+    const handle = acquireTextureResource('RP/textures/cow.tga', store)
     await handle.resource.load(await bytes(1))
     await handle.resource.commit(state(2, 1))
     expect(handle.resource.dirty.value).toBe(true)
@@ -371,7 +427,7 @@ describe('Texture Studio resource', () => {
 
   it('undoes an equal-pixel revision without undoing an earlier edit', async () => {
     const store = new EditorResourceRegistry()
-    const handle = acquireTextureResource('RP/textures/cow.tga', store, {})
+    const handle = acquireTextureResource('RP/textures/cow.tga', store)
     await handle.resource.load(await bytes(1))
     await handle.resource.commit({ ...state(2), contentRevision: 0 })
 
@@ -390,7 +446,7 @@ describe('Texture Studio resource', () => {
     // A new layer or a hidden empty layer flattens to the same pixels; the
     // studio's revision still makes it a step the IDE can undo.
     const store = new EditorResourceRegistry()
-    const handle = acquireTextureResource('RP/textures/cow.tga', store, {})
+    const handle = acquireTextureResource('RP/textures/cow.tga', store)
     await handle.resource.load(await bytes(1))
     await handle.resource.commit({ ...state(1), contentRevision: 1 })
     expect(handle.resource.history.undoSize).toBe(1)
@@ -401,7 +457,7 @@ describe('Texture Studio resource', () => {
 
   it('does not overwrite dirty texture state with an external asset', async () => {
     const store = new EditorResourceRegistry()
-    const handle = acquireTextureResource('RP/textures/cow.tga', store, {})
+    const handle = acquireTextureResource('RP/textures/cow.tga', store)
     await handle.resource.load(await bytes(1))
     await handle.resource.commit(state(2))
     expect(await handle.resource.applyExternal(await bytes(3))).toBe('conflict')
@@ -414,9 +470,10 @@ describe('Texture Studio resource', () => {
   it('shares one canonical byte read between acquisition and the editor pane', async () => {
     const store = new EditorResourceRegistry()
     const readBytes = vi.fn(async () => await bytes(1))
-    const handle = acquireTextureResource('RP/textures/cow.tga', store, {
+    store.bindServices({
       readBytes
     })
+    const handle = acquireTextureResource('RP/textures/cow.tga', store)
 
     await handle.resource.ensureLoaded()
     await handle.resource.ensureLoaded()
@@ -428,12 +485,12 @@ describe('Texture Studio resource', () => {
 
   it('does not dirty or encode a texture when the pixel content is unchanged', async () => {
     const encoded: number[] = []
-    const store = new EditorResourceRegistry()
-    const handle = acquireTextureResource('RP/textures/cow.tga', store, {
+    const store = new EditorResourceRegistry({
       publishBinaryOverlay: (_path, bytes) => {
         encoded.push(bytes[0] ?? 0)
       }
     })
+    const handle = acquireTextureResource('RP/textures/cow.tga', store)
     await handle.resource.load(await bytes(1))
     await handle.resource.commit(state(1))
 
@@ -445,8 +502,8 @@ describe('Texture Studio resource', () => {
 
   it('keeps decoded texture state available when a pane remounts', async () => {
     const store = new EditorResourceRegistry()
-    const first = acquireTextureResource('RP/textures/cow.tga', store, {})
-    const second = acquireTextureResource('RP/textures/cow.tga', store, {})
+    const first = acquireTextureResource('RP/textures/cow.tga', store)
+    const second = acquireTextureResource('RP/textures/cow.tga', store)
     await first.resource.load(await bytes(1))
     await first.resource.commit(state(2, 1))
 
@@ -461,18 +518,17 @@ describe('Texture Studio resource', () => {
   it('shares the flipbook sidecar through the canonical document registry', async () => {
     const store = new EditorResourceRegistry()
     const sidecarPath = 'RP/textures/cow.flipbook.json'
-    const texture = acquireTextureResource('RP/textures/cow.tga', store, {
+    store.bindServices({
       readText: async path => (path === sidecarPath ? '{"frames":[]}' : ''),
       parseJsonc: async source => JSON.parse(source),
       saveText: async () => true
     })
+    const texture = acquireTextureResource('RP/textures/cow.tga', store)
     await texture.resource.load(await bytes(1))
 
     const sidecar = texture.resource.setFlipbookDocument(sidecarPath)
     await sidecar?.flush()
-    const alias = store.acquire<DocumentResource<unknown>>(`document:json:${sidecarPath}`, () => {
-      throw new Error('expected the sidecar resource to already exist')
-    })
+    const alias = store.acquireDocument(sidecarPath)
     expect(alias.resource).toBe(sidecar)
 
     await sidecar?.commit('{"frames":[1]}')
@@ -488,21 +544,22 @@ describe('Texture Studio resource', () => {
     const flipbookPath = 'RP/textures/flipbook_textures.json'
     const setPath = 'RP/textures/stone.texture_set.json'
     const saveText = vi.fn(async () => true)
-    const services = { readText: async () => '{}', saveText }
-    const texture = acquireTextureResource('RP/textures/stone.tga', resources, services)
-    const set = acquireTextureSetResource(setPath, resources, services)
+    const services = Object.assign(resources.services, {
+      readText: async () => '{}',
+      saveText
+    })
+    resources.bindServices(services)
+    const texture = acquireTextureResource('RP/textures/stone.tga', resources)
+    resources.bindServices(services)
+    const set = acquireTextureSetResource(setPath, resources)
     texture.resource.setFlipbookDocument(flipbookPath)
     for (const path of [flipbookPath, setPath]) {
-      const document = resources
-        .forPath(path)
-        .find((resource): resource is DocumentResource<unknown> => resource.kind === 'document')!
+      const document = resources.documentAt(path)!
       await document.flush()
       await document.commit('{"a":1}', { allowInvalid: true })
       const moved = path.replace('textures/', 'textures/moved_')
       remapPath(path, moved)
-      const editor = resources.acquire<DocumentResource<unknown>>(`document:json:${moved}`, () => {
-        throw new Error('The file has a document already.')
-      })
+      const editor = resources.acquireDocument(moved)
       expect(editor.resource).toBe(document)
       expect(document.sourcePaths).toEqual([moved])
       expect(await document.save()).toBe(true)
@@ -524,7 +581,7 @@ describe('Texture Studio resource', () => {
       }
       return ''
     })
-    const texture = acquireTextureResource(texturePath, store, {
+    store.bindServices({
       readExternalText,
       readText: readExternalText,
       parseJsonc: async source => JSON.parse(source),
@@ -532,6 +589,7 @@ describe('Texture Studio resource', () => {
       readBytes: async () => original.slice(),
       saveBytes: async () => true
     })
+    const texture = acquireTextureResource(texturePath, store)
     await texture.resource.load(original.slice())
     await texture.resource.commit(state(2))
 
@@ -554,19 +612,63 @@ describe('Texture Studio resource', () => {
     texture.release()
   })
 
+  it('keeps the text edits of a shared sidecar when only the texture closes', async () => {
+    const texturePath = 'RP/textures/items/sword.png'
+    const sidecarPath = 'RP/textures/flipbook_textures.json'
+    const original = await encodeImageBytes(texturePath, image(1))
+    const resources = new EditorResourceRegistry({
+      readExternalText: async () => '[]',
+      readBytes: async () => original.slice()
+    })
+    const registry = createEditorDefinitionRegistry()
+    registry.register({
+      ...fileEditorStub(),
+      createSession: ({ tab, resources: store }) => ({
+        resources: [
+          tab.path === texturePath
+            ? acquireTextureResource(tab.path, store)
+            : store.acquireDocument(tab.path)
+        ]
+      })
+    })
+    const host = new TabHost({ registry, resources })
+    const tabs = [texturePath, sidecarPath].map(path =>
+      createFileTab({ id: path, path, documentId: path })
+    )
+    host.configureTabs(() => tabs)
+    const texture = host.acquire(tabs[0]!)!.resources[0] as TextureResource
+    await texture.ensureLoaded()
+    const sidecar = texture.setFlipbookDocument(sidecarPath)!
+    await sidecar.flush()
+    host.acquire(tabs[1]!)
+    await texture.commit(state(2))
+    await sidecar.commit('[{}]')
+
+    expect(host.dirtyCloseFiles([texturePath])).toEqual([texturePath])
+    expect(await host.discardTabs([texturePath])).toBe(true)
+    expect(texture.bytes.value).toEqual(original)
+    expect(sidecar.snapshot()).toMatchObject({ source: '[{}]', dirty: true })
+
+    await texture.commit(state(2))
+    expect(await host.discardTabs([texturePath, sidecarPath])).toBe(true)
+    expect(sidecar.snapshot()).toMatchObject({ source: '[]', dirty: false })
+    await host.clear()
+  })
+
   it('keeps sidecar drafts when the revert read returns nothing', async () => {
     const store = new EditorResourceRegistry()
     const texturePath = 'RP/textures/items/cinderpick_depleted.tga'
     const sidecarPath = 'RP/textures/flipbook_textures.json'
     const original = await encodeImageBytes(texturePath, image(1))
     const readExternalText = vi.fn(async (_path: string): Promise<string | undefined> => undefined)
-    const texture = acquireTextureResource(texturePath, store, {
+    store.bindServices({
       readExternalText,
       parseJsonc: async source => JSON.parse(source),
       saveText: async () => true,
       readBytes: async () => original.slice(),
       saveBytes: async () => true
     })
+    const texture = acquireTextureResource(texturePath, store)
     await texture.resource.load(original.slice())
 
     const sidecar = texture.resource.setFlipbookDocument(sidecarPath)
@@ -592,13 +694,14 @@ describe('Texture Studio resource', () => {
       if (path === sidecarPath && sidecarOnDisk) return '[]'
       throw new DOMException(`path '${path}' not found`, 'NotFoundError')
     })
-    const texture = acquireTextureResource(texturePath, store, {
+    store.bindServices({
       readExternalText,
       parseJsonc: async source => JSON.parse(source),
       saveText: async () => true,
       readBytes: async () => original.slice(),
       saveBytes: async () => true
     })
+    const texture = acquireTextureResource(texturePath, store)
     await texture.resource.load(original.slice())
 
     const sidecar = texture.resource.setFlipbookDocument(sidecarPath)
@@ -612,6 +715,9 @@ describe('Texture Studio resource', () => {
     expect(sidecar?.source.value).toBe(draft)
     expect(texture.resource.dirty.value).toBe(true)
 
+    expect(await texture.resource.discard!()).toBe(true)
+    expect(texture.resource.dirty.value).toBe(false)
+
     texture.release()
   })
 
@@ -621,40 +727,34 @@ describe('Texture Studio resource', () => {
     const colorPath = 'RP/textures/cow.tga'
     const sidecarPath = 'RP/textures/flipbook_textures.json'
     const savedText: Array<[string, string]> = []
-    const textureSet = acquireTextureSetResource(
-      setPath,
-      store,
-      {
-        readText: async path =>
-          path === setPath
-            ? JSON.stringify({
-                format_version: '1.21.30',
-                'minecraft:texture_set': { color: 'cow' }
-              })
-            : JSON.stringify({ flipbook_textures: [] }),
-        parseTextureSet: async source =>
-          textureSetFixture(source, { isReference: value => typeof value === 'string' }),
-        parseJsonc: async source => JSON.parse(source),
-        readBytes: async () => await bytes(1),
-        saveBytes: async () => true,
-        saveText: async (path, source) => {
-          savedText.push([path, source])
-          return true
-        },
-        assetStore: {
-          resolveAssetReference: vi.fn(async () => ({ resolvedPath: colorPath, release: vi.fn() }))
-        } as unknown as PreviewAssetStore
+    store.bindServices({
+      readText: async path =>
+        path === setPath
+          ? JSON.stringify({
+              format_version: '1.21.30',
+              'minecraft:texture_set': { color: 'cow' }
+            })
+          : JSON.stringify({ flipbook_textures: [] }),
+      parseTextureSet: async source =>
+        textureSetFixture(source, { isReference: value => typeof value === 'string' }),
+      parseJsonc: async source => JSON.parse(source),
+      readBytes: async () => await bytes(1),
+      saveBytes: async () => true,
+      saveText: async (path, source) => {
+        savedText.push([path, source])
+        return true
       },
-      colorPath
-    )
+      assetStore: {
+        resolveAssetReference: vi.fn(async () => ({ resolvedPath: colorPath, release: vi.fn() }))
+      } as unknown as PreviewAssetStore
+    })
+    const textureSet = acquireTextureSetResource(setPath, store, colorPath)
 
     const resource = textureSet.resource
     expect(await resource.ensureLoaded()).toBe(true)
     const sidecar = resource.setFlipbookDocument(sidecarPath)
     await sidecar?.flush()
-    const alias = store.acquire<DocumentResource<unknown>>(`document:json:${sidecarPath}`, () => {
-      throw new Error('expected the texture-set sidecar to be shared')
-    })
+    const alias = store.acquireDocument(sidecarPath)
     expect(alias.resource).toBe(sidecar)
 
     await sidecar?.commit('{"flipbook_textures":[{"frames":[0]}]}')
@@ -691,7 +791,7 @@ describe('Texture Studio resource', () => {
         }
       )
     } as unknown as PreviewAssetStore
-    const resourceHandle = acquireTextureSetResource(sourcePath, store, {
+    store.bindServices({
       readText: async () =>
         JSON.stringify({
           format_version: '1.21.30',
@@ -721,18 +821,11 @@ describe('Texture Studio resource', () => {
       },
       saveText: async () => true
     })
+    const resourceHandle = acquireTextureSetResource(sourcePath, store)
 
     const resource = resourceHandle.resource
     expect(await resource.ensureLoaded()).toBe(true)
-    expect(resource.sourceDocument.value?.identity).toBe(
-      'document:json:RP/textures/blocks/stone.texture_set.json'
-    )
-    const codeEditorDocument = store.acquire<DocumentResource<unknown>>(
-      'document:json:RP/textures/blocks/stone.texture_set.json',
-      () => {
-        throw new Error('expected the texture-set source to be shared with the code editor')
-      }
-    )
+    const codeEditorDocument = store.acquireDocument(sourcePath)
     expect(codeEditorDocument.resource).toBe(resource.sourceDocument.value)
     await codeEditorDocument.resource.commit(
       JSON.stringify({
@@ -818,30 +911,26 @@ describe('Texture Studio resource', () => {
     const primaryPath = 'RP/textures/blocks/stone.tga'
     const setPath = 'RP/textures/blocks/stone.texture_set.json'
     const primaryBytes = await bytes(6)
-    const resourceHandle = acquireTextureSetResource(
-      setPath,
-      store,
-      {
-        readText: async () =>
-          JSON.stringify({
-            format_version: '1.21.30',
-            'minecraft:texture_set': {
-              normal: 'stone_normal',
-              color: 'stone'
-            }
-          }),
-        parseTextureSet: async () => ({
-          formatVersion: '1.21.30',
-          layers: {
-            normal: { value: 'stone_normal', kind: 'reference' },
-            color: { value: 'stone', kind: 'reference' }
-          },
-          diagnostics: []
+    store.bindServices({
+      readText: async () =>
+        JSON.stringify({
+          format_version: '1.21.30',
+          'minecraft:texture_set': {
+            normal: 'stone_normal',
+            color: 'stone'
+          }
         }),
-        readBytes: async path => (path === primaryPath ? primaryBytes : await bytes(2))
-      },
-      primaryPath
-    )
+      parseTextureSet: async () => ({
+        formatVersion: '1.21.30',
+        layers: {
+          normal: { value: 'stone_normal', kind: 'reference' },
+          color: { value: 'stone', kind: 'reference' }
+        },
+        diagnostics: []
+      }),
+      readBytes: async path => (path === primaryPath ? primaryBytes : await bytes(2))
+    })
+    const resourceHandle = acquireTextureSetResource(setPath, store, primaryPath)
 
     const resource = resourceHandle.resource
     expect(await resource.ensureLoaded()).toBe(true)
@@ -858,30 +947,26 @@ describe('Texture Studio resource', () => {
       string,
       (value: { resolvedPath: string; release: () => void } | null) => void
     >()
-    const handle = acquireTextureSetResource(
-      setPath,
-      store,
-      {
-        readText: async () =>
-          JSON.stringify({
-            format_version: '1.21.30',
-            'minecraft:texture_set': { color: 'initial' }
-          }),
-        parseTextureSet: async source => textureSetFixture(source, { isReference: () => true }),
-        readBytes: async () => await bytes(1),
-        assetStore: {
-          resolveAssetReference: vi.fn(async (reference: string) => {
-            if (reference === 'initial') return { resolvedPath: primaryPath, release: vi.fn() }
-            return await new Promise<{ resolvedPath: string; release: () => void } | null>(
-              resolve => {
-                pendingReferences.set(reference, resolve)
-              }
-            )
-          })
-        } as unknown as PreviewAssetStore
-      },
-      primaryPath
-    )
+    store.bindServices({
+      readText: async () =>
+        JSON.stringify({
+          format_version: '1.21.30',
+          'minecraft:texture_set': { color: 'initial' }
+        }),
+      parseTextureSet: async source => textureSetFixture(source, { isReference: () => true }),
+      readBytes: async () => await bytes(1),
+      assetStore: {
+        resolveAssetReference: vi.fn(async (reference: string) => {
+          if (reference === 'initial') return { resolvedPath: primaryPath, release: vi.fn() }
+          return await new Promise<{ resolvedPath: string; release: () => void } | null>(
+            resolve => {
+              pendingReferences.set(reference, resolve)
+            }
+          )
+        })
+      } as unknown as PreviewAssetStore
+    })
+    const handle = acquireTextureSetResource(setPath, store, primaryPath)
 
     const resource = handle.resource
     expect(await resource.ensureLoaded()).toBe(true)
@@ -928,23 +1013,19 @@ describe('Texture Studio resource', () => {
       }
     })
     const parsedSources: string[] = []
-    const handle = acquireTextureSetResource(
-      sourcePath,
-      store,
-      {
-        readText: async () => '',
-        readExternalText: async () => source,
-        parseTextureSet: async value => {
-          parsedSources.push(value)
-          return textureSetFixture(value)
-        },
-        readBytes: async () => await bytes(1),
-        assetStore: {
-          resolveAssetReference: vi.fn(async () => null)
-        } as unknown as PreviewAssetStore
+    store.bindServices({
+      readText: async () => '',
+      readExternalText: async () => source,
+      parseTextureSet: async value => {
+        parsedSources.push(value)
+        return textureSetFixture(value)
       },
-      'RP/textures/blocks/stone.tga'
-    )
+      readBytes: async () => await bytes(1),
+      assetStore: {
+        resolveAssetReference: vi.fn(async () => null)
+      } as unknown as PreviewAssetStore
+    })
+    const handle = acquireTextureSetResource(sourcePath, store, 'RP/textures/blocks/stone.tga')
 
     const resource = handle.resource
     expect(await resource.ensureLoaded()).toBe(true)
@@ -968,7 +1049,7 @@ describe('Texture Studio resource', () => {
       ['RP/textures/blocks/stone_normal.tga', await bytes(2)]
     ])
     const overlays: string[] = []
-    const resourceHandle = acquireTextureSetResource(sourcePath, store, {
+    store.bindServices({
       readText: async () => '{}',
       parseTextureSet: async () => ({
         formatVersion: '1.21.30',
@@ -998,6 +1079,7 @@ describe('Texture Studio resource', () => {
       },
       saveText: async () => true
     })
+    const resourceHandle = acquireTextureSetResource(sourcePath, store)
     const resource = resourceHandle.resource
     await resource.ensureLoaded()
     await resource.commit(state(7))
@@ -1022,29 +1104,25 @@ describe('Texture Studio resource', () => {
     const setPath = 'RP/stone.texture_set.json'
     const primaryPath = 'RP/stone.tga'
     let source = '{'
-    const handle = acquireTextureSetResource(
-      setPath,
-      store,
-      {
-        readText: async () => source,
-        parseTextureSet: async value => {
-          if (value === '{') throw new Error('Unexpected end of JSON input')
-          return {
-            formatVersion: '1.21.30',
-            layers: { color: { value: 'stone', kind: 'reference' } },
-            diagnostics: []
-          }
-        },
-        readBytes: async () => await bytes(6),
-        assetStore: {
-          resolveAssetReference: vi.fn(async () => ({
-            resolvedPath: primaryPath,
-            release: vi.fn()
-          }))
-        } as unknown as PreviewAssetStore
+    store.bindServices({
+      readText: async () => source,
+      parseTextureSet: async value => {
+        if (value === '{') throw new Error('Unexpected end of JSON input')
+        return {
+          formatVersion: '1.21.30',
+          layers: { color: { value: 'stone', kind: 'reference' } },
+          diagnostics: []
+        }
       },
-      primaryPath
-    )
+      readBytes: async () => await bytes(6),
+      assetStore: {
+        resolveAssetReference: vi.fn(async () => ({
+          resolvedPath: primaryPath,
+          release: vi.fn()
+        }))
+      } as unknown as PreviewAssetStore
+    })
+    const handle = acquireTextureSetResource(setPath, store, primaryPath)
 
     const resource = handle.resource
     expect(await resource.ensureLoaded()).toBe(true)
@@ -1068,8 +1146,7 @@ describe('Texture Studio resource', () => {
   })
 
   it('updates a texture-set field through the shared source document', async () => {
-    const store = new EditorResourceRegistry()
-    const handle = acquireTextureSetResource('RP/stone.texture_set.json', store, {
+    const store = new EditorResourceRegistry({
       readText: async () =>
         JSON.stringify({
           format_version: '1.21.30',
@@ -1081,6 +1158,7 @@ describe('Texture Studio resource', () => {
         resolveAssetReference: vi.fn(async () => null)
       } as unknown as PreviewAssetStore
     })
+    const handle = acquireTextureSetResource('RP/stone.texture_set.json', store)
 
     const resource = handle.resource
     await resource.ensureLoaded()
@@ -1103,7 +1181,7 @@ describe('Texture Studio resource', () => {
     })
     const overlays: string[] = []
     const saveText = vi.fn(async () => true)
-    const handle = acquireTextureSetResource('RP/stone.texture_set.json', store, {
+    store.bindServices({
       readText: async () => source,
       parseTextureSet: async value => textureSetFixture(value),
       publishOverlay: (_path, value) => {
@@ -1112,6 +1190,7 @@ describe('Texture Studio resource', () => {
       saveText,
       readBytes: async () => await bytes(1)
     })
+    const handle = acquireTextureSetResource('RP/stone.texture_set.json', store)
 
     const resource = handle.resource
     await resource.ensureLoaded()

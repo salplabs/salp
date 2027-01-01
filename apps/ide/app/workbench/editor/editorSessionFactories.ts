@@ -1,52 +1,18 @@
-import { readJsonDocument, readOptionalJsonDocument } from '../resources/parsedValue'
 import {
-  createProjectDocumentResource,
   createPreviewResource,
   createReadonlyResource,
   type AnyEditorResource
 } from '../resources/editorResources'
 import type { EditorSessionFactoryContext, EditorSessionSetup } from './editorDefinitions'
 import { documentPathSuffix, normalizeDocumentPath } from './documentIdentity'
-import { isJsonDocumentPath } from '../lsp/documentPathKinds'
-import { readTextDocument } from './sourceText'
 
 let previewResourceSequence = 0
 
-// A shared history can keep a document alive after its last tab closes.
-export function documentLocation(path: string, kind: 'text' | 'json') {
-  return {
-    identity: `document:${kind}:${normalizeDocumentPath(path)}`,
-    path: () => path,
-    isJson: () => kind === 'json',
-    remapPath(from: string, to: string) {
-      const suffix = documentPathSuffix(path, from)
-      if (suffix === null) return
-      path = to + suffix
-      kind = isJsonDocumentPath(path) ? 'json' : 'text'
-    }
-  }
-}
-
-type SourceResourceOptions = {
-  load?: (path: string) => Promise<string | undefined>
-  revert?: (path: string) => Promise<string | undefined>
-  /** The file may not exist yet; saving it creates it. */
-  optional?: boolean
-  /** Empty JSON source parses as null instead of an error. */
-  allowEmpty?: boolean
-  readsTextOnly?: boolean
-}
-
 /** Shared helpers for feature-owned session factories registered at composition root. */
-export function createSessionTools(
-  context: Pick<EditorSessionFactoryContext, 'resources' | 'services'>
-) {
-  const { resources, services } = context
-  const acquire = <T extends AnyEditorResource>(
-    key: string,
-    factory: () => T,
-    readsTextOnly?: boolean
-  ) => resources.acquire(key, factory, readsTextOnly)
+export function createSessionTools({ resources }: Pick<EditorSessionFactoryContext, 'resources'>) {
+  const { services } = resources
+  const acquire = <T extends AnyEditorResource>(key: string, factory: () => T) =>
+    resources.acquire(key, factory)
 
   const readExternalText = async (path: string) =>
     services.readExternalText
@@ -54,42 +20,21 @@ export function createSessionTools(
       : services.readText
         ? await services.readText(path)
         : undefined
-  const sourceResource = (
-    path: string,
-    kind: 'json' | 'text' = 'text',
-    options: SourceResourceOptions = {}
-  ) => {
-    const { load, revert, optional = false, allowEmpty = false, readsTextOnly = false } = options
-    const location = documentLocation(path, kind)
-    return acquire(
-      location.identity,
-      () => {
-        const readJson = optional || allowEmpty ? readOptionalJsonDocument : readJsonDocument
-        const resource = createProjectDocumentResource<unknown>({
-          identity: location.identity,
-          path: location.path,
-          get readValue() {
-            return location.isJson() ? readJson : readTextDocument
-          },
-          load: () => (load ?? readExternalText)(location.path()),
-          revert: () => (revert ?? readExternalText)(location.path()),
-          optional,
-          allowEmpty,
-          services: {
-            previewEdit: services.previewEdit,
-            publishOverlay: (path, source, dirty) => services.publishOverlay?.(path, source, dirty),
-            saveText: (path, source) => {
-              if (!services.saveText) throw new Error('Text saving is not available.')
-              return services.saveText(path, source)
-            },
-            readExternalText
-          }
-        })
-        resource.remapPath = location.remapPath
-        return resource
-      },
-      readsTextOnly
-    )
+  /**
+   * Shows a file as text, which is where every editor starts. `readsJson` is for one that shows
+   * `parsed`. Most of them read the text themselves.
+   */
+  const sourceResource = (path: string, { readsJson = false } = {}) => {
+    const handle = resources.acquireDocument(path)
+    if (!readsJson) return handle
+    const stopReading = handle.resource.readJson()
+    return {
+      ...handle,
+      release() {
+        stopReading()
+        handle.release()
+      }
+    }
   }
   const previewResource = (kind: string, path: string, variant = 'runtime') => {
     const family = `preview:${kind}:${variant}:`
@@ -127,7 +72,8 @@ export function createSession(
 ): EditorSessionSetup {
   // Preview contexts already read buffer, project, then vanilla, and answer
   // a `__vanilla__/` tab path over that path's own release.
-  const readContext = () => context.services.getContext?.(contextKey!)
+  const { services } = context.resources
+  const readContext = () => services.getContext?.(contextKey!)
   return {
     resources,
     ...(contextKey ? { context: readContext } : {})
@@ -138,8 +84,7 @@ export function createFileSession(context: EditorSessionFactoryContext): EditorS
   if (context.tab.kind !== 'file')
     throw new Error('File session factory received another tab kind.')
   const { sourceResource } = createSessionTools(context)
-  const kind = isJsonDocumentPath(context.tab.path) ? 'json' : 'text'
-  return { resources: [sourceResource(context.tab.path, kind, { readsTextOnly: true })] }
+  return { resources: [sourceResource(context.tab.path)] }
 }
 
 export function createAudioSession(context: EditorSessionFactoryContext): EditorSessionSetup {
@@ -162,9 +107,9 @@ export function createAudioSession(context: EditorSessionFactoryContext): Editor
 export function createDiffSession(context: EditorSessionFactoryContext): EditorSessionSetup {
   if (context.tab.kind !== 'diff')
     throw new Error('Diff session factory received another tab kind.')
-  const { acquire } = createSessionTools(context)
+  const { acquire, services } = createSessionTools(context)
   return {
-    context: () => context.services.getContext?.('git'),
+    context: () => services.getContext?.('git'),
     resources: [
       acquire(`readonly:diff:${context.tab.id}`, () =>
         createReadonlyResource({

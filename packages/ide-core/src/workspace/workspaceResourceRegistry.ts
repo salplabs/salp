@@ -17,8 +17,11 @@ export type WorkspaceResource = {
   hasUnsavedChanges?(): boolean
   readonly sourceConflict?: { readonly value: boolean }
   readonly conflict?: { readonly value: boolean }
-  /** Close-discard policy for retained state that need not reload storage. */
-  discard?(): Promise<boolean>
+  /**
+   * Drops the edits before closing, except in the files that are in `kept`, which other editors
+   * show. Unlike `revert`, it also works when the file was deleted.
+   */
+  discard?(kept?: ReadonlySet<WorkspaceResource>): Promise<boolean>
   transactionEntries?: TransactionResource['transactionEntries']
   setTransactionOwner?(owner: ResourceTransactions): void
   dispose(): void
@@ -39,6 +42,7 @@ type WorkspaceResourceRegistryPorts = {
 type EditorResourceFactory<T extends WorkspaceResource> = () => T
 
 type ResourceEntry<TResource extends WorkspaceResource> = {
+  identity: string
   resource: TResource
   references: number
   /** What `indexedPaths` was made of. */
@@ -66,48 +70,17 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
   private persisting = 0
   private collecting = false
   private collectionQueued = false
-  private readonly entries: Map<string, ResourceEntry<TResource>>
-  /** Lifetime ownership survives removal/replacement of an identity index key. */
-  private readonly ownedEntries: Map<ResourceEntry<TResource>, true>
+  private readonly entries = new Map<string, ResourceEntry<TResource>>()
   private readonly pathIndex = new Map<string, Set<ResourceEntry<TResource>>>()
   private readonly dynamicEntries = new Set<ResourceEntry<TResource>>()
 
-  constructor(private readonly ports: WorkspaceResourceRegistryPorts) {
-    const entries = new Map<string, ResourceEntry<TResource>>()
-    this.entries = entries
-    const owned = new Map<ResourceEntry<TResource>, true>()
-    this.ownedEntries = owned
-  }
+  constructor(private readonly ports: WorkspaceResourceRegistryPorts) {}
 
   acquire<T extends TResource>(
     identity: string,
     factory: EditorResourceFactory<T>
   ): EditorResourceHandle<T> {
-    this.refreshDynamicEntries()
-    let existing = this.entries.get(identity)
-    if (existing && !this.entryMatchesDocumentIdentity(existing, identity)) {
-      // Dynamic document paths can leave their original identity key behind
-      // after a rename. That stale key must not capture a newly-created file
-      // at the old path.
-      this.entries.delete(identity)
-      existing = undefined
-    }
-    existing ??= this.findMovedDocument(identity)
-    const entry: ResourceEntry<TResource> = existing ?? this.createEntry(factory())
-    if (!existing) {
-      entry.resource.setTransactionOwner?.(this.transactions)
-      this.ownedEntries.set(entry, true)
-      this.entries.set(identity, entry)
-      this.indexEntry(entry)
-      this.ports.inventoryChanged?.()
-    } else if (this.entries.get(identity) !== entry) {
-      // Re-key a moved document once its new identity is acquired. Resource
-      // handles retain the entry itself, so removing the obsolete key is safe.
-      for (const [entryKey, current] of this.entries) {
-        if (current === entry) this.entries.delete(entryKey)
-      }
-      this.entries.set(identity, entry)
-    }
+    const entry = this.entries.get(identity) ?? this.addEntry(identity, factory())
     entry.references++
     let released = false
     return {
@@ -126,7 +99,7 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
   }
 
   list(): TResource[] {
-    return [...this.ownedEntries.keys()].map(entry => entry.resource)
+    return [...this.entries.values()].map(entry => entry.resource)
   }
 
   forPath(path: string | null | undefined): TResource[] {
@@ -171,7 +144,9 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
         try {
           await this.save([resource])
           if (hasUnsavedResourceChanges(resource))
-            throw new Error(`Unsaved changes remain: ${resource.identity}`)
+            throw new Error(
+              `Unsaved changes remain: ${resource.sourcePaths?.[0] ?? resource.identity}`
+            )
         } catch (error) {
           failure = { error }
         }
@@ -196,17 +171,15 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
   }
 
   /** Every exclusive resource must authorize close; one revert cannot mask another failure. */
-  discard(resources: readonly TResource[]): Promise<boolean> {
+  discard(
+    resources: readonly TResource[],
+    kept?: ReadonlySet<WorkspaceResource>
+  ): Promise<boolean> {
     return this.persist(async () => {
       let discarded = true
       for (const resource of resources) {
-        if (!isEditableResource(resource)) continue
-        if (resource.discard) {
-          if (!(await resource.discard())) discarded = false
-        } else {
-          await resource.revert()
-          if (hasUnsavedResourceChanges(resource)) discarded = false
-        }
+        if (isEditableResource(resource) && !(await discardChanges(resource, kept)))
+          discarded = false
       }
       return discarded
     })
@@ -216,11 +189,10 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
     this.transactions.close()
     this.transactions = new ResourceTransactions(() => this.scheduleCollection())
     const errors: unknown[] = []
-    const entries = [...this.ownedEntries.keys()]
+    const entries = [...this.entries.values()]
     // Detach the batch up front: cleanup stays linear and a reentrant acquire
     // cannot be mistaken for one of the entries being released.
     this.entries.clear()
-    this.ownedEntries.clear()
     this.pathIndex.clear()
     this.dynamicEntries.clear()
     this.ports.inventoryChanged?.()
@@ -244,20 +216,16 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
     })
   }
 
-  private hasUnreferenced(): boolean {
-    for (const entry of this.ownedEntries.keys()) if (entry.references <= 0) return true
-    return false
-  }
-
+  /**
+   * A closed file stays while a file that is still used can undo or redo a step with it, or while
+   * it has changes to save. Shared undo can make them after the close, when no tab asks any more.
+   * Closing settles the changes of the `released` file itself.
+   */
   private collectUnreferenced(released?: ResourceEntry<TResource>): void {
-    if (this.collecting || !this.hasUnreferenced()) return
+    if (this.collecting) return
     this.collecting = true
     try {
-      const byResource = new Map(
-        [...this.ownedEntries.keys()].map(entry => [entry.resource, entry])
-      )
-      // Closing a view already settled its own changes. Shared undo can dirty a file
-      // after that close, when there is no longer a tab to ask about it.
+      const byResource = new Map([...this.entries.values()].map(entry => [entry.resource, entry]))
       const retained = new Set(
         [...byResource.values()].filter(
           entry =>
@@ -267,22 +235,14 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
       )
       const visited = new Set<ResourceTransaction>()
       for (const entry of retained) {
-        const transactions = [
+        const steps = [
           ...(entry.resource.transactionEntries?.('undo') ?? []),
           ...(entry.resource.transactionEntries?.('redo') ?? [])
         ]
-        for (const transaction of transactions) {
-          if (transaction.members.size < 2 || visited.has(transaction)) continue
-          visited.add(transaction)
-          if (
-            ![...transaction.members].every(member =>
-              [...member.transactionEntries('undo'), ...member.transactionEntries('redo')].includes(
-                transaction
-              )
-            )
-          )
-            continue
-          for (const member of transaction.members) {
+        for (const step of steps) {
+          if (step.isForgotten || step.members.size < 2 || visited.has(step)) continue
+          visited.add(step)
+          for (const member of step.members) {
             const peer = byResource.get(member as unknown as TResource)
             if (peer) retained.add(peer)
           }
@@ -298,31 +258,15 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
     if (entry.disposed) return
     entry.disposed = true
     entry.references = 0
-    this.ownedEntries.delete(entry)
     this.unindexEntry(entry)
-    for (const [key, current] of this.entries) {
-      if (current === entry) this.entries.delete(key)
-    }
+    if (this.entries.get(entry.identity) === entry) this.entries.delete(entry.identity)
     this.ports.inventoryChanged?.()
     entry.resource.dispose()
   }
 
-  private findMovedDocument(identity: string): ResourceEntry<TResource> | undefined {
-    // Whatever its parser was before the file moved, a path has one text and one history.
-    const match = /^document:[^:]+:(.+)$/.exec(identity)
-    if (!match) return undefined
-    const path = this.ports.normalizePath(match[1]!)
-    return [...(this.pathIndex.get(path) ?? [])].find(entry => entry.resource.kind === 'document')
-  }
-
-  private entryMatchesDocumentIdentity(entry: ResourceEntry<TResource>, identity: string): boolean {
-    const match = /^document:[^:]+:(.+)$/.exec(identity)
-    if (!match) return true
-    return entry.indexedPaths.has(this.ports.normalizePath(match[1]!))
-  }
-
-  private createEntry(resource: TResource): ResourceEntry<TResource> {
-    return {
+  private addEntry(identity: string, resource: TResource): ResourceEntry<TResource> {
+    const entry: ResourceEntry<TResource> = {
+      identity,
       resource,
       references: 0,
       disposed: false,
@@ -330,6 +274,11 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
       indexedPaths: new Set(),
       dynamicPaths: Boolean(Object.getOwnPropertyDescriptor(resource, 'sourcePaths')?.get)
     }
+    resource.setTransactionOwner?.(this.transactions)
+    this.entries.set(identity, entry)
+    this.indexEntry(entry)
+    this.ports.inventoryChanged?.()
+    return entry
   }
 
   private refreshDynamicEntries(): void {
@@ -387,6 +336,16 @@ function isEditableResource<T extends WorkspaceResource>(
     resource.kind === 'collection' ||
     resource.kind === 'retained'
   )
+}
+
+/** Drops the edits of a resource that is about to close. Returns whether none are left. */
+export async function discardChanges(
+  resource: Pick<EditableWorkspaceResource, 'discard' | 'revert' | 'dirty' | 'hasUnsavedChanges'>,
+  kept?: ReadonlySet<WorkspaceResource>
+): Promise<boolean> {
+  if (resource.discard) return resource.discard(kept)
+  await resource.revert()
+  return !hasUnsavedResourceChanges(resource)
 }
 
 /** Prefer canonical command state over an asynchronously settled presentation. */

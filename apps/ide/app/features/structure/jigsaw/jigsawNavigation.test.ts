@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { JigsawGraph, McStructurePreview } from '@salplabs/ide-runtime/protocol'
 import { createEditorDefinitionRegistry } from '../../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { createStructureTab } from '../structureContracts'
 import { structureEditorDefinition } from '../structureEditorDefinition'
@@ -136,7 +137,7 @@ describe('Jigsaw navigation representation', () => {
       saveText = vi.fn(async () => {})
     const host = new TabHost({
       registry: createEditorDefinitionRegistry([structureEditorDefinition]),
-      services: {
+      resources: new EditorResourceRegistry({
         readText: async () => '{}',
         listFiles: () => [],
         saveText,
@@ -147,7 +148,7 @@ describe('Jigsaw navigation representation', () => {
           pieceCount: 0,
           structure: new Uint8Array()
         })
-      }
+      })
     })
     const workspace = useIdeWorkspace([], { tabHost: host })
     workspaces.push(workspace)

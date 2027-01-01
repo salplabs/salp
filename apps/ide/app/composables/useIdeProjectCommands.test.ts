@@ -76,7 +76,7 @@ function setup() {
   const readText = vi.fn(async () => '{"old":true}')
   const writeText = vi.fn(async () => {})
   const publishOverlay = vi.fn()
-  documents.configureDocuments({ readExternalText: readText, publishOverlay })
+  documents.resources.bindServices({ readExternalText: readText, publishOverlay })
   const opened = createTestProjectWorkspace({
     id: 'project',
     name: 'demo',
@@ -925,7 +925,7 @@ describe('project config persistence', () => {
         refreshProjectContext: commands.refreshProjectContext
       })
     )
-    documents.configureDocuments({
+    documents.resources.bindServices({
       saveText: (path, content) => persistence.onSave({ path, content })
     })
     const file = documents.openInBackground({ path: 'config.json', content: '{"old":true}' })

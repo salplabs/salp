@@ -64,7 +64,10 @@ export function createSession() {
   const editorPrefs = useEditorPrefs()
   const idePrefs = useIdePrefs()
   const persistentStorage = browserStorage()
-  const project = createProject(persistentStorage, (...args) => guard.withDirtyGuard(...args))
+  const project = createProject(persistentStorage, {
+    withDirtyGuard: (...args) => guard.withDirtyGuard(...args),
+    confirmReplace: () => guard.confirmReplace()
+  })
   const { documents, openedFiles, initialProjectId, workspace } = project
   const extensions = useIdeExtensions({
     project: workspace.project,
@@ -90,7 +93,7 @@ export function createSession() {
     scheduleWatchBuild: path => build.scheduleWatchBuild(path),
     packRoots: () => packRoots(),
     settleEdits: () => persistence.flushOverlays(),
-    removeFile: (path, { discard }) => applyExplorerMutation({ kind: 'delete', path, discard }),
+    removeFile: (path, discarded) => applyExplorerMutation({ kind: 'delete', path, discarded }),
     projectNamespace: () => projectCommands.projectNamespace(),
     fileCreated: () => refreshExplorer()
   })
@@ -362,8 +365,7 @@ export function createSession() {
     publisher,
     files,
     fileOpeners,
-    remove: (path, isCurrent) =>
-      applyExplorerMutation({ kind: 'delete', path, discard: false, isCurrent }),
+    remove: (path, isCurrent) => applyExplorerMutation({ kind: 'delete', path, isCurrent }),
     imported: refreshExplorer
   })
   const sidebarHostApi = createSidebar({
@@ -381,6 +383,7 @@ export function createSession() {
     creation,
     vanillaImport,
     withDirtyGuard,
+    withFileGuard: guard.withFileGuard,
     featureGroups: featureTabs.explorerFeatureGroups,
     duplicateFeature: featureStudio.duplicate,
     worldRoots: worldFolders.roots,

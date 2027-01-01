@@ -11,7 +11,7 @@ import { useIdeSidebarHost } from './useIdeSidebarHost'
 it('clears Explorer unsaved state when a recovered canonical document is saved', async () => {
   const owner = createLifetime()
   const documents = owner.run(createIdeDocuments)
-  documents.configureDocuments({
+  documents.resources.bindServices({
     saveText: async () => {},
     readExternalText: async () => 'original'
   })

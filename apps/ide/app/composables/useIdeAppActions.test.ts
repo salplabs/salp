@@ -102,6 +102,7 @@ function setup(
   const showLibrary = vi.fn()
   const project = createTestProjectWorkspace<{ id: string } | null>({ id: 'project' })
   const [editor, setEditor] = createSignal<ReturnType<IdeAppActionsOptions['editor']>>(null)
+  const withDirtyGuard = vi.fn<IdeAppActionsOptions['withDirtyGuard']>(async () => true)
   const build = { runBuild: vi.fn(async () => {}), rebuild: vi.fn(async () => {}) }
   const owner = createLifetime()
   inputOwners.push(owner)
@@ -119,7 +120,7 @@ function setup(
       editorRevision: () => 0,
       discoveredWorlds: () => [],
       toast: { add: vi.fn() },
-      withDirtyGuard: vi.fn(async () => true),
+      withDirtyGuard,
       openProjectCreation: vi.fn(),
       toggleSidebarPane: vi.fn(),
       sidebarContent: () => null,
@@ -142,7 +143,16 @@ function setup(
     })
   )
   flush()
-  return { ...result, project, setEditor, build, setCatalog, openRecentProject, showLibrary }
+  return {
+    ...result,
+    project,
+    setEditor,
+    build,
+    setCatalog,
+    openRecentProject,
+    showLibrary,
+    withDirtyGuard
+  }
 }
 
 /** The actions read the focus and the selection once for all events of a task. */
@@ -256,6 +266,33 @@ describe('tab menu application action', () => {
     expect(await f.ideActions.run('file.saveWithoutFormatting')).toBe(true)
     expect(saveActiveWithoutFormatting).toHaveBeenCalledOnce()
     expect(saveActive).not.toHaveBeenCalled()
+  })
+  it('asks again when a revert found an edit that the question did not include', async () => {
+    const f = setup()
+    const revert = vi.fn(async () => true).mockResolvedValueOnce(false)
+    f.setEditor({
+      canRevertActive: () => true,
+      captureRevert: () => revert,
+      saveActive: vi.fn(),
+      saveAll: vi.fn(),
+      closeFile: vi.fn()
+    })
+    f.withDirtyGuard.mockImplementation(async action => {
+      await action()
+      return true
+    })
+    await whenSettled()
+    await f.ideActions.run('file.revert')
+    expect(revert).toHaveBeenCalledTimes(2)
+    // The user cancels the second question.
+    revert.mockClear().mockResolvedValueOnce(false)
+    f.withDirtyGuard.mockImplementationOnce(async action => {
+      await action()
+      return true
+    })
+    f.withDirtyGuard.mockImplementationOnce(async () => false)
+    await f.ideActions.run('file.revert')
+    expect(revert).toHaveBeenCalledOnce()
   })
 
   it('finds the active tab menu by connected-file keywords and guards unavailable editors', async () => {

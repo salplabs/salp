@@ -279,30 +279,25 @@ async function fixture(
   }
   const acquire = (path: string) =>
     registry.acquire(`document:${path}`, () => {
-      const parse = (source: string) =>
-        path.startsWith('salp/animation-curves/') && !source ? null : JSON.parse(source)
       const doc = options.projectReads
-        ? createProjectDocumentResource<unknown>({
+        ? createProjectDocumentResource({
             identity: `document:${path}`,
-            path: () => path,
-            readValue: doc => parse(doc.text.toString()),
-            load: async () => {
-              await new Promise(resolve => setTimeout(resolve, 0))
-              return disk.get(path) ?? ''
-            },
+            path,
             services: {
               publishOverlay: async () => {},
               saveText: async (path, source) => {
                 disk.set(path, source)
               },
-              readExternalText: async path => disk.get(path) ?? ''
+              readExternalText: async path => {
+                await new Promise(resolve => setTimeout(resolve, 0))
+                return disk.get(path) ?? ''
+              }
             }
           })
-        : createDocumentResource<unknown>({
+        : createDocumentResource({
             identity: `document:${path}`,
-            sourcePath: path,
+            path,
             initialSource: disk.get(path) ?? '',
-            readValue: doc => parse(doc.text.toString()),
             onOverlay: async () => {},
             save: async () => {
               disk.set(path, doc.source.value)
@@ -333,19 +328,19 @@ async function fixture(
   const viewState: Record<string, unknown> = {}
   const notFound = (path: string) =>
     Object.assign(new Error(`${path} was not found.`), { code: 'not-found' })
+  registry.bindServices({
+    readExternalText: async path => {
+      const text = disk.get(path)
+      if (text === undefined) throw notFound(path)
+      return text
+    },
+    saveText: async (path, source) => {
+      disk.set(path, source)
+    }
+  })
   const linked = acquireLinkedFiles({
     tab: { id: 'model' } as never,
-    resources: registry,
-    services: {
-      readExternalText: async path => {
-        const text = disk.get(path)
-        if (text === undefined) throw notFound(path)
-        return text
-      },
-      saveText: async (path, source) => {
-        disk.set(path, source)
-      }
-    }
+    resources: registry
   })
   cleanups.push(linked.release)
   const files = linked.resource

@@ -86,6 +86,13 @@ export function createResourceLifecycle(options: {
     )
   }
 
+  /** Waits for the accepted saves, then keeps later ones waiting until the returned function runs. */
+  function holdSaves(): Promise<() => void> {
+    return new Promise(resolve => {
+      void saves.enqueue(() => new Promise<void>(release => resolve(release)))
+    })
+  }
+
   /** A batch reserves the same queue as direct edits, then stages all peers synchronously. */
   function reserve(before?: () => Promise<void>) {
     let ready!: () => void
@@ -224,6 +231,7 @@ export function createResourceLifecycle(options: {
     canAdmit: () => phase === 'open',
     enqueue,
     enqueueSave,
+    holdSaves,
     reserve,
     prepare,
     publish,

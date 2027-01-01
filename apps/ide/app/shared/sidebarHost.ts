@@ -20,6 +20,7 @@ import type { VanillaImportEntry, VanillaImportMode } from '~/shared/vanillaImpo
 import type { ProblemPathSummary } from '~/utils/problems'
 import type { SidebarPaneId } from '~/utils/sidebarPanes'
 import type { TemplateExportTarget } from '~/utils/templateExport'
+import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 
 export type SidebarOpenOptions = {
   /** Preview editors are replaced by the next preview open (single click). */
@@ -226,6 +227,18 @@ export type SidebarHost = {
     title?: string,
     description?: string
   ): Promise<boolean>
+  /**
+   * Like `withDirtyGuard`, but only asks about and saves the files at `paths`. `action` gets the
+   * edits that the user chose to discard.
+   */
+  withFileGuard(
+    paths: readonly string[],
+    action: (discarded?: DiscardedEdits) => void | Promise<void>,
+    title: string,
+    description: string
+  ): Promise<boolean>
+  /** The unsaved edits in the files at `paths`, which can be folders, for a dialog that drops them. */
+  unsavedEdits(paths: readonly string[]): DiscardedEdits
 
   readonly search: SidebarSearchState
   find(query: ProjectSearchQuery): Promise<void>

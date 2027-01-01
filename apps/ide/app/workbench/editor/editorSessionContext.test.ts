@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { createSignal } from '@solidjs/signals'
 import { whenSettled as settled } from '~/runtime/settled'
 import { expect, it } from 'vitest'
@@ -14,8 +13,7 @@ it('publishes native history and tracks resource dirtiness after undo and redo w
   const resource = owner.run(() =>
     createDocumentResource({
       identity: 'native-history-binding',
-      initialSource: 'before',
-      readValue: readTextDocument
+      initialSource: 'before'
     })
   )
   try {

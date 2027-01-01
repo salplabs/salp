@@ -3,13 +3,15 @@ import type {
   ResourceTransaction,
   ResourceTransactions,
   TransactionResource,
-  WorkspaceProjectIdentity
+  WorkspaceProjectIdentity,
+  WorkspaceResource
 } from '@salplabs/ide-core/workspace'
 import type { ReadonlyPort } from '~/runtime/ports'
 import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import type { DocumentHistory } from '../editor/documentHistory'
-import type { SourceText } from '../editor/sourceText'
+import type { DiscardedEdits } from './discardedEdits'
+import type { DiskRead } from './diskState'
 import type { HistorySelections, ReversibleHistory } from '../editor/history'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'
 import type {
@@ -35,7 +37,7 @@ export type ProjectResourceServices = {
   subscribeBytes?: (path: string, listener: (bytes: Uint8Array) => void) => () => void
   /** Subscribe to project file changes, including live text overlays. */
   subscribeProjectChanges?: (listener: (path: string) => void) => () => void
-  previewEdit?: (path: string, document: Pick<DocumentResource<unknown>, 'snapshot'>) => void
+  previewEdit?: (path: string, document: Pick<DocumentResource, 'snapshot'>) => void
   publishOverlay?: (path: string, source: DraftSource, dirty: boolean) => void | Promise<void>
   publishBinaryOverlay?: (path: string, bytes: Uint8Array, dirty: boolean) => void | Promise<void>
   saveText?: (path: string, source: string) => undefined | boolean | Promise<unknown>
@@ -50,10 +52,10 @@ export type ProjectResourceServices = {
   /** Format text the way the project indents its files; never fails. */
   formatText?: (path: string, source: string) => Promise<string>
   /**
-   * Delete a project file the way the explorer does. Without `discard`, this fails if the file has
-   * unsaved edits.
+   * Delete a project file the way the explorer does. Fails if the file has unsaved edits that
+   * aren't in `discarded`.
    */
-  deleteFile?: (path: string, options: { discard: boolean }) => Promise<void>
+  deleteFile?: (path: string, discarded?: DiscardedEdits) => Promise<void>
   readText?: (path: string) => Promise<string>
   readBytes?: (path: string) => Promise<Uint8Array>
   /** Read directly from project storage, bypassing live resource overlays. */
@@ -75,6 +77,9 @@ export type ProjectResourceServices = {
   assetStore?: PreviewAssetStore
 }
 
+/** The files that other tabs still show when a tab closes. */
+export type KeptFiles = ReadonlySet<WorkspaceResource>
+
 export type EditorResourceBase<T> = {
   readonly kind: EditorResourceKind
   readonly identity: string
@@ -86,6 +91,8 @@ export type EditorResourceBase<T> = {
   readonly heldPaths?: readonly string[]
   /** Admit a rename before disk effects; an optional reservation releases after remap or failure. */
   prepareRename?(from: string, to: string): undefined | (() => void)
+  /** Waits for the accepted saves. Later ones start once the returned function has run. */
+  holdSaves?(): Promise<() => void>
   /** Update source ownership metadata after a successful workspace rename. */
   remapPath?(from: string, to: string): void
   readonly value: ReadonlyPort<T | null>
@@ -109,8 +116,11 @@ export type EditorResourceBase<T> = {
   restoreSessionDraft?(value: unknown): Promise<boolean>
   /** Await in-flight work, then release. Idempotent. */
   close?(): Promise<void>
-  /** Authorize close-discard without necessarily reloading a retained session. */
-  discard?(): Promise<boolean>
+  /**
+   * Drops the edits before closing, except in the files that are in `kept`, which other editors
+   * show. Unlike `revert`, it also works when the file was deleted.
+   */
+  discard?(kept?: KeptFiles): Promise<boolean>
   dispose(): void
 }
 
@@ -148,9 +158,9 @@ type DocumentHistoryRestore = {
 type DocumentEdit = Changes | string | null
 
 /** Immutable publication consumed by Solid; commands read snapshot() before graph settlement. */
-export type DocumentSnapshot<T> = {
+export type DocumentSnapshot = {
   readonly source: string
-  readonly parsed: T | null
+  readonly parsed: unknown
   readonly revision: number
   readonly dirty: boolean
   readonly loading: boolean
@@ -159,21 +169,23 @@ export type DocumentSnapshot<T> = {
   readonly editError: string | null
   readonly sourceConflict: boolean
   readonly externalSourceText: string | null
+  /** The file does not exist, and there is no unsaved text for it. */
+  readonly missing: boolean
   readonly recovered: boolean
 }
 
-export type DocumentResource<T> = Omit<
-  EditorResourceBase<T>,
+export type DocumentResource = Omit<
+  EditorResourceBase<unknown>,
   'value' | 'revision' | 'loading' | 'error' | 'dirty'
 > &
   TransactionResource & {
     /** For views. `parsed` can be the last valid value while the user is typing. */
-    read(): DocumentSnapshot<T>
+    read(): DocumentSnapshot
     /**
      * For commands. Includes staged changes, and `parsed` is null unless it belongs to this
      * revision.
      */
-    snapshot(): DocumentSnapshot<T>
+    snapshot(): DocumentSnapshot
     /** The current text and what changed since the last call. Doesn't wait for parsing. */
     previewSnapshot?(): {
       readonly revision: number
@@ -189,7 +201,10 @@ export type DocumentResource<T> = Omit<
     setTransactionOwner(owner: ResourceTransactions): void
     createTransaction(scope?: object): ResourceTransaction
     readonly kind: 'document'
-    readonly value: ReadonlyPort<T | null>
+    /** Where the file is now. `remapPath` changes it, and the rest of the document stays. */
+    readonly path: string
+    remapPath(from: string, to: string): void
+    readonly value: ReadonlyPort<unknown>
     readonly revision: ReadonlyPort<number>
     readonly loading: ReadonlyPort<boolean>
     readonly dirty: ReadonlyPort<boolean>
@@ -199,15 +214,17 @@ export type DocumentResource<T> = Omit<
     readonly document: EditorDocument
     /** The whole file in one string. Reading it takes longer the larger the file is. */
     readonly source: ReadonlyPort<string>
-    readonly parsed: ReadonlyPort<T | null>
-    /** Whether anyone needs `parsed` and `sourceError`. Otherwise the text is not parsed. */
-    useParsed?(isUsed: boolean): void
-    /** Call it after the file moved: another extension can mean another parser. */
-    pathChanged?(): void
+    readonly parsed: ReadonlyPort<unknown>
+    /**
+     * Parses the text from now on, for `parsed` and `sourceError`, until the returned function runs.
+     * Most editors don't need it, because they read `document` itself.
+     */
+    readJson(): () => void
     readonly sourceError: ReadonlyPort<string | null>
     readonly editError: ReadonlyPort<string | null>
     readonly sourceConflict: ReadonlyPort<boolean>
     readonly externalSourceText: ReadonlyPort<string | null>
+    readonly missing: ReadonlyPort<boolean>
     /** Report an editor preparation error without changing source or history. */
     setEditError(message: string | null): void
     /** Refresh an existing conflict observation without replacing the working copy. */
@@ -229,7 +246,7 @@ export type DocumentResource<T> = Omit<
     edit(
       collect: (
         document: EditorDocument,
-        value: () => T | null
+        value: () => unknown
       ) => DocumentEdit | Promise<DocumentEdit>,
       options?: DocumentCommitOptions
     ): Promise<boolean>
@@ -246,14 +263,11 @@ export type DocumentResource<T> = Omit<
     redo(options?: Pick<DocumentCommitOptions, 'isCurrent'>): Promise<boolean>
     /** Nothing to save; `null` when the file is gone, so a later save may create it. */
     markClean(disk?: string | null): void
-    /** A physical write succeeded, even if a newer edit still needs saving. */
-    observeWrite(source: string): void
+    /** The file was written, or deleted if `null`, even if a newer edit still needs saving. */
+    observeWrite(source: string | null): void
     observedDisk(): string | null
-    /**
-     * The disk text for a recovery draft: the observed text, `null` for an
-     * optional file confirmed absent, or `undefined` when disk was never read.
-     */
-    diskBaseline(): string | null | undefined
+    /** `observedDisk`, but undefined while nobody could tell whether the file exists. */
+    diskBaseline(): DiskRead
     detectDiskConflict(diskSource: string): boolean
     /**
      * Restore a working copy without writing to project storage. `baseline` is
@@ -266,7 +280,7 @@ export type DocumentResource<T> = Omit<
       baseline: string | null | undefined,
       disk: string | null | undefined
     ): Promise<boolean>
-    save(expected?: Pick<DocumentSnapshot<T>, 'revision' | 'source'>): Promise<boolean>
+    save(expected?: Pick<DocumentSnapshot, 'revision' | 'source'>): Promise<boolean>
     revert(): Promise<boolean>
   }
 
@@ -351,53 +365,39 @@ export type PreviewResource<T> = EditorResourceBase<T> &
     reload(loader: (generation: number) => Promise<T>): Promise<boolean>
   }
 
-export type DocumentResourceOptions<T> = {
+/** What is known about a file before it is read. Without a source, the document reads it. */
+export type DocumentStart = {
+  initialSource?: string
+  /** The saved text under an unsaved one, or `null` for a file that is new. */
+  initialDisk?: string | null
+  /** The source is not what is on disk. */
+  initialDirty?: boolean
+  /** Refuses edits, although the project could be written. */
+  isReadonly?: boolean
+}
+
+export type DocumentResourceOptions = DocumentStart & {
   readonly?: () => boolean
   identity: string
-  sourcePath?: string | (() => string)
-  /** Read the parsed value incrementally from the document's shared structure. */
-  readValue: (document: EditorDocument, source: SourceText) => T
+  path?: string
   historyLimit?: number
   onOverlay?: (
     overlay: { source: DraftSource; dirty: boolean },
     isCurrent?: () => boolean
   ) => void | Promise<void>
-  initialSource?: string
-  initialDisk?: string | null
   /** Optional initial project read, owned and cancelled with the document graph. */
-  initialRead?: (signal: AbortSignal) => Promise<string | undefined>
-  /** Start with an edit transition when the source came from an unsaved overlay. */
-  initialDirty?: boolean
+  initialRead?: (signal: AbortSignal) => Promise<DiskRead>
   save?: () => Promise<void>
-  revert?: () => Promise<string | undefined>
-  /**
-   * The file may not exist yet. A revert read of `undefined` then clears drafts
-   * of a never-observed file instead of failing; otherwise it fails the revert.
-   */
-  optional?: boolean
-  /** An empty text is fine even where the format needs a value. So it is for `optional` files. */
-  allowEmpty?: boolean
+  revert?: () => Promise<DiskRead>
 }
 
-export type ProjectDocumentResourceOptions<T> = {
-  readonly?: () => boolean
+export type ProjectDocumentResourceOptions = DocumentStart & {
   identity: string
-  path: () => string
-  readValue: DocumentResourceOptions<T>['readValue']
-  initialSource?: string
-  initialDisk?: string | null
-  initialDirty?: boolean
-  /** Load the canonical project source once when this resource is created. */
-  load?: (signal?: AbortSignal) => Promise<string | undefined>
-  /** Read the canonical project source when the resource is reverted. */
-  revert?: () => Promise<string | undefined>
-  /** The file may not exist yet; see `DocumentResourceOptions.optional`. */
-  optional?: boolean
-  /** An empty text is fine; see `DocumentResourceOptions.allowEmpty`. */
-  allowEmpty?: boolean
-  services?: Pick<
+  path: string
+  /** Asked each time, as a document can open before the workspace binds them. */
+  readonly services: Pick<
     ProjectResourceServices,
-    'previewEdit' | 'publishOverlay' | 'saveText' | 'readExternalText'
+    'previewEdit' | 'publishOverlay' | 'saveText' | 'readText' | 'readExternalText'
   >
 }
 
@@ -431,7 +431,13 @@ export type BinaryResourceOptions<T> = {
   save?: (bytes: Uint8Array) => Promise<void>
   /** Persist related state after recording the successful binary write baseline. */
   afterSave?: () => void | Promise<void>
-  revert?: () => Promise<Uint8Array | undefined>
+  /**
+   * Rejects with a "not found" error if the file was deleted. `kept` is set when the resource
+   * closes afterwards.
+   */
+  revert?: (kept?: KeptFiles) => Promise<Uint8Array | undefined>
+  /** Files beside its own that the resource saves and reverts too. */
+  heldPaths?: () => readonly string[]
   /** Retained documents can defer full encoding until the save boundary. */
   encodeOnCommit?: boolean
   /** Coalesce expensive overlays while retaining each edit in history. */
@@ -446,7 +452,8 @@ export type ProjectBinaryResourceOptions<T> = Omit<
   /** Current authored path; a remappable owner also updates its external subscription. */
   path: string | (() => string)
   services?: ProjectResourceServices
-  beforeRevert?: () => void | Promise<void>
+  /** Reverts the other files. `kept` is set when the resource closes afterwards. */
+  beforeRevert?: (kept?: KeptFiles) => void | Promise<void>
   /** Disable binary overlays for retained non-image documents. */
   publishBinaryOverlay?: boolean
 }

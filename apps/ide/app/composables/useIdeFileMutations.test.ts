@@ -1,3 +1,4 @@
+import { listFiles } from '../../test/listFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { describe, expect, it, vi } from 'vite-plus/test'
@@ -6,6 +7,7 @@ import { trashProjectPath } from '@salplabs/ide-runtime/browser/trash'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import { useIdeFileMutations } from './useIdeFileMutations'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import type { useIdeDocuments } from './useIdeDocuments'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', async original => ({
@@ -24,7 +26,17 @@ function fixture() {
   const readText = vi.fn(async () => 'saved source')
   const applyChanges = vi.fn(async () => ({ revision: 7 }))
   const project = createTestProjectWorkspace({
-    fs: { rename, remove, readText, copy: vi.fn(), createDirectory: vi.fn(), createFile: vi.fn() },
+    fs: {
+      rename,
+      remove,
+      readText,
+      list: async (folder: string) =>
+        listFiles(['BP/folder/live.json', 'BP/old.json', 'RP/old.png', 'old.ts', 'a'], folder),
+      exists: async () => false,
+      copy: vi.fn(),
+      createDirectory: vi.fn(),
+      createFile: vi.fn()
+    },
     session: { applyChanges }
   } as unknown as OpenedProject)
   const remapPath = vi.fn()
@@ -37,15 +49,22 @@ function fixture() {
     },
     readText
   })
+  const live = {
+    flushEdits: async () => {},
+    snapshot: () => ({ source: 'unsaved source', revision: 1, dirty: false })
+  }
   const documents = {
     controller,
     remapPath,
     close,
-    groupStore: { listDocuments: () => [{ path: 'BP/folder/live.json', id: 'live' }] },
-    resources: { forPath: () => [] },
+    groupStore: {
+      listDocuments: () => [{ path: 'BP/folder/live.json', id: 'live' }],
+      listTabs: () => []
+    },
+    resources: { forPath: () => [], within: () => [], reserveMove: async () => () => {} },
     hasDirtyResource: () => false,
-    getResource: () => undefined,
-    getByPath: vi.fn(() => ({ id: 'live' })),
+    unsavedWithin: () => [],
+    getResource: (path: string) => (path.endsWith('live.json') ? live : undefined),
     readResourceSource: vi.fn(async (path: string) =>
       path.endsWith('live.json') ? 'unsaved source' : undefined
     )
@@ -88,14 +107,22 @@ function fixture() {
 describe('shared file mutations', () => {
   it('deletes a file with unsaved changes only if they may be discarded', async () => {
     const f = fixture()
-    const document = { snapshot: () => ({ revision: 2 }) }
-    Object.assign(f.documents, { getResource: () => document, hasDirtyResource: () => true })
-    const path = 'live.json'
-    await expect(f.applyExplorerMutation({ kind: 'delete', path, discard: false })).rejects.toThrow(
-      'live.json has unsaved changes. Save or revert them first.'
+    const path = 'BP/folder/live.json'
+    const document = { sourcePaths: [path], snapshot: () => ({ revision: 2 }) } as never
+    Object.assign(f.documents, {
+      getResource: () => document,
+      hasDirtyResource: () => true,
+      unsavedWithin: () => [document]
+    })
+    await expect(f.applyExplorerMutation({ kind: 'delete', path })).rejects.toThrow(
+      'BP/folder/live.json has unsaved changes. Save or revert them first.'
     )
     expect(f.remove).not.toHaveBeenCalled()
-    await f.applyExplorerMutation({ kind: 'delete', path, discard: true })
+    await f.applyExplorerMutation({
+      kind: 'delete',
+      path,
+      discarded: new DiscardedEdits([document])
+    })
     expect(f.remove).toHaveBeenCalledOnce()
     expect(f.close).toHaveBeenCalledExactlyOnceWith('live')
   })
@@ -103,14 +130,24 @@ describe('shared file mutations', () => {
   it('keeps edits made after a discard was confirmed', async () => {
     const f = fixture()
     let revision = 2
-    const document = { snapshot: () => ({ revision }) }
-    Object.assign(f.documents, { getResource: () => document, hasDirtyResource: () => true })
+    const observeWrite = vi.fn()
+    const document = { snapshot: () => ({ revision }), observeWrite } as never
+    Object.assign(f.documents, {
+      getResource: () => document,
+      hasDirtyResource: () => true,
+      unsavedWithin: () => [document]
+    })
     f.remove.mockImplementationOnce(async () => {
       revision++
     })
-    await f.applyExplorerMutation({ kind: 'delete', path: 'live.json', discard: true })
+    await f.applyExplorerMutation({
+      kind: 'delete',
+      path: 'BP/folder/live.json',
+      discarded: new DiscardedEdits([document])
+    })
     expect(f.remove).toHaveBeenCalledOnce()
     expect(f.close).not.toHaveBeenCalled()
+    expect(observeWrite).toHaveBeenCalledExactlyOnceWith(null)
   })
 
   it('copies the open text without reading back the new file or saving the original', async () => {
@@ -151,26 +188,18 @@ describe('shared file mutations', () => {
     expect(f.rename).toHaveBeenCalledWith('BP/folder/live.json', 'BP/folder/new.json')
     expect(f.readText).not.toHaveBeenCalled()
     expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/folder/new.json', 'unsaved source')
-    expect(f.remapPath).toHaveBeenCalledWith('BP/folder/live.json', 'BP/folder/new.json')
+    expect(f.remapPath).toHaveBeenCalledWith('BP/folder/live.json', 'BP/folder/new.json', [
+      ['salp/animation-curves/BP/folder/live.json', 'salp/animation-curves/BP/folder/new.json'],
+      ['art/layers/BP/folder/live.json.layers', 'art/layers/BP/folder/new.json.layers']
+    ])
   })
 
   it('publishes every file in a renamed folder at its new path', async () => {
     const f = fixture()
-    const listing: Record<string, { path: string; kind: string }[]> = {
-      'BP/moved': [
-        { path: 'BP/moved/live.json', kind: 'file' },
-        { path: 'BP/moved/sub', kind: 'directory' }
-      ],
-      'BP/moved/sub': [
-        { path: 'BP/moved/sub/closed.json', kind: 'file' },
-        { path: 'BP/moved/sub/image.png', kind: 'file' }
-      ]
-    }
+    const files = ['live.json', 'sub/closed.json', 'sub/image.png']
+    const all = ['BP/folder', 'BP/moved'].flatMap(folder => files.map(file => `${folder}/${file}`))
     Object.assign(f.project.currentProject()!.fs, {
-      list: async (path: string) => {
-        if (!listing[path]) throw new Error('Not a folder')
-        return listing[path]
-      }
+      list: async (folder: string) => listFiles(all, folder)
     })
     await f.applyExplorerMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
     expect(f.notifyWorkspaceFileChange.mock.calls).toEqual([
@@ -194,10 +223,8 @@ describe('shared file mutations', () => {
     const readText = vi.fn(async () => '')
     Object.assign(f.project.currentProject()!.fs, {
       readText,
-      list: async (path: string) => {
-        if (path !== 'worlds/new') throw new Error('Not a folder')
-        return [{ path: 'worlds/new/db/000005.ldb', kind: 'file' }]
-      }
+      list: async (folder: string) =>
+        listFiles(['worlds/old/db/000005.ldb', 'worlds/new/db/000005.ldb'], folder)
     })
     await f.applyExplorerMutation({ kind: 'rename', path: 'worlds/old', to: 'worlds/new' })
     expect(readText).not.toHaveBeenCalled()
@@ -212,10 +239,7 @@ describe('shared file mutations', () => {
     const image = world + '/world_icon.jpeg'
     Object.assign(f.project.currentProject()!.fs, {
       readText: async () => '[]',
-      list: async () => [
-        { path, kind: 'file' },
-        { path: image, kind: 'file' }
-      ]
+      list: async (folder: string) => listFiles(['old/', path, image], folder)
     })
     await f.applyExplorerMutation({ kind: 'copy', path: 'old', to: world })
     await f.applyExplorerMutation({ kind: 'mkdir', path: world + '/db' })
@@ -267,7 +291,7 @@ describe('shared file mutations', () => {
     const f = fixture()
     f.updateReferences.mockRejectedValueOnce(new Error('File changed'))
     await f.applyUserMutation({ kind: 'rename', path: 'old.ts', to: 'new.ts' })
-    expect(f.remapPath).toHaveBeenCalledWith('old.ts', 'new.ts')
+    expect(f.remapPath).toHaveBeenCalledWith('old.ts', 'new.ts', expect.any(Array))
     expect(f.toast.add).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ title: 'References were not updated', description: 'File changed' })
     )
@@ -307,16 +331,22 @@ describe('shared file mutations', () => {
 
   it('preserves open descendant overlays when renaming a directory', async () => {
     const f = fixture()
+    Object.assign(f.project.currentProject().fs, {
+      list: async (folder: string) => listFiles(['BP/folder/live.json', 'BP/moved/'], folder)
+    })
     await f.applyExplorerMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
     expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/moved/live.json', 'unsaved source')
-    expect(f.remapPath).toHaveBeenCalledWith('BP/folder', 'BP/moved')
+    expect(f.remapPath).toHaveBeenCalledWith('BP/folder', 'BP/moved', [
+      ['salp/animation-curves/BP/folder', 'salp/animation-curves/BP/moved'],
+      ['art/layers/BP/folder', 'art/layers/BP/moved']
+    ])
   })
 
   it('keeps open documents bound when disk succeeds but publication fails', async () => {
     const f = fixture()
     f.applyChanges.mockRejectedValueOnce(new Error('index unavailable'))
     await expect(
-      f.applyExplorerMutation({ kind: 'delete', path: 'BP/folder/live.json', discard: false })
+      f.applyExplorerMutation({ kind: 'delete', path: 'BP/folder/live.json' })
     ).rejects.toThrow(/workspace update failed/)
     expect(f.remove).toHaveBeenCalledOnce()
     expect(f.close).not.toHaveBeenCalled()
@@ -412,7 +442,6 @@ it('forwards canonical Delete cancellation to retention before source removal', 
     f.applyExplorerMutation({
       kind: 'delete',
       path: 'BP/folder/live.json',
-      discard: false,
       isCurrent: () => false
     })
   ).rejects.toThrow('stale or cancelled')

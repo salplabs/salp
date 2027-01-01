@@ -18,8 +18,7 @@ it('preserves the last durable drafts when child teardown races a queued checkpo
   const documents = createIdeDocuments()
   const registration = configureIdeFeatureEditors(documents.tabHost)
   const readText = async () => 'original project source'
-  documents.configureDocuments({ readExternalText: readText })
-  documents.tabHost.configureServices({ readText, readExternalText: readText })
+  documents.resources.bindServices({ readText, readExternalText: readText })
   const [project] = createSignal({
     id: 'project',
     origin: 'native',

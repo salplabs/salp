@@ -1,5 +1,6 @@
 import { taskProgress } from '~/shared/taskProgress'
 import { whenSettled } from '~/runtime/settled'
+import { listFiles } from '../../../../../test/listFiles'
 import { createTestProjectWorkspace } from '../../../../../test/projectWorkspace'
 import { createSignal, createRoot, flush } from '@solidjs/signals'
 
@@ -11,6 +12,7 @@ import { captureProjectOperation } from '~/utils/projectOperation'
 import { createExplorerClipboardStore } from '~/utils/explorerClipboard'
 import type { FileTreeEntry } from '~/utils/fileTree'
 import type { SidebarHost } from '~/shared/sidebarHost'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import type { useExplorerTree } from './useExplorerTree'
 import { useExplorerCommands } from './useExplorerCommands'
 
@@ -43,9 +45,8 @@ const file = (path: string): FileTreeEntry => ({ path, name: path.split('/').pop
 
 function fixture(seedMembers?: NonNullable<SidebarHost['featureGroups']>['seedMembers']) {
   const fs = {
-    list: vi.fn(
-      async (_path: string) =>
-        [] as Array<{ name: string; path: string; kind: 'file' | 'directory' }>
+    list: vi.fn(async (folder: string) =>
+      listFiles(['a.json', 'from/a.json', 'from/b.json'], folder)
     ),
     exists: vi.fn(async (_path: string) => false),
     copy: vi.fn(async (_from: string, _to: string) => {}),
@@ -66,7 +67,7 @@ function fixture(seedMembers?: NonNullable<SidebarHost['featureGroups']>['seedMe
   )
   const notify = vi.fn()
   const openFile = vi.fn()
-  const withDirtyGuard = vi.fn(async (action: () => Promise<void>) => {
+  const withFileGuard = vi.fn<SidebarHost['withFileGuard']>(async (_paths, action) => {
     await action()
     return true
   })
@@ -87,7 +88,7 @@ function fixture(seedMembers?: NonNullable<SidebarHost['featureGroups']>['seedMe
     },
     openFile,
     openEditors: [],
-    withDirtyGuard
+    withFileGuard
   } as unknown as SidebarHost
   const refreshDirectories = vi.fn(async () => {})
   const expand = vi.fn(async () => {})
@@ -131,7 +132,7 @@ function fixture(seedMembers?: NonNullable<SidebarHost['featureGroups']>['seedMe
     commands,
     refreshDirectories,
     host,
-    withDirtyGuard
+    withFileGuard
   }
 }
 
@@ -256,9 +257,6 @@ it.each(['none', 'one', 'all', 'all except texture', 'clear all'] as const)(
       'RP/texture.png',
       'RP/model.geo.json'
     ]
-    Object.defineProperty(f.host, 'openEditors', {
-      value: [{ path: 'RP/texture.png', dirty: true }]
-    })
     await f.commands.requestDelete([
       file('BP/seed.json'),
       { path: 'BP/selected', name: 'selected', kind: 'directory' }
@@ -287,7 +285,7 @@ it.each(['none', 'one', 'all', 'all except texture', 'clear all'] as const)(
     expect([...f.commands.deleteDialog().selectedConnectedPaths]).toEqual(paths.slice(2))
     await f.commands.confirmDelete()
     expect(f.applied.mock.calls.map(([target]) => target.path)).toEqual(paths)
-    expect(f.withDirtyGuard).toHaveBeenCalledTimes(includeTexture ? 1 : 0)
+    expect(f.withFileGuard.mock.calls.map(([guarded]) => guarded)).toEqual([paths])
   }
 )
 
@@ -335,13 +333,12 @@ it('ignores a connected-file lookup after the delete selection is replaced', asy
 
 it('revokes the captured dirty-delete callback immediately on Close, before signals settle', async () => {
   const f = fixture()
-  Object.defineProperty(f.host, 'openEditors', { value: [{ path: 'a.json', dirty: true }] })
   const decision = Promise.withResolvers<void>()
-  let guarded!: () => Promise<void>
-  f.withDirtyGuard.mockImplementationOnce(async action => {
-    guarded = action
+  let guarded!: () => void | Promise<void>
+  f.withFileGuard.mockImplementationOnce(async (_paths, action) => {
+    guarded = () => action(new DiscardedEdits([]))
     await decision.promise
-    await action()
+    await action(new DiscardedEdits([]))
     return true
   })
   f.commands.requestDelete([file('a.json')])
@@ -356,7 +353,7 @@ it('revokes the captured dirty-delete callback immediately on Close, before sign
   expect(f.applied).toHaveBeenCalledWith({
     kind: 'delete',
     path: 'b.json',
-    discard: false,
+    discarded: undefined,
     isCurrent: expect.any(Function)
   })
 })
@@ -516,11 +513,10 @@ it('preserves open destination drafts before admitting a restore', async () => {
 
 it('respects the existing dirty guard before retaining selected saved files', async () => {
   const f = fixture()
-  Object.defineProperty(f.host, 'openEditors', { value: [{ path: 'a.json', dirty: true }] })
-  f.withDirtyGuard.mockResolvedValueOnce(false)
+  f.withFileGuard.mockResolvedValueOnce(false)
   f.commands.requestDelete([file('a.json')])
   await f.commands.confirmDelete()
-  expect(f.withDirtyGuard).toHaveBeenCalledOnce()
+  expect(f.withFileGuard).toHaveBeenCalledOnce()
   expect(f.applied).not.toHaveBeenCalled()
 })
 
@@ -535,7 +531,7 @@ it('stops a multi-delete when the first admitted deletion completes after projec
   first.resolve(undefined)
   await pending
   expect(f.applied.mock.calls).toEqual([
-    [{ kind: 'delete', path: 'a.json', discard: false, isCurrent: expect.any(Function) }]
+    [{ kind: 'delete', path: 'a.json', discarded: undefined, isCurrent: expect.any(Function) }]
   ])
   expect(f.refreshDirectories).not.toHaveBeenCalled()
   expect(f.add).not.toHaveBeenCalled()
@@ -552,7 +548,7 @@ it('retains the project owner that displayed a delete confirmation', async () =>
   expect(f.applied).toHaveBeenCalledWith({
     kind: 'delete',
     path: 'new.json',
-    discard: false,
+    discarded: undefined,
     isCurrent: expect.any(Function)
   })
 })
@@ -601,7 +597,7 @@ it('continues confirmed multi-delete after an ordinary per-file failure in the c
   expect(f.applied).toHaveBeenLastCalledWith({
     kind: 'delete',
     path: 'b.json',
-    discard: false,
+    discarded: undefined,
     isCurrent: expect.any(Function)
   })
   expect(f.add).toHaveBeenCalledTimes(2)
@@ -843,6 +839,7 @@ it.each(['move', 'copy'] as const)(
     const f = fixture()
     const folder = { path: 'BP', name: 'BP', kind: 'directory' as const }
     vi.spyOn(f.tree, 'findEntry').mockReturnValue(folder)
+    f.fs.list.mockResolvedValue([folder])
     if (action === 'move') {
       await f.commands.move(['BP', 'BP/entities/a.json', 'BP/textures/a.png'], 'target')
       expect(f.applied).toHaveBeenCalledExactlyOnceWith({
@@ -860,7 +857,8 @@ it.each(['move', 'copy'] as const)(
       expect(f.fs.copy).toHaveBeenCalledExactlyOnceWith('BP', 'target/BP')
       expect(f.notify).toHaveBeenCalledExactlyOnceWith([{ kind: 'rescan', path: 'target/BP' }])
     }
-    expect(f.fs.list).not.toHaveBeenCalled()
+    // A copy only finds out whether it is a folder, and doesn't read the folders in it.
+    expect(f.fs.list.mock.calls).toEqual(action === 'copy' ? [['']] : [])
     expect(f.fs.writeBytes).not.toHaveBeenCalled()
   }
 )

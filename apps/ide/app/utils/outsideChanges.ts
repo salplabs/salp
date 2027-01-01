@@ -7,7 +7,7 @@ import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { createAssetKindResolver } from '~/shared/preview/assetKinds'
 
 type OpenText = Pick<
-  DocumentResource<unknown>,
+  DocumentResource,
   'dirty' | 'hasUnsavedChanges' | 'observedDisk' | 'applyExternal'
 >
 

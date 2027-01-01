@@ -169,6 +169,10 @@ mod tests {
         }
 
         async fn open_with(config: &str) -> Self {
+            Self::open_session(config, true).await
+        }
+
+        async fn open_session(config: &str, saved_only: bool) -> Self {
             let folder = tempfile::tempdir().unwrap();
             for (path, text) in [
                 ("config.json", config),
@@ -185,7 +189,7 @@ mod tests {
                     path: folder.path().to_str().unwrap().into(),
                     config_path: None,
                     options: BuildOptions {
-                        saved_only: Some(true),
+                        saved_only: Some(saved_only),
                         ..Default::default()
                     },
                 })
@@ -290,9 +294,13 @@ mod tests {
         async fn open_unwatched_with(config: &str) -> Self {
             let project = Self::open_with(config).await;
             project.build(false).await;
-            let handles = project.service.state.builds.lookup(&project.id).unwrap();
-            handles.watch().take();
+            project.stop_events();
             project
+        }
+
+        fn stop_events(&self) {
+            let handles = self.service.state.builds.lookup(&self.id).unwrap();
+            handles.watch().take();
         }
 
         /// Save a file as the editor does, which reports it right away.
@@ -413,6 +421,58 @@ mod tests {
         assert_eq!(project.take_in(event).await.changed, ["BP/sub/c.txt"]);
         project.build(true).await;
         assert_eq!(project.output("BP/sub/c.txt").as_deref(), Some("ours"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_renamed_only_in_case_and_back_is_news_twice() {
+        let project = Project::open_unwatched().await;
+        // The first batch after a build checks all reports.
+        project.take_in([]).await;
+        let pack = project.folder.path().join("BP");
+        let both = [("BP/A.txt", false), ("BP/a.txt", false)];
+        for (old, new) in [("a.txt", "A.txt"), ("A.txt", "a.txt")] {
+            std::fs::rename(pack.join(old), pack.join(new)).unwrap();
+            let seen = project.take_in(both).await.changed;
+            assert_eq!(seen, both.map(|(path, _)| path), "{new}");
+            project.build(true).await;
+            let output = project.folder.path().join("out/BP");
+            let built = std::fs::read_dir(output).unwrap();
+            let built = built.map(|file| file.unwrap().file_name().into_string().unwrap());
+            let mut built = built
+                .filter(|name| name.ends_with(".txt"))
+                .collect::<Vec<_>>();
+            built.sort();
+            assert_eq!(built, [new, "b.txt"]);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_late_event_of_a_save_that_a_build_has_read_keeps_the_unsaved_edit() {
+        let project = Project::open_session(CONFIG, false).await;
+        project.build(false).await;
+        project.stop_events();
+        project.write("BP/a.txt", "saved");
+        project.lost_events(&[]).await;
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("saved"));
+
+        let edit = SessionChange::Entry {
+            path: "BP/a.txt".into(),
+            kind: Some(salp_protocol::ChangeKind::Overlay),
+            source: Some("unsaved".into()),
+            bytes: None,
+        };
+        let told = project.service.apply_build_changes(&project.id, vec![edit]);
+        assert_eq!(told.await.unwrap().changed, ["BP/a.txt"]);
+        let event = [("BP/a.txt", false)];
+        assert!(project.take_in(event).await.changed.is_empty());
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("unsaved"));
+        // A newer save still replaces the edit.
+        project.write("BP/a.txt", "newer");
+        assert_eq!(project.take_in(event).await.changed, ["BP/a.txt"]);
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("newer"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

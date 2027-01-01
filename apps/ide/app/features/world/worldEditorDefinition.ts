@@ -30,21 +30,22 @@ export function createWorldPreviewSession(
 ): EditorSessionSetup {
   if (context.tab.kind !== 'world')
     throw new Error('World session factory received another tab kind.')
-  const tab = context.tab
+  const { tab, resources } = context
+  const { services } = resources
   const identity = `world:${normalizeDocumentPath(tab.path)}:${tab.projectPath}`
-  const handle = context.resources.acquire(identity, () =>
+  const handle = resources.acquire(identity, () =>
     createWorldPreviewResource(identity, tab.projectPath, tab.path, {
-      webRoot: () => context.services.webProjectRoot?.() ?? null,
+      webRoot: () => services.webProjectRoot?.() ?? null,
       webWorldRoots: async () => {
-        const source = context.services.readExternalText
-          ? await context.services.readExternalText('config.json')
-          : context.services.readText
-            ? await context.services.readText('config.json')
+        const source = services.readExternalText
+          ? await services.readExternalText('config.json')
+          : services.readText
+            ? await services.readText('config.json')
             : undefined
         if (!source) return ['worlds']
         try {
-          const parsed = context.services.parseJsonc
-            ? await context.services.parseJsonc(source)
+          const parsed = services.parseJsonc
+            ? await services.parseJsonc(source)
             : JSON.parse(source)
           const values = (parsed as { worlds?: unknown }).worlds
           if (Array.isArray(values)) {
@@ -66,14 +67,14 @@ export function createWorldPreviewSession(
   return {
     resources: [handle],
     context: () => {
-      const previewContext = context.services.getContext?.('texture') as
+      const previewContext = services.getContext?.('texture') as
         | WorldPreviewContext
         | null
         | undefined
       if (previewContext === previous && worldContext) return worldContext
       previous = previewContext
       worldContext = {
-        readBytes: previewContext?.readBytes ?? context.services.readBytes,
+        readBytes: previewContext?.readBytes ?? services.readBytes,
         assetStore: previewContext?.assetStore,
         // Without these, worlds resolve blocks and their images from the
         // vanilla release alone and project resource packs never apply.

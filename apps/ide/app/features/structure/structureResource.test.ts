@@ -60,11 +60,11 @@ function emptyMesh() {
 
 describe('mcstructure resource', () => {
   it('shares the owned 5 MiB file through edit, resize and history until the next save', async () => {
-    const registry = new EditorResourceRegistry()
-    const handle = acquireStructureResource('BP/structures/large.mcstructure', registry, {
+    const registry = new EditorResourceRegistry({
       openMcstructureSession: async () => sessionFor(preview(0), [], []),
       saveBytes: async () => {}
     })
+    const handle = acquireStructureResource('BP/structures/large.mcstructure', registry)
     const { resource } = handle
     try {
       const file = new Uint8Array(5 * 1024 * 1024)
@@ -104,9 +104,10 @@ describe('mcstructure resource', () => {
       { edition: 'stable', version: '1.26.60.5', revision: 'a'.repeat(40) },
       'behavior_pack/structures/bee.mcstructure'
     )
-    const handle = acquireStructureResource(path, registry, {
+    registry.bindServices({
       openMcstructureSession: async () => sessionFor(preview(0), [], applied)
     })
+    const handle = acquireStructureResource(path, registry)
     try {
       expect(await handle.resource.load(new Uint8Array([0]))).toBe(true)
       expect(await handle.resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])).toBe(false)
@@ -122,9 +123,10 @@ describe('mcstructure resource', () => {
   it('installs a retained preview without admitting an edit or dirtying clean bytes', async () => {
     const registry = new EditorResourceRegistry(),
       owner = createLifetime(null)
-    const handle = acquireStructureResource('BP/structures/clean-preview.mcstructure', registry, {
+    registry.bindServices({
       openMcstructureSession: async () => sessionFor(preview(0), [], [])
     })
+    const handle = acquireStructureResource('BP/structures/clean-preview.mcstructure', registry)
     const dirty: boolean[] = []
     owner.run(() =>
       createEffect(
@@ -162,11 +164,10 @@ describe('mcstructure resource', () => {
     )
     const handle = acquireStructureResource(
       'BP/structures/recovery-race.mcstructure',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         readBytes: () => initialRead,
         openMcstructureSession
-      }
+      })
     )
     await expect(
       handle.resource.restoreDraft(new Uint8Array([1]), new Uint8Array([0]), new Uint8Array([0]))
@@ -195,8 +196,7 @@ describe('mcstructure resource', () => {
     }
     const first = acquireStructureResource(
       'BP/structures/draft.mcstructure',
-      new EditorResourceRegistry(),
-      services
+      new EditorResourceRegistry(services)
     )
     await first.resource.flush()
     await first.resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])
@@ -204,8 +204,7 @@ describe('mcstructure resource', () => {
     expect(bytes).toEqual(new Uint8Array([1]))
     const second = acquireStructureResource(
       'BP/structures/draft.mcstructure',
-      new EditorResourceRegistry(),
-      services
+      new EditorResourceRegistry(services)
     )
     await second.resource.flush()
     expect(
@@ -226,12 +225,11 @@ describe('mcstructure resource', () => {
     const saveBytes = vi.fn(async () => {})
     const handle = acquireStructureResource(
       'BP/structures/house.mcstructure',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         readBytes,
         saveBytes,
         openMcstructureSession: async () => retained
-      }
+      })
     )
     await handle.resource.flush()
     await handle.resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])
@@ -254,10 +252,9 @@ describe('mcstructure resource', () => {
     const session = sessionFor(preview(1), [], [])
     const handle = acquireStructureResource(
       'BP/structures/house.mcstructure',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         openMcstructureSession: open
-      }
+      })
     )
     const load = handle.resource.load(new Uint8Array([0]))
     await vi.waitFor(() => expect(open).toHaveBeenCalledOnce())
@@ -290,10 +287,9 @@ describe('mcstructure resource', () => {
     })
     const handle = acquireStructureResource(
       'BP/structures/house.mcstructure',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         openMcstructureSession: async () => session
-      }
+      })
     )
     await handle.resource.load(new Uint8Array([0]))
     await expect(handle.resource.applyEdits([])).rejects.toBe(editFailure)
@@ -324,10 +320,9 @@ describe('mcstructure resource', () => {
     })
     const handle = acquireStructureResource(
       'BP/structures/house.mcstructure',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         openMcstructureSession: async () => session
-      }
+      })
     )
     await handle.resource.load(new Uint8Array([0]))
     const edit = handle.resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])
@@ -352,13 +347,12 @@ describe('mcstructure resource', () => {
   it('surfaces retained-session installation failure', async () => {
     const handle = acquireStructureResource(
       'BP/structures/house.mcstructure',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         parseMcstructure: async () => preview(0),
         openMcstructureSession: async () => {
           throw new Error('session unavailable')
         }
-      }
+      })
     )
     await expect(handle.resource.load(new Uint8Array([0]))).rejects.toThrow('session unavailable')
     expect(handle.resource.error.value).toBe('session unavailable')
@@ -377,11 +371,10 @@ describe('mcstructure resource', () => {
     })
     const handle = acquireStructureResource(
       'BP/structures/house.mcstructure',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         parseMcstructure: async () => preview(0),
         openMcstructureSession: async () => session
-      }
+      })
     )
     await expect(handle.resource.load(new Uint8Array([0]))).rejects.toBeInstanceOf(AggregateError)
     expect(session.close).toHaveBeenCalledOnce()
@@ -404,11 +397,11 @@ describe('mcstructure resource', () => {
       ]
     } satisfies McStructurePreview
     const session = sessionFor(retained, [], [])
-    const resources = new EditorResourceRegistry()
-    const handle = acquireStructureResource('BP/structures/house.mcstructure', resources, {
+    const resources = new EditorResourceRegistry({
       parseMcstructure: async () => preview(1),
       openMcstructureSession: async () => session
     })
+    const handle = acquireStructureResource('BP/structures/house.mcstructure', resources)
 
     await handle.resource.load(new Uint8Array([1]))
 
@@ -429,11 +422,10 @@ describe('mcstructure resource', () => {
     const parse = vi.fn(async () => preview(0))
     const handle = acquireStructureResource(
       'BP/structures/progressive.mcstructure',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         parseMcstructure: parse,
         openMcstructureSession: async () => session
-      }
+      })
     )
     await handle.resource.load(new Uint8Array([0]))
     const currentRevision = handle.resource.value.value!.contentRevision
@@ -482,10 +474,9 @@ describe('mcstructure resource', () => {
     session.redo = async () => redone
     const handle = acquireStructureResource(
       'BP/structures/history.mcstructure',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         openMcstructureSession: async () => session
-      }
+      })
     )
     await handle.resource.load(new Uint8Array([0]))
     await handle.resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])
@@ -505,10 +496,9 @@ describe('mcstructure resource', () => {
     const session = sessionFor(preview(1), [], [])
     const handle = acquireStructureResource(
       'BP/structures/retained.mcstructure',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         openMcstructureSession: async () => session
-      }
+      })
     )
     expect(await handle.resource.load(new Uint8Array([1]))).toBe(true)
     expect(handle.resource.value.value?.preview.primaryBlockIndices?.[0]).toBe(1)
@@ -541,11 +531,10 @@ describe('mcstructure resource', () => {
     }
     const handle = acquireJigsawPreviewResource(
       'BP/worldgen/structures/progressive.json',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         assembleJigsawPreview,
         openMcstructureSession: async () => session
-      }
+      })
     )
     await vi.waitFor(() => expect(publish).toBeTypeOf('function'))
     expect(session.close).not.toHaveBeenCalled()
@@ -581,11 +570,10 @@ describe('mcstructure resource', () => {
       }
       const handle = acquireJigsawPreviewResource(
         'BP/worldgen/structures/cancel.json',
-        new EditorResourceRegistry(),
-        {
+        new EditorResourceRegistry({
           assembleJigsawPreview,
           openMcstructureSession: async () => session
-        }
+        })
       )
       await vi.waitFor(() => expect(fail).toBeTypeOf('function'))
       if (action === 'failure') fail(new Error('region preparation failed'))
@@ -623,11 +611,10 @@ describe('mcstructure resource', () => {
       session.subscribePreview = vi.fn(() => () => undefined)
       const handle = acquireJigsawPreviewResource(
         `BP/worldgen/structures/${kind}.json`,
-        new EditorResourceRegistry(),
-        {
+        new EditorResourceRegistry({
           assembleJigsawPreview,
           openMcstructureSession: async () => session
-        }
+        })
       )
       await vi.waitFor(() => expect(handle.resource.value.value).not.toBeNull())
       expect(session.subscribePreview).not.toHaveBeenCalled()
@@ -639,8 +626,7 @@ describe('mcstructure resource', () => {
   it('rebuilds a jigsaw preview when an indexed project dependency changes', async () => {
     let changed: ((path: string) => void) | undefined
     let assemblies = 0
-    const resources = new EditorResourceRegistry()
-    const handle = acquireJigsawPreviewResource('BP/worldgen/structures/root.json', resources, {
+    const resources = new EditorResourceRegistry({
       assembleJigsawPreview: async () => ({
         preview: preview(assemblies++),
         diagnostics: [],
@@ -659,6 +645,7 @@ describe('mcstructure resource', () => {
         }
       }
     })
+    const handle = acquireJigsawPreviewResource('BP/worldgen/structures/root.json', resources)
 
     await vi.waitFor(() => expect(assemblies).toBe(1))
     expect(handle.resource.value.value?.jigsawPieceCount).toBe(2)
@@ -676,8 +663,7 @@ describe('mcstructure resource', () => {
 
   it('reassembles a jigsaw preview with the configured seed and depth', async () => {
     const inputs: Array<{ seed?: number; maxDepth?: number | null }> = []
-    const resources = new EditorResourceRegistry()
-    const handle = acquireJigsawPreviewResource('BP/worldgen/structures/root.json', resources, {
+    const resources = new EditorResourceRegistry({
       assembleJigsawPreview: async input => {
         inputs.push({ seed: input.seed, maxDepth: input.maxDepth })
         return {
@@ -701,6 +687,7 @@ describe('mcstructure resource', () => {
         }
       }
     })
+    const handle = acquireJigsawPreviewResource('BP/worldgen/structures/root.json', resources)
     await vi.waitFor(() => expect(inputs).toHaveLength(1))
     expect(inputs[0]).toEqual({ seed: 0, maxDepth: null })
     await handle.resource.configureJigsaw!({ seed: 42, maxDepth: 3 })
@@ -718,13 +705,13 @@ describe('mcstructure resource', () => {
     const applied: McStructureEdit[] = []
     const session = sessionFor(preview(0), writes, applied)
     const saved: Uint8Array[] = []
-    const resources = new EditorResourceRegistry()
-    const handle = acquireStructureResource('BP/structures/house.mcstructure', resources, {
+    const resources = new EditorResourceRegistry({
       openMcstructureSession: async () => session,
       saveBytes: async (_path, bytes) => {
         saved.push(new Uint8Array(bytes))
       }
     })
+    const handle = acquireStructureResource('BP/structures/house.mcstructure', resources)
 
     await handle.resource.load(new Uint8Array([0]))
     const revisionBeforeEdits = handle.resource.revision.value
@@ -746,8 +733,7 @@ describe('mcstructure resource', () => {
   it('publishes unsaved edits as an overlay, ignores its echo and withdraws it on revert', async () => {
     const overlays: Array<{ bytes: number[]; dirty: boolean }> = []
     let echo: ((bytes: Uint8Array) => void) | undefined
-    const resources = new EditorResourceRegistry()
-    const handle = acquireStructureResource('BP/structures/house.mcstructure', resources, {
+    const resources = new EditorResourceRegistry({
       openMcstructureSession: async bytes => sessionFor(preview(bytes[0] ?? 0), [], []),
       readExternalBytes: async () => new Uint8Array([0]),
       subscribeBytes: (_path, listener) => {
@@ -762,6 +748,7 @@ describe('mcstructure resource', () => {
         echo?.(bytes)
       }
     })
+    const handle = acquireStructureResource('BP/structures/house.mcstructure', resources)
     await handle.resource.load(new Uint8Array([0]))
     await handle.resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])
     await handle.resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])
@@ -780,13 +767,12 @@ describe('mcstructure resource', () => {
     const overlays: Array<{ bytes: number[]; dirty: boolean }> = []
     const handle = acquireStructureResource(
       'BP/structures/house.mcstructure',
-      new EditorResourceRegistry(),
-      {
+      new EditorResourceRegistry({
         openMcstructureSession: async bytes => sessionFor(preview(bytes[0] ?? 0), [], []),
         publishBinaryOverlay: async (_path, bytes, dirty) => {
           overlays.push({ bytes: [...bytes], dirty })
         }
-      }
+      })
     )
     await handle.resource.load(new Uint8Array([0]))
     await handle.resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])
@@ -798,8 +784,7 @@ describe('mcstructure resource', () => {
   it('turns an external write into a conflict while edits are dirty', async () => {
     let opened = 0
     let externalListener: ((bytes: Uint8Array) => void) | undefined
-    const resources = new EditorResourceRegistry()
-    const handle = acquireStructureResource('BP/structures/house.mcstructure', resources, {
+    const resources = new EditorResourceRegistry({
       openMcstructureSession: async bytes => {
         opened++
         return sessionFor(preview(bytes[0] ?? 0), [], [])
@@ -811,6 +796,7 @@ describe('mcstructure resource', () => {
         }
       }
     })
+    const handle = acquireStructureResource('BP/structures/house.mcstructure', resources)
 
     await handle.resource.load(new Uint8Array([0]))
     externalListener?.(new Uint8Array([1]))

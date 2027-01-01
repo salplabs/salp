@@ -4,6 +4,7 @@ import { whenSettled as settledTick } from '~/runtime/settled'
 import { useTabSession } from '~/workbench/editor/useTabSession'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { createModelEditTab } from './modelContracts'
 import type { ModelResource } from './modelEditorResource'
@@ -12,7 +13,8 @@ import {
   parseAnimationDocument,
   serializeAnimationDocument
 } from '@salplabs/editor-model'
-import { animationEditorDataPath, serializeAnimationEditorData } from '@salplabs/editor-model'
+import { serializeAnimationEditorData } from '@salplabs/editor-model'
+import { animationEditorDataPath } from '~/utils/studioFiles'
 import { modelFileOpeners } from './modelFileOpeners'
 import { resolveAnimationAssets } from './previewAssets'
 import type { FileOpenerHost } from '~/shared/fileOpeners'
@@ -48,16 +50,22 @@ async function fixture(seedPath = geometryPath, launchAnimationPath?: string | n
   const writes: { path: string; source: string }[] = []
   const services = {
     parseJsonc: JSON.parse,
-    readExternalText: async (path: string) => disk.get(path),
+    readExternalText: async (path: string) => {
+      if (!disk.has(path)) throw Object.assign(new Error('Missing'), { code: 'not-found' })
+      return disk.get(path)
+    },
     saveText: async (path: string, source: string) => {
       writes.push({ path, source })
       disk.set(path, source)
     }
   }
-  const host = new TabHost({ registry: createEditorDefinitionRegistry(), services })
+  const host = new TabHost({
+    registry: createEditorDefinitionRegistry(),
+    resources: new EditorResourceRegistry(services)
+  })
   const workspace = useIdeWorkspace([], { tabHost: host })
   activeWorkspaces.push(workspace)
-  workspace.configureDocuments(services)
+  workspace.resources.bindServices(services)
   // Unless supplied explicitly, the animation is selected later by its pane.
   const tab = workspace.openEditorTab(
     createModelEditTab({ path: seedPath, animationPath: launchAnimationPath, preview: false })
@@ -528,8 +536,8 @@ describe('Model live resource ownership', () => {
     const gate = new Promise<void>(resolve => {
       finish = resolve
     })
-    const saveText = f.host.services.saveText!
-    f.host.services.saveText = async (path, source) => {
+    const saveText = f.host.resources.services.saveText!
+    f.host.resources.services.saveText = async (path, source) => {
       if (path === geometryPath) {
         writing()
         await gate

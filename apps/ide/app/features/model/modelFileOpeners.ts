@@ -144,9 +144,7 @@ async function openAnimationEdit(host: FileOpenerHost, request: FileOpenRequest)
     const animationDirty = animationSource?.dirty.value ?? false
     // Closing a text tab releases its document owner synchronously. Keep the
     // canonical source and history alive until the background owner acquires it.
-    const retained = animationSource
-      ? documents.resources.acquire(animationSource.identity, () => animationSource)
-      : undefined
+    const retained = animationSource && documents.resources.acquireDocument(path)
     try {
       publishModelEdit(
         host,

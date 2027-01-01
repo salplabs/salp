@@ -38,16 +38,16 @@ type Context = import('~/shared/preview/previewContext').ParticlePreviewContext
 async function mountStudio(
   viewState: Record<string, unknown> = {},
   context: Context | null = null,
-  source = SOURCE,
+  source: string | Promise<string> = SOURCE,
   actionState?: unknown,
   path = 'RP/particles/smoke.json'
 ) {
   const document = createDocumentResource({
     identity: 'test',
-    initialSource: source,
-    readValue: doc => JSON.parse(doc.text.toString())
+    ...(typeof source === 'string' ? { initialSource: source } : { initialRead: () => source })
   })
-  await document.flush()
+  document.readJson()
+  if (typeof source === 'string') await document.flush()
   const preview = createPreviewResource('test-preview', () => {})
   const restore = vi.fn().mockResolvedValue(undefined)
   const states: Array<Record<string, unknown>> = []
@@ -117,14 +117,10 @@ describe('Particle Studio runtime', () => {
   it('opens an empty file in the gallery however long reading it takes', async () => {
     const reading = Promise.withResolvers<string>()
     const viewState: Record<string, unknown> = { cameraView: 'perspective', panels: null }
-    const context = {
-      readText: () => reading.promise,
-      parseJsonc: async (text: string) => JSON.parse(text)
-    } as never
     // The tab closes and opens again before the file was read.
-    const first = await mountStudio(viewState, context, '')
+    const first = await mountStudio(viewState, null, reading.promise)
     first.wrapper.unmount()
-    const { studio, wrapper, states } = await mountStudio(viewState, context, '')
+    const { studio, wrapper, states } = await mountStudio(viewState, null, reading.promise)
     // The preview reports itself, and a panel is resized, while the file is read.
     studio.transport.setPreview({
       getParticlePlaybackState: () => ({ ready: false, playing: false, time: 0 })

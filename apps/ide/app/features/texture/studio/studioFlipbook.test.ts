@@ -20,17 +20,20 @@ async function openStudio(...entries: object[]) {
   const image = { width: 4, height: 4, data: new Uint8ClampedArray(64).fill(255) } as ImageData
   const bytes = await encodeImageBytes(TEXTURE, image)
   const readText = async (path: string) => {
-    if (path !== FLIPBOOKS) throw new Error('ENOENT')
+    if (path !== FLIPBOOKS) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
     return JSON.stringify(entries, null, 2)
   }
   const parseJsonc = async (source: string) => JSON.parse(source)
-  const { resource, release } = acquireTextureResource(TEXTURE, new EditorResourceRegistry(), {
+  const services = {
     readBytes: async () => bytes,
     readText,
     readExternalText: readText,
     saveText: async () => true,
     parseJsonc
-  })
+  }
+  const store = new EditorResourceRegistry(services)
+  store.bindServices(services)
+  const { resource, release } = acquireTextureResource(TEXTURE, store)
   const flipbooks = resource.setFlipbookDocument(FLIPBOOKS)!
   await flipbooks.flush()
   const studio = createRoot(dispose => {

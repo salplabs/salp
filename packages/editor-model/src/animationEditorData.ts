@@ -8,18 +8,6 @@ import { numericAnimationVector, validBezierHandles, type BezierKeyframes } from
 
 export const ANIMATION_CURVES_VERSION = 2
 
-export function animationEditorDataPath(path: string): string {
-  const encoded = path
-    .replace(/\\/g, '/')
-    .replace(/^\/+/, '')
-    .split('/')
-    .map(part =>
-      part === '.' || part === '..' ? part.replace(/\./g, '%2E') : encodeURIComponent(part)
-    )
-    .join('/')
-  return `salp/animation-curves/${encoded}`
-}
-
 function normalized(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalized)
   if (value && typeof value === 'object') {

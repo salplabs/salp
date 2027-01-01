@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { createDocumentResource } from '~/workbench/resources/editorResources'
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { publishOutsideChanges } from './outsideChanges'
 
 function readers() {
@@ -21,9 +20,8 @@ function readers() {
 
 /** Readers with one file open in an editor. */
 async function openFile(source: string) {
-  const text = createDocumentResource<unknown>({
-    identity: 'BP/a.json',
-    readValue: readTextDocument
+  const text = createDocumentResource({
+    identity: 'BP/a.json'
   })
   await text.load(source, true)
   const all = readers()

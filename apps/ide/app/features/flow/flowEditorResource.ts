@@ -8,11 +8,10 @@ import type {
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { FLOW_LAYOUT_FILE } from '@salplabs/editor-flow'
 
-type FlowResourceState = { sourcePath: string; layoutKey: string }
-export type FlowResource = ReturnType<typeof createResourceCollection<FlowResourceState>> & {
+export type FlowResource = ReturnType<typeof createResourceCollection<never>> & {
   readonly sourceDocuments: ReadonlyPort<{
-    source: DocumentResource<unknown> | null
-    layout: DocumentResource<unknown> | null
+    source: DocumentResource | null
+    layout: DocumentResource | null
   }>
 }
 
@@ -20,33 +19,26 @@ export type FlowResource = ReturnType<typeof createResourceCollection<FlowResour
 export function acquireFlowResource(
   sourcePath: string,
   store: EditorResourceRegistry,
-  acquireDocument: (
-    path: string,
-    options?: {
-      load?: () => Promise<string | undefined>
-      revert?: () => Promise<string | undefined>
-    }
-  ) => EditorResourceHandle<DocumentResource<unknown>>,
-  readOptionalLayout: () => Promise<string | undefined>
+  acquireDocument: (path: string) => EditorResourceHandle<DocumentResource>
 ): EditorResourceHandle<FlowResource> {
-  const normalizedSource = normalizeDocumentPath(sourcePath)
-  const identity = 'flow:' + normalizedSource
-  return store.acquire(identity, () => {
-    const source = acquireDocument(normalizedSource)
-    const layout = acquireDocument(FLOW_LAYOUT_FILE, {
-      load: readOptionalLayout,
-      revert: async () => (await readOptionalLayout()) ?? ''
-    })
+  const source = acquireDocument(normalizeDocumentPath(sourcePath))
+  // Another file can be created at the path after the document has moved.
+  const identity = `flow:${source.resource.identity}`
+  const handle = store.acquire(identity, () => {
+    const layout = acquireDocument(FLOW_LAYOUT_FILE)
     const sourceDocuments = { value: { source: source.resource, layout: layout.resource } }
-    const resource = createResourceCollection<FlowResourceState>(
+    const resource = createResourceCollection<never>(
       identity,
       () => [source.resource, layout.resource],
-      () => {
-        source.release()
-        layout.release()
-      }
+      layout.release
     )
-    resource.setValue({ sourcePath: normalizedSource, layoutKey: normalizedSource.toLowerCase() })
-    return { ...resource, sourceDocuments }
+    return Object.assign(resource, { sourceDocuments })
   })
+  return {
+    ...handle,
+    release() {
+      handle.release()
+      source.release()
+    }
+  }
 }

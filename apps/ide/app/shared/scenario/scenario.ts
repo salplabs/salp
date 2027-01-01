@@ -3,7 +3,7 @@
  * game would supply, presets that set several at once, values driven over
  * time, and the project's saved scenarios. Nothing here reaches an asset.
  */
-import { isNotFound } from '../preview/layeredFiles'
+import { isNotFound } from '~/utils/notFound'
 import type { PreviewContextBase } from '../preview/previewContext'
 
 export type QueryKind = 'boolean' | 'number'

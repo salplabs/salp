@@ -19,6 +19,7 @@ import type { SidebarPaneId } from '~/utils/sidebarPanes'
 import type { IdeDocuments } from './useIdeDocuments'
 import type { ExtensionHost } from './useIdeExtensions'
 import type { TemplateExportTarget } from '~/utils/templateExport'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 
 type OpenFile = (
   path: string,
@@ -88,6 +89,7 @@ export function useIdeSidebarHost(deps: {
   openDiff: (diff: GitDiff, originalPath?: string | null) => void
   worktreeChanged: () => void | Promise<void>
   withDirtyGuard: SidebarHost['withDirtyGuard']
+  withFileGuard: SidebarHost['withFileGuard']
   find: (query: ProjectSearchQuery) => Promise<void>
   replace: (
     query: ProjectSearchQuery,
@@ -312,6 +314,9 @@ export function useIdeSidebarHost(deps: {
     openDiff: deps.openDiff,
     worktreeChanged: deps.worktreeChanged,
     withDirtyGuard: deps.withDirtyGuard,
+    withFileGuard: deps.withFileGuard,
+    unsavedEdits: paths =>
+      new DiscardedEdits(paths.flatMap(path => deps.documents.unsavedWithin(path))),
 
     search: {
       get loading() {

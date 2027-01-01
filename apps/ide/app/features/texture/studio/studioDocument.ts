@@ -8,7 +8,6 @@ import { appendFlipbookEntryChanges, updateFlipbookEntryChanges } from '../flipb
 import {
   decodeLayerFile,
   encodeLayerFile,
-  layerFilePathFor,
   matchesFlatTexture,
   packRgba,
   spriteStripRegions,
@@ -22,6 +21,7 @@ import {
   type Sprite,
   type SpriteChange
 } from '@salplabs/editor-texture/sprite'
+import { layerFilePathFor } from '~/utils/studioFiles'
 import {
   decodeImageBytes,
   extensionOf,
@@ -30,14 +30,10 @@ import {
 } from '~/shared/image/imageCodec'
 import { encodeTextureFile } from '../textureEncode'
 import { StudioDelta, StudioSnapshot } from '../model/texturePixels'
+import { isNotFound } from '~/utils/notFound'
 import { isOpenedFilePath } from '~/utils/openedFiles'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
-import {
-  isMissingFile,
-  type ResizedMap,
-  type TextureResource,
-  type TextureResourceState
-} from '../textureEditorResource'
+import type { ResizedMap, TextureResource, TextureResourceState } from '../textureEditorResource'
 
 type StudioDocumentOptions = {
   path(): string
@@ -261,7 +257,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       source = await context.readText(path)
     } catch (cause) {
       if (active())
-        resource.setRejectedLayers(isMissingFile(cause) ? null : { path, reason: 'unreadable' })
+        resource.setRejectedLayers(isNotFound(cause) ? null : { path, reason: 'unreadable' })
       return false
     }
     // A reverted, never-saved draft still has an empty workspace document.

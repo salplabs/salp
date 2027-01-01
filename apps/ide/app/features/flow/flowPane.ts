@@ -71,8 +71,8 @@ prepareGraphs()
 
 export interface FlowPaneOptions {
   readonly filePath: string
-  readonly source: DocumentResource<unknown>
-  readonly layout: DocumentResource<unknown>
+  readonly source: DocumentResource
+  readonly layout: DocumentResource
   readonly viewState?: Record<string, unknown>
   openSource?(): void
   saveState?(state: FlowEditorViewState): void
@@ -488,11 +488,15 @@ export class FlowPane implements Host {
     return `flow-${++actionCount}`
   }
 
-  private latest(direction: 'undo' | 'redo'): DocumentResource<unknown> | null {
+  private latest(direction: 'undo' | 'redo'): DocumentResource | null {
     const { source, layout } = this.options
-    const at = direction === 'undo' ? -1 : 0
-    const mine = source.transactionEntries(direction).at(at)
-    const other = layout.transactionEntries(direction).at(at)
+    const next = (resource: DocumentResource) => {
+      const step = resource.transactionEntries(direction).at(direction === 'undo' ? -1 : 0)
+      // Another file has dropped this step, so it can't be moved and blocks those behind it.
+      return step?.isForgotten ? undefined : step
+    }
+    const mine = next(source)
+    const other = next(layout)
     if (!other || layoutOwners.get(other) !== this.key) return mine ? source : null
     if (!mine) return layout
     const isLayout = direction === 'undo' ? other.order > mine.order : other.order < mine.order
@@ -1728,7 +1732,10 @@ export class FlowPane implements Host {
 
   async revert(): Promise<boolean> {
     const { source, layout } = this.options
+    const places = this.layoutFile.sourceOf(this.key)
     if (this.isReadonly.now || !(await source.revert())) return false
+    // Somebody moved a card in the meantime, which is a newer edit.
+    if (this.layoutFile.sourceOf(this.key) !== places) return false
     // Other files keep the places that nobody has saved yet.
     const disk = layout.observedDisk() ?? ''
     const saved = new FlowLayoutFile(new EditorDocument(disk.replace(/\r\n?/g, '\n')))
@@ -1736,7 +1743,7 @@ export class FlowPane implements Host {
     if (!saved.error && !this.layoutFile.error)
       document.edit({ changes: this.layoutFile.write(this.key, saved.read(this.key)) })
     saved.dispose()
-    if (layout.snapshot().source === disk) layout.markClean(disk)
+    if (layout.snapshot().source === disk) layout.markClean(layout.observedDisk())
     return true
   }
 

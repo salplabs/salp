@@ -298,6 +298,14 @@ impl ProjectBuildHost {
                     root.invalidate(path);
                 }
                 folders.push(path.into());
+                // A scan only finds changes, so it doesn't tell that a removed
+                // file is back.
+                let within = files.range_mut(PathKey::from(path)..);
+                for (_, file) in within.take_while(|(file, _)| file.starts_with(path)) {
+                    if matches!(file.disk, Some(Remove)) {
+                        file.disk = Some(Save);
+                    }
+                }
                 // For compiled packs, their compiler finds out what changed.
                 if !compiled && !scanned.iter().any(|folder| path.starts_with(folder)) {
                     for (file, disk) in self.inner.scan_directory(path, fresh).await? {
@@ -341,6 +349,15 @@ impl ProjectBuildHost {
                 BuildChange::Directory(_) => unreachable!(),
             };
         }
+        let opened = files
+            .iter()
+            .filter(|(path, file)| matches!(file.disk, Some(Save | Observed(..))) && !staged(path))
+            .map(|(path, _)| path);
+        for path in self.inner.respelled_sources(opened).await? {
+            // `path` is the old spelling of a file that was only renamed in
+            // case. The editor still uses it.
+            change_disk(&mut files, &self.inner.record.inputs().view, &path, Remove);
+        }
         if let Some(root) = workspace {
             for (path, file) in &files {
                 match file.disk {
@@ -367,17 +384,6 @@ impl ProjectBuildHost {
                 revision: self.revision(),
             });
         }
-        let observed = files
-            .iter()
-            .filter(|(_, file)| matches!(file.disk, Some(Save | Observed(..))))
-            .map(|(path, _)| path);
-        for path in self.inner.respelled_sources(observed).await? {
-            // `path` is the old spelling of a file that was only renamed in
-            // case. The editor still uses it.
-            let sources = &self.inner.record.inputs().view;
-            change_disk(&mut files, sources, &path, Remove);
-        }
-
         let fs = self.inner.source_fs.as_ref();
         for (path, file) in &mut files {
             if !matches!(file.disk, Some(Save)) {
@@ -1438,6 +1444,38 @@ mod startup_tests {
             session.apply_changes(&[change]).await.unwrap();
             assert_eq!(session.source(helper), Some(text));
         }
+    }
+
+    #[tokio::test]
+    async fn scanning_a_folder_finds_a_removed_file_that_is_back() {
+        let file = Utf8Path::new("BP/sub/a.json");
+        let source = Arc::new(MemFs::with_files([(file, "{}")]));
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"scanned","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let (_, mut session) = ProjectBuildHost::start(
+            source.clone(),
+            Arc::new(MemFs::new()),
+            &config,
+            BuildOptions::default(),
+            &salp_std::BuiltinPipeline::new(),
+        )
+        .await
+        .unwrap();
+        let scan = |folder: &str| BuildChange::Directory(folder.into());
+        let remove = || BuildChange::Remove(file.into());
+        // The file is there again when the folder is read.
+        let changes = [remove(), scan("BP")];
+        session.apply_changes(&changes).await.unwrap();
+        assert_eq!(session.source(file), Some("{}"));
+        source.write(file, b"[]").await.unwrap();
+        let changes = [scan("BP"), remove(), scan("BP/sub")];
+        session.apply_changes(&changes).await.unwrap();
+        assert_eq!(session.source(file), Some("[]"));
+        source.remove_file(file).await.unwrap();
+        session.apply_changes(&changes).await.unwrap();
+        assert_eq!(session.source(file), None);
     }
 
     #[tokio::test]

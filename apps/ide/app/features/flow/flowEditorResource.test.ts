@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it } from 'vitest'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createProjectDocumentResource } from '~/workbench/resources/editorResources'
@@ -15,21 +14,11 @@ describe('flowEditorResource', () => {
       ['BP/entities/Cow.json', '{"minecraft:entity":{}}'],
       [FLOW_LAYOUT_FILE, '{"version":3,"layouts":{}}']
     ])
-    const acquireDocument = (
-      path: string,
-      options?: {
-        load?: () => Promise<string | undefined>
-        revert?: () => Promise<string | undefined>
-      }
-    ) =>
+    const acquireDocument = (path: string) =>
       store.acquire(`document:json:${normalizeDocumentPath(path)}`, () =>
         createProjectDocumentResource({
           identity: `document:json:${normalizeDocumentPath(path)}`,
-          path: () => path,
-          readValue: doc => JSON.parse(doc.text.toString() || '{}'),
-          initialSource: sources.get(path) ?? '',
-          load: options?.load ?? (async () => sources.get(path)),
-          revert: options?.revert ?? (async () => sources.get(path)),
+          path,
           services: {
             async saveText(nextPath, content) {
               sources.set(nextPath, content)
@@ -41,16 +30,13 @@ describe('flowEditorResource', () => {
         })
       )
 
-    const handle = acquireFlowResource('BP/entities/Cow.json', store, acquireDocument, async () =>
-      sources.get(FLOW_LAYOUT_FILE)
-    )
+    const handle = acquireFlowResource('BP/entities/Cow.json', store, acquireDocument)
     const flow = handle.resource
     await flow.flush()
     const source = flow.sourceDocuments.value.source!
     const layout = flow.sourceDocuments.value.layout!
 
-    expect(flow.identity).toBe('flow:BP/entities/Cow.json')
-    expect(flow.value.value?.layoutKey).toBe('bp/entities/cow.json')
+    expect(flow.identity).toBe(`flow:${source.identity}`)
 
     await source.commit('{"minecraft:entity":{"edited":true}}', { allowInvalid: true })
     expect(flow.dirty.value).toBe(true)
@@ -73,15 +59,16 @@ describe('flowEditorResource', () => {
   })
 
   it('reverts a renamed canonical source through its current path', async () => {
-    const store = new EditorResourceRegistry()
     const original = 'BP/entities/cow.json'
     const renamed = 'BP/entities/renamed.json'
     const savedSource = '{"minecraft:entity":{}}'
     const sources = new Map([[original, savedSource]])
+    const services = { readExternalText: async (path: string) => sources.get(path) }
+    const store = new EditorResourceRegistry(services)
+    store.bindServices(services)
     const setup = createFlowSession({
       tab: createFlowTab({ path: original, documentId: 'cow' }),
-      resources: store,
-      services: { readExternalText: async path => sources.get(path) }
+      resources: store
     })
     const flow = setup.resources[0]!.resource as FlowResource
     try {
@@ -100,26 +87,51 @@ describe('flowEditorResource', () => {
     }
   })
 
+  it('opens a new file at the path of a renamed one as its own flow', async () => {
+    const path = 'BP/entities/a.json'
+    const renamed = 'BP/entities/b.json'
+    const sources = new Map([[path, '{"from":"a"}']])
+    const store = new EditorResourceRegistry({
+      readExternalText: async path => sources.get(path) ?? '{}'
+    })
+    const open = (id: string, path: string) =>
+      createFlowSession({ tab: createFlowTab({ path, documentId: id }), resources: store })
+        .resources[0]!.resource as FlowResource
+    try {
+      const first = open('first', path)
+      await first.flush()
+      const document = first.sourceDocuments.value.source!
+      for (const resource of store.list()) resource.remapPath?.(path, renamed)
+      expect(first.sourcePaths).toEqual([renamed, FLOW_LAYOUT_FILE])
+      expect(store.forPath(path)).toEqual([])
+      sources.set(path, '{"from":"new"}')
+
+      const second = open('second', path)
+      await second.flush()
+      expect(second).not.toBe(first)
+      expect(second.sourceDocuments.value.source!.snapshot().source).toBe('{"from":"new"}')
+      const again = open('third', renamed)
+      expect(again).toBe(first)
+      expect(again.sourceDocuments.value.source).toBe(document)
+    } finally {
+      store.clear()
+    }
+  })
+
   it('returns resource counts to baseline after repeated open/close', async () => {
     const store = new EditorResourceRegistry()
     const acquireDocument = (path: string) =>
       store.acquire(`document:json:${normalizeDocumentPath(path)}`, () =>
         createProjectDocumentResource({
           identity: `document:json:${normalizeDocumentPath(path)}`,
-          path: () => path,
-          readValue: readTextDocument,
+          path,
           initialSource: path === FLOW_LAYOUT_FILE ? '{"version":3,"layouts":{}}\n' : '{}',
           services: {}
         })
       )
     const baseline = store.list().length
     for (let index = 0; index < 3; index++) {
-      const handle = acquireFlowResource(
-        `BP/entities/e${index}.json`,
-        store,
-        acquireDocument,
-        async () => undefined
-      )
+      const handle = acquireFlowResource(`BP/entities/e${index}.json`, store, acquireDocument)
       await handle.resource.flush()
       await handle.resource.close!()
       handle.release()

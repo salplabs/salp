@@ -1,14 +1,11 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { expect, it } from 'vitest'
 import { createProjectDocumentResource } from './documentResource'
-import { readJsonDocument } from './parsedValue'
 
 it('keeps the draft and disk baseline through conflicts, undo and recovery', async () => {
   let saved = 'original'
   const file = createProjectDocumentResource({
     identity: 'document:text:notes.txt',
-    path: () => 'notes.txt',
-    readValue: readTextDocument,
+    path: 'notes.txt',
     services: {
       saveText: (_, source) => {
         saved = source
@@ -52,9 +49,8 @@ async function pendingSave() {
   const finish = Promise.withResolvers<void>()
   const resource = createProjectDocumentResource({
     identity: 'document:text:a',
-    path: () => 'a',
+    path: 'a',
     initialSource: disk.text,
-    readValue: readTextDocument,
     services: {
       saveText: async (_path, source) => {
         started.resolve()
@@ -74,9 +70,8 @@ it('checks the requested revision after flushing queued edits, even if the text 
   const writes: string[] = []
   const resource = createProjectDocumentResource({
     identity: 'document:text:config.json',
-    path: () => 'config.json',
+    path: 'config.json',
     initialSource: '{}',
-    readValue: readTextDocument,
     services: {
       saveText: async (_path, source) => {
         writes.push(source)
@@ -150,9 +145,8 @@ it('settles accepted edits without waiting for an in-flight save', async () => {
   })
   const resource = createProjectDocumentResource({
     identity: 'document:text:a',
-    path: () => 'a',
+    path: 'a',
     initialSource: 'initial',
-    readValue: readTextDocument,
     services: {
       saveText: async () => {
         started()
@@ -189,9 +183,8 @@ it.each(['undo', 'accept', 'superseded', 'already cleared'] as const)(
     const finish = Promise.withResolvers<void>()
     const resource = createProjectDocumentResource({
       identity: 'document:text:a',
-      path: () => 'a',
+      path: 'a',
       initialSource: disk,
-      readValue: readTextDocument,
       services: {
         saveText: async (_path, source) => {
           started.resolve()
@@ -241,9 +234,9 @@ it.each(['undo', 'accept', 'superseded', 'already cleared'] as const)(
 it('keeps Undo dirty after Keep Mine moves the disk baseline', async () => {
   const resource = createProjectDocumentResource({
     identity: 'document:text:a',
-    path: () => 'a',
+    path: 'a',
     initialSource: 'original',
-    readValue: readTextDocument
+    services: {}
   })
   await resource.commit('edited', { allowInvalid: true })
   expect(await resource.applyExternal('outside')).toBe('conflict')
@@ -255,33 +248,30 @@ it('keeps Undo dirty after Keep Mine moves the disk baseline', async () => {
   resource.dispose()
 })
 
-it.each(['project', 'custom'])(
-  'starts a clean history on invalid external JSON (%s reader)',
-  async reader => {
-    const resource = createProjectDocumentResource({
-      identity: 'document:text:example.json',
-      path: () => 'example.json',
-      initialSource: '{}',
-      readValue: reader === 'project' ? readJsonDocument : doc => JSON.parse(doc.text.toString()),
-      services: { saveText: async () => true }
-    })
-    await resource.flush()
-    expect(await resource.commit('{"saved":true}')).toBe(true)
-    expect(await resource.save()).toBe(true)
-    expect(await resource.applyExternal('{')).toBe('applied')
-    expect(resource.snapshot().sourceError).toBeTruthy()
-    expect(resource.snapshot().parsed).toBeNull()
-    expect(resource.read().parsed).toEqual({ saved: true })
-    expect(await resource.undo()).toBe(false)
-    expect(resource.diskBaseline()).toBe('{')
-    expect(resource.source.value).toBe('{')
-    expect(resource.dirty.value).toBe(false)
-    expect(await resource.applyExternal('{"valid":true}')).toBe('applied')
-    expect(resource.sourceConflict.value).toBe(false)
-    expect(resource.snapshot().sourceError).toBeNull()
-    resource.dispose()
-  }
-)
+it('starts a clean history on invalid external JSON', async () => {
+  const resource = createProjectDocumentResource({
+    identity: 'document:text:example.json',
+    path: 'example.json',
+    initialSource: '{}',
+    services: { saveText: async () => true }
+  })
+  resource.readJson()
+  await resource.flush()
+  expect(await resource.commit('{"saved":true}')).toBe(true)
+  expect(await resource.save()).toBe(true)
+  expect(await resource.applyExternal('{')).toBe('applied')
+  expect(resource.snapshot().sourceError).toBeTruthy()
+  expect(resource.snapshot().parsed).toBeNull()
+  expect(resource.read().parsed).toEqual({ saved: true })
+  expect(await resource.undo()).toBe(false)
+  expect(resource.diskBaseline()).toBe('{')
+  expect(resource.source.value).toBe('{')
+  expect(resource.dirty.value).toBe(false)
+  expect(await resource.applyExternal('{"valid":true}')).toBe('applied')
+  expect(resource.sourceConflict.value).toBe(false)
+  expect(resource.snapshot().sourceError).toBeNull()
+  resource.dispose()
+})
 
 it.each([false, true])(
   'keeps an explicit revert queued after a matching read (saving %s)',
@@ -291,9 +281,8 @@ it.each([false, true])(
     const finish = Promise.withResolvers<void>()
     const resource = createProjectDocumentResource({
       identity: 'document:text:a',
-      path: () => 'a',
+      path: 'a',
       initialSource: disk,
-      readValue: readTextDocument,
       services: {
         saveText: async (_path, source) => {
           started.resolve()

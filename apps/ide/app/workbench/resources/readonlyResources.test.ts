@@ -6,12 +6,11 @@ import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 const version = { edition: 'stable' as const, version: '1.26.60.5', revision: 'a'.repeat(40) }
 
 it('refuses text edits, transformations, transaction staging and saves until adoption', async () => {
-  let path = vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
+  const path = vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
   const saveText = vi.fn(async () => true)
   const resource = createProjectDocumentResource({
     identity: path,
-    path: () => path,
-    readValue: doc => JSON.parse(doc.text.toString()),
+    path,
     initialSource: '{}',
     services: { saveText }
   })
@@ -27,10 +26,10 @@ it('refuses text edits, transformations, transaction staging and saves until ado
     expect(resource.snapshot().source).toBe('{}')
     expect(resource.snapshot().dirty).toBe(false)
     expect(saveText).not.toHaveBeenCalled()
-    path = 'BP/entities/bee.json'
+    resource.remapPath(path, 'BP/entities/bee.json')
     expect(await resource.commit('{"changed":true}')).toBe(true)
     expect(await resource.save()).toBe(true)
-    expect(saveText).toHaveBeenCalledWith(path, '{"changed":true}')
+    expect(saveText).toHaveBeenCalledWith('BP/entities/bee.json', '{"changed":true}')
   } finally {
     resource.dispose()
   }
@@ -39,12 +38,13 @@ it('refuses text edits, transformations, transaction staging and saves until ado
 it('reads a read-only file again that could not be read', async () => {
   const path = vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
   const publishOverlay = vi.fn()
+  const readExternalText = vi
+    .fn(async () => '{"bee":true}')
+    .mockRejectedValueOnce(new Error('Offline'))
   const resource = createProjectDocumentResource({
     identity: path,
-    path: () => path,
-    readValue: doc => JSON.parse(doc.text.toString()),
-    load: () => Promise.reject(new Error('Offline')),
-    services: { readExternalText: async () => '{"bee":true}', publishOverlay }
+    path,
+    services: { readExternalText, publishOverlay }
   })
   try {
     await resource.flush()

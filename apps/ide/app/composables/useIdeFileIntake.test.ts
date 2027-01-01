@@ -376,7 +376,7 @@ it('keeps the adopted tab session and its unsaved edits, then saves into the pro
   await f.intake.accept([input])
   const opened = f.open.mock.calls[0]![0]
   const saved = new Map<string, string>()
-  f.documents.configureDocuments({
+  f.documents.resources.bindServices({
     saveText: async (target, text) => {
       saved.set(target, text)
       return true

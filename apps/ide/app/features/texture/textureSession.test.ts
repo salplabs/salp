@@ -8,10 +8,10 @@ it('hands panes the shared texture context, which reads buffers, project, then v
   let host: TextureEditorContext | null = {
     readBytes: async () => new Uint8Array([1])
   } as TextureEditorContext
+  resources.bindServices({ getContext: () => host })
   const session = createTextureSession({
     tab: createTextureTab({ path: 'RP/stone.tga', objectUrl: 'blob:stone', mime: 'image/x-tga' }),
-    resources,
-    services: { getContext: () => host }
+    resources
   })
   const getContext = session.context as () => TextureEditorContext | null
   const first = getContext()

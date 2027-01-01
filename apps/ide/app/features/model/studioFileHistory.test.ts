@@ -187,6 +187,38 @@ describe('studio file history', () => {
     expect(disk.has('c.json')).toBe(false)
   })
 
+  it('deletes none of the new files when one is edited while another is deleted', async () => {
+    let edit: (() => Promise<unknown>) | undefined
+    const f = fixture(
+      { 'c.json': '1' },
+      {
+        async remove(path, discarded) {
+          await edit?.()
+          if (f.resources.forPath(path).some(resource => !discarded.includes(resource)))
+            throw new Error(`${path} has unsaved changes.`)
+          f.disk.delete(path)
+        }
+      }
+    )
+    await f.history.writeAll([
+      { path: 'a.json', before: null, after: '1' },
+      { path: 'b.json', before: null, after: '1' },
+      { path: 'c.json', before: '1', after: '2' }
+    ])
+    const document = f.files.open('b.json')
+    await document.flush()
+    edit = () => {
+      edit = undefined
+      return document.commit('5')
+    }
+    await expect(f.history.undo()).rejects.toThrow('b.json has unsaved changes')
+    expect([f.disk.get('a.json'), f.disk.get('b.json')]).toEqual(['1', '1'])
+    expect([await f.live('b.json'), await f.live('c.json')]).toEqual(['5', '2'])
+    await document.undo()
+    expect(await f.history.undo()).toBe('done')
+    expect([...f.disk.keys()]).toEqual(['c.json'])
+  })
+
   it('follows a rename of a created file, and undoes past one deleted elsewhere', async () => {
     const { disk, files, history, live } = fixture({ 'entity.json': '1' })
     await history.writeAll([

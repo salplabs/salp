@@ -1,4 +1,4 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
+import { Text } from '@salplabs/pegea/document'
 import { afterEach, expect, it, vi } from 'vitest'
 import { resourceHistory } from '@salplabs/ide-core/workspace'
 import { createDocumentResource } from './documentResource'
@@ -18,10 +18,9 @@ async function fixture(limit = 100, reuse = false) {
     store.acquire('document:text:' + path, () =>
       createDocumentResource({
         identity: path,
-        sourcePath: path,
+        path,
         initialSource: path,
         historyLimit: limit,
-        readValue: readTextDocument,
         onOverlay: ({ source }) => {
           overlays.set(path, source.toString())
         }
@@ -84,13 +83,11 @@ it.each(['undo', 'redo'] as const)(
 it('routes standalone documents through the grouped owner before reserving either queue', async () => {
   const a = createDocumentResource({
     identity: 'a',
-    initialSource: 'a',
-    readValue: readTextDocument
+    initialSource: 'a'
   })
   const b = createDocumentResource({
     identity: 'b',
-    initialSource: 'b',
-    readValue: readTextDocument
+    initialSource: 'b'
   })
   await Promise.all([a.flush(), b.flush()])
   await commitDocumentTransaction(
@@ -165,6 +162,89 @@ it.each([false, true])(
   }
 )
 
+it('walks no history for an edit next to a closed file of the same step', async () => {
+  const f = await fixture()
+  f.handles[1]!.release()
+  const walks = vi.spyOn(f.a, 'transactionEntries')
+  f.a.document.edit({ changes: [{ from: 0, to: 0, insert: Text.of('x') }] })
+  await f.a.commit('newer', { allowInvalid: true })
+  await Promise.resolve()
+  expect(walks).not.toHaveBeenCalled()
+  expect(f.store.forPath('b')).toContain(f.b)
+})
+
+it('lets a closed file go once a new edit replaces the undone step it shared', async () => {
+  const f = await fixture()
+  f.handles[1]!.release()
+  expect(await f.a.undo()).toBe(true)
+  expect(f.store.forPath('b')).toContain(f.b)
+  await f.a.commit('another way', { allowInvalid: true })
+  await Promise.resolve()
+  expect(f.store.forPath('b')).toEqual([])
+})
+
+it('undoes and redoes edits of other files next to a shared step that one file has dropped', async () => {
+  const store = new EditorResourceRegistry()
+  stores.push(store)
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(
+    path => store.acquireDocument(path, { initialSource: path }).resource
+  )
+  const history = resourceHistory(() => [a!, b!, c!, d!])
+  const sources = () => [a, b, c, d].map(file => file!.snapshot().source).join(' ')
+  await Promise.all([a, b, c, d].map(file => file!.flush()))
+  const edit = (files: (typeof a)[]) =>
+    commitDocumentTransaction(
+      files.map(file => ({ resource: file!, source: `${file!.snapshot().source}+` })),
+      store.transactions.create()
+    )
+  await edit([c])
+  await edit([b, d])
+  await edit([a, b])
+  for (const file of [a, b, c, d]) file!.markClean()
+  expect(await a!.applyExternal('x')).toBe('applied')
+
+  // Undoing the step of b and d would need b to undo the dropped one first.
+  expect(history.canUndo).toBe(true)
+  expect(await history.move('undo')).toBe(true)
+  expect(sources()).toBe('x b++ c d+')
+  expect(history.canUndo).toBe(false)
+  expect(await history.move('redo')).toBe(true)
+  expect(sources()).toBe('x b++ c+ d+')
+})
+
+it('reads each history only a few times when a shared step blocks many others', async () => {
+  const store = new EditorResourceRegistry()
+  stores.push(store)
+  const [a, b] = ['a', 'b'].map(
+    path => store.acquireDocument(path, { initialSource: path }).resource
+  )
+  await Promise.all([a!.flush(), b!.flush()])
+  for (let edit = 0; edit < 20; edit++) await a!.commit(`a${edit}`)
+  await commitDocumentTransaction(
+    [a!, b!].map(resource => ({ resource, source: 'shared' })),
+    store.transactions.create()
+  )
+  for (const file of [a, b]) file!.markClean()
+  expect(await b!.applyExternal('x')).toBe('applied')
+  const reads = vi.spyOn(a!, 'transactionEntries')
+  const history = resourceHistory(() => [a!, b!])
+  expect(history.canUndo).toBe(false)
+  expect(reads.mock.calls.length).toBeLessThanOrEqual(2)
+})
+
+it('redoes a later edit of a file that has dropped an undone shared step', async () => {
+  const f = await fixture()
+  for (const file of [f.a, f.b]) file.markClean()
+  expect(await f.a.undo()).toBe(true)
+  await f.a.load('x', true)
+  await f.a.commit('y')
+  expect(f.history.canRedo).toBe(false)
+  expect(await f.history.move('undo')).toBe(true)
+  expect(f.a.snapshot().source).toBe('x')
+  expect(await f.history.move('redo')).toBe(true)
+  expect(f.a.snapshot().source).toBe('y')
+})
+
 it('reports all publication and view-restoration failures after every member cursor moves', async () => {
   const f = await fixture()
   const publishA = f.a.publishSource
@@ -234,8 +314,7 @@ it('orders standalone dirty initial history before later edits in the same activ
       createDocumentResource({
         identity: path,
         initialSource: path,
-        initialDirty: path === 'a',
-        readValue: readTextDocument
+        initialDirty: path === 'a'
       })
     )
   )

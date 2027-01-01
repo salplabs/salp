@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { encode, decode, featureProject } from '../../test/featureFixtures'
+import { listFiles } from '../../test/listFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { upsertLangEntries } from '@salplabs/ide-runtime/browser/shell'
-import { createBinaryResource } from '~/workbench/resources/binaryResource'
+import {
+  createBinaryResource,
+  createProjectBinaryResource
+} from '~/workbench/resources/binaryResource'
 import { createFilePlan, prepareDraft } from './filePlan'
+import { writeEntries } from './projectFiles'
 import { captureProjectOperation } from './projectOperation'
 
 const LANG = 'RP/texts/en_US.lang'
@@ -176,6 +181,8 @@ describe('authored feature plan publication', () => {
     const directories: string[] = []
     const exists = test.fs.exists
     test.fs.exists = async path => directories.includes(path) || (await exists(path))
+    test.fs.list = async (folder = '') =>
+      listFiles([...test.files.keys(), ...directories.map(path => `${path}/`)], folder)
     test.fs.createDirectory = async path => {
       await new Promise(resolve => setTimeout(resolve))
       directories.push(path)
@@ -323,5 +330,121 @@ describe('authored feature plan publication', () => {
       [ATLAS, null]
     ])
     expect(test.documents.getResource(ATLAS)).toBeUndefined()
+  })
+})
+
+describe('a rename to where a document is open', () => {
+  const FROM = 'BP/entities/cow.json'
+  const TO = 'BP/animals/cow.json'
+
+  function renaming() {
+    const test = harness({ [FROM]: '{}' })
+    const operation = captureProjectOperation(
+      test.workspace.currentProject as never,
+      test.documents
+    )!
+    const rename = vi.spyOn(test.fs, 'rename')
+    test.documents.open({ path: FROM, content: '{}', preview: false })
+    return {
+      ...test,
+      rename,
+      move: (path: string, to: string) =>
+        writeEntries(operation, test.documents, { kind: 'rename', path, to }, async () => {})
+    }
+  }
+
+  // The disk refuses a file that is there. These are the ones it does not know.
+  it.each([
+    ['file', FROM, TO],
+    ['folder', 'BP/entities', 'BP/animals']
+  ])('leaves a %s and both documents as they are', async (_, from, to) => {
+    const { documents, move, rename } = renaming()
+    await documents.getResource(FROM)!.commit('{"from":1}')
+    documents.open({ path: TO, content: '{"to":1}', baseline: null, dirty: true, preview: false })
+    const [moving, there] = [documents.getResource(FROM)!, documents.getResource(TO)!]
+    await there.flush()
+
+    await expect(move(from, to)).rejects.toThrow(`${TO} is still open`)
+    expect(rename).not.toHaveBeenCalled()
+    expect(documents.resources.forPath(FROM)).toEqual([moving])
+    expect(documents.resources.forPath(TO)).toEqual([there])
+    expect(moving.snapshot()).toMatchObject({ source: '{"from":1}', dirty: true })
+    expect(there.snapshot()).toMatchObject({ source: '{"to":1}', dirty: true })
+  })
+
+  it.each([
+    ['file', FROM, TO],
+    ['folder', 'BP/entities', 'BP/animals']
+  ])('moves no closed %s onto a draft that was never saved', async (_, from, to) => {
+    const { documents, move, rename } = renaming()
+    documents.close(documents.getByPath(FROM)!.id)
+    const draft = { content: '{"to":1}', baseline: null, dirty: true, preview: false }
+    documents.open({ path: TO, ...draft })
+    documents.open({ path: 'BP/animals/pig.json', ...draft })
+
+    await expect(move(from, to)).rejects.toThrow(`${TO} is still open`)
+    expect(rename).not.toHaveBeenCalled()
+    documents.close(documents.getByPath(TO)!.id)
+    await move(from, to)
+    expect(rename).toHaveBeenCalledWith(from, to)
+  })
+
+  it('moves no closed texture onto one that was never saved', async () => {
+    const { documents, files, move, rename } = renaming()
+    files.set('RP/a.png', new Uint8Array([1]))
+    const { resource } = documents.resources.acquire('texture:RP/b.png', () =>
+      createProjectBinaryResource<Uint8Array>({
+        identity: 'texture:RP/b.png',
+        path: 'RP/b.png',
+        decode: bytes => bytes,
+        encode: async bytes => bytes,
+        clone: bytes => bytes.slice(),
+        services: {}
+      })
+    )
+    await resource.restoreDraft(new Uint8Array([2]), null, null)
+    await expect(move('RP/a.png', 'RP/b.png')).rejects.toThrow('RP/b.png is still open')
+    expect(rename).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['file', FROM, TO],
+    ['folder', 'BP/entities', 'BP/animals']
+  ])('opens nothing at the new path of a %s while the disk is busy', async (_, from, to) => {
+    const { documents, move, rename } = renaming()
+    const moving = documents.getResource(FROM)!
+    await moving.commit('{"from":1}')
+    const open = () => documents.open({ path: TO, content: '{}', preview: false })
+    rename.mockImplementation(async () => {
+      expect(open).toThrow(`${TO} is being moved`)
+      expect(() => documents.resources.acquireDocument(TO)).toThrow(`${TO} is being moved`)
+      documents.open({ path: 'BP/other.json', content: '{}', preview: false })
+    })
+
+    await move(from, to)
+    expect(documents.resources.forPath(TO)).toEqual([moving])
+    expect(documents.getResource(FROM)).toBeUndefined()
+    expect(moving.snapshot()).toMatchObject({ source: '{"from":1}', dirty: true })
+    expect(open().active.path).toBe(TO)
+  })
+
+  it('opens the new path again after a move has failed', async () => {
+    const { documents, move, rename } = renaming()
+    rename.mockRejectedValue(new Error('Disk is full'))
+    await expect(move(FROM, TO)).rejects.toThrow('Disk is full')
+    documents.open({ path: TO, content: '{}', preview: false })
+    await expect(move(FROM, TO)).rejects.toThrow(`${TO} is still open`)
+    documents.close(documents.getByPath(TO)!.id)
+    expect(() => documents.resources.acquireDocument(TO).release()).not.toThrow()
+  })
+
+  it('works once that document is closed', async () => {
+    const { documents, move } = renaming()
+    const moving = documents.getResource(FROM)!
+    const { active } = documents.open({ path: TO, content: '{}', preview: false })
+    documents.close(active.id)
+    await move(FROM, TO)
+    expect(documents.getResource(TO)).toBe(moving)
+    expect(documents.getResource(FROM)).toBeUndefined()
   })
 })

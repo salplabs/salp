@@ -20,6 +20,7 @@ import {
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 import type { EditorTabCommand } from '~/workbench/editor/tabCommands'
 import type { HistoryController } from '~/workbench/editor/history'
+import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
 import { projectAttentionLabel, selectRecentProjects } from '~/utils/libraryCatalog'
 import { playableWorlds } from '~/utils/playableWorlds'
@@ -80,7 +81,7 @@ export type IdeAppActionsOptions = {
   discoveredWorlds: Accessor<WorldEntry[]>
   toast: NotificationSink
   withDirtyGuard: (
-    action: () => void | Promise<void>,
+    action: (discarded?: DiscardedEdits) => void | Promise<void>,
     title?: string,
     description?: string,
     allowSave?: boolean
@@ -1057,16 +1058,22 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-rotate-ccw',
         when: editorAvailable,
         disabled: () => !editor()?.canRevertActive?.(),
-        run: () => {
+        run: async () => {
           // Another tab can be chosen before the answer arrives.
           const revert = editor()?.captureRevert?.()
           if (!revert) return
-          void withDirtyGuard(
-            revert,
-            'Revert changes',
-            'Discard unsaved changes in the active editor? This cannot be undone.',
-            false
-          )
+          let isReverted = false
+          while (!isReverted) {
+            const isAllowed = await withDirtyGuard(
+              async discarded => {
+                isReverted = await revert(discarded)
+              },
+              'Revert changes',
+              'Discard unsaved changes in the active editor? This cannot be undone.',
+              false
+            )
+            if (!isAllowed) return
+          }
         }
       },
       ...(

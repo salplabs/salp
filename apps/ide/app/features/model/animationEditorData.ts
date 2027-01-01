@@ -1,9 +1,6 @@
-import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
-import {
-  animationEditorDataPath,
-  restoreAnimationEditorData,
-  type AnimationDocument
-} from '@salplabs/editor-model'
+import { restoreAnimationEditorData, type AnimationDocument } from '@salplabs/editor-model'
+import { animationEditorDataPath } from '~/utils/studioFiles'
+import { isNotFound } from '~/utils/notFound'
 
 export async function readAnimationEditorData(
   document: AnimationDocument,
@@ -14,7 +11,7 @@ export async function readAnimationEditorData(
   try {
     source = await read(animationEditorDataPath(path))
   } catch (cause) {
-    if (hostErrorFromUnknown(cause).code === 'not-found') return document
+    if (isNotFound(cause)) return document
     throw cause
   }
   // Model sessions retain an empty sidecar for metadata that does not exist yet.

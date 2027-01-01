@@ -8,6 +8,7 @@ import { useWorkbenchEditorActivation } from './useWorkbenchEditorActivation'
 
 import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { getAssetDocumentBytes } from '~/shared/preview/assetStore'
+import type { DiscardedEdits } from '../resources/discardedEdits'
 import type { DocumentResource, ProjectResourceServices } from '../resources/editorResources'
 import { hasUnsavedResourceChanges } from '@salplabs/ide-core/workspace'
 import { useIdeWorkspace } from './useIdeWorkspace'
@@ -144,10 +145,10 @@ export function useSalpEditorWorkspace(
       },
       formatText: async (path: string, source: string) =>
         (await captured.projectResourceServices?.formatText?.(path, source)) ?? source,
-      deleteFile: async (path: string, options: { discard: boolean }) => {
+      deleteFile: async (path: string, discarded?: DiscardedEdits) => {
         const context = captured.projectResourceServices
         if (!context?.deleteFile) throw new Error(`Deleting is not available for ${path}.`)
-        await context.deleteFile(path, options)
+        await context.deleteFile(path, discarded)
       },
       readText: async (path: string) => {
         const live = await docs.readResourceSource(path)
@@ -214,9 +215,8 @@ export function useSalpEditorWorkspace(
     },
     { defer: true }
   )
-  docs.configureDocuments(editorServices)
   const editorRegistration = configureIdeFeatureEditors(docs.tabHost)
-  docs.tabHost.configureServices(editorServices)
+  docs.resources.bindServices(editorServices)
 
   const { files, groups, tabs, focusedGroupId, tabHost } = docs
 
@@ -245,10 +245,8 @@ export function useSalpEditorWorkspace(
         servicePorts = nextPorts
         serviceOwner = bindProjectEditorServices(servicePorts.ports, servicePorts.ownsProject)
         editorServices = serviceOwner.services
-        // Only new services are passed on. Documents that stay open already use the current ones.
-        docs.configureDocuments(editorServices)
       }
-      docs.tabHost.configureServices(editorServices)
+      docs.resources.bindServices(editorServices)
     }
   })
   // Handles services that change through props. Closing or switching a project goes through
@@ -456,7 +454,7 @@ export function useSalpEditorWorkspace(
     }
   }
 
-  const unsavedPaths = (documents: readonly DocumentResource<unknown>[]) => [
+  const unsavedPaths = (documents: readonly DocumentResource[]) => [
     ...new Set(documents.flatMap(document => document.sourcePaths ?? []))
   ]
 
@@ -541,8 +539,11 @@ export function useSalpEditorWorkspace(
     if (resource) await docs.resources.save([resource])
   }
 
-  /** Reverts the tab that is active now, even if another one is shown by the time it runs. */
-  function captureRevert(): (() => Promise<void>) | null {
+  /**
+   * Reverts the tab that is active now, even if another one is shown by the time it runs. Reverts
+   * nothing and returns false if there are unsaved edits that aren't in `discarded`.
+   */
+  function captureRevert(): ((discarded?: DiscardedEdits) => Promise<boolean>) | null {
     const tab = docs.groupStore.getActiveTab(docs.groupStore.getFocusedGroupId())
     if (!tab) return null
     /** The pane that shows the tab, once it has followed the last switch. */
@@ -551,15 +552,20 @@ export function useSalpEditorWorkspace(
       const shown = groups().find(group => group.activeTabId === tab.id)
       return shown && mounted.get(shown.id)?.pane()
     }
-    return () =>
-      docs.controller.discardDirty({
+    return async discarded => {
+      let canRevert = false
+      await docs.controller.discardDirty({
         async revert() {
           await (await pane())?.flush?.()
           const shown = await pane()
+          canRevert = docs.unsavedWithin().every(resource => discarded?.includes(resource))
+          if (!canRevert) return
           if (shown?.revert) await shown.revert()
           else await docs.tabHost.revert(tab.id)
         }
       })
+      return canRevert
+    }
   }
 
   function canRevertActive(): boolean {
@@ -575,7 +581,7 @@ export function useSalpEditorWorkspace(
       const unsaved = docs.resources
         .list()
         .filter(
-          (resource): resource is DocumentResource<unknown> =>
+          (resource): resource is DocumentResource =>
             resource.kind === 'document' && hasUnsavedResourceChanges(resource)
         )
       for (const path of unsavedPaths(unsaved)) await formatForSave(path)

@@ -21,7 +21,7 @@ function setup() {
     }),
     readText: vi.fn(async (path: string) => files.get(path) ?? '')
   }
-  documents.configureDocuments({ readExternalText: fs.readText })
+  documents.resources.bindServices({ readExternalText: fs.readText })
   const [project, setProject] = createSignal({ id: 'first', fs } as unknown as OpenedProject)
   const created = vi.fn(async (_path: string) => {})
   const apply = createProjectLintPlanApplier({

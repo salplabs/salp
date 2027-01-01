@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { trackLifetimes } from '../../test/lifetimes'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createSignal } from '@solidjs/signals'
@@ -66,6 +65,7 @@ function exampleDocuments(resource: ReturnType<typeof documentProbe>) {
     controller: useIdeWorkspace().controller,
     tabs: createSignal([])[0],
     resources: { forPath: vi.fn(() => [resource]) },
+    unsavedWithin: () => [],
     getByPath: vi.fn(() => ({ id: 'file-1', path: 'BP/example.json' })),
     getResource: vi.fn(() => resource),
     setSaving: vi.fn()
@@ -178,7 +178,8 @@ describe('useIdeDocumentPersistence', () => {
       documents: {
         controller: useIdeWorkspace().controller,
         tabs: () => tabs,
-        getResource: () => undefined
+        getResource: () => undefined,
+        unsavedWithin: () => []
       } as never,
       editor: createSignal({
         discardTab: vi.fn(async () => true),
@@ -230,7 +231,8 @@ describe('useIdeDocumentPersistence', () => {
         editor: () => null,
         captureFileChangeNotifications: () => notifyWorkspaceFileChange
       })
-      documents.configureDocuments({
+      documents.resources.bindServices({
+        readText: async () => disk,
         saveText: (path, content) => persistence.onSave({ path, content }),
         publishOverlay: (path, source, dirty) => persistence.onOverlay({ path, source, dirty })
       })
@@ -239,8 +241,7 @@ describe('useIdeDocumentPersistence', () => {
       if (initiallyDirty) await document.commit('{"weight":2}')
       const handle = acquireLinkedFiles({
         tab: { id: 'studio' } as never,
-        resources: documents.resources,
-        services: { readText: async () => disk }
+        resources: documents.resources
       })
       try {
         expect(await handle.resource.edit([{ path, update: () => next }])).not.toBeNull()
@@ -300,7 +301,7 @@ describe('useIdeDocumentPersistence', () => {
         documents.openInBackground({ path, content: '{}' })
         await documents.getResource(path)!.commit('{"edited":true}')
       }
-      documents.configureDocuments({
+      documents.resources.bindServices({
         saveText: (path, content) => persistence.onSave({ path, content })
       })
       const saving = documents.saveAll()
@@ -466,7 +467,8 @@ describe('useIdeDocumentPersistence', () => {
     const documents = {
       controller: useIdeWorkspace().controller,
       tabs: createSignal([{ id: 'tab-1', kind: 'file', path: 'BP/example.json' }])[0],
-      getResource: vi.fn(() => resource)
+      getResource: vi.fn(() => resource),
+      unsavedWithin: () => []
     }
     const project = createTestProjectWorkspace({
       id: 'project',
@@ -524,7 +526,8 @@ describe('useIdeDocumentPersistence', () => {
       documents: {
         controller: useIdeWorkspace().controller,
         tabs: createSignal([{ id: 'tab', kind: 'file', path: 'a.json' }])[0],
-        getResource: () => resource
+        getResource: () => resource,
+        unsavedWithin: () => []
       } as never,
       editor: createSignal({
         discardTab: async () => {
@@ -535,10 +538,9 @@ describe('useIdeDocumentPersistence', () => {
         closeFile
       })[0]
     })
-    const resource: DocumentResource<string> = createProjectDocumentResource({
+    const resource: DocumentResource = createProjectDocumentResource({
       identity: 'a.json',
-      path: () => 'a.json',
-      readValue: readTextDocument,
+      path: 'a.json',
       initialSource: '1',
       services: {
         readExternalText: readText,
@@ -577,7 +579,8 @@ describe('useIdeDocumentPersistence', () => {
         documents: {
           controller: useIdeWorkspace().controller,
           tabs: createSignal([{ id: 'tab', kind: 'file', path: 'a.json' }])[0],
-          getResource: () => documentProbe({ dirty: true })
+          getResource: () => documentProbe({ dirty: true }),
+          unsavedWithin: () => []
         } as never,
         editor: createSignal({ saveTab: () => pending, discardTab: () => pending, closeFile })[0]
       })
@@ -614,7 +617,8 @@ describe('useIdeDocumentPersistence', () => {
         documents: {
           controller: useIdeWorkspace().controller,
           tabs: createSignal([{ id: 'tab', kind: 'file', path: 'a.json' }])[0],
-          getResource: () => resource
+          getResource: () => resource,
+          unsavedWithin: () => []
         } as never,
         editor: createSignal({
           saveTab,
@@ -676,7 +680,8 @@ describe('useIdeDocumentPersistence', () => {
     const documents = {
       controller: useIdeWorkspace().controller,
       tabs: createSignal([{ id: 'tab-1', kind: 'file', path: 'BP/new.json' }])[0],
-      getResource: vi.fn(() => documentProbe({ dirty: true }))
+      getResource: vi.fn(() => documentProbe({ dirty: true })),
+      unsavedWithin: () => []
     }
     const project = createTestProjectWorkspace({
       id: 'project',
@@ -806,7 +811,8 @@ describe('useIdeDocumentPersistence', () => {
           path: 'BP/structures/house.mcstructure'
         }
       ])[0],
-      getResource: vi.fn(() => documentProbe({ dirty: true }))
+      getResource: vi.fn(() => documentProbe({ dirty: true })),
+      unsavedWithin: () => []
     }
     const project = createTestProjectWorkspace({
       id: 'project',
@@ -1020,7 +1026,7 @@ describe('save completion ownership', () => {
       documents: documents as never,
       editor: () => null
     })
-    documents.configureDocuments({
+    documents.resources.bindServices({
       saveText: (path, content) => persistence.onSave({ path, content })
     })
     documents.openInBackground({ path, content: disk })
@@ -1189,15 +1195,14 @@ describe('Flow first sidecar persistence', () => {
       const writeText = vi.fn(async (path: string, value: string) => {
         disk.set(path, value)
       })
-      const resources = new EditorResourceRegistry()
+      const resources = new EditorResourceRegistry({
+        parseJsonc: source => JSON.parse(source),
+        readExternalText: readText,
+        saveText: (path, source) => persistence.onSave({ path, content: source })
+      })
       const setup = createFlowSession({
         tab: createFlowTab({ path: sourcePath, documentId: 'demo' }),
-        resources,
-        services: {
-          parseJsonc: source => JSON.parse(source),
-          readExternalText: readText,
-          saveText: (path, source) => persistence.onSave({ path, content: source })
-        }
+        resources
       })
       const flow = setup.resources[0]!.resource as FlowResource
       const source = flow.sourceDocuments.value.source!

@@ -29,8 +29,8 @@ export const MAX_EDITOR_GROUPS = 3
 /** Metadata for an open source document; content and history live in resources. */
 export type EditorDocument = {
   readonly id: string
-  path: string
-  language: EditorLanguage
+  readonly path: string
+  readonly language: EditorLanguage
   isSameDocument(path: string | null | undefined): boolean
 }
 
@@ -43,7 +43,6 @@ export type EditorTabOpenOptions = {
 export type EditorDocumentInput = EditorTabOpenOptions & {
   id?: string
   path: string
-  language?: EditorLanguage
   /** Absent while the file cannot be read. The document then reads it itself, and can try again. */
   content?: string
   /** The text on disk if `content` is an unsaved draft. Null if the file doesn't exist yet. */

@@ -9,6 +9,7 @@ import {
   moveTargetPath
 } from '@salplabs/ide-runtime/browser/shell'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
+import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import type { IdeMenuItem, IdeMenuSections } from '~/utils/contextMenu'
 import { displayKeybindParts, type ActionKeybind } from '~/utils/actions'
 import { bedrockFileType } from '~/utils/bedrockFileTypes'
@@ -390,24 +391,19 @@ export function useExplorerCommands(options: {
     const operation = deleteOwner,
       intent = deleteIntent
     if (!active || !operation?.isCurrent() || targets.length === 0) return
-    const hasDirtyTarget = host.openEditors?.some(
-      editor =>
-        editor.dirty && targets.some(target => isProjectPathEqualOrUnder(editor.path, target.path))
+    await host.withFileGuard(
+      targets.map(target => target.path),
+      discarded => confirmDeleteTargets(targets, operation, intent, discarded),
+      'Unsaved files before moving to Trash',
+      'Save or discard edits in the selected files before retaining their saved contents?'
     )
-    if (hasDirtyTarget) {
-      await host.withDirtyGuard(
-        () => confirmDeleteTargets(targets, operation, intent, true),
-        'Unsaved files before moving to Trash',
-        'Save or discard edits in the selected files before retaining their saved contents?'
-      )
-    } else await confirmDeleteTargets(targets, operation, intent)
   }
 
   async function confirmDeleteTargets(
     targets: FileTreeEntry[],
     operation: SidebarProjectOperation,
     intent: number,
-    discard = false
+    discarded?: DiscardedEdits
   ) {
     const isCurrent = () =>
       active && intent === deleteIntent && deleteOwner === operation && operation.isCurrent()
@@ -433,7 +429,7 @@ export function useExplorerCommands(options: {
             host.applyMutation({
               kind: 'delete',
               path: target.path,
-              discard,
+              discarded,
               isCurrent
             })
           )

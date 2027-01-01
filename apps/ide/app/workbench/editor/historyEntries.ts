@@ -85,7 +85,7 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
 
   protected recordEntry(entry: Entry): boolean {
     if (this.cursor < this.entries.length) {
-      this.discard(this.cursor, this.entries.length - this.cursor)
+      this.forget(this.entries.splice(this.cursor))
       if (this.cleanPointer > this.cursor) this.cleanPointer = -1
     }
     this.entries.push(entry)
@@ -96,10 +96,9 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
     return true
   }
 
-  /** Only dropping a shared step can leave another file without an owner. */
-  private discard(start: number, count: number): void {
-    for (const { transaction } of this.entries.splice(start, count))
-      if (transaction && transaction.members.size > 1) transaction.owner.changed()
+  /** Every entry leaves through here, because other files can share its step. */
+  private forget(entries: readonly Entry[]): void {
+    for (const { transaction } of entries) transaction?.owner.forget(transaction)
   }
 
   /**
@@ -128,8 +127,8 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
     if (saved >= 0 && saved < count && saved + foldCount <= this.cursor) {
       const folded = this.foldEntries(saved, foldCount)
       if (folded) {
-        this.discard(0, saved + foldCount)
-        this.entries.unshift(folded)
+        this.entries.splice(saved, foldCount, folded)
+        this.forget(this.entries.splice(0, saved))
         this.cursor -= count
         this.cleanPointer = 0
         return
@@ -140,14 +139,14 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
 
   /** Remove steps that cannot be replayed, even as a folded entry. */
   protected discardOldest(count: number): void {
-    this.discard(0, count)
+    this.forget(this.entries.splice(0, count))
     this.cursor = Math.max(0, this.cursor - count)
     // A checkpoint that fell off stays unreachable (dirty) until the next save.
     if (this.cleanPointer >= 0) this.cleanPointer = Math.max(-1, this.cleanPointer - count)
   }
 
   reset(): void {
-    this.discard(0, this.entries.length)
+    this.forget(this.entries.splice(0))
     this.cursor = 0
     this.markClean()
   }

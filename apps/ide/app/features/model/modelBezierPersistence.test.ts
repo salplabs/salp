@@ -1,10 +1,8 @@
 import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import { whenSettled } from '~/runtime/settled'
-import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { createModelEditTab } from '~/features/model/modelContracts'
 import { describe, expect, it } from 'vitest'
 import {
-  animationEditorDataPath,
   graphKeyframes,
   parseAnimationDocument,
   setGraphBezierLinked,
@@ -12,6 +10,7 @@ import {
   serializeAnimationDocument,
   parseGeometryDocument
 } from '@salplabs/editor-model'
+import { animationEditorDataPath } from '~/utils/studioFiles'
 import { readAnimationEditorData } from './animationEditorData'
 import { createModelEditSetup } from './modelSessions'
 import type { ModelResource } from './modelEditorResource'
@@ -23,23 +22,22 @@ const geometrySource =
   '{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.test"},"bones":[]}]}'
 
 async function setup(failSidecar = false, throwMissing = false, commitCurve = true) {
-  const resources = new EditorResourceRegistry()
   const disk = new Map<string, string>([[geometryPath, geometrySource]])
+  const resources = new EditorResourceRegistry({
+    readExternalText: async path => {
+      if (throwMissing && !disk.has(path)) throw new DOMException('Not found', 'NotFoundError')
+      return disk.get(path)
+    },
+    parseJsonc: JSON.parse,
+    saveText: async (path, source) => {
+      if (failSidecar && path === animationEditorDataPath(animationPath))
+        throw new Error('curve write failed')
+      disk.set(path, source)
+    }
+  })
   const factory = createModelEditSetup({
     tab: createModelEditTab({ path: geometryPath, animationPath }),
-    resources,
-    services: {
-      readExternalText: async path => {
-        if (throwMissing && !disk.has(path)) throw new DOMException('Not found', 'NotFoundError')
-        return disk.get(path)
-      },
-      parseJsonc: JSON.parse,
-      saveText: async (path, source) => {
-        if (failSidecar && path === animationEditorDataPath(animationPath))
-          throw new Error('curve write failed')
-        disk.set(path, source)
-      }
-    }
+    resources
   })
   const model = factory.resources[0]!.resource as ModelResource
   const animation = await parseAnimationDocument(
@@ -154,10 +152,7 @@ function canonicalReader(resources: EditorResourceRegistry, disk: Map<string, st
   }
   const controller = new WorkspaceController({
     resources: () => resources.list(),
-    getDocument: path =>
-      resources
-        .forPath(path)
-        .find((resource): resource is DocumentResource<unknown> => resource.kind === 'document'),
+    getDocument: path => resources.documentAt(path),
     retainDocument: () => {
       throw new Error('The model owns these source documents')
     },

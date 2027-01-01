@@ -16,10 +16,12 @@ import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { useIdeDocuments } from './useIdeDocuments'
 import type { useProjectWorkspace } from './useProjectWorkspace'
 import type { AssetChange } from '@salplabs/asset-source'
+import { isNotFound } from '~/utils/notFound'
 import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
 import { ReportedSaveError } from '~/utils/reportSave'
 import { ensureProjectParentDirectories, writeProjectAsset } from '~/utils/projectAssetWriter'
 import { createLatestValueQueue, type LatestValueQueue } from '@salplabs/task-queue'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import {
   captureProjectOperation,
   type ProjectOperation,
@@ -246,13 +248,8 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
             throw new Error('Resolve the external file conflict before saving.')
           }
         } catch (error) {
-          const missing =
-            typeof error === 'object' &&
-            error !== null &&
-            (('name' in error && error.name === 'NotFoundError') ||
-              ('code' in error && (error.code === 'not-found' || error.code === 'ENOENT')))
           // Only a confirmed missing file with no prior disk source is a first save.
-          if (!missing || document.observedDisk() !== null) throw error
+          if (!isNotFound(error) || document.observedDisk() !== null) throw error
         }
       }
       // A first save may target a folder that does not exist yet.
@@ -644,11 +641,24 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       closeBatch === payloads
     persistingBatch = payloads
     setCloseConfirmBusy(true)
+    const { documents } = options
+    const discarded =
+      operation === 'discard' ? new DiscardedEdits(documents.unsavedWithin()) : undefined
+    /** Whether the closing tabs have unsaved edits that the answer doesn't cover. */
+    const hasUndecided = () => {
+      const files = dirtyFiles(payloads, false)
+      if (!discarded) return files.length > 0
+      return files
+        .flatMap(path => documents.unsavedWithin(path))
+        .some(resource => !discarded.includes(resource))
+    }
     try {
       for (const member of payloads) {
         await editor?.flushTab?.(member.id)
         if (!isCurrent()) return
       }
+      // The dialog stays open and lists the newer edits, too.
+      if (discarded && hasUndecided()) return
       if (operation === 'save') {
         // Route the dialog through the same format-on-save policy as File > Save.
         // Request hints can be stale after flushing, so ask the live dirty set.
@@ -674,7 +684,7 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       if (!isCurrent() || !handled) return
       await flushOverlays()
       if (!isCurrent()) return
-      if (operation === 'save' && dirtyFiles(payloads, false).length) return
+      if (hasUndecided()) return
       // Complete every save/discard before releasing even the clean members.
       // Cancel and failed persistence therefore leave the original group intact.
       await closeEditorFiles(payloads, isCurrent)

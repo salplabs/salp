@@ -5,6 +5,7 @@ import {
   captureProjectOperation,
   type CaptureFileChangeNotifications
 } from '~/utils/projectOperation'
+import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import type { ProjectResourceServices } from '~/workbench/resources/editorResources'
 import { subscribeAssetBytes } from '~/workbench/resources/assetByteSubscription'
 import { layeredFiles, releaseFor } from '~/shared/preview/layeredFiles'
@@ -488,9 +489,9 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       createBytes: (path, bytes) => createFile(opened, readers.sources, { path, bytes }),
       ...(options.removeFile
         ? {
-            deleteFile: async (path, { discard }) => {
+            deleteFile: async (path, discarded) => {
               if (!isCurrent()) throw new Error('Project operation is stale.')
-              await options.removeFile!(path, { discard })
+              await options.removeFile!(path, discarded)
             }
           }
         : {}),
@@ -572,8 +573,8 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
         currentResult(() => writeAsset(opened, readers.sources, path, bytes)),
       ...(options.removeFile
         ? {
-            removeFile: (path: string) =>
-              currentResult(() => options.removeFile!(path, { discard: true }))
+            removeFile: (path: string, discarded?: DiscardedEdits) =>
+              currentResult(() => options.removeFile!(path, discarded))
           }
         : {}),
       ...(options.projectNamespace ? { projectNamespace: options.projectNamespace } : {}),

@@ -58,7 +58,7 @@ async function afterRename() {
   try {
     const host = documents.activation.tabHost
     host.configureRegistry(createEditorDefinitionRegistry())
-    documents.configureDocuments({ saveText })
+    documents.resources.bindServices({ saveText })
     const paths = ['en_US.lang', 'de_DE.lang'] as const
     for (const path of paths) {
       const { tab } = documents.open({ path, content: 'old=value\r\n', preview: false })
@@ -172,7 +172,7 @@ it('frees a reopened draft when its last tab closes with Don’t save', async ()
   const f = await afterRename()
   const { documents, paths, host } = f
   try {
-    documents.configureDocuments({ readExternalText: async () => 'new=value\r\n' })
+    documents.resources.bindServices({ readExternalText: async () => 'new=value\r\n' })
     await branchAfterUndo(f)
     const { tab } = documents.open({ path: paths[1], content: 'new=value\r\n', preview: false })
     host.acquire(tab)

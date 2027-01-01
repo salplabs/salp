@@ -19,6 +19,7 @@ import type {
   CreatedFileIo,
   LinkedFiles
 } from '~/workbench/editor/linkedFiles'
+import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
 
@@ -33,7 +34,7 @@ export type StudioFileAccess = {
   createText: (path: string, text: string) => Promise<void>
   createBytes?: (path: string, bytes: Uint8Array) => Promise<void>
   /** Delete a file, so undoing a step that created it removes it again. */
-  remove?: (path: string) => Promise<void>
+  remove?: CreatedFileIo['remove']
   /** Wait until the project index has read the unsaved edits. */
   settle?: () => Promise<void>
 }
@@ -90,9 +91,9 @@ export function createStudioFileHistory(access: () => StudioFileAccess | null) {
       if (!io.createBytes) throw new Error('This preview cannot write binary files.')
       return io.createBytes(path, content)
     },
-    async remove(path) {
+    async remove(path, discarded) {
       if (!io.remove) throw new Error('This preview cannot delete files.')
-      return io.remove(path)
+      return io.remove(path, discarded)
     }
   })
   /** Create every file, or none: a failure removes those already written. */
@@ -105,6 +106,24 @@ export function createStudioFileHistory(access: () => StudioFileAccess | null) {
       }
     } catch (cause) {
       for (const file of written) await file.remove(fileIo(io)).catch(() => undefined)
+      throw cause
+    }
+  }
+
+  /** Remove every file, or none: a failure writes those already removed again. */
+  async function removeAll(
+    io: StudioFileAccess,
+    created: readonly CreatedFile[],
+    discarded: readonly DiscardedEdits[]
+  ) {
+    const removed: CreatedFile[] = []
+    try {
+      for (const [index, file] of created.entries()) {
+        await file.remove(fileIo(io), discarded[index])
+        removed.push(file)
+      }
+    } catch (cause) {
+      for (const file of removed) await file.write(fileIo(io)).catch(() => undefined)
       throw cause
     }
   }
@@ -218,6 +237,7 @@ export function createStudioFileHistory(access: () => StudioFileAccess | null) {
           setTo([...to(), next])
           continue
         }
+        const discarded = created.map(file => file.captureEdits())
         // A file changed elsewhere since: the step stays, so it can run once the file is back.
         for (const file of created)
           if (await file.changed(direction, fileIo(io))) return { changed: file.path() }
@@ -228,8 +248,13 @@ export function createStudioFileHistory(access: () => StudioFileAccess | null) {
           if (blocked || !(await io.files.moveTransaction(edited, direction)))
             return { changed: blocked?.sourcePaths?.[0] ?? 'A file' }
         }
-        if (back) for (const file of created) await file.remove(fileIo(io))
-        else await createAll(io, created)
+        try {
+          if (back) await removeAll(io, created, discarded)
+          else await createAll(io, created)
+        } catch (cause) {
+          if (pending && edited) await io.files.moveTransaction(edited, back ? 'redo' : 'undo')
+          throw cause
+        }
         setFrom(from().slice(0, -1))
         setTo([...to(), next])
         await io.settle?.()

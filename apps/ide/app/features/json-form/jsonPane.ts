@@ -18,7 +18,7 @@ import { TransformerFile } from './transformerFile'
 export interface JsonPaneOptions {
   readonly identity: string
   readonly filePath: string
-  readonly source: DocumentResource<unknown>
+  readonly source: DocumentResource
   readonly viewState?: Record<string, unknown>
   codeOptions?(): Partial<CodeEditorInput>
   commandForKey?(event: KeyboardEvent): FormCommand | undefined

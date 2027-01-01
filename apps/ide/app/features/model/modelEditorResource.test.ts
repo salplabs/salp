@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it, vi } from 'vitest'
 import {
   acquireModelResource,
@@ -43,18 +42,17 @@ function documentFactory(
   store: EditorResourceRegistry,
   initial: Record<string, string> = {},
   overlay?: (path: string, source: string, dirty: boolean) => void
-): (path: string) => EditorResourceHandle<DocumentResource<unknown>> {
+): (path: string) => EditorResourceHandle<DocumentResource> {
   return path =>
     store.acquire(`document:text:${path}`, () =>
       createDocumentResource({
         identity: `document:text:${path}`,
         initialSource: initial[path] ?? '',
-        readValue: readTextDocument,
-        sourcePath: path,
+        path,
         onOverlay: ({ source, dirty }) => overlay?.(path, source.toString(), dirty),
         revert: async () => initial[path] ?? ''
       })
-    ) as EditorResourceHandle<DocumentResource<unknown>>
+    ) as EditorResourceHandle<DocumentResource>
 }
 
 function emptyModelState(authored: string) {
@@ -375,7 +373,7 @@ describe('Model Studio resource', () => {
       animationPath: null
     })
 
-    await geometry.resource.commit('geometry 2')
+    await geometry.resource.commit('geometry 2', { allowInvalid: true })
     await vi.waitFor(() =>
       expect(handle.resource.value.value?.geometrySourceSnapshot).toBe('geometry 2')
     )
@@ -421,8 +419,8 @@ describe('Model Studio resource', () => {
       geometryPath: 'RP/models/cow.geo.json',
       animationPath: 'RP/animations/cow.animation.json'
     })
-    await geometry.resource.commit('geometry edited')
-    await animation.resource.commit('animation edited')
+    await geometry.resource.commit('geometry edited', { allowInvalid: true })
+    await animation.resource.commit('animation edited', { allowInvalid: true })
     expect(geometry.resource.dirty.value).toBe(true)
     expect(animation.resource.dirty.value).toBe(true)
 

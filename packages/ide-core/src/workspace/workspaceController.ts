@@ -15,7 +15,7 @@ export {
   type WorkspaceResource,
   type EditorResourceHandle
 } from './workspaceResourceRegistry'
-import { WorkspaceSources } from './workspaceSources'
+import { isPathInside, pathKey, WorkspaceSources } from './workspaceSources'
 export { WorkspaceSources } from './workspaceSources'
 /** In-process transaction snapshots; protocol adapters satisfy these structural ports. */
 export type WorkspacePlanProgress = {
@@ -46,7 +46,10 @@ export interface WorkspaceDocument extends TransactionResource {
 export type WorkspaceControllerPorts = {
   isReadonly?(path: string): boolean
   resources(): ReadonlyArray<{
+    readonly kind?: string
+    readonly sourcePaths?: readonly string[]
     flush?(): Promise<void>
+    holdSaves?(): Promise<() => void>
     prepareRename?(from: string, to: string): undefined | (() => void)
   }>
   /** Host-owned pane queues may need draining before the source flush. */
@@ -201,7 +204,7 @@ export class WorkspaceController {
 
   /** Reserve all paths before waiting, so overlapping batches cannot interleave or deadlock. */
   writeMany<T>(paths: readonly string[], operation: () => Promise<T>): Promise<T> {
-    const keys = [...new Set(paths.map(path => path.replaceAll('\\', '/').replace(/^\.\//, '')))]
+    const keys = [...new Set(paths.map(pathKey))]
     const assertWritable = () => {
       const readonly = keys.find(path => this.ports.isReadonly?.(path))
       if (readonly !== undefined) throw new Error(`Resource is read only: ${readonly}`)
@@ -281,6 +284,33 @@ export class WorkspaceController {
       generation,
       'mutation'
     )
+  }
+
+  /**
+   * Waits for the writes and saves in `folders` that have started, because they would create a moved
+   * or deleted file again. Later saves of its open files wait for the returned function.
+   */
+  private async holdSaves(...folders: string[]): Promise<() => void> {
+    const isInside = (path: string) => folders.some(folder => isPathInside(path, folder))
+    // First the writes: one that reads an open file waits for the saves of that file.
+    const writes = [...this.writes].filter(([path]) => isInside(path))
+    await Promise.allSettled(writes.map(([, write]) => write))
+    const resources = this.ports
+      .resources()
+      .filter(resource => resource.sourcePaths?.some(isInside))
+    const releases: (() => void)[] = []
+    // The save of an image also saves its documents, so those can only be held afterwards.
+    for (const isDocument of [false, true]) {
+      const held = resources.flatMap(resource =>
+        resource.holdSaves && (resource.kind === 'document') === isDocument
+          ? [resource.holdSaves()]
+          : []
+      )
+      releases.push(...(await Promise.all(held)))
+    }
+    return () => {
+      for (const release of releases) release()
+    }
   }
 
   /** Drain admitted physical effects without flushing or saving draft resources. */
@@ -546,6 +576,8 @@ export class WorkspaceController {
     from: string,
     to: string,
     ops: {
+      /** Where the files that studios keep for the moved ones are and will be. */
+      studioPaths?: readonly string[]
       renameOnDisk: () => Promise<void>
       publishMutation: () => Promise<void>
       remap: (from: string, to: string) => void
@@ -563,6 +595,7 @@ export class WorkspaceController {
           const release = resource.prepareRename?.(from, to)
           if (release) reservations.push(release)
         }
+        reservations.push(await this.holdSaves(from, to, ...(ops.studioPaths ?? [])))
         this.assertCurrent(generation)
         await ops.renameOnDisk()
         this.assertCurrent(generation)
@@ -578,8 +611,8 @@ export class WorkspaceController {
             { cause: error }
           )
         }
-        this.sources.remap(from, to)
         ops.remap(from, to)
+        this.sources.remap(from, to)
       } catch (cause) {
         failures.push(cause)
       }
@@ -611,21 +644,27 @@ export class WorkspaceController {
   ): Promise<void> {
     const generation = this.generation
     return this.storageEffect(async () => {
-      await ops.removeOnDisk()
-      this.assertCurrent(generation)
-      this.sources.invalidate(path)
+      const releaseSaves = await this.holdSaves(path)
       try {
-        await ops.publishMutation()
         this.assertCurrent(generation)
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error)
-        throw new Error(
-          `Filesystem delete succeeded (${path}) but workspace update failed: ${detail}`,
-          { cause: error }
-        )
+        await ops.removeOnDisk()
+        this.assertCurrent(generation)
+        this.sources.invalidate(path)
+        try {
+          await ops.publishMutation()
+          this.assertCurrent(generation)
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error)
+          throw new Error(
+            `Filesystem delete succeeded (${path}) but workspace update failed: ${detail}`,
+            { cause: error }
+          )
+        }
+        this.sources.removePath(path)
+        ops.closeOpen(path)
+      } finally {
+        releaseSaves()
       }
-      this.sources.removePath(path)
-      ops.closeOpen(path)
     })
   }
 

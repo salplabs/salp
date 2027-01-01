@@ -20,11 +20,7 @@ import {
   setGraphBezierLinked,
   setGraphInterpolation
 } from './animationGraph'
-import {
-  animationEditorDataPath,
-  restoreAnimationEditorData,
-  serializeAnimationEditorData
-} from './animationEditorData'
+import { restoreAnimationEditorData, serializeAnimationEditorData } from './animationEditorData'
 
 function document(): AnimationDocument {
   return {
@@ -174,10 +170,6 @@ describe('Bézier animation authoring', () => {
       doc.animations.test!.bones.root!.editorBezier
     )
     expect(serializeAnimationDocument(reopened)).toBe(serializeAnimationDocument(doc))
-    expect(animationEditorDataPath('RP/animations/test.animation.json')).toBe(
-      'salp/animation-curves/RP/animations/test.animation.json'
-    )
-    expect(animationEditorDataPath('../outside.json')).not.toContain('../')
   })
 
   it('does not overwrite external edits with stale saved curves', async () => {

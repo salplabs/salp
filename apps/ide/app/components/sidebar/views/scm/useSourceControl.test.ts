@@ -12,6 +12,7 @@ import type {
   GitStatus,
   OpenedProject
 } from '@salplabs/ide-runtime/protocol'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createEmptyDocuments } from '../../../../../test/emptyDocuments'
 import { gitFileStatus as entry } from '../../../../../test/gitFileStatus'
 import { captureProjectOperation } from '~/utils/projectOperation'
@@ -93,6 +94,8 @@ function setup(total = 0) {
     await action()
     return true
   })
+  const discarded = new DiscardedEdits([])
+  const unsavedEdits = vi.fn((_paths: readonly string[]) => discarded)
   const openDiff = vi.fn()
   const refreshGitStatus = vi.fn(async () => gitStatus())
   const host = {
@@ -111,6 +114,7 @@ function setup(total = 0) {
     applyMutation,
     worktreeChanged,
     withDirtyGuard,
+    unsavedEdits,
     openDiff,
     refreshGitStatus
   } as unknown as SidebarHost
@@ -137,6 +141,8 @@ function setup(total = 0) {
     applyMutation,
     worktreeChanged,
     withDirtyGuard,
+    discarded,
+    unsavedEdits,
     openDiff,
     refreshGitStatus,
     replaceProject
@@ -446,11 +452,11 @@ describe('useSourceControl project ownership', () => {
       entry('one.json', { untracked: true }),
       entry('two.json', { untracked: true })
     ])
-    // Discarding was confirmed, which includes unsaved changes.
+    expect(f.unsavedEdits).toHaveBeenCalledExactlyOnceWith(['one.json', 'two.json'])
     expect(f.applyMutation).toHaveBeenCalledWith({
       kind: 'delete',
       path: 'one.json',
-      discard: true
+      discarded: f.discarded
     })
     f.replaceProject()
     removed.resolve(undefined)

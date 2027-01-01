@@ -52,7 +52,7 @@ function conflictsAcceptWork(state: ConflictResolveMachine): boolean {
   return state.active && !state.gate.disposed && phaseAllows(state.phase, ['idle', 'busy'] as const)
 }
 
-type ConflictedResource = DocumentResource<unknown> | BinaryResource<unknown>
+type ConflictedResource = DocumentResource | BinaryResource<unknown>
 
 function isConflictResource(resource: AnyEditorResource): resource is ConflictedResource {
   return (

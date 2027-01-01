@@ -1,6 +1,5 @@
 import { createSignal } from '@solidjs/signals'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
-import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import {
   hasUnsavedResourceChanges,
   resourceHistory,
@@ -10,7 +9,6 @@ import {
   type TransactionResource
 } from '@salplabs/ide-core/workspace'
 import type {
-  EditorServices,
   EditorSession,
   EditorSessionFactoryContext
 } from '~/workbench/editor/editorDefinitions'
@@ -27,18 +25,22 @@ import {
   commitDocumentTransaction,
   createResourceCollection
 } from '~/workbench/resources/resourceCollection'
-import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
+import { isReadonlyResourcePath, missingFileError } from '~/workbench/resources/resourceAccess'
 import { isJsonDocumentPath } from '~/workbench/lsp/documentPathKinds'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { isNotFound } from '~/utils/notFound'
 
 const LINKED_FILES = 'linked-files:'
 
-type Document = DocumentResource<unknown>
+type Document = DocumentResource
 type Member = EditableEditorResource & TransactionResource
 
 type Creation = TransactionResource & {
   path(): string
   exists(): boolean
+  /** Throws if undo or redo would lose what the path holds now. */
+  check(direction: HistoryDirection): Promise<void>
 }
 
 export type CreatedContent = string | Uint8Array
@@ -47,7 +49,8 @@ export type CreatedFileIo = {
   /** The file as it is now, unsaved edits included. */
   read(path: string, text: boolean): Promise<CreatedContent>
   write(path: string, content: CreatedContent): Promise<void>
-  remove(path: string): Promise<void>
+  /** Fails if the file has unsaved edits that aren't in `discarded`. */
+  remove(path: string, discarded: DiscardedEdits): Promise<void>
 }
 export type CreatedFile = {
   path(): string
@@ -55,7 +58,9 @@ export type CreatedFile = {
   /** Whether undo would lose, or redo overwrite, what the path holds now. */
   changed(direction: HistoryDirection, io: CreatedFileIo): Promise<boolean>
   write(io: CreatedFileIo): Promise<void>
-  remove(io: CreatedFileIo): Promise<void>
+  /** The unsaved edits that `remove` can drop. Take them before `changed`, to keep all later ones. */
+  captureEdits(): DiscardedEdits
+  remove(io: CreatedFileIo, discarded?: DiscardedEdits): Promise<void>
 }
 
 function sameContent(left: CreatedContent, right: CreatedContent): boolean {
@@ -79,10 +84,13 @@ type LinkedTextEdit =
  * The project files a studio changes besides the one its tab shows. Each is
  * the shared resource of its path, so an edit stays unsaved until Save, joins
  * the edits of any other tab on that file, and is saved, reverted and closed
- * with this tab.
+ * with this tab. `readsJson` is for a studio that shows their parsed values.
  */
-export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
-  const { acquire, sourceResource, readExternalText } = createSessionTools(context)
+export function acquireLinkedFiles(
+  context: EditorSessionFactoryContext,
+  { readsJson = false } = {}
+) {
+  const { acquire, sourceResource, readExternalText, services } = createSessionTools(context)
   const identity = `${LINKED_FILES}${context.tab.id}`
   return acquire(identity, () => {
     let linked: { path: string; handle: EditorResourceHandle<Member> }[] = []
@@ -110,7 +118,6 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
       return [...members(), ...creations]
     })
 
-    const absent = (cause: unknown) => hostErrorFromUnknown(cause).code === 'not-found'
     /** How a file this tab creates reaches the project. */
     const createdIo = (text: boolean): CreatedFileIo => {
       const {
@@ -120,7 +127,7 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
         saveText,
         saveBytes,
         deleteFile
-      } = context.services
+      } = services
       const bytesUnavailable = (path: string) => () =>
         Promise.reject(new Error(`Reading ${path} is not available.`))
       return {
@@ -130,7 +137,7 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
           ).then(
             content => content !== undefined,
             cause => {
-              if (absent(cause)) return false
+              if (isNotFound(cause)) return false
               throw cause
             }
           ),
@@ -146,9 +153,9 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
           if (saved === false || !(typeof content === 'string' ? saveText : saveBytes))
             throw new Error(`Could not create ${path}.`)
         },
-        remove: async path => {
+        remove: async (path, discarded) => {
           if (!deleteFile) throw new Error(`Deleting ${path} is not available.`)
-          await deleteFile(path, { discard: true })
+          await deleteFile(path, discarded)
         }
       }
     }
@@ -158,6 +165,16 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
      * again. It follows renames of its path.
      */
     function createdFile(path: string, content: CreatedContent): CreatedFile {
+      const hasOtherDraft = () =>
+        context.resources
+          .forPath(path)
+          .some(
+            resource =>
+              hasUnsavedResourceChanges(resource) &&
+              !(
+                resource.kind === 'document' && (resource as Document).snapshot().source === content
+              )
+          )
       const file: CreatedFile = {
         path: () => path,
         remap(from, to) {
@@ -165,20 +182,27 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
           if (suffix !== null) path = `${to}${suffix}`
         },
         async changed(direction, io) {
-          if (!(await io.exists(path))) return false
+          // A file deleted by another program can still have edits in an editor.
+          if (!(await io.exists(path))) return direction === 'undo' && hasOtherDraft()
           return (
             direction === 'redo' ||
             !sameContent(await io.read(path, typeof content === 'string'), content)
           )
         },
         write: io => io.write(path, content),
-        async remove(io) {
+        captureEdits: () => new DiscardedEdits(context.resources.forPath(path)),
+        async remove(io, discarded = file.captureEdits()) {
           // Deleted elsewhere already: only the buffers are left.
-          if (await io.exists(path)) await io.remove(path)
-          // A buffer still open on it must not bring it back on Save.
-          for (const resource of context.resources.forPath(path))
-            if (resource.kind === 'document') (resource as Document).markClean(null)
-            else if (resource.kind === 'binary') (resource as EditableEditorResource).markClean()
+          if (await io.exists(path)) await io.remove(path, discarded)
+          // A buffer still open on it must not bring it back on Save, except with newer edits.
+          for (const resource of context.resources.forPath(path)) {
+            const isDiscarded = discarded.includes(resource)
+            if (resource.kind === 'document') {
+              if (isDiscarded) (resource as Document).markClean(null)
+              else (resource as Document).observeWrite(null)
+            } else if (isDiscarded && resource.kind === 'binary')
+              (resource as EditableEditorResource).markClean()
+          }
         }
       }
       createdFiles.push(file)
@@ -187,7 +211,7 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
 
     /** The text a new file is written with: formatted as the project asks. */
     const formatText = async (path: string, source: string) =>
-      (await context.services.formatText?.(path, source)) ?? source
+      (await services.formatText?.(path, source)) ?? source
 
     /** A file this tab created, as a member of the undo step it was created in. */
     function creation(
@@ -207,17 +231,21 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
         transactionEntries: direction => (exists === (direction === 'undo') ? [transaction] : []),
         canStageTransaction: (_, direction) => exists === (direction === 'undo'),
         stageTransaction: (_, direction) => setExists(direction === 'redo'),
+        async check(direction) {
+          if (await file.changed(direction, createdIo(typeof content === 'string')))
+            throw new Error(
+              direction === 'redo'
+                ? `${file.path()} already exists.`
+                : `${file.path()} changed since; undo would delete it.`
+            )
+        },
         async publishSource() {
           const created = exists
           const io = createdIo(typeof content === 'string')
+          const discarded = file.captureEdits()
           try {
-            if (await file.changed(created ? 'redo' : 'undo', io))
-              throw new Error(
-                created
-                  ? `${file.path()} already exists.`
-                  : `${file.path()} changed since; undo would delete it.`
-              )
-            await (created ? file.write(io) : file.remove(io))
+            await resource.check(created ? 'redo' : 'undo')
+            await (created ? file.write(io) : file.remove(io, discarded))
           } catch (cause) {
             setExists(!created)
             throw cause
@@ -231,7 +259,7 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
 
     /** Write one new file, refusing one that exists. */
     async function write(path: string, content: CreatedContent) {
-      const { createText, createBytes } = context.services
+      const { createText, createBytes } = services
       if (isReadonlyResourcePath(path)) throw new Error(`${path} is read only.`)
       if (!(typeof content === 'string' ? createText : createBytes))
         throw new Error('Creating files is not available in this editor.')
@@ -295,35 +323,19 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
       return handle.resource
     }
 
-    /**
-     * The document of a linked file, kept until the tab closes. An `optional`
-     * one may not exist yet; saving it creates it.
-     */
-    function open(path: string, optional = false): Document {
-      return hold<Document>(path, 'document', () => {
-        const json = isJsonDocumentPath(path)
-        const load = async (path: string) => {
-          try {
-            return await readExternalText(path)
-          } catch (cause) {
-            if (optional && absent(cause)) return undefined
-            throw cause
-          }
-        }
-        return sourceResource(path, json ? 'json' : 'text', { load, revert: load, optional })
-      })
+    /** The document of a linked file, kept until the tab closes. Saving creates a missing one. */
+    function open(path: string): Document {
+      return hold<Document>(path, 'document', () =>
+        sourceResource(path, { readsJson: readsJson && isJsonDocumentPath(path) })
+      )
     }
 
     /** The texture or structure of a linked file, kept until the tab closes. */
     function link<T extends Member & { kind: 'binary' }>(
       path: string,
-      take: (
-        path: string,
-        resources: EditorResourceRegistry,
-        services: EditorServices
-      ) => EditorResourceHandle<T>
+      take: (path: string, resources: EditorResourceRegistry) => EditorResourceHandle<T>
     ): T {
-      return hold<T>(path, 'binary', () => take(path, context.resources, context.services))
+      return hold<T>(path, 'binary', () => take(path, context.resources))
     }
 
     /**
@@ -346,9 +358,11 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
       }> = []
       for (const { entry, resource } of targets) {
         const snapshot = resource.snapshot()
-        const { dirty, sourceConflict, editError } = snapshot
+        const { dirty, sourceConflict, editError, missing } = snapshot
         if (resource.observedDisk() === null && !dirty)
-          throw new Error(editError ?? `${entry.path} could not be read.`)
+          throw new Error(
+            missingFileError(resource, missing) ?? editError ?? `${entry.path} could not be read.`
+          )
         if (sourceConflict)
           throw new Error(
             `${entry.path} also changed on disk. Resolve the conflict before editing it.`
@@ -376,9 +390,18 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
       await collection.flush()
       const transaction = history.peek(direction)
       if (!transaction) return null
+      const created = creations.filter(entry => transaction.members.has(entry))
+      for (const entry of created) await entry.check(direction)
       try {
         return (await moveTransaction(transaction, direction)) ? transaction : null
       } catch (cause) {
+        // One file couldn't be moved, so the others go back to where the step was before.
+        const inverse = direction === 'undo' ? 'redo' : 'undo'
+        for (const entry of created)
+          if (entry.canStageTransaction(transaction, inverse)) {
+            entry.stageTransaction(transaction, inverse)
+            await entry.publishSource().catch(() => undefined)
+          }
         throw cause instanceof AggregateError && cause.errors.length === 1 ? cause.errors[0] : cause
       }
     }

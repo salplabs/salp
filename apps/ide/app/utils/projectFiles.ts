@@ -1,12 +1,16 @@
 import { FileChangedError, hasUnsavedResourceChanges } from '@salplabs/ide-core/workspace'
 import type { AssetKind } from '@salplabs/asset-source'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
+import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { validJsonSource } from '~/workbench/resources/parsedValue'
+import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import { readSource } from '~/workbench/editor/sourceText'
+import { isEditableTab } from '~/workbench/editor/tabHost'
 import { mapConcurrent } from '@salplabs/task-queue'
 import { ensureProjectParentDirectories } from './projectAssetWriter'
+import { findStudioMoves, makeRoom, type FileSteps, type PathMove } from './studioFiles'
 import { dispatchWorkspaceMutations, type WorkspaceMutation } from './workspaceEvents'
-import { isNotFound } from '~/shared/preview/layeredFiles'
+import { isNotFound } from '~/utils/notFound'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { ProjectOperation, CaptureFileChangeNotifications } from './projectOperation'
 
@@ -113,8 +117,8 @@ export type EntryChange =
   | {
       kind: 'delete'
       path: string
-      /** Whether to delete a file with unsaved changes too. Otherwise that throws. */
-      discard: boolean
+      /** Unsaved changes that can be deleted, too. All others make it throw. */
+      discarded?: DiscardedEdits
       isCurrent?: () => boolean
     }
   | {
@@ -132,6 +136,105 @@ export type EntryChange =
 
 type Publish = (changes: WorkspaceMutation[]) => Promise<void>
 
+async function trashEntry(
+  { fs, project }: ProjectOperation,
+  path: string,
+  isCurrent: () => boolean
+) {
+  const { trashProjectPath } = await import('@salplabs/ide-runtime/browser/trash')
+  return trashProjectPath(fs, path, { scope: project.fs, isCurrent })
+}
+
+/**
+ * Runs file operations that belong together. If one fails, the finished ones are taken back, newest
+ * first. Another project can be open by then, so that has to go through `operation.project.fs`.
+ */
+async function allOrNothing(
+  operation: ProjectOperation,
+  work: (steps: FileSteps) => Promise<void>
+): Promise<void> {
+  const { fs } = operation.project
+  const finished: (() => Promise<unknown>)[] = []
+  try {
+    await work({
+      fs: operation.fs,
+      async trash(path) {
+        const { id } = await trashEntry(operation, path, operation.isCurrent)
+        return async () => {
+          const { restoreProjectTrash } = await import('@salplabs/ide-runtime/browser/trash')
+          await restoreProjectTrash(fs, id, { scope: fs })
+        }
+      },
+      done: takeBack => void finished.push(takeBack)
+    })
+  } catch (error) {
+    const failures: unknown[] = []
+    for (const takeBack of finished.reverse())
+      await takeBack().catch(cause => void failures.push(cause))
+    if (!failures.length) throw error
+    const message = error instanceof Error ? error.message : String(error)
+    throw new AggregateError(
+      [error, ...failures],
+      `${message} Not all files could be put back: ${failures.map(String).join(' ')}`
+    )
+  }
+}
+
+async function moveEntry(
+  operation: ProjectOperation,
+  documents: IdeDocuments,
+  change: Extract<EntryChange, { kind: 'rename' }>,
+  publish: Publish
+): Promise<void> {
+  const { controller, fs, assertCurrent } = operation
+  const { path, to } = change
+  const studioMoves = await findStudioMoves(fs, path, to)
+  const moved: PathMove[] = []
+  const releases: (() => void)[] = []
+  const release = () => {
+    for (const release of releases.splice(0)) release()
+  }
+  try {
+    await controller.renamePath(path, to, {
+      studioPaths: studioMoves.flat(),
+      async renameOnDisk() {
+        const moves: PathMove[] = [[path, to], ...studioMoves]
+        for (const [from, to] of moves)
+          releases.push(await documents.resources.reserveMove(from, to, path => fs.exists(path)))
+        // The documents stay where they are after a failure, so all files have to as well.
+        await allOrNothing(operation, async steps => {
+          const rename = async (from: string, to: string) => {
+            await fs.rename(from, to)
+            steps.done(() => operation.project.fs.rename(to, from))
+          }
+          await rename(path, to)
+          for (const move of studioMoves) {
+            if (!(await fs.exists(move[0]))) continue
+            await makeRoom(steps, move)
+            await rename(...move)
+            moved.push(move)
+          }
+        })
+      },
+      publishMutation: () =>
+        publish([
+          change,
+          ...moved.flatMap(([from, to]): WorkspaceMutation[] => [
+            { kind: 'unlink', path: from },
+            { kind: 'rescan', path: to }
+          ])
+        ]),
+      remap(from, to) {
+        assertCurrent()
+        release()
+        documents.remapPath(from, to, studioMoves)
+      }
+    })
+  } finally {
+    release()
+  }
+}
+
 /**
  * Runs a file operation and publishes the result. Throws if a new file would replace an open
  * document or unsaved changes.
@@ -144,39 +247,41 @@ export function writeEntries(
 ) {
   const { controller, fs, assertCurrent } = operation
   const path = change.kind === 'copy' ? change.to : change.path
-  if (change.kind === 'rename')
-    return controller.renamePath(path, change.to, {
-      renameOnDisk: () => fs.rename(path, change.to),
-      publishMutation: () => publish([change]),
-      remap(from, to) {
-        assertCurrent()
-        documents.remapPath(from, to)
-      }
-    })
+  if (change.kind === 'rename') return moveEntry(operation, documents, change, publish)
   if (change.kind === 'remove' || change.kind === 'delete') {
-    const confirmed = change.kind === 'delete' && change.discard
-    const discard = confirmed ? documents.getResource(path) : undefined
-    const revision = discard?.snapshot().revision
+    const discarded = change.kind === 'delete' ? change.discarded : undefined
     return controller.deletePath(path, {
       async removeOnDisk() {
-        if (!confirmed && documents.hasDirtyResource(path)) throw unsavedChanges(path)
+        const unsaved = documents
+          .unsavedWithin(path)
+          .find(resource => !discarded?.includes(resource))
+        if (unsaved) throw unsavedChanges(unsaved.sourcePaths?.[0] ?? path)
         if (change.kind === 'remove') return fs.remove(path)
-        const { trashProjectPath } = await import('@salplabs/ide-runtime/browser/trash')
-        await trashProjectPath(fs, path, {
-          scope: operation.project.fs,
-          isCurrent: () => operation.isCurrent() && (change.isCurrent?.() ?? true)
-        })
+        await trashEntry(
+          operation,
+          path,
+          () => operation.isCurrent() && (change.isCurrent?.() ?? true)
+        )
       },
       publishMutation: () => publish([{ kind: 'unlink', path }]),
-      closeOpen(removed) {
+      closeOpen() {
         assertCurrent()
-        const existing = documents.getByPath(removed)
-        if (!existing) return
-        const unchanged =
-          discard &&
-          documents.getResource(path) === discard &&
-          discard.snapshot().revision === revision
-        if (unchanged || !documents.hasDirtyResource(removed)) documents.close(existing.id)
+        for (const file of documents.groupStore.listDocuments()) {
+          if (documentPathSuffix(file.path, path) === null) continue
+          const unsaved = documents.unsavedWithin(file.path)
+          const isDiscarded =
+            unsaved.length > 0 && unsaved.every(resource => discarded?.includes(resource))
+          if (isDiscarded || !documents.hasDirtyResource(file.path)) documents.close(file.id)
+          // Its newer edits can be saved as a new file.
+          else documents.getResource(file.path)?.observeWrite(null)
+        }
+        // Images, structures and studios have tabs without a text document.
+        for (const tab of documents.groupStore.listTabs()) {
+          if (documentPathSuffix(tab.path, path) === null || !isEditableTab(tab)) continue
+          if (documents.unsavedWithin(tab.path).some(file => !discarded?.includes(file))) continue
+          documents.closeTab(tab.id)
+          void documents.tabHost.close(tab.id)
+        }
       }
     })
   }
@@ -225,16 +330,42 @@ export function writeEntries(
   return controller.write(path, async () => {
     check(path)
     if (change.kind === 'copy') {
-      if (documents.getResource(change.path)?.snapshot().dirty) {
-        const source = await readForEdit(operation, documents, change.path)
-        check(path)
-        if (!source.isCurrent()) throw new FileChangedError(change.path)
-        await fs.createFile(path, source.source!)
-        return publish([{ kind: 'add', path, content: source.source }])
-      }
-      await fs.copy(change.path, path)
-      assertCurrent()
-      return rescan()
+      // A file that is still being saved would be copied with its old or only part of its new text.
+      const studioMoves = await findStudioMoves(fs, change.path, path)
+      const sources = [change.path, ...studioMoves.map(([from]) => from)]
+      const open = sources.flatMap(source => documents.resources.within(source))
+      await Promise.allSettled(open.map(resource => resource.flush?.()))
+      for (const target of [path, ...studioMoves.map(([, to]) => to)]) check(target)
+      const isDraft = documents.getResource(change.path)?.snapshot().dirty === true
+      let content: string | undefined
+      const copied: string[] = []
+      await allOrNothing(operation, async steps => {
+        const copy = async ([from, to]: PathMove, draft?: string) => {
+          if (draft === undefined) await fs.copy(from, to)
+          else await fs.createFile(to, draft)
+          steps.done(() => operation.project.fs.remove(to))
+        }
+        if (isDraft) {
+          const source = await readForEdit(operation, documents, change.path)
+          check(path)
+          if (!source.isCurrent()) throw new FileChangedError(change.path)
+          content = source.source!
+        }
+        await copy([change.path, path], content)
+        for (const move of studioMoves) {
+          const studioFile = isDraft ? documents.getResource(move[0])?.snapshot() : undefined
+          const draft = (studioFile?.dirty && studioFile.source) || undefined
+          if (!draft && !(await fs.exists(move[0]))) continue
+          await makeRoom(steps, move)
+          await copy(move, draft)
+          copied.push(move[1])
+        }
+        assertCurrent()
+      })
+      if (content === undefined) await rescan()
+      else await publish([{ kind: 'add', path, content }])
+      if (copied.length) await publish(copied.map(path => ({ kind: 'rescan', path })))
+      return
     }
     if (change.kind === 'import') {
       await ensureProjectParentDirectories(fs, path)

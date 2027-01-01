@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import type { FeatureGenerator, FeatureBase } from '~/shared/featurePlanning'
+import { listFiles } from './listFiles'
 
 export const encode = (text: string) => new TextEncoder().encode(text)
 export const decode = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes)
@@ -10,7 +11,7 @@ export function featureProject(existing: Record<string, string>) {
     Object.entries(existing).map(([path, text]) => [path, encode(text)] as const)
   )
   const fs: ProjectFileSystem = {
-    list: async () => [],
+    list: async (folder = '') => listFiles(files.keys(), folder),
     exists: async (path: string) => files.has(path),
     readText: async (path: string) => decode(files.get(path)),
     readBytes: async (path: string) => files.get(path) ?? new Uint8Array(),

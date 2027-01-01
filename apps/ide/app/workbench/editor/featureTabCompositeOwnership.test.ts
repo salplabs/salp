@@ -4,10 +4,10 @@ import { createMemo, setContext } from '@solidjs/signals'
 import { mountOwner } from '../../../test/owner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
+import { animationEditorDataPath } from '~/utils/studioFiles'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { createModelEditTab, createModelPreviewTab } from '~/features/model/modelContracts'
 import type { ModelResource } from '~/features/model/modelEditorResource'
-import { animationEditorDataPath } from '@salplabs/editor-model'
 import { buildFeatureGroups } from '~/shared/featureGroups'
 import {
   FeatureTabProjectKey,
@@ -16,6 +16,7 @@ import {
 } from './featureTabProject'
 import { TabGroupsKey } from './tabGroups'
 import { TabHost } from './tabHost'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { useFeatureTabNavigation } from './useFeatureTabNavigation'
 
@@ -54,9 +55,12 @@ async function fixture() {
     readExternalText: async () => '{}',
     saveText: vi.fn(async () => {})
   }
-  const host = new TabHost({ registry: createEditorDefinitionRegistry(), services })
+  const host = new TabHost({
+    registry: createEditorDefinitionRegistry(),
+    resources: new EditorResourceRegistry(services)
+  })
   const workspace = useIdeWorkspace([], { tabHost: host })
-  workspace.configureDocuments(services)
+  workspace.resources.bindServices(services)
   const studio = workspace.openEditorTab(
     createModelEditTab({ path: ownerPath, animationPath, initialTool: 'animate', preview: false })
   ).tab

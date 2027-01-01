@@ -1,4 +1,5 @@
 import { isVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
+import type { DocumentResource } from './editorResourceTypes'
 
 const previews = new Map<string, number>()
 
@@ -18,4 +19,12 @@ export function retainReadonlyResourcePath(path: string): () => void {
     if (count) previews.set(path, count)
     else previews.delete(path)
   }
+}
+
+/** What an editor shows that cannot work without the file. Others start it with their first edit. */
+export function missingFileError(
+  document: Pick<DocumentResource, 'missing' | 'path'> | null | undefined,
+  missing = document?.missing.value
+): string | null {
+  return missing ? `${document?.path} does not exist.` : null
 }

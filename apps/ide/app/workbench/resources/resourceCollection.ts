@@ -2,12 +2,13 @@ import type { Changes } from '@salplabs/pegea/document'
 import { createMemo, createSignal, onCleanup, runWithOwner } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import {
+  discardChanges,
   hasUnsavedResourceChanges,
   resourceHistory,
   type ResourceTransaction,
   type TransactionResource
 } from '@salplabs/ide-core/workspace'
-import type { DocumentResource, EditableEditorResource } from './editorResourceTypes'
+import type { DocumentResource, EditableEditorResource, KeptFiles } from './editorResourceTypes'
 
 type Member = EditableEditorResource & Partial<TransactionResource>
 
@@ -66,7 +67,7 @@ function createOwnedCollection<T>(
   const conflictRead = createMemo(() =>
     readMembers().some(resource =>
       'sourceConflict' in resource
-        ? (resource as DocumentResource<unknown>).sourceConflict.value
+        ? (resource as DocumentResource).sourceConflict.value
         : 'conflict' in resource && (resource.conflict as { value: boolean }).value
     )
   )
@@ -139,6 +140,18 @@ function createOwnedCollection<T>(
       for (const resource of members()) if (await resource.revert()) reverted = true
       return reverted
     },
+    async discard(kept?: KeptFiles) {
+      await flush()
+      let discarded = true
+      for (const resource of members())
+        if (
+          hasUnsavedResourceChanges(resource) &&
+          !kept?.has(resource) &&
+          !(await discardChanges(resource, kept))
+        )
+          discarded = false
+      return discarded
+    },
     async close() {
       try {
         await flush()
@@ -164,7 +177,7 @@ function createOwnedCollection<T>(
 /** Stage the entire gesture before its first overlay publication. */
 export async function commitDocumentTransaction(
   changes: readonly {
-    resource: DocumentResource<unknown>
+    resource: DocumentResource
     source: string | Changes
     before?: string
     revision?: number

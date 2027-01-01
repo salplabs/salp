@@ -5,11 +5,7 @@ import {
   hasUnsavedResourceChanges,
   type WorkspaceProjectIdentity
 } from '@salplabs/ide-core/workspace'
-import {
-  createProjectDocumentResource,
-  type DocumentResource,
-  type ProjectResourceServices
-} from '../resources/editorResources'
+import type { AnyEditorResource, DocumentResource } from '../resources/editorResources'
 import {
   EditorGroupStore,
   type CloseTabResult,
@@ -19,12 +15,9 @@ import {
 } from './ideGroups'
 import { isSourceDocumentTab, type IdeTab, type IdeSourceDocumentTab } from './ideTabs'
 import type { TabStateStore } from './tabState'
-import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
+import { sameDocumentPath } from './documentIdentity'
+import { studioFileMoves, type PathMove } from '~/utils/studioFiles'
 import { languageFromPath } from '../codeEditor/editorLanguage'
-import { readTextDocument } from './sourceText'
-import { isJsonDocumentPath } from '../lsp/documentPathKinds'
-import { readJsonDocument } from '../resources/parsedValue'
-import { documentLocation } from './editorSessionFactories'
 import { TabHost } from './tabHost'
 import {
   flushResourceWork,
@@ -54,13 +47,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     sourcePaths: tab => tabHost.sourcePaths(tab),
     isDirty: id => tabHost.isDirty(id)
   })
-  let documentServices: Partial<ProjectResourceServices> = {}
-  const tabHost =
-    options?.tabHost ??
-    new TabHost({
-      state: options?.tabState,
-      services: documentServices
-    })
+  const tabHost = options?.tabHost ?? new TabHost({ state: options?.tabState })
   tabHost.configureTabs(
     () => groups.listTabs(),
     id => {
@@ -113,7 +100,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       return getResource(path)!
     },
     async readText(path: string) {
-      const source = await documentServices.readExternalText?.(path)
+      const source = await resources.services.readExternalText?.(path)
       if (source === undefined) throw new Error(`Cannot read document: ${path}`)
       return source
     }
@@ -129,10 +116,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     })
   }
 
-  function listDocuments(): EditorDocument[] {
-    return groups.listDocuments()
-  }
-
   function getDocument(id: string): EditorDocument | undefined {
     return groups.getDocument(id)
   }
@@ -141,10 +124,8 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     return groups.getDocumentByPath(path)
   }
 
-  function getResource(path: string): DocumentResource<unknown> | undefined {
-    return resources
-      .forPath(path)
-      .find((resource): resource is DocumentResource<unknown> => resource.kind === 'document')
+  function getResource(path: string): DocumentResource | undefined {
+    return resources.documentAt(path)
   }
 
   /** Read the live source only after any canonical project load has settled. */
@@ -155,19 +136,18 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     return resource.snapshot().source
   }
 
+  const isUnsaved = (resource: AnyEditorResource) =>
+    hasTrackedResourceWork(resource) || hasUnsavedResourceChanges(resource)
+
   function hasDirtyResource(path: string): boolean {
-    return resources
-      .forPath(path)
-      .some(resource => hasTrackedResourceWork(resource) || hasUnsavedResourceChanges(resource))
+    return resources.forPath(path).some(isUnsaved)
   }
 
-  function configureDocuments(
-    services: Pick<
-      ProjectResourceServices,
-      'previewEdit' | 'publishOverlay' | 'parseJsonc' | 'saveText' | 'readExternalText'
-    >
-  ): void {
-    Object.assign(documentServices, services)
+  /** The unsaved file at `path`, or all unsaved files in that folder. Without a path, all. */
+  function unsavedWithin(path?: string): AnyEditorResource[] {
+    const files = path === undefined ? resources.list() : resources.within(path)
+    // Each member of a collection is in the list itself.
+    return files.filter(resource => resource.kind !== 'collection' && isUnsaved(resource))
   }
 
   function openDocument(input: EditorDocumentInput, activate = true): EditorDocument {
@@ -177,43 +157,40 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       return existing
     }
 
+    const { path, content, dirty } = input
     const id = input.id ?? createDocumentId()
-    const location = documentLocation(input.path, isJsonDocumentPath(input.path) ? 'json' : 'text')
+    const resource = tabHost.retainDocumentResource(id, path, {
+      initialSource: content,
+      initialDisk: input.baseline,
+      initialDirty: dirty,
+      isReadonly: input.readonly
+    })
     const document: EditorDocument = {
       id,
-      path: input.path,
-      language: input.language ?? languageFromPath(input.path),
-      isSameDocument: path => sameDocumentPath(document.path, path)
+      get path() {
+        return resource.path
+      },
+      get language() {
+        return languageFromPath(resource.path)
+      },
+      isSameDocument: path => sameDocumentPath(resource.path, path)
     }
     groups.registerDocument(document, activate)
-    const ownedServices = documentServices
-    const resource = tabHost.retainDocumentResource(id, location.identity, () => {
-      const created = createProjectDocumentResource<unknown>({
-        identity: location.identity,
-        readonly: () => input.readonly === true,
-        initialSource: input.content,
-        initialDisk: input.baseline,
-        initialDirty: input.dirty ?? false,
-        load:
-          input.content === undefined ? () => controllerPorts.readText(location.path()) : undefined,
-        // A rename can turn text into JSON and back.
-        get readValue() {
-          return location.isJson() ? readJsonDocument : readTextDocument
-        },
-        path: location.path,
-        services: ownedServices
-      })
-      created.remapPath = location.remapPath
-      return created
-    }) as DocumentResource<unknown>
     if (
-      input.content !== undefined &&
-      !hasDirtyResource(input.path) &&
-      resource.snapshot().source !== input.content
+      content !== undefined &&
+      !hasDirtyResource(path) &&
+      resource.snapshot().source !== content
     ) {
-      // A visual session may have created this resource before the document
-      // metadata existed. Hydrate it without making the workspace its owner.
-      void resource.load(input.content, true)
+      // A studio can have the file already, and still be reading it.
+      const disk = resource.diskBaseline()
+      if (!dirty) void resource.load(content, true)
+      else if (input.baseline === undefined || input.baseline === disk)
+        void resource.commit(content, { allowInvalid: true })
+      // The save compares the file with the version that the draft was made from.
+      else {
+        const current = disk === undefined ? input.baseline : disk
+        void resource.restoreDraft(content, input.baseline, current)
+      }
     }
     return document
   }
@@ -225,15 +202,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
 
   function setActiveDocument(id: string): void {
     groups.setActiveDocument(id)
-  }
-
-  function remapDocuments(from: string, to: string): void {
-    for (const document of listDocuments()) {
-      const suffix = documentPathSuffix(document.path, from)
-      if (suffix === null) continue
-      document.path = suffix === '' ? to : `${to}${suffix}`
-      document.language = languageFromPath(document.path)
-    }
   }
 
   if (initial) {
@@ -587,9 +555,14 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     }
   }
 
-  function remapPath(from: string, to: string) {
-    remapDocuments(from, to)
-    tabHost.remapPaths(from, to, () => groups.remapPath(from, to))
+  /** `studioMoves` are the studio files that moved with it. */
+  function remapPath(from: string, to: string, studioMoves = studioFileMoves(from, to, false)) {
+    remapEach([[from, to], ...studioMoves])
+  }
+
+  function remapEach(moves: readonly PathMove[]) {
+    for (const [source, target] of moves)
+      tabHost.remapPaths(source, target, () => groups.remapPath(source, target))
   }
 
   /**
@@ -598,13 +571,10 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
    */
   function adoptExternalPath(from: string, to: string): boolean {
     const shown = groups.listTabs().some(tab => sameDocumentPath(tab.path, from))
-    // Live overlays (unsaved text and binary edits) follow the tab, as a rename moves them.
-    controller.sources.remap(from, to)
     tabHost.remapPaths(
       from,
       to,
       () => {
-        remapDocuments(from, to)
         for (const tab of groups.listTabs()) {
           if (sameDocumentPath(tab.path, from)) {
             tab.readonly = false
@@ -614,21 +584,16 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       },
       true
     )
+    remapEach(studioFileMoves(from, to, false))
+    // Live overlays (unsaved text and binary edits) follow the tab, as a rename moves them.
+    controller.sources.remap(from, to)
     return shown
-  }
-
-  function rotateDocumentServices(): void {
-    const retiring = documentServices
-    documentServices = {}
-    // Standalone hosts receive these ports directly. Mounted workspaces rebind
-    // their service facade through the activation command event.
-    if (tabHost.services === retiring) tabHost.configureServices(documentServices)
   }
 
   async function clear() {
     const previous = { controller, generation: controller.revision }
     controller.reset()
-    rotateDocumentServices()
+    resources.retireServices()
     // Retire departing metadata before new services can configure documents.
     groups.clear()
     let activationError: unknown
@@ -670,7 +635,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     controller = new WorkspaceController(controllerPorts)
     // Reserve the new authored owner before activation listeners bind services.
     if (nextProject && failures.length === 0) controller.bindAuthoredProject(nextProject)
-    rotateDocumentServices()
+    resources.retireServices()
     try {
       publishActivation(previous)
     } catch (error) {
@@ -687,9 +652,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
   }
 
   function hasUnsavedChanges(): boolean {
-    return resources
-      .list()
-      .some(resource => hasTrackedResourceWork(resource) || hasUnsavedResourceChanges(resource))
+    return resources.list().some(isUnsaved)
   }
 
   return {
@@ -737,10 +700,10 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     getByPath,
     getResource,
     hasDirtyResource,
+    unsavedWithin,
     hasUnsavedChanges,
     readResourceSource,
     getDocument,
-    configureDocuments,
     splitRight,
     splitTabBeside,
     canSplitTabBeside,

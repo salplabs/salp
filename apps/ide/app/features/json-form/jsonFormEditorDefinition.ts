@@ -21,12 +21,11 @@ import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
 function createJsonFormSession(context: EditorSessionFactoryContext): EditorSessionSetup {
   if (context.tab.kind !== 'json-form')
     throw new Error('Visual Editor session factory received another tab kind.')
-  const { sourceResource } = createSessionTools(context)
+  const { sourceResource, services } = createSessionTools(context)
   const kept = new KeptPane()
   onCleanup(() => kept.dispose())
-  // The form reads the text itself.
-  const source = sourceResource(context.tab.path, 'json', { readsTextOnly: true })
-  const { listFiles } = context.services
+  const source = sourceResource(context.tab.path)
+  const { listFiles } = services
   return { resources: [source], context: { kept, listFiles } satisfies JsonFormSession }
 }
 

@@ -7,6 +7,7 @@ import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import { TabHost, isEditableTab } from '~/workbench/editor/tabHost'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { bindProjectEditorServices } from '~/workbench/editor/projectEditorServices'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
@@ -64,7 +65,7 @@ afterEach(async () => {
 function fixture(services: EditorServices = {}) {
   const host = new TabHost({
     registry: createEditorDefinitionRegistry([structureEditorDefinition, worldEditorDefinition]),
-    services
+    resources: new EditorResourceRegistry(services)
   })
   const workspace = useIdeWorkspace([], { tabHost: host })
   workspaces.push(workspace)
@@ -514,7 +515,7 @@ describe('Spatial feature ownership', () => {
     expect(host.acquire(tab)).toBe(session)
     expect(resource.sourcePaths).toEqual(['Behavior/worldgen/structures/room.json'])
     expect(resource.jigsawOptions!()).toEqual({ seed: 12, maxDepth: 3 })
-    const second = acquireJigsawPreviewResource(tab.path, host.resources, host.services)
+    const second = acquireJigsawPreviewResource(tab.path, host.resources)
     expect(second.resource).toBe(resource)
     second.release()
     await resource.revert()
@@ -763,7 +764,7 @@ describe('Spatial feature ownership', () => {
       expect(editorSessionContext<{ readBytes: unknown }>(session)?.readBytes).toBe(first.readBytes)
       first.readBytes.mockClear()
       binding.revoke()
-      host.configureServices({
+      host.resources.bindServices({
         getContext: () => ({ readBytes: vi.fn(async () => new Uint8Array([2])) })
       })
       const retired = editorSessionContext<{ readBytes?: (path: string) => Promise<Uint8Array> }>(

@@ -3,6 +3,8 @@ export function createProjectSelection<T>(ports: {
   current(): T | null
   publish(project: T | null): void
   release(project: T): Promise<void>
+  /** Asks whether `next`, which is ready, may replace the current project. */
+  confirmReplace?(next: T): Promise<boolean>
   /** Drain authored-project resources before an admitted replacement becomes visible.
    * Also runs with a null current after a preceding transition retained resources.
    * Releasing an obsolete prepared candidate never invokes this hook.
@@ -55,13 +57,13 @@ export function createProjectSelection<T>(ports: {
   return {
     begin() {
       const request = ++generation
+      const isLatest = () => request === generation
       return async (project: T): Promise<boolean> => {
-        if (request !== generation) {
-          await ports.release(project)
-          return false
-        }
+        let isAdmitted = isLatest()
         try {
-          await releaseCurrent(project)
+          if (isAdmitted && ports.confirmReplace)
+            isAdmitted = (await ports.confirmReplace(project)) && isLatest()
+          if (isAdmitted) await releaseCurrent(project)
         } catch (error) {
           try {
             await ports.release(project)
@@ -70,7 +72,7 @@ export function createProjectSelection<T>(ports: {
           }
           throw error
         }
-        if (request !== generation) {
+        if (!isAdmitted || !isLatest()) {
           await ports.release(project)
           return false
         }

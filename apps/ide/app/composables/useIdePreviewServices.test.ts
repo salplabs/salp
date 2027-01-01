@@ -7,6 +7,7 @@ import { captureProjectOperation, type FileChangeNotifications } from '~/utils/p
 
 import { describe, expect, it, vi } from 'vitest'
 import { batchImageFilter, useIdePreviewServices } from './useIdePreviewServices'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -65,7 +66,7 @@ function previewServices<T>(
     captureWorkspaceFileChanges?: () => FileChangeNotifications
     refreshGitStatus?: () => Promise<unknown>
     scheduleWatchBuild?: (path?: string) => void
-    removeFile?: (path: string, options: { discard: boolean }) => Promise<void>
+    removeFile?: (path: string, discarded?: DiscardedEdits) => Promise<void>
   }
 ) {
   return owned(() =>
@@ -256,12 +257,13 @@ it('rejects writes from a disposed activation even when the project object is un
 
 it('discards unsaved edits of a deleted file only if the editor asks for it', async () => {
   const removeFile = vi.fn(async () => {})
+  const discarded = new DiscardedEdits([])
   const services = previewServices(createTestProjectWorkspace(project('delete')), { removeFile })
-  await services.projectResourceServices()!.deleteFile!('a.json', { discard: false })
-  expect(removeFile).toHaveBeenLastCalledWith('a.json', { discard: false })
+  await services.projectResourceServices()!.deleteFile!('a.json')
+  expect(removeFile).toHaveBeenLastCalledWith('a.json', undefined)
   // Studios undo the creation of a file this way, after they compared its contents.
-  await services.modelPreviewContext()!.removeFile!('a.json')
-  expect(removeFile).toHaveBeenLastCalledWith('a.json', { discard: true })
+  await services.modelPreviewContext()!.removeFile!('a.json', discarded)
+  expect(removeFile).toHaveBeenLastCalledWith('a.json', discarded)
 })
 
 it.each([false, true])(
@@ -971,7 +973,9 @@ it('publishes background drafts to model and particle views before indexing, eve
       documents,
       captureWorkspaceFileChanges: () => vi.fn(async () => {})
     })
-    documents.configureDocuments({ previewEdit: services.projectResourceServices()!.previewEdit })
+    documents.resources.bindServices({
+      previewEdit: services.projectResourceServices()!.previewEdit
+    })
     const model = vi.fn(),
       particles = vi.fn()
     const stopModel = services.modelPreviewContext()!.subscribeAssetChanges!(model)

@@ -26,7 +26,10 @@ function setup() {
     disk.set(path, source)
     return true
   })
-  documents.configureDocuments({ readExternalText: async path => disk.get(path), saveText: write })
+  documents.resources.bindServices({
+    readExternalText: async path => disk.get(path),
+    saveText: write
+  })
   const tabs = ['a.json', 'b.json', 'clean.json'].map(path => {
     disk.set(path, '{}')
     return documents.open({ path, content: '{}', preview: false }).tab
@@ -172,6 +175,32 @@ describe('aggregate unsaved group close', () => {
     }
   )
 
+  it.each(['before', 'while'])(
+    'asks again about an edit made %s the others are discarded',
+    async when => {
+      const f = setup()
+      await f.dirty(0)
+      f.request()
+      await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
+      expect(f.persistence.closeConfirmFiles()).toEqual(['a.json'])
+      if (when === 'before') f.flushTab.mockImplementationOnce(async () => void (await f.dirty(1)))
+      else
+        f.discardTabs.mockImplementationOnce(async ids => {
+          const discarded = await f.documents.tabHost.discardTabs(ids)
+          await f.dirty(1)
+          return discarded
+        })
+      await f.persistence.discardAndCloseConfirm()
+      expect(f.documents.tabs()).toHaveLength(3)
+      expect(f.documents.getResource('b.json')!.snapshot().dirty).toBe(true)
+      expect(f.persistence.closeConfirmOpen()).toBe(true)
+      expect(f.persistence.closeConfirmFiles()).toContain('b.json')
+      await f.persistence.discardAndCloseConfirm()
+      expect(f.documents.tabs()).toHaveLength(0)
+      expect(f.write).not.toHaveBeenCalled()
+    }
+  )
+
   it('applies format-on-save to dirty members when the dialog saves', async () => {
     const f = setup()
     await f.dirty(0)
@@ -298,7 +327,7 @@ describe('aggregate unsaved group close', () => {
     f.documents.tabGroups.merge(duplicate.id, f.tabs[0]!.id)
     const members = f.documents.tabGroups.memberTabIds(f.tabs[0]!.id)
     const resource = f.documents.getResource('a.json')!
-    const revert = vi.spyOn(resource, 'revert')
+    const discard = vi.spyOn(resource, 'discard')
     f.persistence.onRequestCloseMany(
       members.map(id => ({ id, path: f.documents.groupStore.getTab(id)!.path, dirty: true }))
     )
@@ -306,7 +335,7 @@ describe('aggregate unsaved group close', () => {
     expect(f.persistence.closeConfirmFiles()).toEqual(['a.json'])
     expect(f.persistence.closeConfirmCount()).toBe(1)
     await f.persistence.discardAndCloseConfirm()
-    expect(revert).toHaveBeenCalledOnce()
+    expect(discard).toHaveBeenCalledOnce()
     expect(f.documents.tabs()).toHaveLength(0)
   })
 })

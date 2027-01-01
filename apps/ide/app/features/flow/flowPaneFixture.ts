@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { kindOf, NONE } from '@salplabs/catena/graph'
 import { FLOW_LAYOUT_FILE, type EventSlot } from '@salplabs/editor-flow'
 import { createDocumentResource } from '~/workbench/resources/documentResource'
@@ -36,11 +35,10 @@ export async function openFlowPane(
   const store = new EditorResourceRegistry()
   const acquire = (path: string, initialSource: string) =>
     store.acquire(`document:text:${path}`, () =>
-      createDocumentResource<unknown>({
+      createDocumentResource({
         identity: path,
-        sourcePath: path,
-        initialSource,
-        readValue: readTextDocument
+        path,
+        initialSource
       })
     ).resource
   const entity = acquire('entities/cow.json', source)

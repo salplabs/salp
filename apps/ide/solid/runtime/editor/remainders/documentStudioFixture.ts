@@ -16,14 +16,12 @@ export async function documentStudioFixture<P extends object>(
   source: string,
   propsFor: (source: string) => P,
   initiallyReady = true,
-  parse: (source: string) => unknown = JSON.parse,
   opened: Partial<EditorSession> = {}
 ) {
   let saved = source
-  const resource = createDocumentResource<unknown>({
+  const resource = createDocumentResource({
     identity: `document:${kind}`,
     initialSource: source,
-    readValue: doc => parse(doc.text.toString()),
     save: async () => {
       saved = resource.snapshot().source
     }

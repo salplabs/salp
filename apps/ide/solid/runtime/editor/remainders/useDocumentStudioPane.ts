@@ -54,7 +54,7 @@ export function useDocumentStudioPane(
         ...pane.commands,
         document: () =>
           session.resources.find(resource => resource.kind === 'document') as
-            | DocumentResource<unknown>
+            | DocumentResource
             | undefined,
         viewState: () => session.snapshotViewState?.() ?? session.viewState,
         codeOptions: () => untrack(pane.commands.codeOptions)

@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
 import { createEffect, createMemo, createSignal, flush, untrack } from '@solidjs/signals'
@@ -42,15 +41,14 @@ function createDefinition(onPersist?: () => void, exposePanels = false): EditorD
           resources.acquire(identity, () =>
             createDocumentResource({
               identity,
-              initialSource: `source:${tab.path}`,
-              readValue: readTextDocument
+              initialSource: `source:${tab.path}`
             })
           )
         ]
       }
     },
     getProps: context => ({
-      source: (context.session.resources[0] as DocumentResource<string>).source.value,
+      source: (context.session.resources[0] as DocumentResource).source.value,
       persist: onPersist,
       panels: exposePanels
     })
@@ -203,7 +201,7 @@ describe('native pane resource ownership', () => {
     const host = createHost(createDefinition(), resources)
     const tab = createFileTab({ id: 'pane', path: 'one.json', documentId: 'one', preview: false })
     const first = await mountPane(host, tab)
-    const resource = resources.list()[0] as DocumentResource<string>
+    const resource = resources.list()[0] as DocumentResource
     expect(first.source()).toBe('source:one.json')
     await resource.commit('edited by sibling', { allowInvalid: true })
     await whenSettled()
@@ -228,7 +226,7 @@ describe('native pane resource ownership', () => {
     })
     const first = await mountPane(host, tab)
     const sibling = await mountPane(host, { ...tab, id: 'sibling-view' })
-    const resource = resources.list()[0] as DocumentResource<string>
+    const resource = resources.list()[0] as DocumentResource
     const history = resource.history
     first.unmount()
     await resource.commit('edited after first pane closed', { allowInvalid: true })
@@ -261,7 +259,7 @@ describe('native pane resource ownership', () => {
       preview: false
     })
     const pane = await mountPane(host, tab)
-    const first = resources.list()[0] as DocumentResource<string>
+    const first = resources.list()[0] as DocumentResource
     await pane.setTab({ ...tab, path: 'two.json' })
     expect(pane.source()).toBe('source:two.json')
     expect(resources.list()).toHaveLength(1)

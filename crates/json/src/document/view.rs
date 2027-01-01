@@ -168,6 +168,17 @@ impl<'d> JsonNode<'d> {
         })
     }
 
+    /// Pass [`Self::number_text`] to `visit`, like [`Self::read_source`].
+    fn read_number<T>(self, visit: impl FnOnce(&str) -> T) -> Option<T> {
+        self.is_number().then(|| {
+            if self.doc.projected {
+                visit(self.doc.text_of(self.doc.raw(self.id)))
+            } else {
+                self.read_source(visit)
+            }
+        })
+    }
+
     /// Whether the number is written without fraction or exponent.
     #[inline]
     pub fn is_integer_literal(self) -> bool {
@@ -184,7 +195,7 @@ impl<'d> JsonNode<'d> {
         if !self.is_integer_literal() {
             return None;
         }
-        self.number_text()?.parse().ok()
+        self.read_number(|text| text.parse().ok())?
     }
 
     /// As `serde_json::Value::as_i64`: integer literals that fit an `i64`.
@@ -196,7 +207,7 @@ impl<'d> JsonNode<'d> {
         if !self.is_integer_literal() {
             return None;
         }
-        self.number_text()?.parse().ok()
+        self.read_number(|text| text.parse().ok())?
     }
 
     /// As `serde_json::Value::is_u64`.
@@ -223,7 +234,7 @@ impl<'d> JsonNode<'d> {
         if let Some(value) = self.inline_integer() {
             return Some(value.into());
         }
-        self.number_text()?.parse().ok()
+        self.read_number(|text| text.parse().ok())?
     }
 
     /// The value the parser stored for a short integer literal. A projected

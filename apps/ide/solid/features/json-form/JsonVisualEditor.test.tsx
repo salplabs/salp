@@ -35,8 +35,7 @@ afterEach(() => {
 function open() {
   const source = createDocumentResource({
     identity: 'bee',
-    initialSource: '{"name":"Bee"}',
-    readValue: doc => JSON.parse(doc.text.toString())
+    initialSource: '{"name":"Bee"}'
   })
   const pane = new JsonPane({ identity: 'bee', filePath: 'BP/entities/bee.json', source })
   cleanups.push(() => {

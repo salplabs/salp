@@ -2986,7 +2986,7 @@ export function useModelPreviewPanel(
      * layouts; it may not exist yet. Saved with the tab, but not undone.
      */
     updateProjectSidecar: async (path: string, update: (text: string) => string) => {
-      const document = props.files?.open(path, true)
+      const document = props.files?.open(path)
       if (!document) throw new Error('This preview cannot change project files.')
       await document.flush?.()
       const transaction = document.createTransaction()

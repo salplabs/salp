@@ -7,7 +7,7 @@ export type GitEditorContext = {
   guard: (operation: () => Promise<void>) => Promise<boolean>
   editSource?(
     path: string
-  ): Promise<import('../resources/editorResources').DocumentResource<unknown> | undefined>
+  ): Promise<import('../resources/editorResources').DocumentResource | undefined>
   openSource: (path: string) => unknown
 }
 

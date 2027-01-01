@@ -4,7 +4,7 @@
  * versioned JSON written through the project activation that admitted it.
  */
 import { isOperationRetired } from '@salplabs/ide-core/workspace'
-import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
+import { isNotFound } from './notFound'
 import { ensureProjectParentDirectories } from './projectAssetWriter'
 import { projectFormatter } from './projectFormatting'
 import type { ProjectOperation } from './projectOperation'
@@ -61,7 +61,7 @@ export function createVersionedJsonFile<T>(io: ProjectMetadataIo, format: Versio
     try {
       source = await io.read()
     } catch (cause) {
-      if (hostErrorFromUnknown(cause).code === 'not-found') return []
+      if (isNotFound(cause)) return []
       throw cause
     }
     let decoded: unknown

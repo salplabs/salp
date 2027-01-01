@@ -5,6 +5,15 @@ type SourceChange = string | { path: string; kind?: string; bytes?: Uint8Array |
 export type WorkspaceAssetDocument = { path: string; source: Uint8Array }
 type SourceEntry = WorkspaceAssetDocument & { dirty: boolean }
 
+export const pathKey = (path: string) => path.replaceAll('\\', '/').replace(/^\.\//, '')
+
+/** Whether `path` is `folder` or a file in it. The empty path is the whole project. */
+export function isPathInside(path: string, folder: string): boolean {
+  const key = pathKey(path)
+  const prefix = pathKey(folder).replace(/\/$/, '')
+  return !prefix || key === prefix || key.startsWith(`${prefix}/`)
+}
+
 /** One activation owns live binary sources and their build-overlay snapshots. */
 export class WorkspaceSources {
   private readonly sources = new Map<string, SourceEntry>()
@@ -20,10 +29,6 @@ export class WorkspaceSources {
     return !this.closed
   }
 
-  private key(path: string): string {
-    return path.replaceAll('\\', '/').replace(/^\.\//, '')
-  }
-
   /** Capture caller-owned bytes; reads and transport captures never expose mutable storage. */
   set(path: string, bytes: Uint8Array): void {
     this.setDocument(path, bytes, true)
@@ -31,7 +36,7 @@ export class WorkspaceSources {
 
   setDocument(path: string, source: Uint8Array, dirty?: boolean): void {
     if (this.closed) return
-    const key = this.key(path)
+    const key = pathKey(path)
     this.sources.set(key, {
       path: key,
       source: source.slice(),
@@ -41,12 +46,12 @@ export class WorkspaceSources {
   }
 
   get(path: string): WorkspaceAssetDocument | undefined {
-    const entry = this.sources.get(this.key(path))
+    const entry = this.sources.get(pathKey(path))
     return entry ? { path: entry.path, source: entry.source.slice() } : undefined
   }
 
   getBytes(path: string): Uint8Array | null {
-    const source = this.sources.get(this.key(path))?.source
+    const source = this.sources.get(pathKey(path))?.source
     return source?.slice() ?? null
   }
 
@@ -65,28 +70,28 @@ export class WorkspaceSources {
   }
 
   delete(path: string): void {
-    const key = this.key(path)
+    const key = pathKey(path)
     if (this.sources.delete(key)) this.notify(key)
   }
 
   /** Disk refreshes invalidate clean caches without discarding unsaved edits. */
   invalidate(path: string): void {
     for (const [key, entry] of this.sources) {
-      if (!entry.dirty && this.contains(path, key)) this.delete(key)
+      if (!entry.dirty && isPathInside(key, path)) this.delete(key)
     }
   }
 
   removePath(path: string): void {
     for (const key of this.sources.keys()) {
-      if (this.contains(path, key)) this.delete(key)
+      if (isPathInside(key, path)) this.delete(key)
     }
   }
 
   remap(from: string, to: string): void {
-    const prefix = this.key(from).replace(/\/$/, '')
-    const destination = this.key(to).replace(/\/$/, '')
+    const prefix = pathKey(from).replace(/\/$/, '')
+    const destination = pathKey(to).replace(/\/$/, '')
     for (const [key, entry] of [...this.sources]) {
-      if (!this.contains(prefix, key)) continue
+      if (!isPathInside(key, prefix)) continue
       const next = `${destination}${key.slice(prefix.length)}`
       this.sources.delete(key)
       this.sources.set(next, { ...entry, path: next })
@@ -95,13 +100,8 @@ export class WorkspaceSources {
     }
   }
 
-  private contains(path: string, key: string): boolean {
-    const prefix = this.key(path).replace(/\/$/, '')
-    return !prefix || key === prefix || key.startsWith(`${prefix}/`)
-  }
-
   markClean(path: string): void {
-    const source = this.sources.get(this.key(path))
+    const source = this.sources.get(pathKey(path))
     if (source) source.dirty = false
   }
 
@@ -120,7 +120,7 @@ export class WorkspaceSources {
 
   subscribe(path: string, listener: () => void): () => void {
     if (this.closed) return () => undefined
-    const key = this.key(path)
+    const key = pathKey(path)
     const listeners = this.listeners.get(key) ?? new Set<() => void>()
     listeners.add(listener)
     this.listeners.set(key, listeners)
