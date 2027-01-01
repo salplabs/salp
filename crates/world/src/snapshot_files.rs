@@ -136,15 +136,24 @@ mod tests {
         struct LargeWorld(MemFs, u64);
         impl ProjectFs for LargeWorld {
             salp_fs::delegate_project_fs!(0; write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
-            fn metadata<'a>(&'a self, _: &'a Utf8Path) -> FsFuture<'a, FsMetadata> {
-                Box::pin(async move { Ok(FsMetadata { len: self.1, ..Default::default() }) })
+            fn metadata<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, FsMetadata> {
+                Box::pin(async move {
+                    Ok(FsMetadata {
+                        len: self.1,
+                        is_dir: self.0.is_dir(path).await?,
+                        ..Default::default()
+                    })
+                })
             }
             fn read<'a>(&'a self, _: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
                 panic!("read part of an oversized world")
             }
         }
         let db = Utf8Path::new("db");
-        for (files, len, reason) in [(48, 64 << 20, "512 MiB"), (1, MAX_DB_FILE_BYTES + 1, "file exceeds")] {
+        for (files, len, reason) in [
+            (48, 64 << 20, "512 MiB"),
+            (1, MAX_DB_FILE_BYTES + 1, "file exceeds"),
+        ] {
             let world = LargeWorld(MemFs::default(), len);
             for i in 0..files {
                 block_on(world.write(&db.join(format!("{i:06}.ldb")), b"")).unwrap();
@@ -157,7 +166,8 @@ mod tests {
         let originals = block_on(load_snapshot_files(&small, db, |_, bytes| {
             assert_eq!(bytes, b"small");
             Ok(())
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(originals["000001.ldb"], hash_file(b"small"));
     }
 
