@@ -165,9 +165,14 @@ jobs:
         run: rustup show
       - run: node .github/scripts/release.mjs set-version --tag v${{ needs.version.outputs.version }}
       - run: node .github/scripts/data.mjs set --commit ${{ needs.version.outputs.data }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: engines
+      - run: tar -xzPf engines.tar.gz
       - run: pnpm -C apps/ide build
-        # Anonymous requests for license texts run into GitHub's limit.
         env:
+          SALP_PREBUILT_WASM: 1
+          # Anonymous requests for license texts run into GitHub's limit.
           GITHUB_TOKEN: ${{ github.token }}
       # Apart from the build, so that only this step sees the token.
       - run: pnpm -C apps/ide deploy:cloudflare --skip-build

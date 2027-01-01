@@ -222,7 +222,7 @@ jobs:
         include:
           - host: salp.app
             package: apps/site
-            build: build:cloudflare
+            build: build
           - host: edit.salp.app
             package: apps/ide
             build: build
@@ -240,9 +240,14 @@ jobs:
         run: node .github/scripts/data.mjs set --commit ${{ needs.verify-tag.outputs.data }}
       - name: Install the pinned Rust toolchain
         run: rustup show
+      - uses: actions/download-artifact@v8
+        with:
+          name: engines
+      - run: tar -xzPf engines.tar.gz
       - run: pnpm -C ${{ matrix.package }} ${{ matrix.build }}
-        # Anonymous requests for license texts run into GitHub's limit.
         env:
+          SALP_PREBUILT_WASM: 1
+          # Anonymous requests for license texts run into GitHub's limit.
           GITHUB_TOKEN: ${{ github.token }}
       # Checked last, so rerunning an old release can't bring its version back.
       - id: release
@@ -276,9 +281,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Use the data of this release
         run: node .github/scripts/data.mjs set --commit ${{ needs.verify-tag.outputs.data }}
-      - name: Install the pinned Rust toolchain
-        run: rustup show
+      - uses: actions/download-artifact@v8
+        with:
+          name: engines
+      - run: tar -xzPf engines.tar.gz
       - run: pnpm -C packages/actions build
+        env:
+          SALP_PREBUILT_WASM: 1
       - uses: actions/checkout@v7
         with:
           repository: salplabs/actions

@@ -16,8 +16,8 @@ const cargo = (args, stdio = 'inherit') =>
 /** Set by `pnpm verify` so every regeneration there embeds the module that ships. */
 export const PROFILE_VARIABLE = 'SALP_STANDALONE_WASM_PROFILE'
 
-/** Set in CI, where the modules come from the same cache as the engines of the IDE. */
-const PREBUILT_VARIABLE = 'SALP_PREBUILT_WASM'
+/** Set in CI and releases, where another job has built the modules and the engines of the IDE. */
+export const PREBUILT_VARIABLE = 'SALP_PREBUILT_WASM'
 
 /**
  * Release builds ship. Development shares the WASM engines' incremental
