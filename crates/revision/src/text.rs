@@ -26,6 +26,7 @@ pub enum JsonSyntax {
 }
 
 /// The [`JsonSyntax`] of the text it is stored with.
+#[repr(transparent)] // `Text::join` writes it as a byte.
 #[derive(Debug, Default)]
 pub(crate) struct Syntax(AtomicU8);
 
