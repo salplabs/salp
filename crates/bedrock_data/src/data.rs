@@ -1180,7 +1180,15 @@ fn resolve_bedrock_data_path(
     }
     let [adjacent, workspace] = bundles;
     let cargo_output = workspace.parent().and_then(Path::parent);
-    if cargo_output.is_some_and(|target| adjacent.starts_with(target)) && !adjacent.exists() {
+    if !adjacent.exists()
+        && cargo_output.is_some_and(|target| {
+            // current_exe can resolve a link to a target folder on another disk.
+            adjacent.starts_with(target)
+                || target
+                    .canonicalize()
+                    .is_ok_and(|real| adjacent.starts_with(real))
+        })
+    {
         workspace
     } else {
         adjacent
@@ -1754,6 +1762,23 @@ mod tests {
             assert_eq!(resolve(path), *path);
             assert!(BedrockData::read_file(path, None).is_err());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_cargo_target_still_finds_its_workspace_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("disk");
+        std::fs::create_dir_all(disk.join("release")).unwrap();
+        std::os::unix::fs::symlink(&disk, dir.path().join("target")).unwrap();
+        let workspace = dir.path().join("target/bedrock-data/data.bin");
+        std::fs::create_dir_all(workspace.parent().unwrap()).unwrap();
+        std::fs::write(&workspace, "workspace").unwrap();
+        let local = disk.canonicalize().unwrap().join("release/data.bin");
+        assert_eq!(
+            resolve_bedrock_data_path(None, None, [local, workspace.clone()]),
+            workspace
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
