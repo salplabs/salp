@@ -1,70 +1,22 @@
 import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { runInNewContext } from 'node:vm'
-import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vite-plus/test'
-import {
-  DURABLE_ASSET_CACHE_PREFIXES,
-  WASM_ASSET_CACHE,
-  BEDROCK_ASSET_CACHE
-} from './durableAssetCache'
+import { expect, it } from 'vite-plus/test'
+import { BEDROCK_ASSET_CACHE, WASM_ASSET_CACHE } from './durableAssetCache'
+import { wasmFetchLock } from './wasmModuleShare'
 
-type Listener = (event: { waitUntil: (promise: Promise<unknown>) => void }) => void
-
-/** Evaluate the real service worker script against a fake scope and cache list. */
-function loadServiceWorker(cacheKeys: string[]) {
+// The service worker is a plain script, so it repeats these names.
+it('the service worker uses the caches and locks of the runtime', () => {
   const source = readFileSync(
-    join(dirname(fileURLToPath(import.meta.url)), '../../../apps/ide/public/sw.js'),
+    new URL('../../../apps/ide/solid/host/web/serviceWorker.js', import.meta.url),
     'utf8'
   )
-  const listeners = new Map<string, Listener>()
-  const deleted: string[] = []
-  const scope = {
-    addEventListener: (type: string, listener: Listener) => listeners.set(type, listener),
-    skipWaiting: () => {},
-    clients: { claim: () => {} },
-    location: { origin: 'https://example.test' },
-    caches: {
-      keys: async () => cacheKeys,
-      delete: async (key: string) => {
-        deleted.push(key)
-        return true
-      }
-    }
-  }
-  runInNewContext(source, { ...scope, self: scope, caches: scope.caches, URL })
-  return { listeners, deleted }
-}
-
-describe('PWA service worker durable cache preserve list', () => {
-  it('preserves durable and current shell caches while evicting the pre-website shell', async () => {
-    const { listeners, deleted } = loadServiceWorker([
-      BEDROCK_ASSET_CACHE,
-      WASM_ASSET_CACHE,
-      'salp-ide-v1',
-      'salp-ide-v2',
-      'legacy-cache'
-    ])
-    let pending: Promise<unknown> | undefined
-    listeners.get('activate')!({
-      waitUntil: promise => {
-        pending = promise
-      }
-    })
-    await pending
-    expect(deleted).toEqual(['salp-ide-v1', 'legacy-cache'])
-  })
-
-  it('preserves every prefix the runtime uses', async () => {
-    const names = DURABLE_ASSET_CACHE_PREFIXES.map(prefix => `${prefix}future-v9`)
-    const { listeners, deleted } = loadServiceWorker(names)
-    let pending: Promise<unknown> | undefined
-    listeners.get('activate')!({
-      waitUntil: promise => {
-        pending = promise
-      }
-    })
-    await pending
-    expect(deleted).toEqual([])
-  })
+  const runtime = readFileSync(new URL('./bedrockDataShare.ts', import.meta.url), 'utf8')
+  const bedrockLock = runtime.match(/BEDROCK_FETCH_LOCK = ('[^']+')/)![1]
+  expect([...source.matchAll(/(?:cacheName|lock): ('[^']+')/g)].map(match => match[1])).toEqual([
+    `'${BEDROCK_ASSET_CACHE}'`,
+    bedrockLock,
+    `'${WASM_ASSET_CACHE}'`,
+    `'${wasmFetchLock('workspace')}'`,
+    `'${WASM_ASSET_CACHE}'`,
+    `'${wasmFetchLock('world')}'`
+  ])
 })

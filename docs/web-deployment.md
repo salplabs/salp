@@ -60,3 +60,14 @@ pnpm -C packages/actions deploy:cloudflare
 For the first cutover, verify ownership of both zones and save the current DNS records. In Cloudflare Workers & Pages, open each Worker and add its custom domain under **Settings → Domains & Routes** only when ready to switch traffic. Repeat the checks over HTTPS. Verify the phone host before the first release, because comments on pull requests link to it.
 
 To roll back an update, restore the previous working version under the Worker's **Deployments** tab. For a failed first cutover, remove the new domain binding and restore the saved DNS records.
+
+## How browsers update the IDE
+
+Each build of the IDE is a version with its own service worker, `sw.js`. `apps/ide/build/webVersion.ts` lists the files in it, and `apps/ide/solid/host/web/serviceWorker.js` stores them.
+
+- The first visit downloads the whole app in the background, including the engines. From then on it opens from storage and works offline.
+- After a deployment, the app still opens in the stored version and downloads the changed files in the background. The next time it opens or reloads, it uses the new version. A notification offers to reload. Pages that stay open check every hour.
+- Open tabs keep their version, also when another tab already has the next one. Files of an old version are removed once no tab uses it.
+- If a download fails, the stored version stays. The next attempt continues where it stopped.
+
+A rollback reaches users the same way, so they can need two visits to get rid of a broken version. Don't rename `sw.js`, or installed copies stop updating.
