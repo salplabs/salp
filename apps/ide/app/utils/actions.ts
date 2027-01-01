@@ -66,7 +66,7 @@ type IdeActionCommon = {
   color?: IdeActionColor
   tooltip?: ActionValue<string>
   keywords?: string[]
-  /** Stable preference identity for commands whose internal IDs were migrated. */
+  /** Shortcut shared by commands in different editors. */
   keybindId?: string
   defaultKeybind?: ActionKeybind
   surfaces?: Partial<Record<IdeActionSurface, boolean>>
