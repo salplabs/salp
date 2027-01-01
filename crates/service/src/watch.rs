@@ -609,7 +609,16 @@ mod tests {
 
     #[test]
     fn a_temporary_folder_is_local() {
-        assert!(is_local(tempfile::tempdir().unwrap().path()));
-        assert!(!is_local(Path::new("/does/not/exist")));
+        let dir = tempfile::tempdir().unwrap();
+        assert!(is_local(dir.path()));
+        #[cfg(unix)]
+        assert!(!is_local(&dir.path().join("missing")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_shares_are_not_local() {
+        assert!(!is_local(Path::new(r"\\server\share\project")));
+        assert!(!is_local(Path::new(r"\\?\UNC\server\share\project")));
     }
 }

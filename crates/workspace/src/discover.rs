@@ -1963,22 +1963,27 @@ mod tests {
 
     fn age(path: &std::path::Path) {
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        if path.is_symlink() {
+            return;
+        }
         if path.is_dir() {
             for entry in std::fs::read_dir(path).unwrap() {
                 age(&entry.unwrap().path());
             }
-            std::fs::File::open(path)
-                .unwrap()
-                .set_modified(old)
-                .unwrap();
-        } else {
-            std::fs::File::options()
-                .write(true)
-                .open(path)
-                .unwrap()
-                .set_modified(old)
-                .unwrap();
         }
+        let mut options = std::fs::File::options();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            options
+                .access_mode(FILE_WRITE_ATTRIBUTES)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        }
+        #[cfg(not(windows))]
+        options.read(true);
+        options.open(path).unwrap().set_modified(old).unwrap();
     }
 
     #[tokio::test]
@@ -2049,12 +2054,7 @@ mod tests {
             std::fs::remove_file(project.join(".gitignore")).unwrap();
             let shared = project.with_extension("shared");
             std::os::unix::fs::symlink(&shared, project.join("BP/shared")).unwrap();
-            age(&project.join("BP/empty"));
-            age(&project.join("BP/entities"));
-            std::fs::File::open(project.join("BP"))
-                .unwrap()
-                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
-                .unwrap();
+            age(&project.join("BP"));
             let native = salp_fs::NativeFs::new(&project);
             age_probe(&project);
             discover_pack_files(&native, &config).await.unwrap();
@@ -2106,13 +2106,7 @@ mod tests {
         let folder = dir.path().join("BP/entities");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.json"), b"{}").unwrap();
-        for folder in [&folder, &dir.path().join("BP")] {
-            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
-            std::fs::File::open(folder)
-                .unwrap()
-                .set_modified(old)
-                .unwrap();
-        }
+        age(&dir.path().join("BP"));
         let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"BP"}}"#).unwrap();
         let fs = salp_fs::NativeFs::new(dir.path());
         let discover = async |outputs: &[&str]| {
