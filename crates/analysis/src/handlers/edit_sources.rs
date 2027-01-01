@@ -27,7 +27,7 @@ impl Analysis {
                 let file = self.project_source_file(uri)?;
                 Some((
                     uri.to_owned(),
-                    text_hash(&file.revision(&self.db).to_string()),
+                    text_hash(file.revision(&self.db)),
                 ))
             })
             .collect();
