@@ -55,7 +55,7 @@ pub async fn bundle_script(
     source: &str,
     _policy: RestrictedScriptPolicy,
 ) -> Result<ScriptBundle, BundleError> {
-    bundle_script_with_program(fs, path, source, RestrictedScriptPolicy, None).await
+    bundle_script_with_program(fs, path, source, None, None).await
 }
 
 /// Reuse only successful pure stages from this explicitly owned prepare batch.
@@ -63,7 +63,7 @@ pub async fn bundle_script_with_program(
     fs: &dyn ProjectFs,
     path: &Utf8Path,
     source: &str,
-    _policy: RestrictedScriptPolicy,
+    compiler: Option<&dyn crate::Compiler>,
     program: Option<&RestrictedScriptProgram>,
 ) -> Result<ScriptBundle, BundleError> {
     let mut graph = Graph {
@@ -79,7 +79,7 @@ pub async fn bundle_script_with_program(
     };
     let context = BundleContext {
         sources: None,
-        compiler: None,
+        compiler,
         entry: path,
         restricted_program: program,
         mapped: true,
@@ -1142,10 +1142,9 @@ mod projection_tests {
         let fresh = bundle_script(fs, path, &source, RestrictedScriptPolicy)
             .await
             .unwrap();
-        let projected =
-            bundle_script_with_program(fs, path, &source, RestrictedScriptPolicy, Some(program))
-                .await
-                .unwrap();
+        let projected = bundle_script_with_program(fs, path, &source, None, Some(program))
+            .await
+            .unwrap();
         assert_eq!(projected.source, fresh.source);
         assert_eq!(projected.dependencies, fresh.dependencies);
         assert_eq!(projected.exports, fresh.exports);
@@ -1244,16 +1243,11 @@ mod projection_tests {
         ]);
         let program = RestrictedScriptProgram::default();
         let source = "import value from './helper.js'; export default value;";
-        let error = bundle_script_with_program(
-            &fs,
-            Utf8Path::new("main.js"),
-            source,
-            RestrictedScriptPolicy,
-            Some(&program),
-        )
-        .await
-        .unwrap_err()
-        .to_string();
+        let error =
+            bundle_script_with_program(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
+                .await
+                .unwrap_err()
+                .to_string();
         assert!(error.contains("CommonJS"));
         fs.write(
             Utf8Path::new("helper.js"),
@@ -1261,28 +1255,18 @@ mod projection_tests {
         )
         .await
         .unwrap();
-        let error = bundle_script_with_program(
-            &fs,
-            Utf8Path::new("main.js"),
-            source,
-            RestrictedScriptPolicy,
-            Some(&program),
-        )
-        .await
-        .unwrap_err()
-        .to_string();
+        let error =
+            bundle_script_with_program(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
+                .await
+                .unwrap_err()
+                .to_string();
         assert!(error.contains("cyclic"));
         fs.remove_file(Utf8Path::new("helper.js")).await.unwrap();
-        let error = bundle_script_with_program(
-            &fs,
-            Utf8Path::new("main.js"),
-            source,
-            RestrictedScriptPolicy,
-            Some(&program),
-        )
-        .await
-        .unwrap_err()
-        .to_string();
+        let error =
+            bundle_script_with_program(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
+                .await
+                .unwrap_err()
+                .to_string();
         assert!(error.contains("was not found"));
         fs.write(Utf8Path::new("helper.js"), b"export default 42;")
             .await
@@ -1309,15 +1293,10 @@ mod projection_execution_tests {
         let program = RestrictedScriptProgram::default();
         let mut host = salp_script::JavaScriptHost::new();
         for (index, path) in ["one.js", "two.js", "three.js"].iter().enumerate() {
-            let bundle = bundle_script_with_program(
-                &fs,
-                Utf8Path::new(path),
-                source,
-                RestrictedScriptPolicy,
-                Some(&program),
-            )
-            .await
-            .unwrap();
+            let bundle =
+                bundle_script_with_program(&fs, Utf8Path::new(path), source, None, Some(&program))
+                    .await
+                    .unwrap();
             let value = host.call_generator(path, &bundle.source).unwrap();
             assert_eq!(
                 value,
@@ -1331,15 +1310,10 @@ mod projection_execution_tests {
         let hits = program.stats().2;
         assert!(hits[0] > 0 && hits[1] > 0 && hits[3] > 0, "{hits:?}");
         fs.write(Utf8Path::new("counter.js"), b"export function next() { globalThis.effectCount = (globalThis.effectCount || 0) + 10; return globalThis.effectCount; }").await.unwrap();
-        let bundle = bundle_script_with_program(
-            &fs,
-            Utf8Path::new("four.js"),
-            source,
-            RestrictedScriptPolicy,
-            Some(&program),
-        )
-        .await
-        .unwrap();
+        let bundle =
+            bundle_script_with_program(&fs, Utf8Path::new("four.js"), source, None, Some(&program))
+                .await
+                .unwrap();
         assert_eq!(
             host.call_generator("four.js", &bundle.source).unwrap(),
             salp_script::GeneratorOutput::Value(salp_script::ScriptValue::Json(

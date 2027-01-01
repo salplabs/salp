@@ -750,14 +750,14 @@ pub(crate) async fn process_virtual_inputs(
             continue;
         }
 
+        let mut context = PrepareContext::new().with_load(mode, loader.options.as_ref(), None);
+        let session;
+        if loader.name == "generator" {
+            session = crate::queries::ScriptSession::new(capture);
+            context = context.with_compiler(&session);
+        }
         let prepared = pipeline
-            .prepare_load(
-                source_fs,
-                &loader.name,
-                &path,
-                &work.bytes,
-                &PrepareContext::new().with_load(mode, loader.options.as_ref(), None),
-            )
+            .prepare_load(source_fs, &loader.name, &path, &work.bytes, &context)
             .await?;
         bundled_sources.extend(prepared.bundled_sources.iter().map(PathKey::from));
         if let Some(manifest) = prepared.no_script_module.clone() {

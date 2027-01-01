@@ -921,7 +921,7 @@ impl Graph {
                         }
                         resolved
                     } else {
-                        resolve::resolve_script(fs, &path, specifier, &mut self.absent).await?
+                        resolve::resolve_script(fs, &path, specifier, &mut self.absent, ctx).await?
                     };
                     self.imports.insert(resolved.clone());
                     Some(self.visit(fs, resolved, None, ctx).await?)

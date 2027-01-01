@@ -71,9 +71,6 @@ impl BuildPipeline for BuiltinPipeline {
         if preparation == LoadPreparation::Script {
             return Box::pin(crate::script_bundle::prepare(fs, path, bytes, ctx));
         }
-        let program = ctx
-            .compiler
-            .and_then(|compiler| compiler.restricted_program());
         if preparation == LoadPreparation::Generator
             && matches!(path.extension(), Some("js" | "mjs" | "ts" | "mts"))
         {
@@ -81,7 +78,8 @@ impl BuildPipeline for BuiltinPipeline {
                 let source = std::str::from_utf8(bytes)
                     .map_err(|error| PipelineError::Other(error.to_string()))?;
                 let prepared =
-                    crate::plugins::prepare_generator_source(fs, path, source, program).await?;
+                    crate::plugins::prepare_generator_source(fs, path, source, ctx.compiler)
+                        .await?;
                 Ok(PreparedLoad {
                     bytes: Some(prepared.source.into_bytes()),
                     imports: prepared.dependencies,

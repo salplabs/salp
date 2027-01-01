@@ -231,6 +231,7 @@ pub(super) async fn resolve_script(
     from: &Utf8Path,
     specifier: &str,
     absent: &mut BTreeSet<Utf8PathBuf>,
+    ctx: &BundleContext<'_>,
 ) -> Result<Utf8PathBuf, BundleError> {
     if !(specifier.starts_with("./") || specifier.starts_with("../")) {
         return Err(BundleError::other(format!(
@@ -247,7 +248,9 @@ pub(super) async fn resolve_script(
         }
     }
     for candidate in candidates {
-        if fs.exists(&candidate).await? && !fs.is_dir(&candidate).await? {
+        if ctx.has_source(&candidate)
+            || fs.exists(&candidate).await? && !fs.is_dir(&candidate).await?
+        {
             return Ok(candidate);
         }
         absent.insert(candidate);
