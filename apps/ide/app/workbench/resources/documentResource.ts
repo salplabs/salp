@@ -274,7 +274,6 @@ function createOwnedDocumentResource<T>(
     draft.sourceError = null
     if (!lifecycle.failed) draft.editError = null
     for (const listener of [...editListeners]) listener()
-    transactionOwner.changed()
     isOverlayOutdated = true
     scheduleDeferredParse()
     publishTimer ??= setTimeout(publish, PUBLISH_DELAY_MS)
@@ -585,8 +584,6 @@ function createOwnedDocumentResource<T>(
     if (baseline !== undefined) {
       draft.recovered = false
       history.reset()
-      transactionOwner.changed()
-      history.markClean()
       observedDiskSource = baseline
     }
     publish()
@@ -678,7 +675,6 @@ function createOwnedDocumentResource<T>(
     const error = result && !result.ok ? result.error : null
     draft.sourceError = error
     draft.editError = error
-    transactionOwner.changed()
     if (deferParse) scheduleDeferredParse()
     publish()
   }
@@ -809,7 +805,6 @@ function createOwnedDocumentResource<T>(
       revision: draft.revision,
       selection: moved.selection ?? singleSelection(moved.landing)
     }
-    transactionOwner.changed()
     scheduleDeferredParse()
     publish()
   }

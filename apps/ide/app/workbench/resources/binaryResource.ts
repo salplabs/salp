@@ -318,8 +318,6 @@ function createOwnedBinaryResource<T>(
       draft.revision++
       encodedRevision = draft.revision
       history.reset()
-      transactionOwner.changed()
-      history.markClean()
       draft.conflict = false
       draft.externalBytes = null
       return true
@@ -413,7 +411,6 @@ function createOwnedBinaryResource<T>(
     const previous = draft.value
     if (previous !== null && history.push({ before: previous, after: next, transaction })) {
       transaction.members.add(resource)
-      transactionOwner.changed()
     }
     writeOwnedValue(options.clone(next))
     return true
@@ -510,7 +507,6 @@ function createOwnedBinaryResource<T>(
       const transaction = transactionOwner.create()
       if (history.push({ before: previous, after: nextValue, transaction }))
         transaction.members.add(resource)
-      transactionOwner.changed()
     }
     // The commit already owns this clone. History snapshots its own transition.
     writeOwnedValue(nextValue)
