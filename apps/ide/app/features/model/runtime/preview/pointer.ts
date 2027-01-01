@@ -32,7 +32,7 @@ export function createPreviewPointer(
       const { context, files } = props
       const isCurrent = () => context === props.context && files === props.files
       const path = liveTexture()?.path
-      if (!context || !path || !paintablePath(path)) return null
+      if (!context || !path || !paintablePath(path, files)) return null
       const width = Number(geometry()?.description?.texture_width)
       await previousSave
       if (!isCurrent()) return null
@@ -162,7 +162,7 @@ export function createPreviewPointer(
       },
       canPaint: () => {
         const path = liveTexture()?.path
-        return !!props.files && !!path && paintablePath(path)
+        return !!path && paintablePath(path, props.files)
       }
     }
   }

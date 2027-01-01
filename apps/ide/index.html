@@ -35,10 +35,10 @@
         performance.mark('salp-startup:origin')
       } catch (_) {}
     </script>
-    <div id="solid-root">
+    <div id="salp-root">
       <!-- Drags the undecorated desktop window until the shell replaces it. -->
       <div class="salp-startup-drag" data-tauri-drag-region="deep"></div>
     </div>
-    <script type="module" src="/solid/main.tsx"></script>
+    <script type="module" src="/app/boot/main.tsx"></script>
   </body>
 </html>

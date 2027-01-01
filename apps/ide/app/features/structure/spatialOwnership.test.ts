@@ -1,16 +1,17 @@
+import { editorCatalog } from '../../../test/editors'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
 import { savesBytes, savesText } from '../../../test/savedFiles'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { McStructurePreview, McStructureSession } from '@salplabs/ide-runtime/protocol'
 import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { isEditableTab } from '~/workbench/editor/tabs'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
 import { projectRelativeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
@@ -20,9 +21,9 @@ import { structureSessionDefinition, structureActionAdapter } from './structureS
 import type { StructureResource } from './structureResource'
 import { createJigsawEditor } from './jigsaw/createJigsawEditor'
 import { acquireJigsawPreviewResource } from './structureResource'
-import { createWorldTab } from '../world/worldContracts'
-import { worldSessionDefinition, worldActionAdapter } from '../world/worldSessionDefinition'
-import type { WorldPreviewResource } from '../world/worldResource'
+import { createWorldTab } from '~/features/world/worldContracts'
+import { worldSessionDefinition, worldActionAdapter } from '~/features/world/worldSessionDefinition'
+import type { WorldPreviewResource } from '~/features/world/worldResource'
 
 vi.mock('@salplabs/ide-runtime/browser/world', async importOriginal => {
   const actual = await importOriginal<typeof import('@salplabs/ide-runtime/browser/world')>()
@@ -64,10 +65,12 @@ afterEach(async () => {
 })
 
 function fixture(services?: Parameters<typeof editorServices>[0]) {
-  const host = new TabHost({
-    registry: createEditorDefinitionRegistry([structureSessionDefinition, worldSessionDefinition]),
-    resources: new EditorResourceRegistry(editorServices(services))
-  })
+  const host = new TabHost(
+    createEditorDefinitionRegistry([structureSessionDefinition, worldSessionDefinition]),
+    {
+      resources: new EditorResourceRegistry(editorServices(services))
+    }
+  )
   const workspace = useIdeWorkspace([], { tabHost: host })
   workspaces.push(workspace)
   return { host, workspace }
@@ -113,8 +116,8 @@ describe('Spatial feature ownership', () => {
     expect(reopened.preview).toBe(false)
     expect(edit.id).not.toBe(first.id)
     expect(host.identity(first)).not.toBe(host.identity(edit))
-    expect(isEditableTab(first)).toBe(false)
-    expect(isEditableTab(edit)).toBe(true)
+    expect(editorCatalog().tabs.isEditableTab(first)).toBe(false)
+    expect(editorCatalog().tabs.isEditableTab(edit)).toBe(true)
     await whenSettled()
     expect(workspace.tabs()).toHaveLength(2)
   })
@@ -126,7 +129,7 @@ describe('Spatial feature ownership', () => {
     const first = workspace.openEditorTab(createWorldTab({ path })).tab
     const listed = projectRelativeDocumentPath(`${root}/${path}`, root)
     const second = workspace.openEditorTab(createWorldTab({ path: listed })).tab
-    expect(isEditableTab(first)).toBe(true)
+    expect(editorCatalog().tabs.isEditableTab(first)).toBe(true)
     expect(second.id).toBe(first.id)
     await whenSettled()
     expect(workspace.tabs()).toHaveLength(1)
@@ -182,7 +185,7 @@ describe('Spatial feature ownership', () => {
     const first = workspace.openEditorTab(createWorldTab(input)).tab
     const firstSession = host.acquire(first)
     const resource = firstSession.resources[0] as WorldPreviewResource
-    await resource.listChunks()
+    await resource.open()
     workspace.createGroupBeside(workspace.focusedGroupId(), 'after')
     const second = workspace.openEditorTab(createWorldTab(input)).tab
     const secondSession = host.acquire(second)
@@ -199,7 +202,7 @@ describe('Spatial feature ownership', () => {
     const close = opened.close
     await host.close(first.id)
     expect(close).not.toHaveBeenCalled()
-    await resource.listChunks()
+    await resource.open()
     await host.close(second.id)
     expect(close).toHaveBeenCalledOnce()
   })
@@ -333,11 +336,7 @@ describe('Spatial feature ownership', () => {
     await vi.waitFor(() => expect(saveBytes).toHaveBeenCalledOnce())
     const renameOnDisk = vi.fn(async () => {})
     await expect(
-      workspace.controller.renamePath(oldPath, newPath, {
-        renameOnDisk,
-        publishMutation: async () => {},
-        remap: workspace.remapPath
-      })
+      workspace.controller.withMoveReservation(oldPath, newPath, renameOnDisk)
     ).rejects.toThrow('finish its operation')
     expect(renameOnDisk).not.toHaveBeenCalled()
     finishSave()
@@ -350,12 +349,9 @@ describe('Spatial feature ownership', () => {
     const renameGate = new Promise<void>(resolve => {
       finishRename = resolve
     })
-    const renaming = workspace.controller.renamePath(oldPath, newPath, {
-      renameOnDisk: async () => {
-        await renameGate
-      },
-      publishMutation: async () => {},
-      remap: workspace.remapPath
+    const renaming = workspace.controller.withMoveReservation(oldPath, newPath, async () => {
+      await renameGate
+      workspace.remapPath(oldPath, newPath)
     })
     await vi.advanceTimersByTimeAsync(500)
     expect(publishBinaryOverlay).not.toHaveBeenCalled()
@@ -408,15 +404,12 @@ describe('Spatial feature ownership', () => {
     const renameGate = new Promise<void>(resolve => {
       finishRename = resolve
     })
-    const renaming = workspace.controller.renamePath(oldPath, newPath, {
-      renameOnDisk: async () => {
-        await renameGate
-      },
-      publishMutation: async () => {},
-      remap: workspace.remapPath
+    const renaming = workspace.controller.withMoveReservation(oldPath, newPath, async () => {
+      await renameGate
+      workspace.remapPath(oldPath, newPath)
     })
     let closed = false
-    workspace.closeTab(tab.id)
+    workspace.closeTab(tab.id, new DiscardedEdits([resource]))
     const closing = host.close(tab.id).then(() => {
       closed = true
     })
@@ -449,17 +442,13 @@ describe('Spatial feature ownership', () => {
     withdrawal.gate = new Promise<void>(resolve => {
       finishWithdrawal = resolve
     })
-    workspace.closeTab(reopened.id)
+    workspace.closeTab(reopened.id, new DiscardedEdits([reopenedResource]))
     const secondClosing = host.close(reopened.id)
     await vi.advanceTimersByTimeAsync(0)
     expect(published.at(-1)).toEqual({ path: newPath, dirty: false })
     const renameOnDisk = vi.fn(async () => {})
     await expect(
-      workspace.controller.renamePath(newPath, oldPath, {
-        renameOnDisk,
-        publishMutation: async () => {},
-        remap: workspace.remapPath
-      })
+      workspace.controller.withMoveReservation(newPath, oldPath, renameOnDisk)
     ).rejects.toThrow('finish closing')
     expect(renameOnDisk).not.toHaveBeenCalled()
     finishWithdrawal()
@@ -508,11 +497,7 @@ describe('Spatial feature ownership', () => {
     )
     const renameOnDisk = vi.fn(async () => {})
     await expect(
-      workspace.controller.renamePath('Behavior', 'Moved', {
-        renameOnDisk,
-        publishMutation: async () => {},
-        remap: () => {}
-      })
+      workspace.controller.withMoveReservation('Behavior', 'Moved', renameOnDisk)
     ).rejects.toThrow('finish its edit')
     expect(renameOnDisk).not.toHaveBeenCalled()
     finish()
@@ -635,10 +620,9 @@ describe('Spatial feature ownership', () => {
       documents.set('Behavior/worldgen/structures/room.json', documents.get(tab.path)!)
       documents.delete(tab.path)
     })
-    const renaming = workspace.controller.renamePath('BP', 'Behavior', {
-      renameOnDisk,
-      publishMutation: async () => {},
-      remap: workspace.remapPath
+    const renaming = workspace.controller.withMoveReservation('BP', 'Behavior', async () => {
+      await renameOnDisk()
+      workspace.remapPath('BP', 'Behavior')
     })
     await vi.waitFor(() => expect(renameOnDisk).toHaveBeenCalledOnce())
     await editor.updateStructure(['max_depth'], 4)
@@ -680,14 +664,18 @@ describe('Spatial feature ownership', () => {
     const renameOnDisk = vi.fn(async () => {})
     const publishMutation = vi.fn(async () => {})
     const remap = vi.fn()
+    const rename = (from: string, to: string) =>
+      workspace.controller.withMoveReservation(from, to, async () => {
+        await renameOnDisk()
+        remap(from, to)
+        await publishMutation()
+      })
     for (const [from, to] of [
       ['worlds', 'moved'],
       ['worlds/demo/db/000001.ldb', 'worlds/demo/db/000002.ldb'],
       ['other', 'worlds/demo/replaced']
     ]) {
-      await expect(
-        workspace.controller.renamePath(from!, to!, { renameOnDisk, publishMutation, remap })
-      ).rejects.toThrow('Close the World editor')
+      await expect(rename(from!, to!)).rejects.toThrow('Close the World editor')
     }
     expect(renameOnDisk).not.toHaveBeenCalled()
     expect(publishMutation).not.toHaveBeenCalled()
@@ -697,29 +685,13 @@ describe('Spatial feature ownership', () => {
     expect(resource.revision.value).toBe(revision)
     expect(resource.dirty.value).toBe(true)
     // Unrelated assets remain renameable while the database is open.
-    await workspace.controller.renamePath('RP/a.png', 'RP/b.png', {
-      renameOnDisk,
-      publishMutation,
-      remap
-    })
+    await rename('RP/a.png', 'RP/b.png')
     workspace.closeTab(first.id)
     await host.close(first.id)
-    await expect(
-      workspace.controller.renamePath('worlds/demo', 'worlds/renamed', {
-        renameOnDisk,
-        publishMutation,
-        remap
-      })
-    ).rejects.toThrow('Close the World editor')
-    workspace.closeTab(sibling.id)
+    await expect(rename('worlds/demo', 'worlds/renamed')).rejects.toThrow('Close the World editor')
+    workspace.closeTab(sibling.id, new DiscardedEdits([resource]))
     await host.close(sibling.id)
-    await expect(
-      workspace.controller.renamePath('worlds/demo', 'worlds/renamed', {
-        renameOnDisk,
-        publishMutation,
-        remap
-      })
-    ).resolves.toBeUndefined()
+    await expect(rename('worlds/demo', 'worlds/renamed')).resolves.toBeUndefined()
     expect(renameOnDisk).toHaveBeenCalledTimes(2)
   })
 

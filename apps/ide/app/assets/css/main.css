@@ -3,13 +3,11 @@
 @import 'tailwindcss' source(none) theme(static);
 @import '@salplabs/ui/tailwind.css';
 @source "../..";
-@source "../../../solid";
 @source "../../../sidecar";
 @source not "../../../sidecar/**/*.{test,spec}.{ts,tsx}";
 @source "../../../../../packages/*/src/**/*.{ts,tsx}";
 @source "../../../node_modules/@salplabs/extension-*/*.{ts,tsx}";
 @source not "../../**/*.{test,spec}.{ts,tsx}";
-@source not "../../../solid/**/*.{test,spec}.{ts,tsx}";
 @source not "../../../../../packages/**/*.{test,spec}.{ts,tsx}";
 @source not "../../../../../packages/example-ui-extension";
 

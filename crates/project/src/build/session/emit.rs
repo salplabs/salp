@@ -7,6 +7,15 @@ use salp_fs::{
 };
 use salp_project_config::target::BrandedPack;
 
+#[derive(Debug)]
+pub(crate) struct CommittedOutput {
+    pub stats: BuildStats,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub partial: Option<crate::build::partial::PartialPlan>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub rewrite: bool,
+}
+
 pub(crate) struct OutputChanges<'a> {
     pub(super) dirty: &'a BTreeSet<FileId>,
     pub(super) changed_resolved: &'a BTreeSet<PathKey>,
@@ -15,6 +24,20 @@ pub(crate) struct OutputChanges<'a> {
     pub(super) verified: bool,
     /// What loading already warned about; strict mode counts it too.
     pub(super) warnings: Vec<String>,
+}
+
+impl<'a> OutputCommitPermit<'a> {
+    pub(crate) fn for_build(
+        identity: salp_protocol::CommitPermit,
+        pipeline: &'a dyn BuildPipeline,
+    ) -> Self {
+        Self::new(identity, move || {
+            pipeline
+                .registry()
+                .check_cancelled()
+                .map_err(BuildError::from)
+        })
+    }
 }
 
 impl BuildHost {
@@ -83,7 +106,7 @@ impl BuildHost {
         if let Some(profile) = &mut stats.profile {
             profile.emit_validate_ms = validate_started.elapsed().as_millis();
         }
-        if let Some(previous) = self.pending_output.take() {
+        if let Some(previous) = self.record.pending.take() {
             pending.inherit_unpublished(previous);
         }
         // A removal cancels a prepared write even if it never reached disk.
@@ -93,8 +116,7 @@ impl BuildHost {
             .retain(|path| self.cache.was_published(path));
         stats.files_written = pending.writes.len();
         pending.stats = stats.clone();
-        self.pending_output = Some(pending);
-        self.record.issue_permit(&self.output_session_id);
+        self.record.prepare(&self.output_session_id, pending);
         Ok(stats)
     }
 
@@ -207,7 +229,7 @@ impl BuildHost {
                     .any(salp_export::names_pack)
                 // Its manifest is emitted every time, and a session without a
                 // full build doesn't know the language files' text yet.
-                || pack.has_identity && !self.built.complete;
+                || pack.has_identity && self.record.built.is_none();
             if changed {
                 affected.extend(names);
             }
@@ -231,8 +253,8 @@ impl BuildHost {
             let path = PathKey::from(path);
             let bytes = built
                 .get(&path)
-                .or_else(|| self.pending_output.as_ref()?.built.get(&path))
-                .or_else(|| self.built.files.get(&path))?;
+                .or_else(|| self.record.pending()?.built.get(&path))
+                .or_else(|| self.record.built.as_ref()?.get(&path))?;
             Some(bytes.bytes())
         };
         for pack in self.targets.branded_packs(&self.config) {
@@ -438,7 +460,7 @@ impl BuildHost {
         let registry = pipeline.registry();
         let mode = self.options.mode;
         let graph = &self.graph;
-        let verified = (verified && self.built.complete).then_some(&self.built.files);
+        let verified = self.record.built.as_ref().filter(|_| verified);
 
         enum Encoding {
             Done(SharedSource, Option<crate::cache::CachedOutput>),
@@ -724,9 +746,12 @@ impl BuildHost {
         // `current_outputs` is already in `PathKey` order, so the set builds in one pass.
         let current_outputs = current_outputs.into_iter().collect::<BTreeSet<_>>();
         Ok(encode::PendingOutputCommit {
+            permit: None,
             stats: stats.clone(),
             writes,
             rewrite: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            partial: None,
             clones,
             built,
             complete: false,
@@ -744,145 +769,95 @@ impl BuildHost {
         let identity = self.record.permit().cloned().ok_or_else(|| {
             BuildError::Other("No prepared build is waiting for publication".into())
         })?;
-        let gate = OutputCommitPermit::new(identity, || {
-            pipeline
-                .registry()
-                .check_cancelled()
-                .map_err(BuildError::from)
-        });
-        self.commit_pending_output(&gate).await
+        let gate = OutputCommitPermit::for_build(identity, pipeline);
+        Ok(self.commit_pending_output(&gate).await?.stats)
     }
 
     /// Publish a previously prepared output commit after the host authorizes.
     ///
-    /// Identity and cancel checks run **before** the pending commit is taken so
-    /// a stale/cancelled permit leaves `pending_output` retryable. On write or
-    /// rollback failure the pending commit is restored for a fresh permit.
+    /// Keep the batch in the record until all writes succeed, so a failed
+    /// check or a rolled-back write leaves it available for retry.
     pub(crate) async fn commit_pending_output(
         &mut self,
         permit: &OutputCommitPermit<'_>,
-    ) -> Result<BuildStats, BuildError> {
-        {
-            let pending = self.pending_output.as_ref().ok_or_else(|| {
-                BuildError::Other("No prepared output commit is waiting for publication".into())
-            })?;
-            if self.record.permit() != Some(permit.identity()) {
-                return Err(BuildError::StaleRevision {
-                    session: permit.identity().session.clone(),
-                    revision: permit.identity().revision,
-                });
-            }
-            // Re-check cancel/live state before consuming the prepared commit.
-            permit.authorize()?;
-            // Every pending write is also a current output, inherited ones too.
-            self.validate_pack_ownership(Some(&pending.removals), |destination| {
-                pending.current_outputs.any_within(destination)
-                    || pending.removals.any_within(destination)
-            })
-            .await?;
-            // A link can also appear while a prepared build waits.
-            #[cfg(not(target_arch = "wasm32"))]
-            if !pending.writes.is_empty() || !pending.removals.is_empty() {
-                crate::build::output_guard::check_outputs(
-                    self.output_fs.as_ref(),
-                    &self.config,
-                    &self.targets,
-                )?;
-            }
-            let writes = pending.writes.iter();
-            self.cache
-                .note_publishing(
-                    self.source_fs.as_ref(),
-                    self.output_fs.as_ref(),
-                    writes.map(|(path, bytes)| (path.as_path(), bytes.bytes())),
-                )
-                .await;
+    ) -> Result<CommittedOutput, BuildError> {
+        let pending = self.record.prepared_for(permit.identity())?;
+        // Re-check cancel/live state before consuming the prepared commit.
+        permit.authorize()?;
+        // Every pending write is also a current output, inherited ones too.
+        self.validate_pack_ownership(Some(&pending.removals), |destination| {
+            pending.current_outputs.any_within(destination)
+                || pending.removals.any_within(destination)
+        })
+        .await?;
+        // A link can also appear while a prepared build waits.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !pending.writes.is_empty() || !pending.removals.is_empty() {
+            crate::build::output_guard::check_outputs(
+                self.output_fs.as_ref(),
+                &self.config,
+                &self.targets,
+            )?;
         }
-        let pending = self
-            .pending_output
-            .take()
-            .expect("pending_output checked above");
+        let writes = pending.writes.iter();
+        self.cache
+            .note_publishing(
+                self.source_fs.as_ref(),
+                self.output_fs.as_ref(),
+                writes.map(|(path, bytes)| (path.as_path(), bytes.bytes())),
+            )
+            .await;
         let mut stats = pending.stats.clone();
         let write_started = Instant::now();
-        match commit_outputs(
+        let pruned = commit_outputs(
             self.output_fs.clone(),
             &pending.writes,
             &pending.removals,
             &pending.clones,
-            &self.respelled_outputs(&pending),
+            &self.respelled_outputs(pending),
             pending.rewrite,
             permit,
         )
-        .await
-        {
-            Ok(pruned) => {
-                stats.files_pruned += pruned;
-                stats.published = crate::build::types::PublishedDestination::report(
-                    &self.targets,
-                    pending.writes.iter().map(|(path, _)| path.as_path()),
-                    pending.removals.iter().map(|path| path.as_path()),
-                );
-                let cache_started = stats.profile.as_ref().map(|_| Instant::now());
-                if let Some(state) = &self.options.memory_outputs {
-                    for (path, record) in &pending.records {
-                        state.record_encoded(path, *record);
-                    }
-                    for path in &pending.removals {
-                        state.remove(path);
-                    }
-                }
-                for (path, _) in &pending.writes {
-                    self.cache.forget_time(path);
-                }
-                self.cache
-                    .record_published(&pending.records, &pending.removals);
-                if let (Some(profile), Some(started)) = (&mut stats.profile, cache_started) {
-                    profile.cache_ms = started.elapsed().as_millis();
-                }
-                // Inherited outputs may belong to sources removed since, and a
-                // module can stop emitting without removing anything.
-                let detached = self.output_registry.take_detached();
-                if pending.complete {
-                    self.built.files = pending.built;
-                    self.built.complete = true;
-                } else if self.built.complete {
-                    for (path, bytes) in pending.built {
-                        if self.output_registry.has_live_logical_output(&path) {
-                            self.built.files.insert(path, bytes);
-                        } else {
-                            self.built.files.remove(&path);
-                        }
-                    }
-                }
-                if self.built.complete {
-                    if let Some(paths) = detached.filter(|_| !pending.complete) {
-                        for path in paths {
-                            if !self.output_registry.has_live_logical_output(&path) {
-                                self.built.files.remove(&path);
-                            }
-                        }
-                    } else {
-                        self.built
-                            .files
-                            .retain(|path, _| self.output_registry.has_live_logical_output(path));
-                    }
-                }
-                // Permission to replace foreign packs covers one publication; the
-                // cache owns what it replaced from now on.
-                self.options.overwrite.clear();
-                if let Some(profile) = &mut stats.profile {
-                    profile.write_ms = write_started.elapsed().as_millis();
-                    profile.emit_write_ms = profile.write_ms;
-                }
-                Ok(stats)
+        .await?;
+        stats.files_pruned += pruned;
+        stats.published = crate::build::types::PublishedDestination::report(
+            &self.targets,
+            pending.writes.iter().map(|(path, _)| path.as_path()),
+            pending.removals.iter().map(|path| path.as_path()),
+        );
+        let cache_started = stats.profile.as_ref().map(|_| Instant::now());
+        if let Some(state) = &self.options.memory_outputs {
+            for (path, record) in &pending.records {
+                state.record_encoded(path, *record);
             }
-            Err(error) => {
-                // Keep prepared outputs for a subsequent permit after cancel,
-                // stale identity, or a rolled-back write failure.
-                self.pending_output = Some(pending);
-                Err(error)
+            for path in &pending.removals {
+                state.remove(path);
             }
         }
+        for (path, _) in &pending.writes {
+            self.cache.forget_time(path);
+        }
+        self.cache
+            .record_published(&pending.records, &pending.removals);
+        if let (Some(profile), Some(started)) = (&mut stats.profile, cache_started) {
+            profile.cache_ms = started.elapsed().as_millis();
+        }
+        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+        let pending = self.record.committed(&mut self.output_registry);
+        // Permission to replace foreign packs covers one publication; the
+        // cache owns what it replaced from now on.
+        self.options.overwrite.clear();
+        if let Some(profile) = &mut stats.profile {
+            profile.write_ms = write_started.elapsed().as_millis();
+            profile.emit_write_ms = profile.write_ms;
+        }
+        Ok(CommittedOutput {
+            stats,
+            #[cfg(not(target_arch = "wasm32"))]
+            partial: pending.partial,
+            #[cfg(not(target_arch = "wasm32"))]
+            rewrite: pending.rewrite,
+        })
     }
 
     /// Outputs that stay as they are and whose names differ from a removed one
@@ -930,36 +905,18 @@ impl BuildHost {
         .await
     }
 
-    pub(crate) fn discard_pending_output(&mut self) {
-        if self.pending_output.take().is_some() {
-            self.record.change_inputs();
-        }
-    }
-
     /// Make sure that there is a pending output and a permit to commit it, even
     /// if a rebuild had nothing to encode. Outputs that aren't committed yet
     /// are kept.
     pub(crate) fn ensure_pending_output(&mut self, stats: &mut BuildStats) {
-        if self.record.permit().is_none() {
-            self.record.issue_permit(&self.output_session_id);
-        }
         stats.input_revision = self.record.inputs().revision();
-        if let Some(pending) = self.pending_output.as_mut() {
-            stats.files_written = pending.writes.len();
-            pending.stats = stats.clone();
-            return;
+        if self.record.permit().is_none() {
+            let pending = self.record.pending.take().unwrap_or_default();
+            self.record.prepare(&self.output_session_id, pending);
         }
-        self.pending_output = Some(encode::PendingOutputCommit {
-            stats: stats.clone(),
-            writes: Vec::new(),
-            rewrite: false,
-            clones: BTreeMap::new(),
-            built: BTreeMap::new(),
-            complete: false,
-            current_outputs: BTreeSet::new(),
-            removals: BTreeSet::new(),
-            records: Vec::new(),
-        });
+        let pending = self.record.pending_mut().expect("prepared batch");
+        stats.files_written = pending.writes.len();
+        pending.stats = stats.clone();
     }
 }
 

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import { useProjectActivation, type ProjectActivationDependencies } from './useProjectActivation'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 

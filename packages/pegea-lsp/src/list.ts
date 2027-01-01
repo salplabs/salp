@@ -5,7 +5,7 @@ const PADDING = 4
 let lastId = 0
 
 /** Fills a row. Its element is reused for other items. */
-export type RenderRow = (row: ListRow, index: number) => void
+type RenderRow = (row: ListRow, index: number) => void
 
 export interface ListRow {
   readonly element: HTMLElement

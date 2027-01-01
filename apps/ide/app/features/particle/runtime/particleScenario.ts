@@ -1,6 +1,6 @@
+import { particleBuiltins } from '@salplabs/particle-renderer/core'
 import { createMemo, type StoreSetter } from '@solidjs/signals'
 import {
-  PARTICLE_BUILTIN_VARIABLES,
   normalizeParticleVariableName,
   particleComponentPointer,
   particleVariableReport
@@ -12,10 +12,10 @@ import {
   updateScenarioFile,
   type DriveTrack,
   type SavedScenario
-} from '~/shared/scenario/scenario'
-import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
+} from '~/workbench/studio/scenario'
+import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
 import type { ExpressionVariable } from '~/workbench/codeEditor/expressionVariableModel'
-import type { FeatureRuntime } from '../../studio/runtime/featureRuntime'
+import type { FeatureRuntime } from '~/workbench/studio/runtime/featureRuntime'
 import type { ParticlePreviewSettings } from '../types'
 import type { ParticleDocument } from './particleDocument'
 import { particleMovementSpeed, particleQueryValue } from './particleStageScene'
@@ -68,7 +68,7 @@ export function createParticleScenario(options: {
   const manual = () => options.document.effect()?.choices.rate === 'manual'
 
   options.features.expressionVariables((): ExpressionVariable[] => [
-    ...[...PARTICLE_BUILTIN_VARIABLES].map(name => ({ name, detail: 'Bedrock built-in' })),
+    ...particleBuiltins.map(({ name }) => ({ name, detail: 'Bedrock built-in' })),
     ...report().internal.map(name => ({ name, detail: 'Set by this effect' })),
     ...report().external.map(entry => ({ name: entry.name, detail: 'Supplied by the game' }))
   ])

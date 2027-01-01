@@ -1,7 +1,7 @@
 import { editJsonc, Jsonc } from '@salplabs/json-source'
 import type { Accessor, Setter } from '@solidjs/signals'
 import type { EntityState } from '@salplabs/model-viewer/core'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { blockStates } from '../blockPreview'
 import {
   entityShortId,
@@ -12,16 +12,21 @@ import {
 } from '../entityTemplates'
 import { modelPreviewSeedKindForPath } from '../modelKinds'
 import {
-  attachableSetupPlan,
   blockGeometrySetupPlan,
   blockSetupPlan,
   blockTextureEdit,
+  linkBlockGeometryEdit,
+  terrainTextureEdit,
+  terrainTexturePath,
+  type BlockSetupOptions
+} from '../blockSetup'
+import {
+  attachableSetupPlan,
   entityIdentifier,
   entitySetupPlan,
   freePath,
   geometrySetupPlan,
   linkAnimationEdit,
-  linkBlockGeometryEdit,
   linkGeometryEdit,
   linkRenderControllerEdit,
   linkTextureEdit,
@@ -29,11 +34,8 @@ import {
   newPartPath,
   newPartPlan,
   resourcePackOf,
-  terrainTextureEdit,
-  terrainTexturePath,
   textureReference,
   type AttachableSetupOptions,
-  type BlockSetupOptions,
   type EntitySetupOptions,
   type NewPartKind,
   type SetupTaken
@@ -41,7 +43,7 @@ import {
 import type { createStudioFileHistory, StudioFileChange } from '../studioFileHistory'
 
 /** File types the studio links into an entity, as the index names them. */
-export type SetupFileType =
+type SetupFileType =
   | 'clientAnimation'
   | 'clientAnimationController'
   | 'renderController'

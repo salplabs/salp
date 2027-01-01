@@ -1,45 +1,54 @@
+import type { EditorDefinition } from '~/workbench/editor/defineEditor'
+import { EditorCatalog } from '~/workbench/editor/editorCatalog'
 import { createEffect, createSignal, setContext, untrack } from '@solidjs/signals'
 import { parseIdeProjectConfig, parseJsonc } from '@salplabs/ide-runtime/browser'
 import { useFolderSetupPrompt } from '~/project/useFolderSetupPrompt'
-import type { Closing } from '~/files/closing'
+import { createEditorFiles } from '~/files/editorFiles'
+import type { useLanguageService } from '~/language/useLanguageService'
+import type { useEditorPrefs } from '~/settings/useEditorPrefs'
+import type { useIdePrefs } from '~/settings/useIdePrefs'
 import { createIdeDocuments, type IdeDocuments } from '~/files/useIdeDocuments'
-import type { useIdeGitStatus } from '~/project/useIdeGitStatus'
+import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
 import type { useIdePanels } from '~/shell/useIdePanels'
 import type { ProjectFiles } from '~/files/useProjectFiles'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import { useOpenedFileConflicts } from '~/files/useOpenedFileConflicts'
 import { useProjectDocumentServices } from '~/files/useProjectDocumentServices'
-import { useProjectPackIcons } from '~/project/useProjectPackIcons'
+import { useProjectPackIcons } from '~/project/library/useProjectPackIcons'
 import { useProjectWorkspace } from '~/project/useProjectWorkspace'
-import { VoxelClipboardKey } from '~/shared/voxelClipboardModel'
-import type { CreateProjectResult, LibraryCreateRequest } from '~/utils/libraryTypes'
-import type { NotificationSink } from '~/utils/notifications'
-import { createOpenedFileStore } from '~/utils/openedFiles'
-import { readStored, writeStored, type PersistentStorage } from '~/utils/persistentStorage'
-import { createOpenProject } from '~/utils/openProject'
-import { editProjectJson } from '~/utils/projectFiles'
-import { createProjectLifetime, type ProjectLifetime } from '~/utils/projectOperation'
+import { VoxelClipboardKey } from '~/workbench/editor/voxelClipboardModel'
+import type { CreateProjectResult, LibraryCreateRequest } from '~/project/library/libraryTypes'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import { createOpenedFileStore } from '~/files/openedFiles'
+import { readStored, writeStored, type PersistentStorage } from '~/shared/persistentStorage'
+import { editProjectJson } from '~/files/projectFiles'
+import type { ProjectLifetime } from '~/project/projectOperation'
 import { IdeDocumentsKey } from '~/workbench/editor/ideInjectionKeys'
 import type { trackFiles } from './files'
 import { isMobileViewport } from './layout'
 
-export type Project = ReturnType<typeof createProject>
+export type ProjectServices = ReturnType<typeof createProject>
 type Workspace = ReturnType<typeof useProjectWorkspace>
 type Panels = ReturnType<typeof useIdePanels>
 
-export function createProject(persistentStorage: PersistentStorage | null) {
-  const documents = createIdeDocuments()
-  const openedFiles = createOpenedFileStore()
+export function createProject(
+  persistentStorage: PersistentStorage | null,
+  definitions: readonly EditorDefinition[]
+) {
+  const editors = new EditorCatalog(definitions)
+  const openedFiles = createOpenedFileStore(editors.tabs)
+  const documents = createIdeDocuments(editors, openedFiles)
+  const { activeProject } = documents
+  const lifetime: ProjectLifetime = activeProject
   setContext(IdeDocumentsKey, documents)
   setContext(VoxelClipboardKey, documents.voxelClipboard)
   const initialProjectId = readStored(persistentStorage, 'salp-last-workspace-id')
   const folderSetup = useFolderSetupPrompt()
   const workspace = useProjectWorkspace({
     initialProjectId,
-    openProject: createOpenProject(documents, openedFiles),
+    openProject: activeProject,
     confirmFolderSetup: folderSetup.ask
   })
-  const lifetime = createProjectLifetime(workspace, documents)
   return {
     documents,
     openedFiles,
@@ -55,10 +64,9 @@ export function createLibrary(options: {
   workspace: Workspace
   panels: Panels
   openSidebarPane(id: 'explorer'): void
-  withDirtyGuard: Closing['withDirtyGuard']
   assetChanges: Parameters<typeof useProjectPackIcons>[0]['assetChanges']
 }) {
-  const { workspace, panels, openSidebarPane, withDirtyGuard } = options
+  const { workspace, panels, openSidebarPane } = options
   const [createRequest, setCreateRequest] = createSignal(0)
   const icons = useProjectPackIcons({
     projects: workspace.catalogProjects,
@@ -77,23 +85,19 @@ export function createLibrary(options: {
    * then.
    */
   async function create(payload: LibraryCreateRequest): Promise<CreateProjectResult> {
-    let result: CreateProjectResult = { kind: 'cancelled' }
-    await withDirtyGuard(async () => {
-      result = await (payload.destination === 'native'
-        ? workspace.createNativeProject(payload)
-        : payload.destination === 'library' && payload.libraryId
-          ? workspace.createInLibrary(payload.libraryId, payload)
-          : workspace.createBrowserProject(payload))
-    })
-    return result
+    return payload.destination === 'native'
+      ? workspace.createNativeProject(payload)
+      : payload.destination === 'library' && payload.libraryId
+        ? workspace.createInLibrary(payload.libraryId, payload)
+        : workspace.createBrowserProject(payload)
   }
   function openRecent(id: string) {
-    if (workspace.project()?.id === id) {
+    if (workspace.projectNow()?.id === id) {
       openSidebarPane('explorer')
       if (!isMobileViewport()) panels.showPanel('editor')
       return
     }
-    void withDirtyGuard(() => workspace.openProject(id))
+    void workspace.openProject(id)
   }
   return {
     workspace,
@@ -105,8 +109,7 @@ export function createLibrary(options: {
     },
     create,
     openRecent,
-    remove: (id: string, deleteFiles: boolean) =>
-      withDirtyGuard(() => workspace.removeFromCatalog(id, deleteFiles))
+    remove: workspace.removeFromCatalog
   }
 }
 
@@ -129,25 +132,56 @@ export function createConfigEditor(lifetime: ProjectLifetime, documents: IdeDocu
 
 export function restoreProject({
   project: { workspace, documents, lifetime },
-  config: { refreshProjectContext },
+  config,
   publisher,
-  editor,
+  languageService,
+  editorPrefs,
+  idePrefs,
   toast,
   refreshExplorer
-}: Pick<Parameters<typeof useProjectDocumentServices>[0], 'editor'> & {
-  project: Project
+}: {
+  languageService: ReturnType<typeof useLanguageService>
+  editorPrefs: ReturnType<typeof useEditorPrefs>
+  idePrefs: ReturnType<typeof useIdePrefs>
+  project: ProjectServices
   config: ProjectConfig
   publisher: ProjectFiles['publisher']
   toast: NotificationSink
   refreshExplorer(): void
 }) {
+  const editorFiles = createEditorFiles({
+    documents,
+    get lspClient() {
+      return languageService.client()
+    },
+    toFileUri: path =>
+      languageService.connection() ? (languageService.toFileUri(path) ?? path) : null,
+    get tabSize() {
+      return editorPrefs.tabSize()
+    },
+    get indentSpaces() {
+      return config.indentSpaces()
+    },
+    get formatOnSaveJson() {
+      return idePrefs.formatOnSaveJson()
+    },
+    get formatOnSaveJsonc() {
+      return idePrefs.formatOnSaveJsonc()
+    },
+    get formatOnSaveMcfunction() {
+      return idePrefs.formatOnSaveMcfunction()
+    },
+    get formatOnSaveScript() {
+      return idePrefs.formatOnSaveScript()
+    }
+  })
   const projectDocuments = useProjectDocumentServices({
     workspace,
     lifetime,
     documents,
-    editor,
+    editor: editorFiles,
     ...publisher,
-    refreshProjectContext,
+    refreshProjectContext: config.refreshProjectContext,
     toast,
     scheduleWatchBuild(path) {
       if (path === '.gitignore' || path?.endsWith('/.gitignore')) refreshExplorer()
@@ -159,7 +193,7 @@ export function restoreProject({
     return workspace.project() ? 'tabs' : 'opening'
   }
   const configEditor = createConfigEditor(lifetime, documents)
-  return { projectDocuments, restorePhase, configEditor }
+  return { projectDocuments, restorePhase, configEditor, editorFiles }
 }
 
 export function watchProject(options: {

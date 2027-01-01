@@ -25,10 +25,10 @@ export type CompiledBlockModel = {
 }
 
 /** One palette entry's model instances as whole-block XYZ triples. */
-export type ModelPlacement = { paletteIndex: number; cells: Int16Array }
+type ModelPlacement = { paletteIndex: number; cells: Int16Array }
 
 /** Split instance runs into per-entry views without copying cells. */
-export function modelPlacements(instances: VoxelGpuMesh['modelInstances']): ModelPlacement[] {
+function modelPlacements(instances: VoxelGpuMesh['modelInstances']): ModelPlacement[] {
   const placements: ModelPlacement[] = []
   if (!instances) return placements
   for (let run = 0, start = 0; run < instances.runs.length; run += 2) {

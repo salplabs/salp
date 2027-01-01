@@ -25,24 +25,30 @@ export function updateFlipbookEntryChanges(
 
 /**
  * Small text changes to append one entry to an open `flipbook_textures.json`
- * through its shared tape, plus the new entry's array index.
+ * through its shared tape, and where the entry is. A texture that has an entry already keeps it.
  */
 export function appendFlipbookEntryChanges(
   document: EditorDocument,
   entry: FlipbookEntry
-): { changes: Changes; entryIndex: number } {
+): { changes: Changes; entryIndex: number; entry: FlipbookEntry } {
   const { text } = document
   if (!text.length || !text.toString().trim()) {
     return {
       changes: [{ from: 0, to: text.length, insert: text.create(serializeFlipbookFile([entry])) }],
-      entryIndex: 0
+      entryIndex: 0,
+      entry
     }
   }
   const tape = flipbookTape(document)
+  const existing = indexOfTexture(tape, entry.flipbook_texture, 0)
+  if (existing !== NONE) {
+    const value = tape.value(tape.find(`/${existing}`)) as FlipbookEntry
+    return { changes: [], entryIndex: existing, entry: value }
+  }
   const entryIndex = tape.childCount(0)
   const edits = new Edits(tape)
   edits.append(0, null, entry)
-  return { changes: edits.finish(), entryIndex }
+  return { changes: edits.finish(), entryIndex, entry }
 }
 
 /** Where the entry of a texture is: at `expected`, or else the first one that names it, or -1. */

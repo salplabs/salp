@@ -10,17 +10,17 @@ import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import type { createPanelLayout } from './layout'
 import type { Build } from './build'
 import type { useLanguageService } from '~/language/useLanguageService'
-import type { useIdePanelHost } from '~/shell/useIdePanelHost'
-import type { useToast } from '~/shell/useToast'
-import { StaleProjectOperation } from '~/utils/projectOperation'
-import type { Project } from './project'
+import type { useIdePanelHost } from '~/workbench/output/panelHost'
+import type { useToast } from '~/shell/notifications/useToast'
+import { StaleProjectOperation } from '~/project/projectOperation'
+import type { ProjectServices } from './project'
 import type { createFileCommands } from './files'
 
 type Language = ReturnType<typeof useLanguageService>
 
 /** Lets the language server and the editor change project files and open them. */
 export function answerLanguageRequests(
-  { documents, lifetime }: Project,
+  { documents, lifetime }: ProjectServices,
   languageService: Language,
   {
     openFileLocation,
@@ -53,7 +53,7 @@ export function startupGate(diagnosticsSettled: () => boolean) {
 }
 
 export function createLint(options: {
-  project: Project
+  project: ProjectServices
   dirtyCount(): number
   create(path: string): Promise<void>
   toast: ReturnType<typeof useToast>
@@ -236,7 +236,7 @@ export function reportLanguage(
 }
 
 export function createContentLog(
-  workspace: Project['workspace'],
+  workspace: ProjectServices['workspace'],
   bottomPanel: ReturnType<typeof createPanelLayout>['bottomPanel'],
   startupSettled: () => boolean,
   projectFileList: () => Promise<string[]> | string[]
@@ -254,7 +254,7 @@ export function createContentLog(
 }
 
 export function createDiagnostics(
-  workspace: Project['workspace'],
+  workspace: ProjectServices['workspace'],
   languageService: Language,
   build: Build['build'],
   contentLog: ReturnType<typeof createContentLog>,

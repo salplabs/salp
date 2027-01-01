@@ -10,7 +10,7 @@ import {
   type GraphEditResult,
   type GraphKeyframeEdit
 } from '@salplabs/editor-model'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import type { ModelAnimationBinding } from '../animation/useModelAnimationBinding'
 import type { IsElementLocked } from './locks'
 import type { OpenAnimation } from './openAnimation'

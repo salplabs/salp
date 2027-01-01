@@ -21,17 +21,30 @@ import {
   parentPointerOf,
   replaceJsoncValue,
   uniqueKey,
-  valueAtPointer,
-  escapeRegExp
+  valueAtPointer
 } from '@salplabs/json-source'
 import { mapConcurrent } from '@salplabs/task-queue'
 import { langValues } from './langFile'
+import { isTextFilePath } from './paths'
 import {
-  isProjectPathEqualOrUnder,
-  isTextFilePath,
-  joinProjectPath,
-  normalizeProjectPath
-} from './paths'
+  classifyFeatureMembers,
+  featureCopyTargets,
+  numbered,
+  swapName,
+  type FeatureCopySource,
+  type FeatureMemberChoices,
+  type FeatureMemberClass
+} from './featureMembers'
+
+export {
+  classifyFeatureMembers,
+  featureCopyTargets,
+  projectFeatureSource,
+  type FeatureCopySource,
+  type FeatureFileChoice,
+  type FeatureMemberRole,
+  type FeatureMemberClass
+} from './featureMembers'
 
 /** Independent files read at once while copying. */
 const CONCURRENT_READS = 8
@@ -42,47 +55,7 @@ const REFERENCE_PREFIXES = [
   'geometry.'
 ]
 
-/** Where a copied feature's files come from: vanilla packs or the project. */
-export type FeatureCopySource = {
-  label: 'vanilla' | 'project'
-  readBytes(path: string): Promise<Uint8Array>
-  /** Project path a member is copied to before renaming; null skips it. */
-  target(path: string): string | null
-  /** The path inside its pack, as pack files reference it. */
-  relative(path: string): string
-}
-
-/** Whether a copy gets its own version of a linked file or keeps referencing the base's. */
-export type FeatureFileChoice = 'copy' | 'share'
-
-/**
- * What a copy does with a member of the base's group:
- * - `copied`: written under the copy's names (owned members always are);
- * - `linked`: referenced as it is, never written;
- * - `shared`: a shared file (`blocks.json`, a texture atlas, …) the copy
- *   adds its records to instead of copying it.
- */
-export type FeatureMemberRole = 'copied' | 'linked' | 'shared'
-
-export type FeatureMemberClass = {
-  path: string
-  kind: string
-  role: FeatureMemberRole
-  /** Takes the copy's identifier: the definition and members the rule owns. */
-  owned: boolean
-  /** A linked file the copy may take its own version of (`files` choices). */
-  choosable: boolean
-  member: FeatureGroupMember
-}
-
-export type FeatureMemberChoices = {
-  /** Per linked file, by its path in the group. */
-  files?: Readonly<Record<string, FeatureFileChoice>>
-  /** The choice for linked files `files` does not name. Defaults to sharing. */
-  copyLinkedFiles?: boolean
-}
-
-export type FeatureCopyOptions = FeatureMemberChoices & {
+type FeatureCopyOptions = FeatureMemberChoices & {
   base: string
   /** The new identifier's name, without its namespace. */
   id: string
@@ -122,32 +95,12 @@ export type FeatureCopyOperation = {
   source?: string
 }
 
-export type FeatureCopy = {
+type FeatureCopy = {
   baseIdentifier: string
   primaryPath: string
   operations: FeatureCopyOperation[]
   /** Translations to add for the copy, as `[key, text]`. */
   names: Array<[string, string]>
-}
-
-/** The project's own files; copies stay beside their originals. */
-export function projectFeatureSource(
-  roots: { behaviorPack?: string; resourcePack?: string },
-  readBytes: (path: string) => Promise<Uint8Array>
-): FeatureCopySource {
-  const packs = [roots.behaviorPack, roots.resourcePack]
-    .filter((root): root is string => root !== undefined)
-    .map(normalizeProjectPath)
-  const root = (path: string) => packs.find(pack => isProjectPathEqualOrUnder(path, pack))
-  return {
-    label: 'project',
-    readBytes,
-    target: path => (path.split('/').includes('..') || root(path) === undefined ? null : path),
-    relative: path => {
-      const pack = root(path)
-      return pack ? path.slice(pack.length + 1) : path
-    }
-  }
 }
 
 /**
@@ -185,17 +138,6 @@ function rewriteJsoncStrings(
 /** Pack text as UTF-8; invalid bytes throw rather than turn into replacement characters. */
 export const decodeUtf8 = (bytes: Uint8Array) =>
   new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-/** Numbered suffixes after the first: `_2`, `_3`, … */
-const numbered = (attempt: number) => `_${attempt + 1}`
-
-/** Replace `name` where it stands as a whole word, or return null. */
-function swapName(text: string, name: string, next: string): string | null {
-  const match = new RegExp(`(^|[^a-z0-9])${escapeRegExp(name)}(?=$|[^a-z0-9])`, 'i').exec(text)
-  if (!match) return null
-  const start = match.index + match[1]!.length
-  return `${text.slice(0, start)}${next}${text.slice(start + name.length)}`
-}
-
 /** Set a value by pointer in a JSON value; returns false when its parent is missing. */
 function setAt(root: unknown, pointer: string, next: unknown): boolean {
   if (!pointer) return false
@@ -214,85 +156,6 @@ function ensureJsoncObject(file: Jsonc, pointer: string): Jsonc | null {
   const withParent = ensureJsoncObject(file, parent)
   const key = lastPointerSegmentOf(pointer)
   return withParent && appendJsoncObjectProperty(withParent, parent, key, {})
-}
-
-/**
- * How a copy of `group` rooted at `base` treats each member; `copyFeature`
- * writes exactly the `copied` members and merges records into `shared` ones,
- * so counts shown before copying match what is written. Members appear once,
- * the base first. Throws when the base cannot be copied.
- */
-export function classifyFeatureMembers(
-  group: FeatureGroup,
-  source: Pick<FeatureCopySource, 'label' | 'target'>,
-  base: string,
-  choices: FeatureMemberChoices = {}
-): { baseIdentifier: string; members: FeatureMemberClass[] } {
-  const rule = group.duplicate
-  const unique = [...new Map(group.members.map(member => [member.path, member])).values()]
-  const seed = unique.find(member => member.path === base)
-  if (!rule || !seed || !rule.owns.includes(seed.kind) || !source.target(base))
-    throw new Error(`${base} is not a ${source.label} feature that can be duplicated.`)
-  const baseIdentifier = group.seedIdentifier || seed.identifiers[0]
-  if (!baseIdentifier) throw new Error(`Could not read the identifier of ${base}.`)
-  // The language service marks owned members by the rule (a recipe is owned
-  // when it produces the feature); without the mark, an owned kind is owned
-  // when it shares the feature's identifier.
-  const owns = (member: FeatureGroupMember) =>
-    member.owned ??
-    (rule.owns.includes(member.kind) &&
-      (member.path === base || member.identifiers.includes(baseIdentifier)))
-  const members = [seed, ...unique.filter(member => member !== seed)].map(
-    (member): FeatureMemberClass => {
-      const entry = { path: member.path, kind: member.kind, member }
-      if (member.records !== undefined)
-        return { ...entry, role: 'shared', owned: false, choosable: false }
-      const copyable = !!source.target(member.path) && !rule.skip.includes(member.kind)
-      if (rule.owns.includes(member.kind)) {
-        const owned = copyable && (member === seed || owns(member))
-        return { ...entry, role: owned ? 'copied' : 'linked', owned, choosable: false }
-      }
-      const choice = choices.files?.[member.path] ?? (choices.copyLinkedFiles ? 'copy' : 'share')
-      return {
-        ...entry,
-        role: copyable && choice === 'copy' ? 'copied' : 'linked',
-        owned: false,
-        choosable: copyable
-      }
-    }
-  )
-  return { baseIdentifier, members }
-}
-
-/**
- * Where each `copied` member of a classification is written: its project
- * path with the base's short name swapped for `id` in the file name (or
- * `id_` prefixed), numbered when two copies would meet. By member path.
- */
-export function featureCopyTargets(
-  members: readonly FeatureMemberClass[],
-  source: Pick<FeatureCopySource, 'target'>,
-  baseIdentifier: string,
-  id: string
-): Map<string, string> {
-  const shortName = baseIdentifier.slice(baseIdentifier.indexOf(':') + 1)
-  const targets = new Map<string, string>()
-  const allocated = new Set<string>()
-  for (const { member, role } of members) {
-    const target = role === 'copied' ? source.target(member.path) : null
-    if (!target) continue
-    const directory = target.slice(0, target.lastIndexOf('/'))
-    const file = member.path.slice(member.path.lastIndexOf('/') + 1)
-    const extension = /\.[^./]+$/.exec(file)?.[0] ?? ''
-    const base = file.slice(0, file.length - extension.length)
-    const name = swapName(base, shortName, id) ?? `${id}_${base}`
-    const candidate = joinProjectPath(directory, `${name}${extension}`)
-    const stem = candidate.slice(0, candidate.length - extension.length)
-    const path = `${uniqueKey(stem, name => allocated.has(`${name}${extension}`), numbered)}${extension}`
-    allocated.add(path)
-    targets.set(member.path, path)
-  }
-  return targets
 }
 
 /**
@@ -320,9 +183,6 @@ export async function copyFeature(
   const namespace = options.featureId.split(':')[0]!
   const shared = members.filter(entry => entry.role === 'shared').map(entry => entry.member)
   const copied = members.filter(entry => entry.role === 'copied')
-  const included = copied.map(entry => entry.member)
-  const classOf = new Map(copied.map(entry => [entry.member, entry]))
-  const owns = (member: FeatureGroupMember) => classOf.get(member)?.owned === true
   // Shared records change for the copy only when some linked file is copied.
   const copiesLinked = copied.some(entry => !entry.owned)
   const nameKey = (template: string, identifier: string) =>
@@ -343,7 +203,7 @@ export async function copyFeature(
     return `${prefix}${namespace}.${swapName(tail, shortName, options.id) ?? `${options.id}.${tail}`}`
   }
   const targets = featureCopyTargets(members, source, baseIdentifier, options.id)
-  for (const member of included) {
+  for (const { member } of copied) {
     const path = targets.get(member.path)!
     const relative = source.relative(member.path)
     const renamedRelative =
@@ -363,6 +223,10 @@ export async function copyFeature(
   // block's texture key is both a terrain and a flipbook key), so a key gets
   // one new name, and all its records are copied, when any of them changes.
   const documents = new Map<string, Jsonc>()
+  const recordsByKey = new Map<
+    string,
+    Array<{ member: FeatureGroupMember; record: FeatureGroupRecord }>
+  >()
   const recorded = shared.filter(member => member.records?.length)
   const recordedBytes = await mapConcurrent(recorded, CONCURRENT_READS, member =>
     source.readBytes(member.path)
@@ -376,6 +240,9 @@ export async function copyFeature(
         : lastPointerSegmentOf(record.pointer)
       if (key !== record.key || !hasJsoncValue(text, record.pointer))
         throw new Error(`${member.path} changed since it was indexed. Try again in a moment.`)
+      const records = recordsByKey.get(record.key)
+      if (records) records.push({ member, record })
+      else recordsByKey.set(record.key, [{ member, record }])
     }
     documents.set(member.path, text)
   }
@@ -383,16 +250,6 @@ export async function copyFeature(
     jsoncNodeValue(documents.get(member.path)!, record.pointer)
   const isIdentity = (key: string) =>
     key === baseIdentifier || (baseNamespace === 'minecraft' && key === shortName)
-  const recordsByKey = new Map<
-    string,
-    Array<{ member: FeatureGroupMember; record: FeatureGroupRecord }>
-  >()
-  for (const member of recorded)
-    for (const record of member.records!) {
-      const records = recordsByKey.get(record.key)
-      if (records) records.push({ member, record })
-      else recordsByKey.set(record.key, [{ member, record }])
-    }
   const keyRenames = new Map<string, string>()
   /** A reference's new value, also for one naming its record by full identifier. */
   const renamedReference = (value: string) => {
@@ -510,11 +367,11 @@ export async function copyFeature(
   }
 
   const operations: FeatureCopyOperation[] = []
-  let primary: string | null = null
-  const contents = await mapConcurrent(included, CONCURRENT_READS, member =>
+  const contents = await mapConcurrent(copied, CONCURRENT_READS, ({ member }) =>
     source.readBytes(member.path)
   )
-  for (const [index, member] of included.entries()) {
+  for (const [index, entry] of copied.entries()) {
+    const { member, owned } = entry
     const path = targets.get(member.path)!
     const bytes = contents[index]!
     if (/\.jsonc?$/i.test(path)) {
@@ -522,10 +379,7 @@ export async function copyFeature(
       const read = new Jsonc(original)
       if (jsoncValueKind(read, '') !== 'object')
         throw new Error(`${member.path} is not a JSON object.`)
-      const result =
-        owns(member) && options.editOwned
-          ? options.editOwned(classOf.get(member)!, original)
-          : original
+      const result = owned && options.editOwned ? options.editOwned(entry, original) : original
       const edited = typeof result === 'string' ? { text: result, keep: [] } : result
       const keep = edited.keep ?? []
       const rewritten = rewriteJsoncStrings(
@@ -551,7 +405,7 @@ export async function copyFeature(
         kind: 'text',
         content: text.source,
         policy: 'create',
-        label: owns(member) ? 'Feature definition' : 'Feature dependency',
+        label: owned ? 'Feature definition' : 'Feature dependency',
         source: member.path
       })
     } else {
@@ -575,7 +429,6 @@ export async function copyFeature(
             }
       )
     }
-    if (member.path === options.base) primary = path
   }
   for (const [path, writes] of sharedWrites)
     operations.push(
@@ -586,6 +439,7 @@ export async function copyFeature(
         writes.entries
       )
     )
+  const primary = targets.get(options.base)
   if (!primary) throw new Error(`The ${label} group for ${options.base} has no definition.`)
 
   // Names: the copy's own, and the original's related names (its spawn egg's)

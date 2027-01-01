@@ -38,15 +38,19 @@ function fakeModelResource(state: ModelResourceStateFake | null): ModelResource 
 describe('useModelResourceCapture', () => {
   it('returns null while no document is loaded', () => {
     const [, setLockedElements] = createCell<Record<string, boolean>>({})
-    const { captureResourceState } = useModelResourceCapture({
-      modelResource: createShallowCell<ModelResource | null>(null)[0],
-      document: () => null,
-      setLockedElements,
-      captureSelection: () => selection,
-      activeGeometryPath: () => 'm.geo.json',
-      animationDocument: () => null,
-      activeAnimationPath: () => null
-    })
+    const captureResourceState = useModelResourceCapture(
+      {
+        modelResource: createShallowCell<ModelResource | null>(null)[0],
+        document: () => null,
+        setLockedElements,
+        captureSelection: () => selection,
+        activeGeometryPath: () => 'm.geo.json',
+        animationDocument: () => null,
+        activeAnimationPath: () => null
+      },
+      () => null,
+      () => null
+    )
 
     expect(captureResourceState()).toBeNull()
   })
@@ -55,21 +59,25 @@ describe('useModelResourceCapture', () => {
     const [document] = createCell<GeometryDocument | null>(geometryDocument())
 
     const [, setLockedElements] = createCell<Record<string, boolean>>({})
-    const { captureResourceState } = useModelResourceCapture({
-      modelResource: createShallowCell(
-        fakeModelResource({
-          animationPath: null,
-          animationSourceSnapshot: null,
-          animationDirty: false
-        })
-      )[0],
-      document,
-      setLockedElements,
-      captureSelection: () => selection,
-      activeGeometryPath: () => 'm.geo.json',
-      animationDocument: () => null,
-      activeAnimationPath: () => null
-    })
+    const captureResourceState = useModelResourceCapture(
+      {
+        modelResource: createShallowCell(
+          fakeModelResource({
+            animationPath: null,
+            animationSourceSnapshot: null,
+            animationDirty: false
+          })
+        )[0],
+        document,
+        setLockedElements,
+        captureSelection: () => selection,
+        activeGeometryPath: () => 'm.geo.json',
+        animationDocument: () => null,
+        activeAnimationPath: () => null
+      },
+      () => null,
+      () => null
+    )
 
     const state = captureResourceState()
     expect(state).not.toBeNull()
@@ -84,15 +92,19 @@ describe('useModelResourceCapture', () => {
     const explicit = '{"format_version":"1.12.0","visual":true}'
 
     const [, setLockedElements] = createCell<Record<string, boolean>>({})
-    const { captureResourceState } = useModelResourceCapture({
-      modelResource: createShallowCell(fakeModelResource(null))[0],
-      document,
-      setLockedElements,
-      captureSelection: () => selection,
-      activeGeometryPath: () => 'm.geo.json',
-      animationDocument: () => null,
-      activeAnimationPath: () => null
-    })
+    const captureResourceState = useModelResourceCapture(
+      {
+        modelResource: createShallowCell(fakeModelResource(null))[0],
+        document,
+        setLockedElements,
+        captureSelection: () => selection,
+        activeGeometryPath: () => 'm.geo.json',
+        animationDocument: () => null,
+        activeAnimationPath: () => null
+      },
+      () => null,
+      () => null
+    )
 
     const state = captureResourceState({ geometrySourceSnapshot: explicit })
     expect(state!.geometrySourceSnapshot).toBe(explicit)
@@ -102,21 +114,25 @@ describe('useModelResourceCapture', () => {
     const animationSource = '{"animations":{}}'
 
     const [, setLockedElements] = createCell<Record<string, boolean>>({ body: true })
-    const { captureResourceState } = useModelResourceCapture({
-      modelResource: createShallowCell(
-        fakeModelResource({
-          animationPath: 'a.animation.json',
-          animationSourceSnapshot: animationSource,
-          animationDirty: true
-        })
-      )[0],
-      document: createCell<GeometryDocument | null>(geometryDocument())[0],
-      setLockedElements,
-      captureSelection: () => selection,
-      activeGeometryPath: () => 'm.geo.json',
-      animationDocument: () => null,
-      activeAnimationPath: () => 'a.animation.json'
-    })
+    const captureResourceState = useModelResourceCapture(
+      {
+        modelResource: createShallowCell(
+          fakeModelResource({
+            animationPath: 'a.animation.json',
+            animationSourceSnapshot: animationSource,
+            animationDirty: true
+          })
+        )[0],
+        document: createCell<GeometryDocument | null>(geometryDocument())[0],
+        setLockedElements,
+        captureSelection: () => selection,
+        activeGeometryPath: () => 'm.geo.json',
+        animationDocument: () => null,
+        activeAnimationPath: () => 'a.animation.json'
+      },
+      () => null,
+      () => null
+    )
 
     const state = captureResourceState()
     expect(state!.animationSourceSnapshot).toBe(animationSource)
@@ -126,21 +142,25 @@ describe('useModelResourceCapture', () => {
 
   it('drops foreign animation sources when active path differs', () => {
     const [, setLockedElements] = createCell<Record<string, boolean>>({})
-    const { captureResourceState } = useModelResourceCapture({
-      modelResource: createShallowCell(
-        fakeModelResource({
-          animationPath: 'other.animation.json',
-          animationSourceSnapshot: '{"stale":true}',
-          animationDirty: false
-        })
-      )[0],
-      document: createCell<GeometryDocument | null>(geometryDocument())[0],
-      setLockedElements,
-      captureSelection: () => selection,
-      activeGeometryPath: () => 'm.geo.json',
-      animationDocument: () => null,
-      activeAnimationPath: () => 'current.animation.json'
-    })
+    const captureResourceState = useModelResourceCapture(
+      {
+        modelResource: createShallowCell(
+          fakeModelResource({
+            animationPath: 'other.animation.json',
+            animationSourceSnapshot: '{"stale":true}',
+            animationDirty: false
+          })
+        )[0],
+        document: createCell<GeometryDocument | null>(geometryDocument())[0],
+        setLockedElements,
+        captureSelection: () => selection,
+        activeGeometryPath: () => 'm.geo.json',
+        animationDocument: () => null,
+        activeAnimationPath: () => 'current.animation.json'
+      },
+      () => null,
+      () => null
+    )
 
     const state = captureResourceState()
     expect(state!.animationSourceSnapshot).toBeNull()
@@ -148,22 +168,26 @@ describe('useModelResourceCapture', () => {
 
   it('exposes animation dirty state from the bound resource', () => {
     const [, setLockedElements] = createCell<Record<string, boolean>>({})
-    const { animationDirty } = useModelResourceCapture({
-      modelResource: createShallowCell(
-        fakeModelResource({
-          animationPath: null,
-          animationSourceSnapshot: null,
-          animationDirty: true
-        })
-      )[0],
-      document: createCell<GeometryDocument | null>(geometryDocument())[0],
-      setLockedElements,
-      captureSelection: () => selection,
-      activeGeometryPath: () => null,
-      animationDocument: () => null,
-      activeAnimationPath: () => null
-    })
+    const captureResourceState = useModelResourceCapture(
+      {
+        modelResource: createShallowCell(
+          fakeModelResource({
+            animationPath: null,
+            animationSourceSnapshot: null,
+            animationDirty: true
+          })
+        )[0],
+        document: createCell<GeometryDocument | null>(geometryDocument())[0],
+        setLockedElements,
+        captureSelection: () => selection,
+        activeGeometryPath: () => null,
+        animationDocument: () => null,
+        activeAnimationPath: () => null
+      },
+      () => null,
+      () => null
+    )
 
-    expect(animationDirty()).toBe(true)
+    expect(captureResourceState()?.animationDirty).toBe(true)
   })
 })

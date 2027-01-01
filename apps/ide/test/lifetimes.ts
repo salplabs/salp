@@ -1,5 +1,5 @@
 import { afterEach } from 'vitest'
-import { createLifetime, type Lifetime } from '~/runtime/owner'
+import { createLifetime, type Lifetime } from '~/shared/owner'
 
 export function trackLifetimes(order: 'forward' | 'reverse' = 'forward') {
   const lifetimes: Lifetime[] = []

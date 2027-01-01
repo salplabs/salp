@@ -1,7 +1,7 @@
 import { NONE, rightPin } from '@salplabs/catena/graph'
 import type { EventSlot, Point, Question } from '@salplabs/editor-flow'
 import type { Changes } from '@salplabs/pegea/document'
-import { showMessage } from '~/utils/showMessage'
+import { showMessage } from '~/shell/notifications/showMessage'
 import { CARD_GAP, cardAt } from './flowCards'
 import { nextGroup } from './flowFiles'
 import { questionPalette } from './flowPalettes'
@@ -103,12 +103,12 @@ export class FlowConnecting {
     }
     if (actions.isInSlot(replaces, component, slot)) return
     // The component could go away with its only wire, so the new one comes first.
-    const pointer = tape.pointer(flow.entryOfWire(replaces))
+    const pointer = tape.pointer(flow.links.entryOfWire(replaces))
     const group = nextGroup()
     if (!this.pane.apply(answer(), group)) return
     const old = tape.find(pointer)
     for (let wire = 0; old !== NONE && wire < graph.wireEnd; wire++)
-      if (graph.isWire(wire) && flow.entryOfWire(wire) === old) {
+      if (graph.isWire(wire) && flow.links.entryOfWire(wire) === old) {
         this.pane.apply(actions.disconnect(wire), group)
         return
       }

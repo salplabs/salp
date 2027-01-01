@@ -1,6 +1,7 @@
 import type { Changes } from '@salplabs/pegea/document'
 import { Edits, type Lines } from './edits'
-import { lastPointerSegmentOf, parentPointerOf } from './jsonPointer'
+import { pointerSegments } from './jsonPointer'
+import { arrayIndex, isMemberPointer, missingBranch } from './pointerPath'
 import { ARRAY, NONE, OBJECT, type Tape } from './tape'
 
 /** Something that a form, a fix or a menu does to a value, told by its pointer. */
@@ -17,9 +18,19 @@ export function changesFor(tape: Tape, edit: JsonEdit): Changes | null {
 }
 
 /** Collects what an edit does to the text. Returns false if it doesn't fit. */
-export function write<T extends Lines>(tape: Tape<T>, edits: Edits<T>, edit: JsonEdit): boolean {
+export function write<T extends Lines>(
+  tape: Tape<T>,
+  edits: Edits<T>,
+  edit: JsonEdit,
+  path?: readonly (string | number)[]
+): boolean {
   if (tape.isBroken) return false
-  const entry = tape.find(edit.pointer)
+  let entry = NONE
+  let parent = NONE
+  tape.findAll([edit.pointer], (at, found) => {
+    if (found) entry = at
+    else parent = at
+  })
   if (edit.kind === 'remove') {
     if (entry <= 0) return false
     edits.remove(entry)
@@ -33,30 +44,22 @@ export function write<T extends Lines>(tape: Tape<T>, edits: Edits<T>, edit: Jso
   else {
     const value = edit.kind === 'append' ? [edit.value] : edit.value
     if (entry !== NONE) edits.replace(entry, value)
-    else return create(tape, edits, edit.pointer, value)
+    else {
+      if (!isMemberPointer(edit.pointer) || parent === NONE || tape.kind(parent) > ARRAY)
+        return false
+      const names = path ?? pointerSegments(edit.pointer)
+      let depth = 0
+      for (let at = parent; at > 0; at = tape.parent(at)) depth++
+      const name = String(names[depth])
+      if (tape.kind(parent) === ARRAY) {
+        // In a path, "0" is the name of a member.
+        if (path && typeof path[depth] !== 'number') return false
+        if (arrayIndex(name) !== tape.childCount(parent)) return false
+      }
+      const branch = missingBranch(names, depth, value, !!path)
+      if (branch === undefined) return false
+      edits.append(parent, tape.kind(parent) === OBJECT ? name : null, branch)
+    }
   }
   return true
-}
-
-/** Writes a value and everything on the way there, up to what the file has already. */
-function create<T extends Lines>(
-  tape: Tape<T>,
-  edits: Edits<T>,
-  pointer: string,
-  value: unknown
-): boolean {
-  while (pointer) {
-    const parent = tape.find(parentPointerOf(pointer))
-    const name = lastPointerSegmentOf(pointer)
-    if (parent !== NONE) {
-      if (tape.kind(parent) > ARRAY) return false
-      const isItem = tape.kind(parent) === ARRAY
-      if (isItem && !/^\d+$/.test(name)) return false
-      edits.append(parent, tape.kind(parent) === OBJECT ? name : null, value)
-      return true
-    }
-    value = /^\d+$/.test(name) ? [value] : { [name]: value }
-    pointer = parentPointerOf(pointer)
-  }
-  return false
 }

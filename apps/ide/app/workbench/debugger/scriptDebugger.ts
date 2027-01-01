@@ -31,7 +31,12 @@ const STOP_REASONS: Record<string, string> = {
  * Debugs the scripts of the project in Minecraft. This module has the commands and events that
  * concern several parts. Each part owns what its name says.
  */
-export function createScriptDebugger(send: Send, openFile: OpenFile, context: SetupContext) {
+export function createScriptDebugger(
+  send: Send,
+  openFile: OpenFile,
+  context: SetupContext,
+  available: () => boolean = () => true
+) {
   const session = createDebuggerSession(send)
   const settings = createConnectionSettings()
   const console = createDebuggerConsole()
@@ -50,10 +55,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   })
   const { log } = console
   const { epoch: epochNow, isCurrent, fail } = session
-  const statusNow = () => session.values.now.status
+  const statusNow = () => session.phaseNow().kind
 
   const statusLabel = createMemo(() => {
-    switch (session.values.read.status()) {
+    switch (session.read.status()) {
       case 'idle':
         return 'Not connected'
       case 'building':
@@ -71,7 +76,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     }
   })
   const connected = createMemo(() => {
-    const status = session.values.read.status()
+    const status = session.read.status()
     return status === 'running' || status === 'paused'
   })
 
@@ -107,7 +112,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
 
   function enter(kind: 'running' | 'paused') {
-    const { sessionId } = session.values.now
+    const sessionId = session.sessionIdNow()
     if (!sessionId) throw new Error(`Cannot enter ${kind} without a session`)
     session.enter({ kind, sessionId })
   }
@@ -115,8 +120,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   function configureSettings(patch: Partial<DebuggerConnectionSettings>) {
     const previous = { ...settings.values.now }
     settings.values.set(patch)
-    const { sessionId, configured } = session.values.now
-    if (!sessionId || !configured) return
+    const sessionId = session.sessionIdNow()
+    if (!sessionId || !session.configuredNow()) return
     const epoch = epochNow()
     const { breakpointsActive, pauseOnExceptions } = settings.values.now
     if (previous.breakpointsActive !== breakpointsActive)
@@ -126,8 +131,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
         cause => fail(epoch, cause)
       )
   }
-
-  // ── Running and stepping ──────────────────────────────────────────────
 
   async function control(action: 'continue' | 'pause' | 'next' | 'stepIn' | 'stepOut') {
     if (statusNow() !== (action === 'pause' ? 'running' : 'paused')) return
@@ -152,11 +155,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     }
   }
 
-  // ── Reloading ─────────────────────────────────────────────────────────
-
   async function runMinecraftCommand(command: string) {
-    const { sessionId, configured } = session.values.now
-    if (!sessionId || !configured) throw new Error('Connect to Minecraft to run commands')
+    const sessionId = session.sessionIdNow()
+    if (!sessionId || !session.configuredNow())
+      throw new Error('Connect to Minecraft to run commands')
     await send({ type: 'runCommand', sessionId, command })
   }
 
@@ -214,8 +216,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     log('system', 'Build finished. Reload scripts in Minecraft once it has the new pack.')
   }
 
-  // ── Console and files ─────────────────────────────────────────────────
-
   /** Runs console input: `/command` goes to Minecraft, anything else is evaluated in the paused frame. */
   async function submitConsole(input: string) {
     const text = input.trim()
@@ -263,8 +263,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
 
   return {
     /** Whether this app can reach Minecraft. */
-    available: () => true,
-    ...session.values.read,
+    available,
+    ...session.read,
     ...settings.values.read,
     ...console.values.read,
     ...breakpoints.values.read,
@@ -278,7 +278,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     connected,
     /** All values as they are now. */
     snapshot: () => ({
-      ...session.values.now,
+      ...session.snapshot(),
       ...settings.values.now,
       ...console.values.now,
       ...breakpoints.values.now,

@@ -10,7 +10,7 @@ import { bytes, readBytes } from './bytes'
 const CODES = 256
 const OTHER = 128
 
-export interface TableOptions {
+interface TableOptions {
   /** The characters of each class but the first, which has all others. They have to be ASCII. */
   readonly classes: readonly string[]
   /**

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { applyIdeTheme, builtinTheme } from './useIdeExtensions'
+import { applyIdeTheme, builtinTheme } from './theme'
 
 const root = document.documentElement
 const originalStyle = root.getAttribute('style')

@@ -6,7 +6,7 @@ const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 's
 const AUDIO_EXTENSIONS = new Set(['ogg', 'mp3', 'wav', 'm4a', 'flac', 'fsb'])
 
 /** Aim for roughly this many CSS pixels on the longer edge for small textures. */
-export const TEXTURE_PREVIEW_TARGET_PX = 384
+const TEXTURE_PREVIEW_TARGET_PX = 384
 
 export function extensionOf(path: string): string {
   const base = path.split('/').pop() ?? path

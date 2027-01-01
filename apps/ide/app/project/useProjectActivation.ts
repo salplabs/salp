@@ -16,7 +16,7 @@ export type ProjectActivationDependencies = {
   report(cause: unknown): void
 }
 
-/** Activation admission is canonical; the graph publishes restoration readiness once the saved layout is back. */
+/** Startup waits for saved tabs. Drafts can finish loading while the editor is usable. */
 export function useProjectActivation({
   workspace,
   recovery,
@@ -24,10 +24,6 @@ export function useProjectActivation({
 }: ProjectActivationDependencies) {
   let recoveryFlight: Promise<void> = Promise.resolve()
   const stop = workspace.subscribeProjectChange((_previous, opened) => {
-    // Subscribe synchronously: the initial restore cannot finish before recovery
-    // has admitted the exact project selected by the workspace owner.
-    // The workbench is usable once saved tabs are published; draft replay and
-    // flushes keep running behind it, so they only gate restore on failure paths.
     recoveryFlight = opened
       ? new Promise<void>((resolve, reject) => {
           recovery.open(opened, { layoutRestored: resolve }).then(resolve, reject)

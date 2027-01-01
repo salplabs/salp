@@ -1,3 +1,4 @@
+import { EFFECT_TRACKS } from '@salplabs/editor-model'
 /**
  * Rename one of an entity's short names (`walk` for an animation,
  * `Texture.saddle`'s `saddle`) in the entity and the controllers it uses,
@@ -16,10 +17,9 @@ import {
 export type ShortNameKind = 'animation' | 'texture' | 'geometry' | 'material' | 'particle' | 'sound'
 
 /** Effects: their short names are what clip keyframes fire (`"effect": "smoke"`). */
-const EFFECT_KINDS = ['particle', 'sound'] as const
-export type EffectKind = (typeof EFFECT_KINDS)[number]
+export type EffectKind = keyof typeof EFFECT_TRACKS
 export const isEffectKind = (kind: ShortNameKind): kind is EffectKind =>
-  (EFFECT_KINDS as readonly string[]).includes(kind)
+  Object.hasOwn(EFFECT_TRACKS, kind)
 
 export type FileText = { path: string; text: string }
 type FileChange = { path: string; before: string; after: string }
@@ -29,8 +29,7 @@ const DESCRIPTION: Record<ShortNameKind, string> = {
   texture: 'textures',
   geometry: 'geometry',
   material: 'materials',
-  particle: 'particle_effects',
-  sound: 'sound_effects'
+  ...EFFECT_TRACKS
 }
 const NAMESPACE: Record<'texture' | 'geometry' | 'material', string> = {
   texture: 'texture',
@@ -265,7 +264,7 @@ export function renameShortName(
       change(file, next)
     }
   } else if (isEffectKind(kind)) {
-    const track = kind === 'particle' ? 'particle_effects' : 'sound_effects'
+    const track = EFFECT_TRACKS[kind]
     for (const file of controllers) {
       const next = renameFiredEffects(new Jsonc(file.text), track, from, to, users)
       if (!next) return null

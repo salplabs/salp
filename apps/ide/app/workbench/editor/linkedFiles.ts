@@ -9,11 +9,8 @@ import {
   type ResourceTransaction,
   type TransactionResource
 } from '@salplabs/ide-core/workspace'
-import type {
-  EditorSession,
-  EditorSessionFactoryContext
-} from '~/workbench/editor/editorDefinitions'
-import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
+import type { EditorSession, EditorSessionFactoryContext } from './editorDefinitions'
+import { createSessionTools } from './editorSessionFactories'
 import type {
   DocumentResource,
   EditableEditorResource
@@ -27,10 +24,10 @@ import {
   createResourceCollection
 } from '~/workbench/resources/resourceCollection'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
-import { isReadonlyResourcePath, missingFileError } from '~/workbench/resources/resourceAccess'
-import { isJsonDocumentPath } from '~/workbench/lsp/documentPathKinds'
-import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { isNotFound } from '~/utils/notFound'
+import { missingFileError } from '~/workbench/resources/resourceAccess'
+import { isJsonDocumentPath } from '~/language/client/documentPathKinds'
+import { normalizeDocumentPath } from './documentIdentity'
+import { isNotFound } from '~/files/notFound'
 
 const LINKED_FILES = 'linked-files:'
 
@@ -138,9 +135,8 @@ export function acquireLinkedFiles(
             isExpected: (disk: string | null) => disk === null,
             snapshot: () => ({ source: content })
           }
-          const result = await services.saveText(file, content)
+          const result = await services.saveText(file, content).published
           if (result.kind === 'conflict') throw new Error(`${path} already exists.`)
-          await result.published
           // A buffer that still shows this text has nothing left to save.
           const open = context.resources.documentAt(path)
           if (open?.snapshot().source === content) open.markClean()
@@ -237,7 +233,7 @@ export function acquireLinkedFiles(
 
     /** Write one new file, refusing one that exists. */
     async function write(path: string, content: CreatedContent) {
-      if (isReadonlyResourcePath(path)) throw new Error(`${path} is read only.`)
+      if (context.resources.isReadonly(path)) throw new Error(`${path} is read only.`)
       const key = normalizeDocumentPath(path)
       const undone = creations.find(
         entry => !entry.exists() && normalizeDocumentPath(entry.path()) === key
@@ -321,7 +317,7 @@ export function acquireLinkedFiles(
       edits: readonly LinkedTextEdit[],
       label?: string
     ): Promise<ResourceTransaction | null> {
-      const readonly = edits.find(({ path }) => isReadonlyResourcePath(path))
+      const readonly = edits.find(({ path }) => context.resources.isReadonly(path))
       if (readonly) throw new Error(`${readonly.path} is read only.`)
       const targets = edits.map(entry => ({ entry, resource: open(entry.path) }))
       await Promise.all(targets.map(({ resource }) => resource.flush?.()))
@@ -387,6 +383,7 @@ export function acquireLinkedFiles(
       create,
       createAll,
       createdFile,
+      isReadonly: context.resources.isReadonly,
       formatText: services.formatText,
       open,
       link,
@@ -400,9 +397,6 @@ export function acquireLinkedFiles(
       linkedRevision: heldWhileHidden(() =>
         read().reduce((total, member) => total + member.revision.value, 0)
       ),
-      get heldPaths() {
-        return [...new Set(members().flatMap(member => member.sourcePaths ?? []))]
-      },
       // The tab's own file represents it; opening a linked file must not end up here.
       sourcePaths: [] as readonly string[],
       step,

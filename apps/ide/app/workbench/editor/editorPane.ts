@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import type { CodeEditorHost, CodeEditorOptions } from '../codeEditor/types'
+import type { CodeEditorHost, CodeEditorOptions } from '~/workbench/codeEditor/types'
 type EditorPaneIdentity = {
   key: string
   /** Stable across input updates; replaced when the session adapter is recreated. */

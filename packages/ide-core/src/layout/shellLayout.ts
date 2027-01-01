@@ -41,7 +41,7 @@ function withRegion<V extends string>(
   return { ...layout, [region]: next }
 }
 
-export function createShellLayout<V extends string>(
+function createShellLayout<V extends string>(
   views: readonly ShellViewDescriptor<V>[]
 ): ShellLayout<V> {
   const layout: Record<ShellRegionId, ShellRegionState<V>> = {

@@ -1,6 +1,6 @@
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { createSignal } from '@solidjs/signals'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { expect, it, vi } from 'vitest'
 import type { McStructurePreview, StructureRegionPreview } from '@salplabs/ide-runtime/protocol'
 import type { StructureResource } from '~/features/structure/structureResource'

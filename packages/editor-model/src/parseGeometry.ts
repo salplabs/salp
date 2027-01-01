@@ -1,15 +1,6 @@
-/** Single geometry entry from a Bedrock `.geo.json` file. */
-export type GeometryEntry = {
-  description?: {
-    identifier?: string
-    texture_width?: number
-    texture_height?: number
-    visible_bounds_width?: number
-    visible_bounds_height?: number
-    visible_bounds_offset?: [number, number, number]
-  }
-  bones?: unknown[]
-}
+import type { IGeoSchema } from '@salplabs/model-viewer/core'
+
+export type GeometryEntry = IGeoSchema
 
 /** Host-provided JSONC parser (`salp_json` via WASM/Tauri). */
 type JsoncParseFn = (text: string) => unknown | Promise<unknown>
@@ -213,9 +204,8 @@ function inheritedEntry(
       : (lookup?.(parent) ?? null)
   visiting.delete(index)
   if (!base) return own()
-  type Bone = Record<string, unknown> & { name?: string; cubes?: unknown[] }
-  const bones = new Map(((base.bones ?? []) as Bone[]).map(bone => [bone.name, bone]))
-  for (const bone of (entry.bones ?? []) as Bone[]) {
+  const bones = new Map((base.bones ?? []).map(bone => [bone.name, bone]))
+  for (const bone of entry.bones ?? []) {
     const own = bones.get(bone.name)
     bones.set(
       bone.name,

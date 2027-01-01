@@ -28,10 +28,6 @@ pub struct ReferenceGraph {
 }
 
 impl ReferenceGraph {
-    pub fn build(store: &LightningStore) -> Self {
-        Self::new(store, Arc::new(PackSpiderGraph::build(store)))
-    }
-
     /// The transpose of `edges`, built over `store` (the store `edges` was
     /// built from), by counting: O(nodes + edges).
     pub fn new(store: &LightningStore, edges: Arc<PackSpiderGraph>) -> Self {
@@ -81,12 +77,14 @@ impl ReferenceGraph {
             .map(|position| self.named_order[position])
     }
 
-    pub fn path<'a>(&'a self, store: &'a LightningStore, id: u32) -> &'a str {
+    #[cfg(test)]
+    fn path<'a>(&'a self, store: &'a LightningStore, id: u32) -> &'a str {
         self.edges.node_path(store, id as usize)
     }
 
     /// The nodes `id` names, in path order.
-    pub fn outgoing(&self, id: u32) -> impl ExactSizeIterator<Item = u32> + '_ {
+    #[cfg(test)]
+    fn outgoing(&self, id: u32) -> impl ExactSizeIterator<Item = u32> + '_ {
         self.edges
             .node_neighbors(id as usize)
             .map(|node| node as u32)
@@ -142,7 +140,8 @@ pub struct ReferenceSite {
 /// `path`'s incoming and outgoing references in `graph`, each with the
 /// values that make them. `classify` names the kind of a path the store
 /// holds no entry for.
-pub fn file_references(
+#[cfg(test)]
+pub(crate) fn file_references(
     store: &LightningStore,
     graph: &ReferenceGraph,
     path: &str,

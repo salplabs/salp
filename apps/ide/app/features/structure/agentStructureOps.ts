@@ -8,17 +8,20 @@ import type {
   StructureTransform
 } from '@salplabs/agent-host/structureContracts'
 import { facingCode, isOrientedStateValue } from '@salplabs/ide-runtime/browser'
-import { DEFAULT_BLOCK_VERSION } from '~/utils/blockVersion'
-import { transformBuilderBlock, type BuilderTransform } from '../shared/voxelBuilderTransforms'
+import { DEFAULT_BLOCK_VERSION } from '~/workbench/creation/blockVersion'
+import {
+  transformBuilderBlock,
+  type BuilderTransform
+} from '~/features/shared/voxelBuilderTransforms'
 import {
   lineCells,
   MAX_OPERATION_CELLS,
   OperationTooLargeError,
   shapeCells,
   type ShapeKind
-} from '../voxel-studio/engine/shapes'
-import type { Cell } from '../voxel-studio/engine/studioTypes'
-import type { StructureEditOutcome, StructureGrid } from '~/workbench/agent/structureToolkit'
+} from '~/features/voxel-studio/engine/shapes'
+import type { Cell } from '~/features/voxel-studio/engine/studioTypes'
+import type { StructureEditOutcome, StructureGrid } from '~/workbench/agent/tools/structureToolkit'
 
 /** Structure void: the cell keeps whatever the world has when the structure is placed. */
 const VOID = -1

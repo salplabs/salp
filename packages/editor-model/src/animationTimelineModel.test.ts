@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 import {
   animationChannelLanes,
-  animationEventRows,
-  animationEventTimes,
+  animationEventTimeline,
   eventDraftBoolean,
   eventDraftField,
   eventValueText,
@@ -47,8 +46,8 @@ describe('animation timeline model', () => {
         sound_effects: { 0.5: { effect: 'click' } }
       }
     }
-    expect(animationEventTimes(clip)).toEqual([0.5, 1.5])
-    expect(animationEventRows(clip).map(row => [row.name, row.times])).toEqual([
+    expect(animationEventTimeline(clip).times).toEqual([0.5, 1.5])
+    expect(animationEventTimeline(clip).rows.map(row => [row.name, row.times])).toEqual([
       ['particle_effects', []],
       ['sound_effects', [0.5]],
       ['timeline', [1.5]]

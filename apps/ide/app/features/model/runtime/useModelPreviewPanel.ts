@@ -1,6 +1,6 @@
 import { createEffect, onCleanup, untrack } from '@solidjs/signals'
 import { MaterialCatalog, type MaterialTraits } from '@salplabs/model-viewer/core'
-import type { PreviewCameraView } from '~/shared/preview/previewContracts'
+import type { PreviewCameraView } from '~/workbench/preview/previewContracts'
 import { restingTexturePath } from '../entityStateSources'
 import { createItemDisplayPreview } from './itemDisplayPreview'
 import { createPreviewBlock } from './preview/block'

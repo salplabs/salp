@@ -3,13 +3,13 @@ import type {
   ParticlePath,
   ParticleRuntime as ParticleRuntimeType
 } from '@salplabs/particle-renderer'
-import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
-import type { PreviewCameraView } from '~/shared/preview/previewContracts'
+import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
+import type { PreviewCameraView } from '~/workbench/preview/previewContracts'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
 import type { ParticlePreviewSettings } from '../types'
 import type { ParticleStageEntity } from './particleStageEntity'
 
-export type ThreeModule = typeof import('~/shared/preview/scenePrimitives')
+export type ThreeModule = typeof import('~/workbench/preview/scenePrimitives')
 export type ViewportOrbitModule = typeof import('@salplabs/model-viewer/orbit')
 export type CameraSnapshot = {
   path: string
@@ -28,7 +28,6 @@ export type ParticlePreviewPanelInput = {
   path: string
   context: ParticlePreviewContext | null
   previewResource: PreviewResource<ParticleRuntimeType>
-  liveEdit?: boolean
   initialPlaying?: boolean
   previewSettings?: ParticlePreviewSettings
   /** Emitter outline, arrows and planes drawn over the effect; omitted in plain previews. */

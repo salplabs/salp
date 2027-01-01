@@ -1,5 +1,5 @@
 import type { FlowPane } from '../flowPane'
-import type { JsonFormOptions } from '../../json-form/jsonForm'
+import type { JsonFormOptions } from '~/features/json-form/jsonForm'
 
 /** What the forms of an editor need from the application around it. */
 export type FlowServices = Pick<

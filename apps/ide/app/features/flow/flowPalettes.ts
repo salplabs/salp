@@ -125,7 +125,7 @@ export function stepPalette(pane: FlowPane, steps: number, query: string): Palet
   const { flow, actions } = pane
   // The event at the start can be connected to the same cards as a step.
   let event = steps
-  while (kindOf(flow.graph.look[event * 2]!) !== EVENT) event = flow.ownerOf(event)
+  while (kindOf(flow.graph.look[event * 2]!) !== EVENT) event = flow.links.ownerOf(event)
   const step: PaletteItem = {
     id: 'step',
     label: 'Empty step',

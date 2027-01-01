@@ -1,22 +1,20 @@
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
-import { cloneJson } from '@salplabs/json-source'
-import { SharedTape, TapeReader, valueOf } from '@salplabs/json-source/tape'
+import { SharedTape, valueOf } from '@salplabs/json-source/tape'
 import type { Changes } from '@salplabs/pegea/document'
 import { replay, type FieldChange } from './runtime/geometryDraft'
 import { geometryEdits, animationEdits, curveEdits } from './modelSourceEdits'
+import { createMemo } from '@solidjs/signals'
+import { Cell } from '~/shared/cell'
 import {
-  getOwner,
-  createMemo,
-  createSignal,
-  createEffect,
-  runWithOwner,
-  untrack
-} from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
-import type { ReadonlyPort } from '~/runtime/ports'
+  createModelSources,
+  isSamePath,
+  type ModelMembers,
+  type ModelSourceBinding
+} from './modelSources'
+import { whenSettled } from '~/shared/settled'
+import type { ReadonlyPort } from '~/workbench/resources/ports'
 import { createResourceLifecycle } from '~/workbench/resources/resourceLifecycle'
-import { isReadonlyResourcePath, missingFileError } from '~/workbench/resources/resourceAccess'
+import { missingFileError } from '~/workbench/resources/resourceAccess'
 import { resourcePort } from '~/workbench/resources/resourcePort'
 import { assertPhase, SerialQueue } from '@salplabs/task-queue'
 import {
@@ -28,7 +26,6 @@ import {
   type FaceName,
   type GeometryDocument
 } from '@salplabs/editor-model'
-import { animationEditorDataPath } from '~/utils/studioFiles'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import type { OpenFile } from '~/workbench/resources/openFiles'
 import type { KeptFiles } from '~/workbench/resources/editorResourceTypes'
@@ -40,7 +37,7 @@ import type {
   EditorResourceHandle,
   EditorResourceRegistry
 } from '~/workbench/resources/editorResourceStore'
-import { normalizeDocumentPath, sameDocumentPath } from '~/workbench/editor/documentIdentity'
+import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 
 export type ModelSelectionSnapshot = {
   geometry: number
@@ -82,49 +79,6 @@ export function geometrySourceSnapshotForCapture(
   return explicit ?? current?.geometrySourceSnapshot ?? serializeGeometryDocument(geometry)
 }
 
-const immutableDocuments = new WeakSet<object>()
-
-/** Detached copies are only required for mutable imports. */
-function immutableDocument<T extends object>(value: T): T {
-  if (immutableDocuments.has(value)) return value
-  const snapshot = cloneJson(value)
-  const pending: object[] = [snapshot]
-  while (pending.length) {
-    const item = pending.pop()!
-    for (const child of Object.values(item))
-      if (child && typeof child === 'object') pending.push(child)
-    Object.freeze(item)
-  }
-  immutableDocuments.add(snapshot)
-  return snapshot
-}
-
-export function snapshotModelResourceState(value: ModelResourceState): ModelResourceState {
-  return {
-    ...value,
-    geometry: value.geometry ? immutableDocument(value.geometry) : null,
-    animation: value.animation ? immutableDocument(value.animation) : null,
-    locks: { ...value.locks },
-    selection: { ...value.selection }
-  }
-}
-
-type ModelSourceBinding = {
-  geometryPath?: string | null
-  animationPath?: string | null
-}
-
-type ModelPaths = Pick<ModelResourceState, 'geometryPath' | 'animationPath'>
-
-/** Also if both have no file. */
-const isSamePath = (left: string | null | undefined, right: string | null | undefined) =>
-  normalizeDocumentPath(left ?? '') === normalizeDocumentPath(right ?? '')
-
-type ModelMembers = {
-  geometry: DocumentResource | null
-  animation: DocumentResource | null
-  curves: DocumentResource | null
-}
 export type ModelResource = ReturnType<typeof createResourceCollection<ModelResourceState>> & {
   filesMoved(): void
   acceptsLaunch(seedPath: string, animationPath: string | null): boolean
@@ -170,45 +124,14 @@ export function acquireModelResource(
   publishOverlay?: (path: string, source: DraftSource, dirty: boolean) => void | Promise<void>
 ): EditorResourceHandle<ModelResource> {
   const create = (identity: string, seed: OpenFile): ModelResource => {
-    const owner = getOwner()
     const seedAnimation = animationPath ? store.file(animationPath) : null
-    let handles: EditorResourceHandle<DocumentResource>[] = []
-    let readers: TapeReader[] = []
-    let stop: (() => void) | undefined
+    const sources = createModelSources(acquireDocument, project)
+    const { sourceDocuments, members, isBoundTo, pathsOf } = sources
     let phase: 'idle' | 'applying' | 'disposed' = 'idle'
     const acceptsWork = () => phase !== 'disposed'
     const queue = new SerialQueue()
-    const [readPreview, setPreview] = createSignal({ error: null as string | null, failed: false })
-    const previewDraft = { error: null as string | null, failed: false }
-    const publishPreview = () => runWithOwner(null, () => setPreview({ ...previewDraft }))
-    let memberDraft: ModelMembers = { geometry: null, animation: null, curves: null }
-    const [readMembers, setMembers] = createSignal(memberDraft)
-    const sourceDocuments = resourcePort(readMembers)
-    const updateMembers = (next: ModelMembers) => {
-      memberDraft = next
-      runWithOwner(null, () => setMembers(next))
-    }
-    /** Whether the members are the files that the published state names, or will name. */
-    let isBound = false
-    const boundPaths = (): ModelPaths => ({
-      geometryPath: memberDraft.geometry?.path ?? null,
-      animationPath: memberDraft.animation?.path ?? null
-    })
-    const isBoundTo = ({ geometryPath, animationPath }: ModelPaths) =>
-      isBound &&
-      isSamePath(memberDraft.geometry?.path, geometryPath) &&
-      isSamePath(memberDraft.animation?.path, animationPath)
-    /** Where the files of a state are when a queued command runs. They can have moved by then. */
-    function pathsOf(state: ModelResourceState): () => ModelPaths {
-      const { geometry, animation } = memberDraft
-      if (!isBoundTo(state)) return () => state
-      return () => ({
-        geometryPath: geometry?.path ?? null,
-        animationPath: animation?.path ?? null
-      })
-    }
-    const members = () =>
-      Object.values(memberDraft).filter((member): member is DocumentResource => !!member)
+    const previewError = new Cell<string | null>(null)
+    const previewFailed = new Cell(false)
     async function withApply<T>(fn: () => Promise<T>): Promise<T> {
       assertPhase(phase, ['idle'], 'apply')
       phase = 'applying'
@@ -227,24 +150,13 @@ export function acquireModelResource(
       () => {
         phase = 'disposed'
         previewPublication.dispose()
-        stop?.()
-        for (const reader of readers) reader.dispose()
-        readers = []
-        for (const handle of handles) handle.release()
-        handles = []
-        updateMembers({ geometry: null, animation: null, curves: null })
+        sources.dispose()
       },
-      () => Object.values(readMembers()).filter((member): member is DocumentResource => !!member)
+      sources.readMembers
     )
     const previewPublication = createResourceLifecycle({
-      setError: message => {
-        previewDraft.error = message
-        publishPreview()
-      },
-      onStateChange: state => {
-        previewDraft.failed = state.failed
-        publishPreview()
-      },
+      setError: message => previewError.set(message),
+      onStateChange: state => previewFailed.set(state.failed),
       dispose() {}
     })
     // A projection acknowledges exactly the revisions it was built from.
@@ -255,8 +167,7 @@ export function acquireModelResource(
     /** `changes` come separately: a copy of `state` would read its files, which can be large. */
     const update = (state: ModelResourceState, changes: Partial<ModelProjection> = {}) => {
       if (!acceptsWork()) return
-      const { geometry, animation } = memberDraft
-      const paths = boundPaths()
+      const { geometry, animation } = sources.current
       // Text without a model is not in this state, whatever else changes.
       for (const doc of members())
         if (doc !== geometry || !isGeometryMissing) versions.set(doc, doc.snapshot().revision)
@@ -265,8 +176,8 @@ export function acquireModelResource(
       const next: ModelProjection = {
         geometry: state.geometry,
         animation: state.animation,
-        geometryPath: paths.geometryPath ?? state.geometryPath,
-        animationPath: paths.animationPath ?? state.animationPath,
+        geometryPath: geometry?.path ?? state.geometryPath,
+        animationPath: animation?.path ?? state.animationPath,
         animationDirty: state.animationDirty,
         locks: state.locks,
         selection: state.selection,
@@ -286,8 +197,8 @@ export function acquireModelResource(
     }
     function project() {
       const current = collection.snapshot().value
-      if (!current || !isBound || phase !== 'idle') return
-      const { geometry, animation, curves } = memberDraft
+      if (!current || !sources.bound || phase !== 'idle') return
+      const { geometry, animation, curves } = sources.current
       const isGeometryNew = changed(geometry) || !isSamePath(current.geometryPath, geometry?.path)
       const isAnimationNew =
         changed(animation) ||
@@ -330,48 +241,6 @@ export function acquireModelResource(
         animationPath: animation?.path ?? null
       })
     }
-    function bindSources(next: ModelSourceBinding) {
-      if (!acceptsWork()) return
-      isBound = true
-      stop?.()
-      const previous = handles
-      const previousReaders = readers
-      const geometry = next.geometryPath ? acquireDocument(next.geometryPath) : null
-      const animation = next.animationPath ? acquireDocument(next.animationPath) : null
-      const curves = next.animationPath
-        ? acquireDocument(animationEditorDataPath(next.animationPath))
-        : null
-      handles = [geometry, animation, curves].filter(
-        (handle): handle is EditorResourceHandle<DocumentResource> => !!handle
-      )
-      readers = handles.map(handle => new TapeReader(handle.resource.document, () => {}))
-      updateMembers({
-        geometry: geometry?.resource ?? null,
-        animation: animation?.resource ?? null,
-        curves: curves?.resource ?? null
-      })
-      for (const reader of previousReaders) reader.dispose()
-      for (const handle of previous) handle.release()
-      const observation = createLifetime(owner)
-      stop = observation.dispose
-      observation.run(() => {
-        const sources = createMemo(
-          () =>
-            Object.values(readMembers()).flatMap(resource => [resource, resource?.read().revision]),
-          {
-            equals: (before, next) =>
-              before?.length === next.length &&
-              next.every((value, index) => Object.is(value, before[index]))
-          }
-        )
-        createEffect(sources, () => {
-          untrack(project)
-        })
-      })
-    }
-    function ensureBinding(paths: ModelPaths) {
-      if (!isBoundTo(paths)) bindSources(paths)
-    }
     const flush = async () => {
       await queue.flush()
       await collection.flush()
@@ -402,10 +271,10 @@ export function acquireModelResource(
         transaction.onStage = direction => {
           if (
             !acceptsWork() ||
-            memberDraft.geometry !== geometry ||
+            sources.current.geometry !== geometry ||
             versions.get(geometry) !== geometry.snapshot().revision - 1 ||
-            changed(memberDraft.animation) ||
-            changed(memberDraft.curves)
+            changed(sources.current.animation) ||
+            changed(sources.current.curves)
           )
             return
           const value = collection.snapshot().value
@@ -428,11 +297,11 @@ export function acquireModelResource(
     ) {
       const pathsNow = pathsOf(state)
       return queue.enqueue(async () => {
-        if (isReadonlyResourcePath(seed.path)) return false
+        if (store.isReadonly(seed.path)) return false
         if (!acceptsWork()) return false
         const paths = pathsNow()
         if (options.fields && !isBoundTo(paths)) return false
-        ensureBinding(paths)
+        sources.ensure(paths)
         await collection.flush()
         if (!acceptsWork()) return false
         const before = options.before ?? collection.snapshot().value
@@ -440,7 +309,7 @@ export function acquireModelResource(
           update(state)
           return true
         }
-        const { geometry, animation, curves } = memberDraft
+        const { geometry, animation, curves } = sources.current
         const current = collection.snapshot().value
         const fields = options.fields
         const changes: {
@@ -522,17 +391,16 @@ export function acquireModelResource(
             transaction,
             () =>
               acceptsWork() &&
-              memberDraft.geometry === geometry &&
-              memberDraft.animation === animation &&
-              memberDraft.curves === curves &&
+              sources.current.geometry === geometry &&
+              sources.current.animation === animation &&
+              sources.current.curves === curves &&
               (!fields || !members().some(changed)),
             () => {
               update(state)
             }
           )
           if (committed && acceptsWork()) {
-            previewDraft.error = null
-            publishPreview()
+            previewError.set(null)
             previewPublication.failed = false
           }
           return committed && acceptsWork()
@@ -542,24 +410,26 @@ export function acquireModelResource(
     const resourceError = createMemo(() => {
       const { geometry, animation } = sourceDocuments.value
       return (
-        readPreview().error ??
+        previewError.value ??
         collection.error.value ??
         missingFileError(geometry) ??
         missingFileError(animation)
       )
     })
-    const resourceDirty = createMemo(() => readPreview().failed || collection.dirty.value)
+    const resourceDirty = createMemo(() => previewFailed.value || collection.dirty.value)
     const resource: ModelResource = {
       ...collection,
       sourceDocuments,
-      snapshotSources: () => ({ ...memberDraft }),
+      snapshotSources: () => ({ ...sources.current }),
       isGeometryMissing: () => isGeometryMissing,
-      bindSources,
+      bindSources(next) {
+        if (acceptsWork()) sources.bind(next)
+      },
       commit,
       flush,
       error: resourcePort(resourceError),
       dirty: resourcePort(resourceDirty),
-      hasUnsavedChangesNow: () => previewDraft.failed || collection.hasUnsavedChangesNow(),
+      hasUnsavedChangesNow: () => previewFailed.now || collection.hasUnsavedChangesNow(),
       get sourcePaths() {
         return [
           ...new Set([seed.path, ...members().flatMap(resource => resource.sourcePaths ?? [])])
@@ -572,16 +442,17 @@ export function acquireModelResource(
       filesMoved() {
         const current = collection.snapshot().value
         // A changed file is read again anyway, along with its path.
-        if (current && isBound && !isBoundTo(current) && !members().some(changed)) update(current)
+        if (current && sources.bound && !isBoundTo(current) && !members().some(changed))
+          update(current)
       },
       async load(state) {
         if (!acceptsWork()) return false
-        ensureBinding(state)
+        sources.ensure(state)
         await collection.flush()
         if (!acceptsWork()) return false
         for (const [document, source] of [
-          [memberDraft.geometry, state.geometrySourceSnapshot],
-          [memberDraft.animation, state.animationSourceSnapshot]
+          [sources.current.geometry, state.geometrySourceSnapshot],
+          [sources.current.animation, state.animationSourceSnapshot]
         ] as const) {
           if (
             document &&
@@ -597,12 +468,12 @@ export function acquireModelResource(
         return true
       },
       publish(state, dirty = true, geometry) {
-        const child = memberDraft.geometry
+        const child = sources.current.geometry
         if (
           geometry &&
           (!child ||
             changed(child) ||
-            isReadonlyResourcePath(seed.path) ||
+            store.isReadonly(seed.path) ||
             state.geometry !== collection.snapshot().value?.geometry)
         )
           return Promise.resolve()

@@ -13,7 +13,7 @@ import {
   type Question
 } from '@salplabs/editor-flow'
 import { ARRAY, OBJECT } from '@salplabs/json-source/tape'
-import { showMessage } from '~/utils/showMessage'
+import { showMessage } from '~/shell/notifications/showMessage'
 import { CARD_GAP, cardAt, describePart, isKind, keyOf, titleOf } from './flowCards'
 import { withRecent } from './flowEditorState'
 import { nextGroup } from './flowFiles'
@@ -198,7 +198,7 @@ export class FlowAdding {
       const node = graph.order[at]!
       if (graph.parent[node] !== frame || keyOf(flow, node) !== name) continue
       // No step of its own for undo. The layout file follows when the entity is saved.
-      if (isNew && graph.visibleNode(node) !== node) flow.setCollapsed(frame, false)
+      if (isNew && graph.visibleNode(node) !== node) flow.layout.setCollapsed(frame, false)
       this.pane.selection.show(node, false)
       return
     }

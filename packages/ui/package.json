@@ -8,13 +8,9 @@
   ],
   "exports": {
     ".": "./src/index.ts",
-    "./styles.css": "./src/styles.css",
     "./key-set": "./src/key-set.ts",
     "./view-shown": "./src/view-shown.ts",
-    "./motion": "./src/motion.ts",
     "./number-expression": "./src/controls/number-expression.ts",
-    "./sidebar-types": "./src/sidebar-types.ts",
-    "./editor-panels": "./src/editor-panels/index.ts",
     "./editor-panel-model": "./src/editor-panels/model.ts",
     "./window-model": "./src/window-model.ts",
     "./tailwind.css": "./src/tailwind.css",
@@ -25,13 +21,11 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vp test --fsModuleCachePath=node_modules/.cache/vitest",
-    "check:architecture": "node scripts/check-architecture.mjs && node --test scripts/check-architecture.test.mjs",
     "gallery": "vp dev --config gallery/vite.config.mjs",
     "build:gallery": "vp build --config gallery/vite.config.mjs",
     "preview:gallery": "vp preview --config gallery/vite.config.mjs"
   },
   "dependencies": {
-    "@salplabs/task-queue": "workspace:*",
     "@solidjs/signals": "2.0.4",
     "@ui-sdk/core": "0.1.0-beta.26",
     "@ui-sdk/solid": "0.1.0-beta.26",

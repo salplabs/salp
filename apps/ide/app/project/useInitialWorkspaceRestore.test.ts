@@ -1,7 +1,7 @@
 import { createMemo } from '@solidjs/signals'
-import { whenSettled as settled } from '~/runtime/settled'
+import { whenSettled as settled } from '~/shared/settled'
 import { flushPromises } from '../../test/owner'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { describe, expect, it, vi } from 'vitest'
 import { useInitialWorkspaceRestore } from './useInitialWorkspaceRestore'
 

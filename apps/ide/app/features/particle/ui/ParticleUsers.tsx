@@ -8,7 +8,7 @@ import {
   ToolbarToggleButton
 } from '@salplabs/ui'
 import { For, Show } from 'solid-js'
-import { FiredByList } from '../../studio/ui/FiredBy'
+import { FiredByList } from '~/features/shared/ui/FiredBy'
 import { useParticle } from './ParticleContext'
 
 /** Which entities fire the effect, and from where; a shared effect says so. */

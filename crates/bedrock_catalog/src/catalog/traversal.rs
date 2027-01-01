@@ -11,6 +11,27 @@ pub(super) struct DynamicKeys<'s> {
     pub(super) names: Vec<(String, Schema<'s>)>,
 }
 
+/// A filter needs a value before a location can select its properties.
+/// Root property discovery also visits filters without a value.
+pub(super) fn location_condition<'s>(
+    schema: Schema<'s>,
+    path: &str,
+    has_value: bool,
+) -> Option<Schema<'s>> {
+    if !has_value && path.ends_with("/filter.json") {
+        return None;
+    }
+    schema.get("if")
+}
+
+fn branches_for(matches: Option<bool>) -> &'static [&'static str] {
+    match matches {
+        Some(true) => &["then"],
+        Some(false) => &["else"],
+        None => &["then", "else"],
+    }
+}
+
 impl BedrockCatalog {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn collect_dynamic_properties_at_location<'s, 'v, I: JsonRead<'v>>(
@@ -138,30 +159,24 @@ impl BedrockCatalog {
             metadata,
             found,
         );
-        if instance.is_some() || !schema_path.ends_with("/filter.json") {
-            if let Some(condition) = schema.get("if") {
-                let branches: &[&str] = match self.condition_matches(condition, instance) {
-                    Some(true) => &["then"],
-                    Some(false) => &["else"],
-                    None => &["then", "else"],
-                };
-                let certain = metadata.property_name_patterns.len();
-                for keyword in branches {
-                    if let Some(branch) = schema.get(keyword) {
-                        self.collect_dynamic_properties_at_location(
-                            branch,
-                            schema_path,
-                            path,
-                            instance,
-                            visited,
-                            metadata,
-                            found,
-                        );
-                    }
+        if let Some(condition) = location_condition(schema, schema_path, instance.is_some()) {
+            let branches = branches_for(self.condition_matches(condition, instance));
+            let certain = metadata.property_name_patterns.len();
+            for keyword in branches {
+                if let Some(branch) = schema.get(keyword) {
+                    self.collect_dynamic_properties_at_location(
+                        branch,
+                        schema_path,
+                        path,
+                        instance,
+                        visited,
+                        metadata,
+                        found,
+                    );
                 }
-                if branches.len() > 1 {
-                    metadata.property_name_patterns.truncate(certain);
-                }
+            }
+            if branches.len() > 1 {
+                metadata.property_name_patterns.truncate(certain);
             }
         }
     }
@@ -239,29 +254,23 @@ impl BedrockCatalog {
             metadata,
             found,
         );
-        if instance.is_some() || !schema_path.ends_with("/filter.json") {
-            if let Some(condition) = schema.get("if") {
-                let branches: &[&str] = match self.condition_matches(condition, instance) {
-                    Some(true) => &["then"],
-                    Some(false) => &["else"],
-                    None => &["then", "else"],
-                };
-                let certain = metadata.property_name_patterns.len();
-                for keyword in branches {
-                    if let Some(branch) = schema.get(keyword) {
-                        self.collect_schema_dynamic_properties(
-                            branch,
-                            schema_path,
-                            instance,
-                            visited,
-                            metadata,
-                            found,
-                        );
-                    }
+        if let Some(condition) = location_condition(schema, schema_path, instance.is_some()) {
+            let branches = branches_for(self.condition_matches(condition, instance));
+            let certain = metadata.property_name_patterns.len();
+            for keyword in branches {
+                if let Some(branch) = schema.get(keyword) {
+                    self.collect_schema_dynamic_properties(
+                        branch,
+                        schema_path,
+                        instance,
+                        visited,
+                        metadata,
+                        found,
+                    );
                 }
-                if branches.len() > 1 {
-                    metadata.property_name_patterns.truncate(certain);
-                }
+            }
+            if branches.len() > 1 {
+                metadata.property_name_patterns.truncate(certain);
             }
         }
     }
@@ -1051,24 +1060,18 @@ impl BedrockCatalog {
                 }
             }
         }
-        if instance.is_some() || !schema_path.ends_with("/filter.json") {
-            if let Some(condition) = schema.get("if") {
-                let branches: &[&str] = match self.condition_matches(condition, instance) {
-                    Some(true) => &["then"],
-                    Some(false) => &["else"],
-                    None => &["then", "else"],
-                };
-                for keyword in branches {
-                    if let Some(branch) = schema.get(keyword) {
-                        self.collect_value_schemas_at_location(
-                            branch,
-                            schema_path,
-                            path,
-                            instance,
-                            visited,
-                            schemas,
-                        );
-                    }
+        if let Some(condition) = location_condition(schema, schema_path, instance.is_some()) {
+            let branches = branches_for(self.condition_matches(condition, instance));
+            for keyword in branches {
+                if let Some(branch) = schema.get(keyword) {
+                    self.collect_value_schemas_at_location(
+                        branch,
+                        schema_path,
+                        path,
+                        instance,
+                        visited,
+                        schemas,
+                    );
                 }
             }
         }
@@ -1290,27 +1293,21 @@ impl BedrockCatalog {
                 }
             }
         }
-        if instance.is_some() || !schema_path.ends_with("/filter.json") {
-            if let Some(condition) = schema.get("if") {
-                let branches: &[&str] = match self.condition_matches(condition, instance) {
-                    Some(true) => &["then"],
-                    Some(false) => &["else"],
-                    None => &["then", "else"],
-                };
-                for keyword in branches {
-                    if let Some(branch) = schema.get(keyword) {
-                        self.collect_properties_at_location(
-                            branch,
-                            schema_path,
-                            path,
-                            instance,
-                            visited,
-                            properties,
-                            budget,
-                            recursive,
-                            depth + 1,
-                        );
-                    }
+        if let Some(condition) = location_condition(schema, schema_path, instance.is_some()) {
+            let branches = branches_for(self.condition_matches(condition, instance));
+            for keyword in branches {
+                if let Some(branch) = schema.get(keyword) {
+                    self.collect_properties_at_location(
+                        branch,
+                        schema_path,
+                        path,
+                        instance,
+                        visited,
+                        properties,
+                        budget,
+                        recursive,
+                        depth + 1,
+                    );
                 }
             }
         }
@@ -1494,53 +1491,20 @@ impl BedrockCatalog {
                 }
             }
         }
-        if instance.is_some() || !schema_path.ends_with("/filter.json") {
-            if let Some(condition) = schema.get("if") {
-                match self.condition_matches(condition, instance) {
-                    Some(true) => {
-                        if let Some(branch) = schema.get("then") {
-                            self.collect_properties_at_path(
-                                branch,
-                                schema_path,
-                                path,
-                                instance,
-                                visited,
-                                properties,
-                                budget,
-                                depth + 1,
-                            );
-                        }
-                    }
-                    Some(false) => {
-                        if let Some(branch) = schema.get("else") {
-                            self.collect_properties_at_path(
-                                branch,
-                                schema_path,
-                                path,
-                                instance,
-                                visited,
-                                properties,
-                                budget,
-                                depth + 1,
-                            );
-                        }
-                    }
-                    None => {
-                        for keyword in ["then", "else"] {
-                            if let Some(branch) = schema.get(keyword) {
-                                self.collect_properties_at_path(
-                                    branch,
-                                    schema_path,
-                                    path,
-                                    instance,
-                                    visited,
-                                    properties,
-                                    budget,
-                                    depth + 1,
-                                );
-                            }
-                        }
-                    }
+        if let Some(condition) = location_condition(schema, schema_path, instance.is_some()) {
+            let branches = branches_for(self.condition_matches(condition, instance));
+            for keyword in branches {
+                if let Some(branch) = schema.get(keyword) {
+                    self.collect_properties_at_path(
+                        branch,
+                        schema_path,
+                        path,
+                        instance,
+                        visited,
+                        properties,
+                        budget,
+                        depth + 1,
+                    );
                 }
             }
         }
@@ -1690,12 +1654,7 @@ impl BedrockCatalog {
             }
         }
         if let Some(condition) = schema.get("if") {
-            let keywords: &[&str] = match self.condition_matches(condition, instance) {
-                Some(true) => &["then"],
-                Some(false) => &["else"],
-                None => &["then", "else"],
-            };
-            for keyword in keywords {
+            for keyword in branches_for(self.condition_matches(condition, instance)) {
                 if let Some(branch) = schema.get(keyword) {
                     self.collect_root_properties_for_instance(
                         branch,

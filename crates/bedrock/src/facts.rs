@@ -16,20 +16,15 @@ use crate::index_queries::{
     ReadRows, SchemaContextView, SourceFile,
 };
 use crate::name_words::{NameWords, Named, WordCounts};
-use crate::pack_spider::{
-    resolves_textures, SharedLightningEntry, TextureCatalogs, EVENT_USES, GROUP_USES,
-};
+use crate::pack_spider::{resolves_textures, SharedLightningEntry, TextureCatalogs};
 use crate::paged::Paged;
-use crate::project_index::{
-    file_contribution, BedrockLanguageInputs, BedrockProjectIndexParts, ProjectTranslations,
-};
+use crate::project_index::{file_contribution, BedrockLanguageInputs, ProjectTranslations};
 use crate::translation_uses::{
     names_translations, AuthoredKey, ContentIdentifiers, ContentKind, KeyUses,
 };
 use crate::unused_files::mentions_names;
 use crate::{
-    BedrockProjectIndex, BedrockProjectSettings, BedrockSchemaContext, LightningStore, PackLayer,
-    PackRoots, SortedNames,
+    BedrockProjectSettings, BedrockSchemaContext, LightningStore, PackLayer, PackRoots, SortedNames,
 };
 use salp_bedrock_catalog::BuildState;
 use salp_json::JsonDocument;
@@ -514,53 +509,6 @@ impl Facts {
     }
 }
 
-impl Derive for BedrockProjectIndex {
-    type From<'a> = (
-        &'a PackRoots,
-        Files<'a>,
-        Rows<'a>,
-        Languages<'a>,
-        Settings<'a>,
-        Builds<'a>,
-        Fact<'a, SchemaContexts>,
-        Fact<'a, Outputs>,
-        Fact<'a, UnusedKeys>,
-    );
-
-    const REVISED_AFTER: Effects = Effect::Words.bit();
-
-    fn derive(from: Self::From<'_>) -> Self {
-        let (roots, files, rows, languages, settings, builds, contexts, outputs, unused) = from;
-        let store = rows.store();
-        Self::from_parts(BedrockProjectIndexParts {
-            settings: settings.project().clone(),
-            pack_roots: roots.clone(),
-            known_files: Arc::clone(files.paths()),
-            custom_components: Arc::clone(rows.custom_components()),
-            translations: Arc::clone(languages.translations()),
-            languages: Arc::clone(languages.files()),
-            lightning: Arc::clone(store),
-            context: Arc::clone(&contexts.get().project.context),
-            keep: Arc::clone(settings.keep()),
-            entity_event_uses: store.names_in_all(EVENT_USES),
-            component_group_uses: store.names_in_all(GROUP_USES),
-            built_entity_properties: Arc::clone(&outputs.get().properties),
-            unreferenced_translations: Arc::clone(&unused.get().0),
-            unbuilt: Arc::new(builds.unbuilt()),
-            has_scripts: files.has_scripts(),
-        })
-    }
-
-    /// Other words matter only if a key gained its first use or lost its last.
-    fn revise(last: Arc<Self>, from: Self::From<'_>) -> Arc<Self> {
-        let (.., unused) = &from;
-        if *last.unreferenced_translations() == *unused.get().0 {
-            return last;
-        }
-        Arc::new(Self::derive(from))
-    }
-}
-
 impl Derive for PackLayer {
     type From<'a> = (&'a PackRoots, Files<'a>, Rows<'a>, BlockFiles<'a>);
 
@@ -577,7 +525,7 @@ impl Derive for PackLayer {
 
 /// The project's own translation keys nothing else is known to use; see
 /// [`crate::translation_uses`].
-pub(crate) struct UnusedKeys(Arc<SortedNames>);
+pub(crate) struct UnusedKeys(pub(crate) Arc<SortedNames>);
 
 impl Derive for UnusedKeys {
     type From<'a> = (

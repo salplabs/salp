@@ -2,7 +2,6 @@ import type { WorkerMessage, WorkerRequest } from './buildWorkerProtocol'
 import { deliverBedrockDataToWorker } from './bedrockDataShare'
 import {
   captureSessionChanges,
-  isDraftChange,
   newInChange,
   trackDrafts,
   wholeChange,
@@ -11,14 +10,6 @@ import {
 import { HostFailure, hostErrorFromUnknown } from './protocol'
 import { workerPanicMessage } from './workerPanic'
 import type { BuildOptions, BuildStats, LintReport, ProjectSession, SourceDelta } from './contracts'
-import {
-  beginOwnershipClose,
-  createGenerationGate,
-  finishOwnershipClose,
-  initialOwnership,
-  ownershipAcceptsWork,
-  type OwnershipState
-} from '@salplabs/task-queue'
 import { ownProjectSession } from './sessionLifecycle'
 import { createBuildWorker, takePrefetchedBuildWorker } from './buildWasmPrefetch'
 import { toWorkerRoot, type WorkerRoot } from './workerRoots'
@@ -27,7 +18,7 @@ type Pending = {
   resolve: (value: unknown) => void
   reject: (error: unknown) => void
   onProgress?: (phase: string) => void
-  epoch: number
+  publication?: AbortSignal
 }
 type ClientRequest = WorkerRequest extends infer R
   ? R extends WorkerRequest
@@ -47,9 +38,7 @@ export async function openWorkerProjectSession(
   let nextId = 1
   let sessionId = ''
   let revision = 0
-  let ownership: OwnershipState = initialOwnership()
-  const generations = createGenerationGate()
-  const buildEpochs: number[] = []
+  let disposed = false
   let workerPhase: 'idle' | 'computing' | 'committing' = 'idle'
   // A lazy reopen after a hard cancel keeps the mode the session switched to.
   let openOptions = options
@@ -95,10 +84,7 @@ export async function openWorkerProjectSession(
           return
         case 'prepared': {
           revision = message.revision
-          const granted =
-            ownershipAcceptsWork(ownership) &&
-            generations.isCurrent(request.epoch) &&
-            message.session === sessionId
+          const granted = request.publication?.aborted === false && message.session === sessionId
           // Set before sending: disposal can no longer terminate the worker,
           // even if the worker's progress event has not reached us yet.
           if (granted) workerPhase = 'committing'
@@ -171,17 +157,16 @@ export async function openWorkerProjectSession(
   function call<T>(
     body: ClientRequest,
     onProgress?: (phase: string) => void,
-    operationEpoch = generations.generation
+    publication?: AbortSignal
   ): Promise<T> {
-    if (!ownershipAcceptsWork(ownership) || !worker)
-      return Promise.reject(failure('closed', 'Project session is closed'))
+    if (disposed || !worker) return Promise.reject(failure('closed', 'Project session is closed'))
     const requestId = nextId++
     return new Promise<T>((resolve, reject) => {
       pending.set(requestId, {
         resolve: value => resolve(value as T),
         reject,
         onProgress,
-        epoch: operationEpoch
+        publication
       })
       try {
         worker!.postMessage({ ...body, requestId })
@@ -195,7 +180,7 @@ export async function openWorkerProjectSession(
   // Operations are serialized by ownProjectSession. Reopen lazily after a hard
   // computation cancel, replaying only acknowledged unsaved source overlays.
   async function ensureWorker() {
-    if (!ownershipAcceptsWork(ownership)) throw failure('closed', 'Project session is closed')
+    if (disposed) throw failure('closed', 'Project session is closed')
     if (worker) return
     const prefetched = await takePrefetchedBuildWorker()
     if (prefetched) attach(prefetched)
@@ -225,132 +210,105 @@ export async function openWorkerProjectSession(
   }
 
   if (!options?.lazy) await ensureWorker()
-  const host: ProjectSession = {
-    async exportSession(request) {
-      await ensureWorker()
-      return call<import('@salplabs/protocol').ExportResult>({
-        type: 'export',
-        session: sessionId,
-        request
-      })
-    },
-    async dependencyGraph() {
-      await ensureWorker()
-      return call<import('@salplabs/protocol').BuildDependencyGraph>({
-        type: 'dependencyGraph',
-        session: sessionId
-      })
-    },
-    async build(progress, options) {
-      const requestedEpoch = buildEpochs.shift()!
-      await ensureWorker()
-      workerPhase = 'computing'
-      return call<BuildStats>(
-        {
-          type: 'build',
+  return ownProjectSession(
+    {
+      async exportSession(request) {
+        await ensureWorker()
+        return call<import('@salplabs/protocol').ExportResult>({
+          type: 'export',
           session: sessionId,
-          revision,
-          tracked: options?.tracked,
-          full: options?.full
-        },
-        progress,
-        requestedEpoch
-      )
-    },
-    async lint(options) {
-      await ensureWorker()
-      return call<LintReport>({ type: 'lint', lint: options })
-    },
-    async applyChanges(changes, progress) {
-      const captured = captureSessionChanges(changes)
-      if (!worker) {
-        if (!ownershipAcceptsWork(ownership)) throw failure('closed', 'Project session is closed')
+          request
+        })
+      },
+      async dependencyGraph() {
+        await ensureWorker()
+        return call<import('@salplabs/protocol').BuildDependencyGraph>({
+          type: 'dependencyGraph',
+          session: sessionId
+        })
+      },
+      async build(progress, options, publication) {
+        await ensureWorker()
+        workerPhase = 'computing'
+        return call<BuildStats>(
+          {
+            type: 'build',
+            session: sessionId,
+            revision,
+            tracked: options?.tracked,
+            full: options?.full
+          },
+          progress,
+          publication
+        )
+      },
+      async lint(options) {
+        await ensureWorker()
+        return call<LintReport>({ type: 'lint', lint: options })
+      },
+      async applyChanges(changes, progress) {
+        const captured = captureSessionChanges(changes)
+        if (!worker) {
+          if (disposed) throw failure('closed', 'Project session is closed')
+          trackDrafts(overlays, captured)
+          return { revision, changed: [] }
+        }
+        await ensureWorker()
+        const result = await call<SourceDelta>(
+          {
+            type: 'apply',
+            session: sessionId,
+            changes: captured.map(change =>
+              newInChange(
+                change,
+                typeof change === 'string' ? undefined : overlays.get(change.path)
+              )
+            ),
+            expectedRevision: revision
+          },
+          progress
+        )
         trackDrafts(overlays, captured)
-        return { revision, changed: [] }
+        return result
+      },
+      async setMode(mode) {
+        if (disposed) throw failure('closed', 'Project session is closed')
+        // Without a worker, the next lazy reopen opens in the new mode.
+        if (worker) await call({ type: 'setMode', session: sessionId, mode })
+        openOptions = { ...openOptions, mode }
+      },
+      async configure(configuration) {
+        if (disposed) throw failure('closed', 'Project session is closed')
+        if (worker) await call({ type: 'configure', session: sessionId, configuration })
+        const { mode: _mode, overwrite: _overwrite, ...rest } = openOptions ?? {}
+        openOptions = { ...rest, profile: configuration.profile, targets: configuration.targets }
+        // Without a worker, the next lazy open replaces what this asked to.
+        if (!worker && configuration.overwrite)
+          openOptions = { ...openOptions, overwrite: configuration.overwrite }
+      },
+      async flushCache() {
+        /* Cache persistence belongs to worker close. */
+      },
+      cancel() {
+        if (workerPhase === 'computing') terminate(failure('cancelled', 'Salp build cancelled'))
+        // Once granted, publication must finish or roll back; do not interrupt it.
+      },
+      async dispose() {
+        const errors: unknown[] = []
+        try {
+          if (worker && workerPhase !== 'computing')
+            await call({ type: 'close', session: sessionId })
+        } catch (error) {
+          errors.push(error)
+        } finally {
+          disposed = true
+          const cleanup = terminate(failure('closed', 'Project session is closed'))
+          if (cleanup) errors.push(cleanup)
+        }
+        if (errors.length === 1) throw errors[0]
+        if (errors.length) throw new AggregateError(errors, 'Project session cleanup failed')
       }
-      await ensureWorker()
-      const result = await call<SourceDelta>(
-        {
-          type: 'apply',
-          session: sessionId,
-          changes: captured.map(change =>
-            newInChange(change, typeof change === 'string' ? undefined : overlays.get(change.path))
-          ),
-          expectedRevision: revision
-        },
-        progress
-      )
-      trackDrafts(overlays, captured)
-      return result
     },
-    async setMode(mode) {
-      if (!ownershipAcceptsWork(ownership)) throw failure('closed', 'Project session is closed')
-      // Without a worker, the next lazy reopen opens in the new mode.
-      if (worker) await call({ type: 'setMode', session: sessionId, mode })
-      openOptions = { ...openOptions, mode }
-    },
-    async configure(configuration) {
-      if (!ownershipAcceptsWork(ownership)) throw failure('closed', 'Project session is closed')
-      if (worker) await call({ type: 'configure', session: sessionId, configuration })
-      const { mode: _mode, overwrite: _overwrite, ...rest } = openOptions ?? {}
-      openOptions = { ...rest, profile: configuration.profile, targets: configuration.targets }
-      // Without a worker, the next lazy open replaces what this asked to.
-      if (!worker && configuration.overwrite)
-        openOptions = { ...openOptions, overwrite: configuration.overwrite }
-    },
-    async flushCache() {
-      /* Cache persistence belongs to worker close. */
-    },
-    cancel() {
-      generations.bump()
-      if (workerPhase === 'computing') terminate(failure('cancelled', 'Salp build cancelled'))
-      // Once granted, publication must finish or roll back; do not interrupt it.
-    },
-    async dispose() {
-      if (ownership.phase !== 'open') return
-      if (workerPhase === 'computing') {
-        ownership = finishOwnershipClose(beginOwnershipClose(ownership))
-        generations.dispose()
-        const cleanup = terminate(failure('closed', 'Project session is closed'))
-        if (cleanup) throw cleanup
-        return
-      }
-      const errors: unknown[] = []
-      try {
-        if (worker) await call({ type: 'close', session: sessionId })
-      } catch (error) {
-        errors.push(error)
-      } finally {
-        ownership = finishOwnershipClose(beginOwnershipClose(ownership))
-        generations.dispose()
-        const cleanup = terminate(failure('closed', 'Project session is closed'))
-        if (cleanup) errors.push(cleanup)
-      }
-      if (errors.length === 1) throw errors[0]
-      if (errors.length) throw new AggregateError(errors, 'Project session cleanup failed')
-    }
-  }
-  const owned = ownProjectSession(host, () => {
-    generations.bump()
-  })
-  return {
-    ...owned,
-    build(progress, options) {
-      buildEpochs.push(generations.generation)
-      return owned.build(progress, options)
-    },
-    applyChanges(changes, progress) {
-      const savedChanges = options?.savedOnly
-        ? changes.filter(change => !isDraftChange(change))
-        : changes
-      // A draft does not change the saved revision and must not revoke an
-      // otherwise valid publication while the worker is compiling saved files.
-      if (options?.savedOnly && !savedChanges.length) {
-        return ownershipAcceptsWork(ownership)
-          ? Promise.resolve({ revision, changed: [] })
-          : Promise.reject(failure('closed', 'Project session is closed'))
-      }
-      return owned.applyChanges(savedChanges, progress)
-    }
-  }
+    options?.savedOnly ? () => revision : undefined
+  )
 }

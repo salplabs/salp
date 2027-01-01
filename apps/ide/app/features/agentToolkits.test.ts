@@ -1,7 +1,7 @@
+import { editorCatalog } from '../../test/editors'
 import { expect, it } from 'vite-plus/test'
 import { replaceEditors } from '../../test/editors'
-import { editors } from '../../solid/editors'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
+import { editors } from './editors'
 import { agentToolkits } from './agentToolkits'
 
 it('loads what the agent uses of a feature without loading an editor', async () => {

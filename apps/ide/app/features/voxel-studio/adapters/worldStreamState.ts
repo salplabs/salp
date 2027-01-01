@@ -6,25 +6,23 @@ type WorldStreamPhase = 'idle' | 'running' | 'disposed'
 type WorldStreamState = {
   phase: WorldStreamPhase
   /** requestAnimationFrame already scheduled. */
-  frameQueued: boolean
+  frame: number | null
   /** Another pass was requested while a stream was already running. */
   again: boolean
   loads: GenerationGate
 }
 
 export function initialWorldStream(): WorldStreamState {
-  return { phase: 'idle', frameQueued: false, again: false, loads: createGenerationGate() }
+  return { phase: 'idle', frame: null, again: false, loads: createGenerationGate() }
 }
 
 /** Schedule a frame to call stream, unless one is already pending or disposed. */
-export function queueWorldStream(state: WorldStreamState): boolean {
-  if (state.phase === 'disposed' || state.frameQueued) return false
-  state.frameQueued = true
-  return true
-}
-
-export function clearWorldStreamFrame(state: WorldStreamState): void {
-  state.frameQueued = false
+export function queueWorldStream(state: WorldStreamState, run: () => void): void {
+  if (state.phase === 'disposed' || state.frame !== null) return
+  state.frame = requestAnimationFrame(() => {
+    state.frame = null
+    run()
+  })
 }
 
 /** Begin a stream pass; returns the generation token, or null if already running/disposed. */
@@ -52,7 +50,8 @@ export function finishWorldStream(state: WorldStreamState): boolean {
 
 export function disposeWorldStream(state: WorldStreamState): void {
   state.phase = 'disposed'
-  state.frameQueued = false
+  if (state.frame !== null) cancelAnimationFrame(state.frame)
+  state.frame = null
   state.again = false
   state.loads.dispose()
 }

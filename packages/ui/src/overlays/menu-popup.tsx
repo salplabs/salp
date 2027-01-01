@@ -3,9 +3,9 @@ import { Portal, type JSX } from '@solidjs/web'
 import { bindLayer } from '../layer'
 import { OverlayMountContext } from '../overlay-mount'
 import { overlayStyles as o } from '../overlays.styles'
-import type { Size } from '../primitives'
+import type { Size } from '../appearance'
 import { classes } from '../classes'
-import type { MenuDensity, MenuItem } from './menu-types'
+import type { MenuDensity } from './menu-types'
 import { openPopup, type PopupAnchor, type PopupPlacement } from './place-popup'
 import { usePopupContainer } from './placement'
 import { createElementTypeahead, typesText } from './typeahead'
@@ -15,7 +15,7 @@ import { onViewHidden } from '../view-shown'
 export type MenuFocus = 'first' | 'last' | 'menu'
 /** Whether a button that comes up over an item chooses it, although it went down elsewhere. */
 export type MenuRelease = (event: PointerEvent) => boolean
-export type MenuDispatch = (path: readonly string[], item: MenuItem, run: () => void) => void
+type MenuDispatch = (path: readonly string[], closes: boolean, run: () => void) => void
 
 type MenuContextValue = {
   readonly size: Size | undefined
@@ -36,7 +36,7 @@ type MenuContextValue = {
 }
 export const MenuContext = createContext<MenuContextValue | null>(null)
 
-export type MenuPopupProps = {
+type MenuPopupProps = {
   anchor: () => PopupAnchor
   placement: PopupPlacement
   focus: MenuFocus

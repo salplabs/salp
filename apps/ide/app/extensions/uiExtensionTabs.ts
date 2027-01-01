@@ -3,7 +3,7 @@ import type { IdeDocuments } from '~/files/useIdeDocuments'
 import { emptyActionAdapter } from '~/workbench/editor/editorActionAdapters'
 import { markGroupsRequiresEditorFocus } from '~/workbench/editor/localActionSources'
 import type { SessionDefinition } from '~/workbench/editor/editorDefinitions'
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 interface UiExtensionTab extends IdeTabBase {
   kind: 'extension-view'
@@ -11,7 +11,7 @@ interface UiExtensionTab extends IdeTabBase {
   contributionId: string
   contribution: TabContribution
 }
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     'extension-view': UiExtensionTab
   }
@@ -77,7 +77,6 @@ export function createExtensionTabs(
       for (const tab of documents.groupStore.listTabs()) {
         if (tab.kind === 'extension-view' && tab.contributionId === id) {
           documents.closeTab(tab.id)
-          documents.tabHost.release(tab.id)
         }
       }
     }

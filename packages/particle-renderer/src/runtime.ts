@@ -1,3 +1,4 @@
+import { ParticleDocuments, CONCURRENT_LOADS, documentValue, isPromise } from './particleDocuments'
 import { mapConcurrent, SerialQueue } from '@salplabs/task-queue'
 import type { AssetChange } from '@salplabs/asset-source'
 import { worldMatrix, type WorldTransform as Camera } from '@salplabs/pyrosome/spatial'
@@ -20,72 +21,10 @@ import type {
   TextureUpdateResult
 } from './types'
 
-function documentValue(content: unknown, path: string): ParticleDocument {
-  if (content && typeof content === 'object' && 'source' in content) {
-    const source = (content as { source?: unknown }).source
-    if (source && typeof source === 'object' && !Array.isArray(source)) {
-      const dependencies = (content as { dependencies?: unknown }).dependencies
-      return {
-        path,
-        source: source as Record<string, unknown>,
-        ...(Array.isArray(dependencies)
-          ? {
-              dependencies: dependencies.filter(
-                (value): value is string => typeof value === 'string'
-              )
-            }
-          : {})
-      }
-    }
-  }
-  return {
-    path,
-    source:
-      content && typeof content === 'object' && !Array.isArray(content)
-        ? (content as Record<string, unknown>)
-        : {}
-  }
-}
-
-/** Dependency reads and effect reloads in flight for one update. */
-const CONCURRENT_LOADS = 8
-
-/** Document path → its loaded dependencies by the reference naming them. */
-type DependencyGraph = Map<string, Map<string, ParticleDocument>>
-
-type ParticleReference = {
-  value: ParticleDocument | null | Promise<ParticleDocument | null>
-  version: number
-  pending: number
-  invalidated?: boolean
-}
-
 type ClockState = {
   time: number
   simulatedTime: number
   accumulator: number
-}
-
-function particleEventReferences(source: Record<string, unknown>): string[] {
-  const references = new Set<string>()
-  const effect = source.particle_effect
-  const events =
-    effect && typeof effect === 'object' && !Array.isArray(effect)
-      ? (effect as Record<string, unknown>).events
-      : undefined
-
-  visitEventRecords(events, record => {
-    const particleEffect = record.particle_effect
-    if (particleEffect && typeof particleEffect === 'object' && !Array.isArray(particleEffect)) {
-      const reference = (particleEffect as Record<string, unknown>).effect
-      if (typeof reference === 'string' && reference.trim()) references.add(reference)
-    }
-  })
-  return [...references]
-}
-
-function isPromise<T>(value: T | Promise<T>): value is Promise<T> {
-  return !!value && typeof value === 'object' && typeof (value as Promise<T>).then === 'function'
 }
 
 function textureMatches(reference: string, changedPath: string): boolean {
@@ -100,8 +39,6 @@ function textureMatches(reference: string, changedPath: string): boolean {
 }
 
 const maxLiveChildren = 256
-type RegisteredDocument = { document: ParticleDocument; editedAt: number; edited: boolean }
-
 export class ParticleRuntime {
   /** Runtime-level problems, such as a source or event effect that failed to resolve. */
   readonly #runtimeDiagnostics: ParticleDiagnostic[] = []
@@ -126,9 +63,6 @@ export class ParticleRuntime {
   }
   readonly effects = new Set<ParticleEffectInstance>()
   readonly #options: ParticleRuntimeOptions & { fixedStep: number }
-  #editVersion = 0
-  #clearedAt = 0
-  readonly #documents = new Map<string, RegisteredDocument>()
   readonly #dependents = new Map<string, Set<ParticleEffectInstance>>()
   readonly #instanceDependencies = new Map<ParticleEffectInstance, Set<string>>()
   readonly #childEffects = new Map<ParticleEffectInstance, Set<ParticleEffectInstance>>()
@@ -149,10 +83,6 @@ export class ParticleRuntime {
   // Interactive roots can opt into replay. Keep their completed instances
   // around so play/reset/seek do not silently become no-ops after one run.
   readonly #retainedEffects = new Set<ParticleEffectInstance>()
-  // Event references are often namespace identifiers while the resolved
-  // document is stored under a project path. Cache the reference separately so
-  // every trigger does not repeat an asset-store lookup or JSON parse.
-  readonly #particleReferenceCache = new Map<string, ParticleReference>()
   readonly #clockStates = new Map<ParticleClock, ClockState>()
   readonly #clockRewinds = new Map<ParticleClock, (time: number) => void>()
   #textureGeneration = 0
@@ -169,7 +99,10 @@ export class ParticleRuntime {
   // cannot overwrite a newer editor state.
   readonly #updateQueue = new SerialQueue({ defer: true })
 
+  readonly #sources: ParticleDocuments
+
   constructor(options: ParticleRuntimeOptions = {}) {
+    this.#sources = new ParticleDocuments(options.assets)
     const step = options.fixedStep ?? 1 / 60
     this.#options = {
       maxSubSteps: 8,
@@ -183,9 +116,9 @@ export class ParticleRuntime {
     effect: ParticleDocument,
     options: ParticleEffectInstanceOptions = {}
   ): Promise<ParticleEffectInstance> {
-    await this.#resolveTransitiveDependencies(effect)
-    this.#registerDocument(effect)
-    this.#primeParticleEventReferences(effect)
+    await this.#sources.loadDependencies(effect)
+    this.#sources.register(effect)
+    this.#sources.primeEvents(effect)
     const instance = this.attachEffect({ path: effect.path, ...options, autoStart: false }, effect)
     if (options.retainOnCompletion) this.#retainedEffects.add(instance)
     await instance.play()
@@ -201,9 +134,9 @@ export class ParticleRuntime {
       ? 'source' in effect && effect.source && typeof effect.source === 'object'
         ? (effect as ParticleDocument)
         : { path: options.path, source: effect as Record<string, unknown> }
-      : this.#documents.get(options.path ?? '')?.document
+      : this.#sources.get(options.path ?? '')
     if (!document) throw new Error(`No particle document loaded for ${options.path ?? 'effect'}.`)
-    this.#registerDocument(document)
+    this.#sources.register(document)
 
     const autoStart = options.autoStart ?? true
     // The first root keeps the runtime seed; each later one gets its own, so
@@ -261,10 +194,7 @@ export class ParticleRuntime {
       this.#parentEffects.delete(effect)
     }
     this.#childEffects.delete(effect)
-    for (const [path, dependents] of this.#dependents) {
-      dependents.delete(effect)
-      if (dependents.size === 0) this.#dependents.delete(path)
-    }
+    this.#removeDependent(effect)
     this.#instanceDependencies.delete(effect)
     effect.dispose()
   }
@@ -580,14 +510,13 @@ export class ParticleRuntime {
   }
 
   async #applyParticleUpdated(update: ParticleSourceUpdate): Promise<ParticleUpdateResult> {
-    if (this.#isStaleRevision(update.path, update.revision)) {
+    if (!this.#acceptRevision(update.path, update.revision)) {
       return { affectedPaths: [], diagnostics: [], resynchronized: false }
     }
-    this.#revisions.set(update.path, update.revision)
     const document =
       update.content !== undefined
         ? documentValue(update.content, update.path)
-        : await this.#resolveParticleReference(update.path, update.path, { refresh: true })
+        : await this.#sources.resolve(update.path, update.path, { refresh: true })
     if (this.#disposed) return { affectedPaths: [], diagnostics: [], resynchronized: false }
     if (!document) {
       const diagnostic: ParticleDiagnostic = {
@@ -600,7 +529,7 @@ export class ParticleRuntime {
       return { affectedPaths: [update.path], diagnostics: [diagnostic], resynchronized: false }
     }
 
-    await this.#resolveTransitiveDependencies(document)
+    await this.#sources.loadDependencies(document)
     if (this.#disposed) return { affectedPaths: [], diagnostics: [], resynchronized: false }
     // The source resolved again: forget runtime problems reported for it, and
     // event effects that may resolve now (they are re-reported if not).
@@ -608,15 +537,9 @@ export class ParticleRuntime {
       diagnostic =>
         diagnostic.path === update.path || diagnostic.code === 'particle-event-effect-missing'
     )
-    // A pending lookup can still finish if nobody requests it again.
-    // Reuse its slot on a repeated lookup so the older read sees its successor
-    // even if another edit invalidates the cache before it resolves.
-    for (const [key, entry] of this.#particleReferenceCache) {
-      if (entry.pending) entry.invalidated = true
-      else this.#particleReferenceCache.delete(key)
-    }
-    this.#registerDocument(document, true)
-    this.#primeParticleEventReferences(document)
+    this.#sources.invalidateReferences()
+    this.#sources.register(document, true)
+    this.#sources.primeEvents(document)
     const affected = [...(this.#dependents.get(update.path) ?? [])]
     // Effects playing the same root share its one refreshed document.
     const replacements = new Map<string, Promise<ParticleDocument | null>>([
@@ -668,12 +591,12 @@ export class ParticleRuntime {
 
   /** Re-read a root whose dependency changed. */
   async #refreshRoot(path: string): Promise<ParticleDocument | null> {
-    const document = await this.#resolveParticleReference(path, path, { refresh: true })
+    const document = await this.#sources.resolve(path, path, { refresh: true })
     if (!document) return null
-    await this.#resolveTransitiveDependencies(document)
+    await this.#sources.loadDependencies(document)
     if (this.#disposed) return null
-    this.#registerDocument(document, true)
-    this.#primeParticleEventReferences(document)
+    this.#sources.register(document, true)
+    this.#sources.primeEvents(document)
     return document
   }
 
@@ -685,10 +608,9 @@ export class ParticleRuntime {
   }
 
   async #applyTextureUpdated(update: TextureSourceUpdate): Promise<TextureUpdateResult> {
-    if (this.#isStaleRevision(update.path, update.revision)) {
+    if (!this.#acceptRevision(update.path, update.revision)) {
       return { affectedPaths: [], diagnostics: [] }
     }
-    this.#revisions.set(update.path, update.revision)
     const affected = [...this.effects].filter(effect => {
       const reference = effect.definition.texture
       return reference && textureMatches(reference, update.path)
@@ -709,7 +631,7 @@ export class ParticleRuntime {
       event.sourceInstance instanceof ParticleEffectInstance ? event.sourceInstance : undefined
     if (parent && !this.effects.has(parent)) return
     const generation = this.#eventGeneration
-    const cached = this.#documents.get(event.effect)?.document
+    const cached = this.#sources.get(event.effect)
     if (cached) {
       this.#trackEventSpawn(this.#attachParticleEvent(event, cached, parent, generation))
       return
@@ -722,7 +644,7 @@ export class ParticleRuntime {
     parent: ParticleEffectInstance | undefined,
     generation: number
   ) {
-    const version = this.#editVersion
+    const version = this.#sources.version
     const definition = parent?.definition
     const replay = parent && this.#belongsToReplay(parent) ? this.#replayingRoots : undefined
     const stale = () =>
@@ -731,9 +653,9 @@ export class ParticleRuntime {
       (parent && (!this.effects.has(parent) || parent.definition !== definition))
     // A prepared alias must participate in synchronous replacement replay.
     // Yield only for sources or dependencies that still need loading.
-    const resolved = this.#resolveParticleReference(event.effect, event.sourcePath)
+    const resolved = this.#sources.resolve(event.effect, event.sourcePath)
     let document = isPromise(resolved) ? await resolved : resolved
-    if (version < this.#clearedAt) return
+    if (version < this.#sources.clearedAt) return
     if (!document) {
       if (stale()) return
       this.#addDiagnosticOnce({
@@ -749,100 +671,29 @@ export class ParticleRuntime {
     // but do not prime the edited copy's event references a second time.
     let started = version
     while (true) {
-      if (stale() && this.#isPreparedEdit(document)) return
+      if (stale() && this.#sources.isPreparedEdit(document)) return
       // Flattening the edited parent already prepared its dependency graph.
-      const owner = parent?.path ? this.#documents.get(parent.path)?.document : undefined
+      const owner = parent?.path ? this.#sources.get(parent.path) : undefined
       if (
         document.dependencies?.length &&
         !(
           document.path &&
           owner?.dependencies?.includes(document.path) &&
-          this.#isPreparedEdit(owner)
+          this.#sources.isPreparedEdit(owner)
         )
       )
-        await this.#resolveTransitiveDependencies(document)
-      if (version < this.#clearedAt) return
-      const next = this.#afterEdits(document, started)
+        await this.#sources.loadDependencies(document)
+      if (version < this.#sources.clearedAt) return
+      const next = this.#sources.afterEdits(document, started)
       if (next === document) {
-        if (!this.#isPreparedEdit(document)) this.#primeParticleEventReferences(document)
+        if (!this.#sources.isPreparedEdit(document)) this.#sources.primeEvents(document)
         break
       }
       if (stale()) return
       document = next
-      started = this.#editVersion
+      started = this.#sources.version
     }
     if (!stale()) return this.#attachParticleEvent(event, document, parent, generation)
-  }
-
-  #particleReferenceKey(reference: string, sourcePath?: string): string {
-    return `${sourcePath ?? ''}\u0000${reference}`
-  }
-
-  #resolveParticleReference(
-    reference: string,
-    sourcePath?: string,
-    options: { refresh?: boolean } = {}
-  ): Promise<ParticleDocument | null> | ParticleDocument | null {
-    const key = this.#particleReferenceKey(reference, sourcePath)
-    const cached = this.#particleReferenceCache.get(key)
-    if (!options.refresh && cached && !cached.invalidated) {
-      const value = cached.value
-      return value && !isPromise(value) ? this.#afterEdits(value, cached.version) : value
-    }
-
-    const version = this.#editVersion
-    const entry = cached ?? { value: null, version, pending: 0 }
-    const byPath = options.refresh ? undefined : this.#documents.get(reference)?.document
-    const resolved = byPath ?? this.#options.assets?.resolveParticle?.(reference, sourcePath)
-    entry.version = version
-    entry.invalidated = false
-    if (isPromise(resolved)) {
-      entry.pending++
-      const release = () => {
-        if (
-          --entry.pending === 0 &&
-          entry.invalidated &&
-          this.#particleReferenceCache.get(key) === entry
-        )
-          this.#particleReferenceCache.delete(key)
-      }
-      const pending: Promise<ParticleDocument | null> = Promise.resolve(
-        resolved as Promise<ParticleDocument | null>
-      ).then(
-        document => {
-          release()
-          if (!options.refresh) {
-            if (version < this.#clearedAt) return document
-            if (entry.value !== pending) return entry.value
-            if (document) document = this.#afterEdits(document, version)
-          }
-          if (entry.value === pending) entry.value = document
-          if (document) this.#registerDocument(document)
-          return document
-        },
-        error => {
-          if (entry.value === pending) entry.invalidated = true
-          release()
-          throw error
-        }
-      )
-      entry.value = pending
-    } else {
-      entry.value = resolved ?? null
-      if (entry.value) this.#registerDocument(entry.value)
-    }
-    this.#particleReferenceCache.set(key, entry)
-    return entry.value
-  }
-
-  /** Start resolving event children before their first trigger without delaying the root. */
-  #primeParticleEventReferences(document: ParticleDocument) {
-    for (const reference of particleEventReferences(document.source)) {
-      const pending = this.#resolveParticleReference(reference, document.path)
-      if (isPromise(pending)) {
-        void pending.catch(() => undefined)
-      }
-    }
   }
 
   async #attachParticleEvent(
@@ -984,16 +835,12 @@ export class ParticleRuntime {
     if (this.#textureSources.has(key)) return this.#textureSources.get(key) ?? null
     const generation = this.#textureGeneration
     const source = resolver(reference, sourcePath)
-    if (
-      source &&
-      typeof source === 'object' &&
-      typeof (source as { then?: unknown }).then === 'function'
-    ) {
-      return Promise.resolve(source as Promise<TextureSource | null>).then(value =>
+    if (isPromise(source)) {
+      return Promise.resolve(source).then(value =>
         generation === this.#textureGeneration ? this.#cacheTextureSource(key, value) : value
       )
     }
-    return this.#cacheTextureSource(key, source as TextureSource | null | undefined)
+    return this.#cacheTextureSource(key, source)
   }
 
   #cacheTextureSource(key: string, source: TextureSource | null | undefined): TextureSource | null {
@@ -1027,17 +874,19 @@ export class ParticleRuntime {
     }
   }
 
-  #isStaleRevision(path: string, revision: number | string): boolean {
+  #acceptRevision(path: string, revision: number | string): boolean {
     const previous = this.#revisions.get(path)
-    if (previous === undefined) return false
     // Workspace revisions are monotonic numbers. String revisions are opaque
     // IDs, so only exact duplicates can be recognized safely.
-    if (typeof previous === 'number' && typeof revision === 'number') return revision <= previous
-    return previous === revision
+    if (previous === revision) return false
+    if (typeof previous === 'number' && typeof revision === 'number' && revision < previous)
+      return false
+    this.#revisions.set(path, revision)
+    return true
   }
 
   clearEffects() {
-    this.#clearedAt = ++this.#editVersion
+    this.#sources.cancelPendingReads()
     this.#eventGeneration++
     this.#replayingRoots = undefined
     for (const effect of this.effects) effect.dispose()
@@ -1051,7 +900,7 @@ export class ParticleRuntime {
     this.#clockRewinds.clear()
     this.#textureGeneration++
     this.#textureSources.clear()
-    this.#particleReferenceCache.clear()
+    this.#sources.clearReferences()
   }
 
   dispose() {
@@ -1060,34 +909,18 @@ export class ParticleRuntime {
     this.clearEffects()
   }
 
-  #registerDocument(document: ParticleDocument, edited = false) {
-    if (!document.path) return
-    const previous = this.#documents.get(document.path)
-    if (!edited && previous?.document === document) return
-    this.#documents.set(document.path, {
-      document,
-      edited,
-      editedAt: edited ? ++this.#editVersion : (previous?.editedAt ?? 0)
-    })
-  }
-
-  #isPreparedEdit(document: ParticleDocument) {
-    const current = document.path ? this.#documents.get(document.path) : undefined
-    return current?.edited && current.document === document
-  }
-
-  #afterEdits(document: ParticleDocument, version: number): ParticleDocument {
-    const current = document.path ? this.#documents.get(document.path) : undefined
-    return current && current.editedAt > version ? current.document : document
-  }
-
-  #trackInstance(instance: ParticleEffectInstance, document: ParticleDocument) {
+  #removeDependent(instance: ParticleEffectInstance) {
     const previous = this.#instanceDependencies.get(instance)
-    for (const path of previous ?? []) {
+    if (!previous) return
+    for (const path of previous) {
       const set = this.#dependents.get(path)
       set?.delete(instance)
       if (set?.size === 0) this.#dependents.delete(path)
     }
+  }
+
+  #trackInstance(instance: ParticleEffectInstance, document: ParticleDocument) {
+    this.#removeDependent(instance)
     const paths = new Set<string>([
       ...(document.path ? [document.path] : []),
       ...(document.dependencies ?? [])
@@ -1098,77 +931,6 @@ export class ParticleRuntime {
       set.add(instance)
       this.#dependents.set(path, set)
     }
-  }
-
-  async #resolveTransitiveDependencies(document: ParticleDocument) {
-    this.#flattenDependencies(document, await this.#loadDependencyGraph(document), new Set())
-  }
-
-  /** Load every reachable dependency, one level of the graph at a time. */
-  async #loadDependencyGraph(root: ParticleDocument): Promise<DependencyGraph> {
-    const version = this.#editVersion
-    const graph: DependencyGraph = new Map()
-    let level = [root]
-    while (level.length > 0) {
-      const sources = new Map<string, string[]>()
-      for (const { path, dependencies } of level) {
-        if (!path || graph.has(path)) continue
-        graph.set(path, new Map())
-        for (const dependency of dependencies ?? []) {
-          const paths = sources.get(dependency)
-          if (paths) paths.push(path)
-          else sources.set(dependency, [path])
-        }
-      }
-      const loaded = await mapConcurrent(
-        [...sources],
-        CONCURRENT_LOADS,
-        async ([dependency, paths]) => {
-          const found: ParticleDocument[] = []
-          // One reference at a time per dependency: the first load usually
-          // registers the document the other sources then find.
-          for (const path of paths) {
-            let resolved =
-              this.#documents.get(dependency)?.document ??
-              (await this.#resolveParticleReference(dependency, path))
-            if (!resolved) continue
-            resolved = this.#afterEdits(resolved, version)
-            this.#registerDocument(resolved)
-            graph.get(path)!.set(dependency, resolved)
-            found.push(resolved)
-          }
-          return found
-        }
-      )
-      level = loaded.flat()
-    }
-    return graph
-  }
-
-  /** Give each loaded document the flat list of everything it depends on. */
-  #flattenDependencies(
-    document: ParticleDocument,
-    graph: DependencyGraph,
-    seen: Set<string>,
-    prime = !this.#isPreparedEdit(document)
-  ) {
-    const path = document.path
-    if (!path || seen.has(path)) return
-    seen.add(path)
-    const dependencies = new Set<string>()
-    for (const dependency of document.dependencies ?? []) {
-      const resolved = graph.get(path)?.get(dependency)
-      if (!resolved) {
-        dependencies.add(dependency)
-        continue
-      }
-      dependencies.add(resolved.path ?? dependency)
-      const primeChild = prime && !this.#isPreparedEdit(resolved)
-      this.#flattenDependencies(resolved, graph, seen, primeChild)
-      if (primeChild) this.#primeParticleEventReferences(resolved)
-      for (const nested of resolved.dependencies ?? []) dependencies.add(nested)
-    }
-    document.dependencies = [...dependencies]
   }
 }
 

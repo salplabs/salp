@@ -39,7 +39,7 @@ export interface History {
 }
 
 /** Moves with the text, such as a set of marks. */
-export interface Follower {
+interface Follower {
   apply(changes: Changes, after: Text, before: Text): void
 }
 

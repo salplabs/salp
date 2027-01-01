@@ -1,19 +1,19 @@
+import { editorCatalog } from '../../test/editors'
 import {
   particlePreviewActions,
   particlePreviewSettingsActions
-} from './particle/particlePreviewActions'
-import { serverPreviewSettingsActions } from './serverPreview/serverPreviewActions'
+} from '~/features/particle/particlePreviewActions'
+import { serverPreviewSettingsActions } from '~/features/serverPreview/serverPreviewActions'
 import { createModelEditTab } from '~/features/model/modelContracts'
 import { createTextureTab } from '~/features/texture/textureContracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createDiffTab, createFileTab } from '~/workbench/editor/ideTabs'
+import { createDiffTab, createFileTab } from '~/workbench/tabs/ideTabs'
 import { createRuntimeLocalActionGroups } from '~/workbench/editor/localActionSources'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
-import { clearBedrockFileTypeCache } from '~/utils/bedrockFileTypes'
+import { clearBedrockFileTypeCache } from '~/files/bedrockFileTypes'
 import { modelActionAdapter } from '~/features/model/modelActionAdapter'
-import { openerSupports } from '~/shared/fileOpeners'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
+import { openerSupports } from '~/files/fileOpeners'
 
 const FILE_TYPES: Record<string, string | null> = {
   'RP/entity/client.entity.json': 'clientEntity',
@@ -128,6 +128,7 @@ describe('local editor action sources', () => {
     const path = 'RP/sounds/sound_definitions.json'
     const groups = createRuntimeLocalActionGroups({
       activeTab: createFileTab({ path }),
+      openers: editorCatalog().openers,
       onOpenWith: openJsonForm
     })
     const action = flattenActionGroups(groups).find(action => action.id === 'jsonForm.open')
@@ -142,6 +143,7 @@ describe('local editor action sources', () => {
     const path = 'BP/entities/cow.json'
     const groups = createRuntimeLocalActionGroups({
       activeTab: createFileTab({ path }),
+      openers: editorCatalog().openers,
       onOpenWith: openFlow,
       supportsFileOpener: supportsOpener
     })
@@ -160,6 +162,7 @@ describe('local editor action sources', () => {
     const openModelEdit = vi.fn()
     const groups = createRuntimeLocalActionGroups({
       activeTab: createFileTab({ path }),
+      openers: editorCatalog().openers,
       onOpenWith: openModelEdit,
       supportsFileOpener: supportsOpener
     })
@@ -177,6 +180,7 @@ describe('local editor action sources', () => {
 
     const groups = createRuntimeLocalActionGroups({
       activeTab: createFileTab({ path }),
+      openers: editorCatalog().openers,
       onOpenWith: vi.fn(),
       supportsFileOpener: supportsOpener
     })
@@ -189,11 +193,13 @@ describe('local editor action sources', () => {
     const openModelEdit = vi.fn()
     const behaviorGroups = createRuntimeLocalActionGroups({
       activeTab: createFileTab({ path: 'BP/blocks/custom_block.json' }),
+      openers: editorCatalog().openers,
       onOpenWith: openModelEdit,
       supportsFileOpener: supportsOpener
     })
     const resourceGroups = createRuntimeLocalActionGroups({
       activeTab: createFileTab({ path: 'RP/blocks/custom_block.json' }),
+      openers: editorCatalog().openers,
       onOpenWith: openModelEdit,
       supportsFileOpener: supportsOpener
     })
@@ -209,6 +215,7 @@ describe('local editor action sources', () => {
     const open = vi.fn()
     const groups = createRuntimeLocalActionGroups({
       activeTab: createFileTab({ path }),
+      openers: editorCatalog().openers,
       onOpenWith: open,
       supportsFileOpener: supportsOpener
     })
@@ -225,6 +232,7 @@ describe('local editor action sources', () => {
     const open = vi.fn()
     const groups = createRuntimeLocalActionGroups({
       activeTab: createFileTab({ path }),
+      openers: editorCatalog().openers,
       onOpenWith: open,
       supportsFileOpener: supportsOpener
     })

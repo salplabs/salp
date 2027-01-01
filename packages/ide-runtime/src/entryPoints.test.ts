@@ -83,7 +83,7 @@ describe('package entry points', () => {
       expect(source, file).not.toMatch(/@tauri-apps\//)
       expect(source, file).not.toMatch(/@salplabs\/salp-wasm/)
       expect(source, file).not.toMatch(/new Worker\(/)
-      expect(source, file).not.toMatch(/from ['"](?:vue|@vue\/[^'"]+)['"]/)
+      expect(source, file).not.toMatch(/from ['"](?:solid-js|@solidjs\/[^'"]+)['"]/)
     }
   })
 

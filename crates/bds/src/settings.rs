@@ -14,6 +14,32 @@ pub(crate) const SETTINGS_FILE: &str = "salp_bds.json";
 pub(crate) const DAMAGED_SETTINGS: &str = "salp_bds.damaged";
 const EULA_FILE: &str = "eula_accepted";
 
+pub(crate) enum Restart {
+    Host,
+    Process,
+}
+
+pub(crate) fn restart_for(previous: &BdsSettings, next: &BdsSettings) -> Option<Restart> {
+    let host_changed = previous.edition != next.edition
+        || previous.version != next.version
+        || previous.port != next.port
+        || previous.vm_memory_gib != next.vm_memory_gib
+        || previous.vm_cpus != next.vm_cpus;
+    let properties_changed = previous.world != next.world
+        || previous.game_mode != next.game_mode
+        || previous.difficulty != next.difficulty
+        || previous.allow_cheats != next.allow_cheats
+        || previous.operator_by_default != next.operator_by_default
+        || previous.allow_list != next.allow_list;
+    if host_changed {
+        Some(Restart::Host)
+    } else if properties_changed {
+        Some(Restart::Process)
+    } else {
+        None
+    }
+}
+
 /// The settings of an instance. Without a file, or with one that can't be read,
 /// these are the defaults, so that the server still starts; [`save`] then
 /// keeps the damaged file.

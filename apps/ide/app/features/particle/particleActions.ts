@@ -2,11 +2,11 @@ import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorA
 import { PARTICLE_KEYBINDS } from './particleKeybinds'
 import type { PaneCommands } from '~/workbench/editor/editorRegistry'
 import type { ParticleDiagnostic } from '@salplabs/particle-renderer/core'
-import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
+import type { EditorPanelActionState } from '~/workbench/editorPanels/editorPanels'
 import { PARTICLE_PANELS } from './particlePanels'
 import type { ParticlePreviewSettings } from './types'
 import type { ParticleView } from './particleViews'
-import type { PreviewCameraView } from '~/shared/preview/previewContracts'
+import type { PreviewCameraView } from '~/workbench/preview/previewContracts'
 
 export type ParticleEditorActionState = {
   view: ParticleView

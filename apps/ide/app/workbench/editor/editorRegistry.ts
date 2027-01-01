@@ -1,9 +1,9 @@
 import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
-import type { IdeTab } from './ideTabs'
-import type { EditorPanelCommandTarget } from '../panels/editorPanels'
-import type { FooterHintApi } from '../panels/footerHints'
-import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
+import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorPanelCommandTarget } from '~/workbench/editorPanels/editorPanels'
+import type { FooterHintApi } from '~/workbench/editorPanels/footerHints'
+import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
 import type { EditorSession } from './editorDefinitions'
 
 /** A place in a text. Lines and characters are counted from 0. */
@@ -36,7 +36,7 @@ export type EditorPaneHandle = {
   /** Persist pane-local transient state without writing files to disk. */
   persistTransientState?: () => void | Promise<void>
   /**
-   * An editor with this can stay built while another tab shows. About how many bytes it holds on the
+   * About how many additional bytes the editor holds on the
    * CPU and GPU, without its elements and canvases, which are counted for it, and its document.
    */
   heldBytes?: () => number
@@ -69,7 +69,7 @@ export interface ContributedEditorCapabilities {}
 
 export type EditorPaneCapabilities = ContributedEditorCapabilities & {
   viewport?: {
-    setCameraView?: (view: import('~/shared/preview/previewContracts').PreviewCameraView) => void
+    setCameraView?: (view: import('~/workbench/preview/previewContracts').PreviewCameraView) => void
     toggleProjection?: () => void
     frameAll?: () => void
     /** Fill the view with what is selected, or with everything. */

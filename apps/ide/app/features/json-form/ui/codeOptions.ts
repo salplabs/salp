@@ -1,5 +1,5 @@
 import { untrack } from '@solidjs/signals'
-import type { CodeEditorInput } from '../../../workbench/codeEditor/types'
+import type { CodeEditorInput } from '~/workbench/codeEditor/types'
 import type { SessionPane } from '~/workbench/editor/paneInput'
 
 /** How the text editors within a form look, and which language server they ask. */

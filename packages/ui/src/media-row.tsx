@@ -1,9 +1,9 @@
 import { Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { TreeRow } from './tree'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 
-export type SidebarMediaRowProps = {
+type SidebarMediaRowProps = {
   title: string
   subtitle?: string
   image?: string

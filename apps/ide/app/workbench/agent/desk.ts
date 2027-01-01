@@ -1,5 +1,5 @@
 import type { AgentLimits } from '@salplabs/agent-host/protocol'
-import type { AgentThread } from './threads'
+import type { AgentThread } from './threads/threads'
 
 /*
  * The Desk is the conversation behind ⌘I. It sees every thread of the project, hands work to them

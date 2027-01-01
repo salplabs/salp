@@ -1,7 +1,7 @@
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
-import type { ImageEditContext } from '~/shared/preview/previewContext'
-import type { FooterHintApi } from '~/workbench/panels/footerHints'
-import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
+import type { ImageEditContext } from '~/workbench/preview/previewContext'
+import type { FooterHintApi } from '~/workbench/editorPanels/footerHints'
+import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
 import type { TextureSetupPayload } from './textureContracts'
 import type { TextureActionState } from './textureActions'
 

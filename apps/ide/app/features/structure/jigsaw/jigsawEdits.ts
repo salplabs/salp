@@ -50,7 +50,7 @@ export function setStructureField(draft: JigsawDraft, field: Path, value: unknow
 }
 
 /** An entry of a pool or a set as the graph shows it. */
-export type ShownEntry = { name: string; weight: number }
+type ShownEntry = { name: string; weight: number }
 
 /**
  * Where in the file the entry is that somebody clicked. The graph follows the file with a delay, so

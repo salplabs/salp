@@ -19,7 +19,7 @@ it('refreshes after the index settles, drops stale answers and clears when disab
     () => new Promise<readonly UnusedFile[] | null>(resolve => answers.push(resolve))
   )
   const { files, dispose } = createRoot(dispose => ({
-    files: useUnusedFiles({ enabled, project, revision, request }),
+    files: useUnusedFiles({ enabled, visible: () => true, project, revision, request }),
     dispose
   }))
   flush()
@@ -68,6 +68,7 @@ it('publishes nothing when typing leaves the same files unused', async () => {
   const { files, dispose } = createRoot(dispose => {
     const files = useUnusedFiles({
       enabled: () => true,
+      visible: () => true,
       project: () => 'project',
       revision,
       request
@@ -92,4 +93,42 @@ it('publishes nothing when typing leaves the same files unused', async () => {
   expect(published).toBe(before + 1)
   expect(files().get('RP/textures/orphan.png')).toBe('Another reason.')
   dispose()
+})
+
+it('waits for the explorer to show and asks once for the latest unseen revision', async () => {
+  const [visible, show] = createSignal(false)
+  const [revision, change] = createSignal(0)
+  const request = vi.fn(async () => unused('orphan.png'))
+  const options = { visible, revision, request, project: () => 'project', enabled: () => true }
+  const dispose = createRoot(dispose => {
+    useUnusedFiles(options)
+    return dispose
+  })
+  const settle = async () => {
+    flush()
+    await vi.advanceTimersByTimeAsync(300)
+  }
+  try {
+    await settle()
+    expect(request).not.toHaveBeenCalled()
+    show(true)
+    await settle()
+    show(false)
+    await settle()
+    show(true)
+    await settle()
+    expect(request).toHaveBeenCalledOnce()
+    change(1)
+    flush()
+    show(false)
+    await settle()
+    change(2)
+    await settle()
+    expect(request).toHaveBeenCalledOnce()
+    show(true)
+    await settle()
+    expect(request).toHaveBeenCalledTimes(2)
+  } finally {
+    dispose()
+  }
 })

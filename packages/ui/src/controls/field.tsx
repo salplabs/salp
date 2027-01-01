@@ -1,10 +1,10 @@
 import { createUniqueId, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import type { Size } from '../primitives'
+import type { Size } from '../appearance'
 import { controlStyles as c } from '../controls.styles'
 import { FieldContext, resolveControlSlots, type FieldControlAttributes } from './shared'
 
-export type FieldProps = {
+type FieldProps = {
   controlId?: string
   label: JSX.Element
   description?: JSX.Element

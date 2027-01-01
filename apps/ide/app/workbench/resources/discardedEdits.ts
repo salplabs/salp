@@ -18,7 +18,8 @@ export class DiscardedEdits {
 
   /** Whether the file has no newer edits. */
   includes(resource: AnyEditorResource): boolean {
-    return this.revisions.get(resource) === revisionNow(resource)
+    // A queued edit still has the revision the user saw.
+    return !resource.hasPendingEdits?.() && this.revisions.get(resource) === revisionNow(resource)
   }
 
   includesInput(tabId: string, input: string): boolean {

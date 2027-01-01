@@ -84,7 +84,16 @@ function withOptions(clip: AnimationClip, draft: AnimationClipOptionsDraft): Ani
 
 /** Selects, plays, adds, renames and removes the clips of the open file. */
 export function createAnimationClips(
-  options: ModelAnimationBindingOptions,
+  options: Pick<
+    ModelAnimationBindingOptions,
+    | 'props'
+    | 'animationDocument'
+    | 'selectedAnimation'
+    | 'setSelectedAnimation'
+    | 'setAnimateStatus'
+    | 'emitState'
+    | 'activeAnimationPath'
+  >,
   {
     viewer,
     clock,
@@ -112,10 +121,19 @@ export function createAnimationClips(
     animationDocument,
     selectedAnimation,
     setSelectedAnimation,
-    setAnimationIds,
     setAnimateStatus,
     emitState
   } = options
+  const ids = createMemo(
+    () => {
+      const document = animationDocument()
+      return document ? Object.keys(document.animations) : []
+    },
+    {
+      equals: (previous, next) =>
+        previous.length === next.length && previous.every((id, i) => id === next[i])
+    }
+  )
   const [importPath, setImportPath] = createSignal<string | null>(null)
   const [optionsOpen, setOptionsOpen] = createSignal(false)
   const [optionsTarget, setOptionsTarget] = createSignal<string | null>(null)
@@ -131,7 +149,6 @@ export function createAnimationClips(
   /** Writes the document with another set of clips, and selects one of them. */
   function applyClips(next: AnimationDocument, selected: string | null) {
     animation.apply(next)
-    setAnimationIds(Object.keys(next.animations))
     setSelectedAnimation(selected)
     emitState()
   }
@@ -251,7 +268,6 @@ export function createAnimationClips(
     })
     if (result.status === 'stale') return
     if (result.status === 'changed') {
-      setAnimationIds(Object.keys(result.document.animations))
       setSelectedAnimation(result.selectedAnimation)
       setImportPath(result.path)
     }
@@ -311,6 +327,7 @@ export function createAnimationClips(
   }
 
   return {
+    ids,
     importPath,
     setImportPath,
     importFile,

@@ -432,3 +432,20 @@ it('does not keep a surface that comes too late', () => {
   view.setSurface(surface)
   expect(surface.dispose).toHaveBeenCalledOnce()
 })
+
+it('continues blinking when the renderer changes with the editor focused', () => {
+  vi.useFakeTimers()
+  const { view } = createEditor(TEXT)
+  try {
+    view.focus()
+    view.model.select(singleSelection(1))
+    view.flush()
+    view.setSurface(createSurface().surface)
+    expect(view.showsCaret).toBe(true)
+    vi.advanceTimersByTime(600)
+    expect(view.showsCaret).toBe(false)
+  } finally {
+    view.dispose()
+    vi.useRealTimers()
+  }
+})

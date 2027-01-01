@@ -1,7 +1,11 @@
+import { editorCatalog } from '../../../test/editors'
 import { describe, expect, it, vi } from 'vitest'
-import { resolveActionBadge, resolveActionValue, flattenActionGroups } from '~/utils/actions'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
-import { JSON_FORM_COMMANDS } from './jsonFormContracts'
+import {
+  resolveActionBadge,
+  resolveActionValue,
+  flattenActionGroups
+} from '~/shell/actions/actions'
+import { FORM_COMMANDS } from '@salplabs/editor-json-form/view'
 import { createJsonFormActionGroups } from './jsonFormActions'
 
 describe('Visual Editor local actions', () => {
@@ -10,20 +14,26 @@ describe('Visual Editor local actions', () => {
       action => action.category === 'Visual Editor'
     )
     const commands = actions.filter(action => action.defaultKeybind)
-    expect(commands).toHaveLength(JSON_FORM_COMMANDS.length)
-    expect(commands.map(action => action.id)).toEqual(
-      expect.arrayContaining([
-        'jsonForm.nextRow',
-        'jsonForm.expand',
-        'jsonForm.add',
-        'jsonForm.rename',
-        'jsonForm.goToDefinition',
-        'jsonForm.moveDown',
-        'jsonForm.duplicate',
-        'jsonForm.toggleComment',
-        'jsonForm.deleteBackward'
-      ])
-    )
+    expect(commands).toHaveLength(FORM_COMMANDS.length)
+    expect(commands.map(action => action.id)).toEqual([
+      'jsonForm.nextRow',
+      'jsonForm.previousRow',
+      'jsonForm.firstRow',
+      'jsonForm.lastRow',
+      'jsonForm.expand',
+      'jsonForm.collapse',
+      'jsonForm.edit',
+      'jsonForm.add',
+      'jsonForm.goToDefinition',
+      'jsonForm.rename',
+      'jsonForm.selectAlike',
+      'jsonForm.moveDown',
+      'jsonForm.moveUp',
+      'jsonForm.toggleComment',
+      'jsonForm.duplicate',
+      'jsonForm.delete',
+      'jsonForm.deleteBackward'
+    ])
   })
 
   it('routes local actions through the mounted form and checks availability', () => {

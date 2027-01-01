@@ -9,20 +9,21 @@ import {
   useContext
 } from 'solid-js'
 import { Alert, Button, EditorPanelHost, LoadingState, ViewShown } from '@salplabs/ui'
-import { viewAssetListener } from '../../../../shared/preview/assetListener'
-import { previewReleaseRevision } from '../../../../shared/preview/previewReleaseRevision'
-import { isOpenedFilePath } from '../../../../utils/openedFiles'
-import { createEditorPanelLayout } from '../../../../workbench/panels/createEditorPanelLayout'
+import { viewAssetListener } from '~/workbench/preview/assetListener'
+import { previewReleaseRevision } from '~/workbench/preview/previewReleaseRevision'
+import { isOpenedFilePath } from '~/files/openedFiles'
+import { createEditorPanelLayout } from '~/workbench/editorPanels/createEditorPanelLayout'
 import { studioPanelDescriptors } from '../../studio/studioPanels'
-import type { TextureAdjustmentKind, TgaViewMode } from '@salplabs/editor-texture'
-import type { EditorPaneHandle } from '../../../../workbench/editor/editorRegistry'
-import type { TextureResource, TextureSetResource } from '../../textureEditorResource'
-import { createTextureStudio, STUDIO_TOOL_KEYS } from '../../studio/createTextureStudio'
+import type { TextureAdjustmentKind } from '@salplabs/editor-texture'
+import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import { createTextureStudio } from '../../studio/createTextureStudio'
 import type { TextureMaterialSnapshot, TexturePaneModel } from '../contracts'
 import type { MaterialOrbit } from '../../model/textureSetRenderer'
-import { createStudioOpening } from '../../../studio/ui/StudioOpening'
-import { StudioCanvas, type CanvasControls } from './StudioCanvas'
-import { ColorPanel, FrameTimeline, FrameTransport, LayersPanel } from './StudioPanels'
+import { createStudioOpening } from '~/workbench/studio/ui/StudioOpening'
+import { StudioCanvas } from './StudioCanvas'
+import type { CanvasControls } from './StudioCanvasControls'
+import { ColorPanel } from './StudioColorPanel'
+import { FrameTimeline, FrameTransport, LayersPanel } from './StudioPanels'
 import { StudioDialogs, type StudioDialogsApi } from './StudioDialogs'
 import { StudioChannels, StudioMaterial } from './StudioMaterial'
 import { StudioBiomeTint } from './StudioBiomeTint'
@@ -43,12 +44,12 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
   const outer = model.commands.resource
   const set = createMemo(() => {
     const value = outer()
-    return value && 'isTextureSet' in value ? (value as TextureSetResource) : null
+    return value?.kind === 'collection' ? value : null
   })
   /** The texture the canvas paints: the file, or the texture set's active map. */
   const texture = createMemo(() => {
-    const value = set()
-    return value ? (value.activeTexture.value ?? undefined) : (outer() as TextureResource)
+    const value = outer()
+    return value?.kind === 'collection' ? (value.activeTexture.value ?? undefined) : value
   })
   const path = createMemo(() => texture()?.sourcePaths?.[0] ?? tabPath())
   const mapName = createMemo(() => set()?.activeLayer.value ?? null)
@@ -64,7 +65,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
     const value = set()
     if (!value) return null
     const resolved = studio.flipbook()
-    const document = value.sourceDocument.value
+    const document = value.sourceDocument
     return {
       sourcePath: tabPath(),
       document: value.textureSetDocument.value,
@@ -78,16 +79,13 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
         resolved && (mapName() === 'color' || mapName() === 'color_unlit')
           ? {
               sourcePath: path(),
-              resolved,
-              activeSlot: 0,
-              viewMode: 'single',
-              previewPlaying: false
+              resolved
             }
           : null,
-      revision: value.mapRevision.value,
-      sourceRevision: document?.revision.value ?? 0,
-      documentPath: document?.path || null,
-      documentSource: document?.read().source ?? ''
+      revision: value.revision.value,
+      sourceRevision: document.revision.value,
+      documentPath: document.path || null,
+      documentSource: document.read().source
     }
   })
   onCleanup(() => studio.dispose())
@@ -212,43 +210,40 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
   onSettled(() => {
     const handle: EditorPaneHandle = {
       focusEditor: () => root.focus({ preventScroll: true }),
+      hasPendingEdits: studio.commands.hasPendingEdits,
       flush: () => studio.commands.flush(),
       persistTransientState,
       undo: () => void studio.commands.undo(),
       redo: () => void studio.commands.redo(),
       canUndo: () => !!(untrack(set) ?? untrack(texture))?.history.canUndo,
       canRedo: () => !!(untrack(set) ?? untrack(texture))?.history.canRedo,
-      selectAll: () => studio.commands.selectAll(),
+      selectAll: studio.commands.selectAll,
       copySelection: () => void studio.commands.copy(),
-      cutSelection: () => void studio.commands.cut(),
-      pasteClipboard: () => void studio.commands.paste(),
+      cutSelection: studio.commands.cut,
+      pasteClipboard: studio.commands.paste,
       canCopySelection: () => true,
       canCutSelection: () => !!untrack(studio.selection),
-      canPasteClipboard: () => studio.commands.canPaste(),
+      canPasteClipboard: studio.commands.canPaste,
       panels: layout,
       heldBytes: () => 0,
       capabilities: {
         texture: {
           setTool: studio.commands.setTool,
-          selectAll: () => studio.commands.selectAll(),
-          deselect: () => studio.commands.deselect(),
-          invertSelection: () => studio.commands.invertSelection(),
-          deleteSelection: () => studio.commands.deleteSelection(),
+          deselect: studio.commands.deselect,
+          invertSelection: studio.commands.invertSelection,
+          deleteSelection: studio.commands.deleteSelection,
           toggleGrid: () => studio.commands.setView({ grid: !untrack(studio.view).grid }),
           toggleTilePreview: () =>
             studio.commands.setView({ tileMode: !untrack(studio.view).tileMode }),
-          swapColors: () => studio.commands.swapColors(),
-          setTgaView: (mode: TgaViewMode) => studio.commands.setTgaView(mode),
+          swapColors: studio.commands.swapColors,
+          setTgaView: studio.commands.setTgaView,
           flip: (axis: 'horizontal' | 'vertical') =>
             studio.commands.flip(axis === 'vertical' ? 'y' : 'x'),
-          rotate: (turns: 1 | 3) => studio.commands.rotate(turns),
-          copySelection: () => studio.commands.copy(),
-          cutSelection: () => studio.commands.cut(),
-          pasteClipboard: () => studio.commands.paste(),
+          rotate: studio.commands.rotate,
           openAdjustmentDialog: (kind: TextureAdjustmentKind) => dialogs?.openAdjustment(kind),
           openResizeCanvasDialog: () => dialogs?.openResize()
         }
-      } as EditorPaneHandle['capabilities']
+      }
     }
     return model.commands.connect(handle, layout)
   })
@@ -263,33 +258,26 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
     const primary = event.metaKey || event.ctrlKey
     const handled = (() => {
       if (primary) {
-        if (key === 'a') return (studio.commands.selectAll(), true)
-        if (key === 'd') return (studio.commands.deselect(), true)
-        if (key === 'i' && event.shiftKey) return (studio.commands.invertSelection(), true)
         if (key === '0') return (controls?.fit(), true)
         return false
       }
       if (event.altKey) return false
       if (key === ' ') return (setSpaceHeld(true), true)
       if (key === 'f') return (toggleFocus(), true)
-      if (key === 'g' && event.shiftKey) return (studio.commands.setTool('gradient'), true)
       if (key === 'escape') {
         studio.commands.cancelGesture()
         studio.commands.deselect()
         return true
       }
-      if (key === 'x') return (studio.commands.swapColors(), true)
       if (key === '[') return (studio.commands.adjustSize(-1), true)
       if (key === ']') return (studio.commands.adjustSize(1), true)
       if (key === ',') return (studio.commands.stepFrame(-1), true)
       if (key === '.') return (studio.commands.stepFrame(1), true)
       if (key === 'enter') return (studio.commands.play(!untrack(studio.playing)), true)
-      if (key === 'delete' || key === 'backspace') return (studio.commands.deleteSelection(), true)
+      if (key === 'backspace') return (studio.commands.deleteSelection(), true)
       if (key === '+' || key === '=') return (controls?.zoomBy(1), true)
       if (key === '-') return (controls?.zoomBy(-1), true)
       if (key === '1' && event.shiftKey) return (controls?.actualSize(), true)
-      const tool = STUDIO_TOOL_KEYS[key]
-      if (tool) return (studio.commands.setTool(tool), true)
       return false
     })()
     if (handled) {

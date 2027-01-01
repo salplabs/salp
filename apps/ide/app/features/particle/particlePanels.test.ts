@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MODEL_PANEL_DESCRIPTORS } from '../model/modelPanels'
+import { MODEL_PANEL_DESCRIPTORS } from '~/features/model/modelPanels'
 import { PARTICLE_PANEL_DESCRIPTORS, particlePanelDescriptors } from './particlePanels'
 
 const panel = (id: string) => PARTICLE_PANEL_DESCRIPTORS.find(entry => entry.id === id)!

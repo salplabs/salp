@@ -2,24 +2,24 @@ import { onCleanup } from '@solidjs/signals'
 import { featureThumbnailDrawers, featureGenerators } from '~/features/featureComposition'
 import { useFeatureStudioWiring } from '~/features/featureStudio/featureStudioWiring'
 import { decodeImageBytes, imageDataToPngBytes } from '~/shared/image/imageCodec'
-import { createFeatureThumbnails } from '~/shared/preview/featureThumbnails'
-import { appThumbnailStore } from '~/shared/preview/thumbnailStore'
-import { previewRelease } from '~/shared/preview/layeredFiles'
-import { useVanillaResources } from '~/files/useVanillaResources'
+import { createFeatureThumbnails } from '~/workbench/preview/featureThumbnails'
+import { appThumbnailStore } from '~/workbench/preview/thumbnailStore'
+import { previewRelease } from '~/workbench/preview/layeredFiles'
+import { useVanillaResources } from '~/vanillaPacks/useVanillaResources'
 import type { PreviewServices } from '~/files/useIdePreviewServices'
 import type { ProjectFiles } from '~/files/useProjectFiles'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import type { useLanguageService } from '~/language/useLanguageService'
-import type { useToast } from '~/shell/useToast'
-import { publishOutsideChanges } from '~/utils/outsideChanges'
-import { isOpenedFilePath } from '~/utils/openedFiles'
+import type { useToast } from '~/shell/notifications/useToast'
+import { publishOutsideChanges } from '~/files/outsideChanges'
+import { isOpenedFilePath } from '~/files/openedFiles'
 import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
-import { createLatePart } from '~/runtime/latePart'
-import type { Project } from './project'
+import { createLatePart } from '~/shared/latePart'
+import type { ProjectServices } from './project'
 
 export function createFeatures(options: {
-  project: Project
+  project: ProjectServices
   previewServices: PreviewServices
   projectFiles: ProjectFiles
   config: ProjectConfig
@@ -102,11 +102,11 @@ export function createFeatures(options: {
     thumbnails: featureThumbnails,
     generators: featureGenerators,
     preview: { context, drawers: featureThumbnailDrawers },
-    indexRevision: () => `${languageService.indexRevision()}:${projectFiles.revision()}`,
+    indexRevision: previewServices.queries.studioRevision,
     created: refreshExplorer
   })
   const vanillaImport = createLatePart(async () => {
-    const { useVanillaImport } = await import('~/files/useVanillaImport')
+    const { useVanillaImport } = await import('~/vanillaPacks/useVanillaImport')
     return () =>
       useVanillaImport({
         lifetime,

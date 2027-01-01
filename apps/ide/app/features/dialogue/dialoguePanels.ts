@@ -1,4 +1,7 @@
-import { defineEditorPanels, type EditorPanelDescriptor } from '~/workbench/panels/editorPanels'
+import {
+  defineEditorPanels,
+  type EditorPanelDescriptor
+} from '~/workbench/editorPanels/editorPanels'
 
 /**
  * Dialogue Studio follows the shared studio layout: scenes on the left, the

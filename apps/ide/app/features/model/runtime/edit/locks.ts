@@ -32,11 +32,11 @@ export function createModelLocks(bindings: Context) {
     cube: number | null = null,
     locator: string | null = null
   ) {
-    const lockedElementsValue1 = bindings.lockedElements()
+    const locks = bindings.lockedElements()
     return (
       lockedByAncestor().has(bone) ||
-      lockedElementsValue1[elementLockKey(bone)] === true ||
-      lockedElementsValue1[elementLockKey(bone, cube, locator)] === true
+      locks[elementLockKey(bone)] === true ||
+      locks[elementLockKey(bone, cube, locator)] === true
     )
   }
 

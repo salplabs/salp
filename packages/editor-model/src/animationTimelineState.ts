@@ -1,6 +1,6 @@
 import type { AnimationTransformChannel } from './animationTimelineModel'
 
-export type TimelinePopoverIdentity =
+type TimelinePopoverIdentity =
   | {
       kind: 'pose'
       bone: string
@@ -11,12 +11,6 @@ export type TimelinePopoverIdentity =
     }
   | { kind: 'event'; track: string; time: number }
 
-type TimelinePoseSelection = {
-  bone: string
-  time: number
-  channel?: AnimationTransformChannel
-} | null
-
 export function timelinePopoverKey(popover: TimelinePopoverIdentity): string {
   if (popover.kind === 'pose')
     return `pose:${popover.bone}:${popover.channel ?? 'all'}:${popover.time}`
@@ -25,16 +19,4 @@ export function timelinePopoverKey(popover: TimelinePopoverIdentity): string {
 
 export function timelineTimesEqual(a: number, b: number): boolean {
   return Math.abs(a - b) < 1e-6
-}
-
-export function posePopoverMatchesSelection(
-  popover: TimelinePopoverIdentity | null,
-  selection: TimelinePoseSelection
-): boolean {
-  return (
-    popover?.kind === 'pose' &&
-    selection != null &&
-    popover.bone === selection.bone &&
-    timelineTimesEqual(popover.time, selection.time)
-  )
 }

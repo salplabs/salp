@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { SalpBuildMode } from '@salplabs/ide-runtime/browser/hub'
 import { trackLifetimes } from '../../test/lifetimes'
 import { settle } from '../../test/settle'
-import { BUILT_IN_PROFILES, type ProfileSummary } from '~/shared/buildProfiles'
-import { createBuildConfiguration, useSessionProfile } from './useSessionProfile'
+import { BUILT_IN_PROFILES, type ProfileSummary } from './buildProfiles'
+import { useSessionProfile } from './useSessionProfile'
 
 const newLifetime = trackLifetimes()
 
@@ -17,7 +17,7 @@ function setup(stored: Record<string, string> = {}) {
   const [server, setServer] = createSignal(false)
   // What the session was switched to, as the workspace records it.
   let current: { buildProfile?: string; buildMode?: SalpBuildMode } = {}
-  const setProfile = vi.fn(async (profile: string, mode: SalpBuildMode) => {
+  const setProfile = vi.fn(async (profile: string, mode: SalpBuildMode, _targets?: string[]) => {
     current = { buildProfile: profile, buildMode: mode }
   })
   const configure = vi.fn(async () => {})
@@ -25,14 +25,13 @@ function setup(stored: Record<string, string> = {}) {
   const onConfigureError = vi.fn()
   const saved = { ...stored }
   const scope = newLifetime()
-  const configuration = createBuildConfiguration({ profiles, serverInUse: server })
   const sessionProfile = scope.run(() =>
     useSessionProfile({
       project,
-      current: () => (project() ? current : null),
+      current: () => (project() ? { ...current, session: project()!.session } : null),
       profiles,
       profilesState: loaded,
-      configuration,
+      serverInUse: server,
       defaultProfile: () => 'dev',
       stored: { read: id => saved[id] ?? null, write: (id, name) => (saved[id] = name) },
       setProfile,
@@ -43,7 +42,6 @@ function setup(stored: Record<string, string> = {}) {
   )
   return {
     sessionProfile,
-    configuration,
     open(id: string) {
       current = {}
       setProject({ id, session: {} })
@@ -70,7 +68,7 @@ describe('useSessionProfile', () => {
     expect(view.setProfile).not.toHaveBeenCalled()
     view.loadProfiles([...BUILT_IN_PROFILES, ship])
     await settle()
-    expect(view.setProfile.mock.calls).toEqual([['ship', 'production']])
+    expect(view.setProfile.mock.calls).toEqual([['ship', 'production', undefined]])
   })
 
   it('falls back to the default once for a profile config.json no longer defines', async () => {
@@ -78,7 +76,7 @@ describe('useSessionProfile', () => {
     view.open('a')
     view.loadProfiles(BUILT_IN_PROFILES)
     await settle()
-    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug']])
+    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug', undefined]])
     expect(view.saved.a).toBe('dev')
   })
 
@@ -90,8 +88,8 @@ describe('useSessionProfile', () => {
     view.loadProfiles([...BUILT_IN_PROFILES, { ...ship, mode: 'debug' }])
     await settle()
     expect(view.setProfile.mock.calls).toEqual([
-      ['ship', 'production'],
-      ['ship', 'debug']
+      ['ship', 'production', undefined],
+      ['ship', 'debug', undefined]
     ])
   })
 
@@ -99,7 +97,7 @@ describe('useSessionProfile', () => {
     const view = setup()
     view.open('a')
     await settle()
-    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug']])
+    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug', undefined]])
     view.server(true)
     await settle()
     expect(view.configure.mock.calls).toEqual([
@@ -109,11 +107,11 @@ describe('useSessionProfile', () => {
     // Choosing a profile carries the server in its own switch, not in a second request.
     await view.sessionProfile.choose('release')
     await settle()
-    expect(view.setProfile.mock.calls.at(-1)).toEqual(['release', 'production'])
-    expect(view.configuration.forProfile('release')).toEqual({
-      profile: 'release',
-      targets: ['target/release', 'server']
-    })
+    expect(view.setProfile.mock.calls.at(-1)).toEqual([
+      'release',
+      'production',
+      ['target/release', 'server']
+    ])
     expect(view.configure).toHaveBeenCalledTimes(1)
     expect(view.runBuild).toHaveBeenCalledTimes(1)
     view.server(false)
@@ -128,8 +126,8 @@ describe('useSessionProfile', () => {
     view.open('b')
     await settle()
     expect(view.setProfile.mock.calls).toEqual([
-      ['release', 'production'],
-      ['dev', 'debug']
+      ['release', 'production', undefined],
+      ['dev', 'debug', undefined]
     ])
   })
   it('switches back when a profile is chosen again before the last switch finishes', async () => {
@@ -148,9 +146,9 @@ describe('useSessionProfile', () => {
     await Promise.all([release, dev])
     await settle()
     expect(view.setProfile.mock.calls).toEqual([
-      ['dev', 'debug'],
-      ['release', 'production'],
-      ['dev', 'debug']
+      ['dev', 'debug', undefined],
+      ['release', 'production', undefined],
+      ['dev', 'debug', undefined]
     ])
   })
 
@@ -162,13 +160,13 @@ describe('useSessionProfile', () => {
     // Settings saves the rename, then chooses the new name before the reread.
     const choice = view.sessionProfile.choose('shipped')
     await settle()
-    expect(view.setProfile.mock.calls).toEqual([['ship', 'production']])
+    expect(view.setProfile.mock.calls).toEqual([['ship', 'production', undefined]])
     view.loadProfiles([...BUILT_IN_PROFILES, { ...ship, name: 'shipped' }])
     await choice
     await settle()
     expect(view.setProfile.mock.calls).toEqual([
-      ['ship', 'production'],
-      ['shipped', 'production']
+      ['ship', 'production', undefined],
+      ['shipped', 'production', undefined]
     ])
     expect(view.saved.a).toBe('shipped')
   })
@@ -192,7 +190,7 @@ describe('useSessionProfile', () => {
     view.loadProfiles([...BUILT_IN_PROFILES])
     await settle()
     expect(chosen).toBe(true)
-    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug']])
+    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug', undefined]])
   })
 
   it('forgets a removed profile when an invalid config is repaired without it', async () => {
@@ -206,7 +204,7 @@ describe('useSessionProfile', () => {
     expect(view.saved.a).toBe('dev')
     view.loadProfiles([...BUILT_IN_PROFILES, ship])
     await settle()
-    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug']])
+    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug', undefined]])
     expect(view.configure).not.toHaveBeenCalled()
   })
 
@@ -299,7 +297,7 @@ describe('useSessionProfile', () => {
       expect(view.saved.a).toBe('ship')
       view.loadProfiles([...BUILT_IN_PROFILES, ship])
       await settle()
-      expect(view.setProfile.mock.calls.at(-1)).toEqual(['ship', 'production'])
+      expect(view.setProfile.mock.calls.at(-1)).toEqual(['ship', 'production', undefined])
     }
   )
 
@@ -308,11 +306,11 @@ describe('useSessionProfile', () => {
     view.open('a')
     view.invalidConfig()
     await settle()
-    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug']])
+    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug', undefined]])
     expect(view.saved.a).toBe('ship')
     view.loadProfiles([...BUILT_IN_PROFILES, ship])
     await settle()
-    expect(view.setProfile.mock.calls.at(-1)).toEqual(['ship', 'production'])
+    expect(view.setProfile.mock.calls.at(-1)).toEqual(['ship', 'production', undefined])
   })
 
   it('forgets a chosen profile that was removed, so it doesn’t return with it', async () => {
@@ -327,9 +325,29 @@ describe('useSessionProfile', () => {
     view.loadProfiles([...BUILT_IN_PROFILES, ship])
     await settle()
     expect(view.setProfile.mock.calls).toEqual([
-      ['dev', 'debug'],
-      ['ship', 'production'],
-      ['dev', 'debug']
+      ['dev', 'debug', undefined],
+      ['ship', 'production', undefined],
+      ['dev', 'debug', undefined]
     ])
   })
 })
+
+it.each(['a', 'b'])(
+  'does not build a replacement session of %s for the previous server',
+  async id => {
+    const view = setup()
+    view.open('a')
+    await settle()
+    const configured = Promise.withResolvers<void>()
+    view.configure.mockReturnValueOnce(configured.promise)
+    view.server(true)
+    await settle()
+    expect(view.configure).toHaveBeenCalledOnce()
+    view.server(false)
+    view.open(id)
+    await settle()
+    configured.resolve()
+    await settle()
+    expect(view.runBuild).not.toHaveBeenCalled()
+  }
+)

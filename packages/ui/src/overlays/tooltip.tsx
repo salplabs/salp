@@ -1,14 +1,14 @@
 import type { JSX } from '@solidjs/web'
 import { merge, untrack } from 'solid-js'
 import { overlayStyles as o } from '../overlays.styles'
-import { Button } from '../primitives'
+import { Button } from '../button'
 import { hintRef, type HintProps } from './hint'
 import { TooltipTriggerProvider } from './tooltip-trigger'
 import type { OverlayTrigger } from './types'
 
 export { closeTooltips, hintRef } from './hint'
 
-export type TooltipProps = Omit<HintProps, 'described'> & {
+type TooltipProps = Omit<HintProps, 'described'> & {
   /** Content of the default button; interactive children belong in the trigger callback instead. */
   children?: JSX.Element
   trigger?: OverlayTrigger

@@ -1,11 +1,11 @@
 import { createSignal } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { useBuildMethod } from './useBuildMethod'
 
 const preferences = vi.hoisted(() => ({ updatePreference: vi.fn() }))
-vi.mock('~/utils/idePreferences', async original => ({
-  ...(await original<typeof import('~/utils/idePreferences')>()),
+vi.mock('~/settings/idePreferences', async original => ({
+  ...(await original<typeof import('~/settings/idePreferences')>()),
   ...preferences
 }))
 
@@ -34,7 +34,7 @@ function mount(
 ) {
   const calls: string[] = []
   const running = { server: false, device: false }
-  const open = { project: 'a' }
+  const open = { session: {} }
   const [profile, setProfile] = createSignal(options.profile ?? 'dev')
   const owner = createLifetime()
   owners.push(owner)
@@ -57,7 +57,7 @@ function mount(
         check: () => void calls.push('check Minecraft'),
         connect: () => void calls.push('connect Minecraft')
       },
-      project: () => open.project,
+      sessionNow: () => open.session,
       phase: () => options.phase ?? 'success',
       web: {
         download: async name => {
@@ -129,7 +129,7 @@ describe('useBuildMethod', () => {
     await first
     expect(calls).toEqual(['build', 'download dev'])
     const second = method.build()
-    open.project = 'b'
+    open.session = {}
     finish()
     await second
     expect(calls).toEqual(['build', 'download dev', 'build'])
@@ -201,7 +201,7 @@ describe('useBuildMethod', () => {
       build: () => new Promise(resolve => (finish = resolve))
     })
     const rebuilding = method.build(true)
-    open.project = 'b'
+    open.session = {}
     finish()
     await rebuilding
     expect(calls).toEqual(['full build'])
@@ -242,7 +242,7 @@ describe('useBuildMethod', () => {
       build: () => new Promise(resolve => (finish = resolve))
     })
     const building = method.build()
-    open.project = 'b'
+    open.session = {}
     finish()
     await building
     expect(calls).toEqual(['build'])
@@ -262,4 +262,15 @@ describe('useBuildMethod', () => {
     expect(calls).toEqual(['check Minecraft'])
     expect(method.choosing()).toBe(true)
   })
+})
+
+it('does not build another project when a choice finishes after switching', async () => {
+  const { method, calls, open } = mount({ asking: true })
+  await method.build()
+  const choice = method.choose('device')
+  open.session = {}
+  await choice
+  expect(calls).toEqual(['check Minecraft', 'profile device'])
+  expect(preferences.updatePreference).not.toHaveBeenCalled()
+  expect(method.choosing()).toBe(false)
 })

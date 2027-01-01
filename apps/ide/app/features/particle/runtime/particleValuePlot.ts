@@ -1,6 +1,14 @@
 import { particleCurveName } from '@salplabs/editor-particle'
 import { Molang } from '@salplabs/molang'
-import { readParticleCurveShape, sampleParticleCurve } from '@salplabs/particle-renderer/core'
+import {
+  particleAge,
+  particleLifetime,
+  emitterLifetime,
+  emitterAge,
+  particleBuiltins,
+  readParticleCurveShape,
+  sampleParticleCurve
+} from '@salplabs/particle-renderer/core'
 
 type Json = Record<string, unknown>
 const object = (value: unknown): Json =>
@@ -24,16 +32,17 @@ export function plotParticleExpression(
 ): number[] | null {
   const effect = object(source?.particle_effect)
   const component = (name: string) => object(object(effect.components)[`minecraft:${name}`])
-  const variable: Record<string, number> = {
-    ...values.variables,
-    particle_lifetime: values.lifetime,
-    particle_age: 0,
-    emitter_age: 0,
-    emitter_lifetime: 1
-  }
-  for (const slot of [1, 2, 3, 4]) {
-    variable[`particle_random_${slot}`] = 0.5
-    variable[`emitter_random_${slot}`] = 0.5
+  const variable: Record<string, number> = { ...values.variables }
+  for (const slot of particleBuiltins) {
+    const initial =
+      slot === particleLifetime
+        ? values.lifetime
+        : slot === emitterLifetime
+          ? 1
+          : slot === particleAge || slot === emitterAge
+            ? 0
+            : 0.5
+    variable[slot.name] = variable[slot.alias] = initial
   }
   const molang = new Molang({ variable, query: { ...values.queries } }, { useCache: true })
   // One fixed middle value instead of a new random at every sample.
@@ -54,13 +63,14 @@ export function plotParticleExpression(
     run('particle_initialization', 'creation_expression')
     const points: number[] = []
     for (let index = 0; index < SAMPLES; index++) {
-      variable.particle_age = (index / (SAMPLES - 1)) * values.lifetime
+      variable[particleAge.name] = variable[particleAge.alias] =
+        (index / (SAMPLES - 1)) * values.lifetime
       for (const [key, raw] of Object.entries(object(effect.curves))) {
         const shape = readParticleCurveShape(raw)
         const curve = object(raw)
         if (!shape) continue
         const range = Math.max(1e-6, number(curve.horizontal_range ?? 1))
-        const input = number(curve.input ?? 'variable.particle_age')
+        const input = number(curve.input ?? `variable.${particleAge.name}`)
         const at = curve.type === 'bezier_chain' ? input : input / range
         variable[particleCurveName(key).toLowerCase()] = sampleParticleCurve(
           shape,

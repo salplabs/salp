@@ -1,0 +1,76 @@
+import { afterFirstPaint } from '~/shared/afterFirstPaint'
+import { ExtensionSurfaces } from '~/extensions/ui/ExtensionSurfaces'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import type { WorkbenchHost, WorkbenchOutlets, WorkbenchState } from '../../host'
+import { ExplorerPane } from '~/workbench/explorer/ui/ExplorerPane'
+import { SidebarPanel } from './SidebarPanel'
+import { sidebarPanelIds } from '../sidebarPanes'
+import { SidebarPane } from './SidebarPane'
+
+/** Moving a portal retains the panel's focus controller and local presentation state. */
+export function SidebarPanels(props: {
+  state: WorkbenchState
+  host: WorkbenchHost
+  outlets: WorkbenchOutlets
+}) {
+  const parked = document.createElement('div')
+  parked.hidden = true
+  parked.dataset.salpNativeSidebarParking = ''
+  const [visited, setVisited] = createSignal<ReadonlySet<string>>(new Set())
+  const ready = () => props.state.restore.phase === 'idle'
+  const released = afterFirstPaint(ready)
+  const visible = createMemo(() => {
+    const navigation = props.state.navigation
+    return navigation.mobileViewport
+      ? [navigation.mobilePane]
+      : [navigation.regions.left, navigation.regions.right]
+  })
+  const initial = createMemo<readonly (string | null)[] | undefined>(
+    previous => previous ?? (ready() ? visible() : undefined)
+  )
+  // Only park views that actually mounted. A pane hidden before paint need never start.
+  const admitted = (pane: string) =>
+    visible().includes(pane) &&
+    (released() ||
+      props.state.sidebar?.focusRequest?.pane === pane ||
+      (ready() && initial()?.includes(pane) === false))
+  createEffect(
+    () => visible().filter((pane): pane is string => !!pane && admitted(pane)),
+    panes => {
+      setVisited(prev =>
+        panes.every(pane => prev.has(pane)) ? prev : new Set([...prev, ...panes])
+      )
+    }
+  )
+  const mount = (pane: string) => {
+    const navigation = props.state.navigation
+    const left = navigation.mobileViewport ? navigation.mobilePane : navigation.regions.left
+    if (left === pane) return props.outlets.sidebar
+    if (!navigation.mobileViewport && navigation.regions.right === pane)
+      return props.outlets.sidebarRight
+    return parked
+  }
+  const mounted = (pane: string) => visited().has(pane) || admitted(pane)
+  return (
+    <>
+      {parked}
+      <Show when={props.host.getUiExtensions?.()}>
+        {runtime => <ExtensionSurfaces runtime={runtime()} mount={mount} mounted={mounted} />}
+      </Show>
+      <SidebarPane mount={mount('explorer')}>
+        <Show when={mounted('explorer') && props.state.explorer}>
+          {explorer => <ExplorerPane explorer={explorer()} project={props.state.project} />}
+        </Show>
+      </SidebarPane>
+      <For each={sidebarPanelIds}>
+        {pane => (
+          <SidebarPane mount={mount(pane)}>
+            <Show when={mounted(pane) && props.state.panels}>
+              {panels => <SidebarPanel pane={pane} panels={panels()} />}
+            </Show>
+          </SidebarPane>
+        )}
+      </For>
+    </>
+  )
+}

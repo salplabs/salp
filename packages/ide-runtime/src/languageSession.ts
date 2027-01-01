@@ -1,15 +1,6 @@
 import { decodeBatch, type LspMessageBatch } from './lspBinary'
 import { serviceLink, type ConnectLink } from './lspLink'
 import type { LanguageQuery, LanguageRequest } from '@salplabs/protocol'
-import {
-  beginOwnershipClose,
-  createGenerationGate,
-  finishOwnershipClose,
-  initialOwnership,
-  ownershipAcceptsWork,
-  type GenerationGate,
-  type OwnershipState
-} from '@salplabs/task-queue'
 import type {
   LanguageServerConnection,
   OutsideChanges,
@@ -52,27 +43,8 @@ export type LanguageSession = {
   fail: (error: unknown) => void
 }
 
-/** Session lifecycle: ownership phase + generation gate for dispose races. */
-type SessionLifecycle = {
-  ownership: OwnershipState
-  gate: GenerationGate
-}
-
-function initialLifecycle(): SessionLifecycle {
-  return { ownership: initialOwnership(), gate: createGenerationGate() }
-}
-
-function acceptsWork(life: SessionLifecycle): boolean {
-  return ownershipAcceptsWork(life.ownership) && !life.gate.disposed
-}
-
-function beginDispose(life: SessionLifecycle): SessionLifecycle {
-  life.gate.dispose()
-  return { ownership: beginOwnershipClose(life.ownership), gate: life.gate }
-}
-
-function finishDispose(life: SessionLifecycle): SessionLifecycle {
-  return { ownership: finishOwnershipClose(life.ownership), gate: life.gate }
+function workspaceChange({ path, source, revision }: WorkspaceFileChange) {
+  return { path, source: source ?? null, revision: revision ?? null }
 }
 
 const encoder = new TextEncoder()
@@ -115,12 +87,11 @@ export async function openLanguageSession(
     }))
   const sessionId = opened.sessionId
 
-  let life: SessionLifecycle = initialLifecycle()
   let failure: Error | null = null
-  let disposeTail: Promise<void> | null = null
+  let closing: Promise<void> | null = null
 
   function fail(cause: unknown): void {
-    if (!acceptsWork(life) || failure) return
+    if (closing || failure) return
     failure = cause instanceof Error ? cause : new Error(String(cause))
     transport.stop(failure)
     console.error('[salp-lsp]', failure)
@@ -141,7 +112,7 @@ export async function openLanguageSession(
   const { link } = transport
 
   function ensureOpen(): void {
-    if (!acceptsWork(life)) throw closed()
+    if (closing) throw closed()
     if (failure) throw failure
   }
 
@@ -153,9 +124,9 @@ export async function openLanguageSession(
   void ready.catch(fail)
 
   async function followFiles(report: (changes: OutsideChanges) => void): Promise<void> {
-    while (acceptsWork(life) && !failure) {
+    while (!closing && !failure) {
       const { batch, paths, everything } = await language({ type: 'nextOutsideChanges', sessionId })
-      if (!acceptsWork(life) || failure) return
+      if (closing || failure) return
       transport.applyBatch(decodeBatch(batch))
       report({ paths, everything })
     }
@@ -166,9 +137,31 @@ export async function openLanguageSession(
       .then(() => followFiles(onOutsideChanges))
       .catch(cause => {
         // Waiting also ends when the session closes.
-        if (acceptsWork(life) && !failure)
-          console.warn('[salp] Stopped following project files.', cause)
+        if (!closing && !failure) console.warn('[salp] Stopped following project files.', cause)
       })
+
+  async function disposeSession() {
+    const failed = failure !== null
+    transport.stop(closed())
+    transport.clearSubscribers()
+    const failures: unknown[] = []
+    // Always try to release the host session; after a connection failure
+    // (for example a failed seed) the host may still hold it. Errors then
+    // repeat the reported failure and are not raised again.
+    try {
+      await language({ type: 'disposeSession', sessionId })
+    } catch (cause) {
+      if (!failed) failures.push(cause)
+    }
+    try {
+      await options.release?.()
+    } catch (cause) {
+      failures.push(cause)
+    }
+    if (failures.length === 1) throw failures[0]
+    if (failures.length)
+      throw new AggregateError(failures, 'LSP disposal failed', { cause: failures[0] })
+  }
 
   const connection: LanguageServerConnection = {
     rootUri: opened.rootUri,
@@ -216,11 +209,7 @@ export async function openLanguageSession(
           await language({
             type: 'applyWorkspaceFileChange',
             sessionId,
-            change: {
-              path: change.path,
-              source: change.source ?? null,
-              revision: change.revision ?? null
-            }
+            change: workspaceChange(change)
           })
         )
       )
@@ -232,11 +221,7 @@ export async function openLanguageSession(
           await language({
             type: 'applyWorkspaceFileChanges',
             sessionId,
-            changes: changes.map(change => ({
-              path: change.path,
-              source: change.source ?? null,
-              revision: change.revision ?? null
-            }))
+            changes: changes.map(workspaceChange)
           })
         )
       )
@@ -271,34 +256,13 @@ export async function openLanguageSession(
       return (await language({ type: 'query', sessionId, query }, signal)).result
     },
     dispose() {
-      if (disposeTail) return disposeTail
-      const failed = failure !== null
-      life = beginDispose(life)
-      transport.stop(closed())
-      transport.clearSubscribers()
-      disposeTail = (async () => {
-        const failures: unknown[] = []
-        // Always try to release the host session; after a connection failure
-        // (for example a failed seed) the host may still hold it. Errors then
-        // repeat the reported failure and are not raised again.
-        try {
-          await language({ type: 'disposeSession', sessionId })
-        } catch (cause) {
-          if (!failed) failures.push(cause)
-        }
-        try {
-          await options.release?.()
-        } catch (cause) {
-          failures.push(cause)
-        }
-        life = finishDispose(life)
-        if (failures.length === 1) throw failures[0]
-        if (failures.length)
-          throw new AggregateError(failures, 'LSP disposal failed', { cause: failures[0] })
-      })()
+      if (closing) return closing
+      const release = Promise.withResolvers<void>()
+      closing = release.promise
+      release.resolve(disposeSession())
       // Keep disposal rejectable for owners while observing callers that ignore it.
-      void disposeTail.catch(() => undefined)
-      return disposeTail
+      void closing.catch(() => undefined)
+      return closing
     }
   }
 

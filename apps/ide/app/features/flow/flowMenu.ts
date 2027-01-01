@@ -1,13 +1,13 @@
 import { COLLAPSED, FRAME, isRight, kindOf, NONE } from '@salplabs/catena/graph'
 import { ADDS, COMPONENT, DEFAULTS, EVENT, GROUP, REMOVES, STEPS } from '@salplabs/editor-flow'
 import type { MenuItem } from '@salplabs/ui'
-import { showMessage } from '~/utils/showMessage'
+import { showMessage } from '~/shell/notifications/showMessage'
 import { titleOf } from './flowCards'
 import type { FlowPane } from './flowPane'
 
 export type FlowMenuItem = MenuItem
 
-export interface FlowMenuTarget {
+interface FlowMenuTarget {
   readonly node: number
   readonly pin: number
   readonly wire: number
@@ -136,7 +136,7 @@ function wireMenu(pane: FlowPane, wire: number): FlowMenuItem[][] {
         iconName: 'trash-2',
         shortcuts: ['Delete'],
         danger: true,
-        disabled: disabled || pane.flow.entryOfWire(wire) === NONE,
+        disabled: disabled || pane.flow.links.entryOfWire(wire) === NONE,
         onSelect: () => pane.disconnect(wire)
       }
     ]

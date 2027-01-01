@@ -5,8 +5,7 @@ import {
   textureOperationSchema,
   validateTextureOperation,
   validateTextureToolInput,
-  type TextureOperation,
-  type TexturePoint
+  type TextureOperation
 } from './textureContracts'
 
 const operations = [
@@ -55,7 +54,9 @@ it('infers discriminated operations and exact point tuples from the schema', () 
     | 'copy'
     | 'select'
   >()
-  expectTypeOf<TexturePoint>().toEqualTypeOf<[number, number]>()
+  expectTypeOf<Extract<TextureOperation, { op: 'line' }>['from']>().toEqualTypeOf<
+    [number, number]
+  >()
   expect(textureOperationSchema.anyOf).toHaveLength(11)
   for (const operation of operations)
     expect(validateTextureOperation(operation), JSON.stringify(operation)).toBeNull()

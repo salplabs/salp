@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
-import { parseMinecraftText, stripMinecraftFormatting } from '../minecraft-text'
+import { parseMinecraftText } from '../minecraft-text'
 import { GradientEditor, sampleGradient } from './gradient-editor'
 import { IssueList } from './issue-list'
 import { OutlineNav } from './outline-nav'
@@ -13,7 +13,6 @@ it('parses Bedrock formatting codes into styled runs and drops unknown codes', (
     { text: 'bold', color: '#ffaa00', bold: true },
     { text: ' plainx' }
   ])
-  expect(stripMinecraftFormatting('§bthe §oarchive')).toBe('the archive')
   // A color code resets styles, as in game.
   expect(parseMinecraftText('§l§cRed')).toEqual([{ text: 'Red', color: '#ff5555' }])
 })

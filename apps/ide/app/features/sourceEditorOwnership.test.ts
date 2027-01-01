@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
-import { flowFileOpeners } from './flow/flowFileOpeners'
-import { dialogueFileOpeners } from './dialogue/dialogueFileOpeners'
-import { jsonFormFileOpeners } from './json-form/jsonFormFileOpeners'
-import type { FileOpenerHost, FileOpenRequest } from '~/shared/fileOpeners'
-import { openSourceDocument } from '~/shared/documentOpeners'
-import { isSourceDocumentTab } from '~/workbench/editor/ideTabs'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
+import { createIdeDocuments } from '../../test/workspace'
+import { flowFileOpeners } from '~/features/flow/flowFileOpeners'
+import { dialogueEditor } from '~/features/dialogue/ui/definition'
+import { jsonFormFileOpeners } from '~/features/json-form/jsonFormFileOpeners'
+import type { FileOpenerHost, FileOpenRequest } from '~/files/fileOpeners'
+import { openSourceDocument } from '~/files/documentOpeners'
+import { isSourceDocumentTab } from '~/workbench/tabs/ideTabs'
 
 const owners: ReturnType<typeof createIdeDocuments>[] = []
 afterEach(async () => {
@@ -37,13 +36,12 @@ function fixture(readText = vi.fn(async () => '{}')) {
 
 describe('feature-owned source editors', () => {
   it.each([
-    ['dialogue', dialogueFileOpeners[0]!],
+    ['dialogue', dialogueEditor.openers![0]!],
     ['json-form', jsonFormFileOpeners[0]!]
   ] as const)(
     'shares canonical source and history with text through the %s contribution',
     async (kind, opener) => {
       const f = fixture()
-      f.documents.tabHost.configureRegistry(editorCatalog())
       const path = 'BP/dialogue/example.json'
       const text = f.documents.open({ path, content: '{"scenes":[]}', preview: false })
       const source = f.documents.getResource(path)!
@@ -65,7 +63,7 @@ describe('feature-owned source editors', () => {
 
   it.each([
     ['flow', flowFileOpeners[0]!, 'BP/entities/cow.json'],
-    ['dialogue', dialogueFileOpeners[0]!, 'BP/dialogue/example.json'],
+    ['dialogue', dialogueEditor.openers![0]!, 'BP/dialogue/example.json'],
     ['json-form', jsonFormFileOpeners[0]!, 'BP/settings.json']
   ] as const)(
     'honors explicit pane placement for %s while retaining shared source and default global reuse',

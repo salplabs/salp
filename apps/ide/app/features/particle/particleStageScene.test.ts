@@ -7,7 +7,7 @@ import { traceParticleEffect } from '@salplabs/particle-renderer'
 import { createSignal, createStore, flush } from '@solidjs/signals'
 import { Group, Vector3 } from '@salplabs/scene'
 import { expect, it, vi } from 'vite-plus/test'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { createParticleStageEntity, recordLocator } from './runtime/particleStageEntity'
 import { createParticleStageRun } from './runtime/particleStageScene'
 

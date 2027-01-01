@@ -5,10 +5,10 @@ import type {
   VanillaVersion
 } from '@salplabs/ide-runtime/protocol'
 import { requestWorldBlocks, vanillaQueries, type WorldBlocks } from '@salplabs/ide-runtime/browser'
-import { previewRelease } from '~/shared/preview/layeredFiles'
+import { previewRelease } from '~/workbench/preview/layeredFiles'
 import { textureFrame } from '@salplabs/pyrosome/blockUv'
 
-export { DEFAULT_BLOCK_VERSION } from '~/utils/blockVersion'
+export { DEFAULT_BLOCK_VERSION } from '~/workbench/creation/blockVersion'
 export type { WorldBlocks } from '@salplabs/ide-runtime/browser'
 
 /** Where structure and world voxel previews get their block library. */

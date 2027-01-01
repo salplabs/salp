@@ -1,4 +1,5 @@
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import type { FormCommand } from '@salplabs/editor-json-form/view'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 export interface IdeJsonFormTab extends IdeTabBase {
   kind: 'json-form'
@@ -24,31 +25,9 @@ export function createJsonFormTab(input: IdeJsonFormTabInput): IdeJsonFormTab {
   }
 }
 
-export const JSON_FORM_COMMANDS = [
-  'nextRow',
-  'previousRow',
-  'firstRow',
-  'lastRow',
-  'expand',
-  'collapse',
-  'edit',
-  'add',
-  'goToDefinition',
-  'rename',
-  'selectAlike',
-  'moveDown',
-  'moveUp',
-  'duplicate',
-  'toggleComment',
-  'delete',
-  'deleteBackward'
-] as const
-
-export type JsonFormCommand = (typeof JSON_FORM_COMMANDS)[number]
-
 export type JsonFormCommandTarget = {
-  runRowCommand?: (command: JsonFormCommand) => void
-  canRunRowCommand?: (command: JsonFormCommand) => boolean
+  runRowCommand?: (command: FormCommand) => void
+  canRunRowCommand?: (command: FormCommand) => boolean
 }
 
 type JsonFormEditorCapabilities = JsonFormCommandTarget & {
@@ -86,7 +65,7 @@ type JsonFormEditorCapabilities = JsonFormCommandTarget & {
   }
 }
 
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     'json-form': IdeJsonFormTab
   }

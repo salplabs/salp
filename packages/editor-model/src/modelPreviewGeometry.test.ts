@@ -1,3 +1,4 @@
+import type { GeometryEntry } from './parseGeometry'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   hasPreviewableGeometry,
@@ -7,7 +8,7 @@ import {
 
 describe('model preview geometry validation', () => {
   it('accepts locator-only Bedrock geometry as a valid preview target', () => {
-    const geometry = {
+    const geometry: GeometryEntry = {
       description: { identifier: 'geometry.cast_portal' },
       bones: [
         {
@@ -26,14 +27,17 @@ describe('model preview geometry validation', () => {
   })
 
   it('still rejects an empty geometry with no drawable content or locators', () => {
-    const geometry = { description: { identifier: 'geometry.empty' }, bones: [{ name: 'bone' }] }
+    const geometry: GeometryEntry = {
+      description: { identifier: 'geometry.empty' },
+      bones: [{ name: 'bone' }]
+    }
 
     expect(hasRenderableGeometry(geometry)).toBe(false)
     expect(hasPreviewableGeometry(geometry)).toBe(false)
   })
 
   it('does not warn for renderable cubes', () => {
-    const geometry = {
+    const geometry: GeometryEntry = {
       bones: [{ name: 'body', cubes: [{ origin: [0, 0, 0], size: [1, 2, 1] }] }]
     }
 
@@ -43,7 +47,7 @@ describe('model preview geometry validation', () => {
   })
 
   it('treats zero-thickness cross planes as renderable', () => {
-    const geometry = {
+    const geometry: GeometryEntry = {
       bones: [
         {
           name: 'root',

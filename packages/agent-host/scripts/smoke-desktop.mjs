@@ -106,7 +106,7 @@ async function turn(access, prompt, required) {
 
 await turn(
   'ask',
-  'Synthetic test: call Salp Glob with glob_pattern="BP/**/*.json", then Salp Read on BP/entities/firefly.json. Both calls are mandatory. Use no other tools. Report the identifier and stop.',
+  'Synthetic test: call Salp Glob with glob="BP/**/*.json", then Salp Read on BP/entities/firefly.json. Both calls are mandatory. Use no other tools. Report the identifier and stop.',
   ['Glob', 'Read']
 )
 await turn(

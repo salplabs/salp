@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 import { PROTOCOL_VERSION } from '@salplabs/protocol'
 import { protocolInfoEnvelope as protocolInfo } from './test/serviceFixtures'
 
+import { createWorld } from './worldCreation'
+vi.mock('./runtimeKind', () => ({ detectRuntimeKind: () => 'tauri' }))
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', async () => ({
   invoke: (await import('./test/serviceFixtures')).framedInvoke((...args) => invoke(...args))
@@ -19,14 +21,27 @@ it.each([
   { protocolVersion: PROTOCOL_VERSION, capabilities: ['search'] }
 ])('rejects incompatible structure hosts before any world command: %j', async info => {
   invoke.mockResolvedValue(protocolInfo(info))
-  const adapter = await import('./tauriAdapter')
+  const adapter = await import('./mcstructure')
   const bytes = new Uint8Array()
   const calls = [
-    () => adapter.parseNativeMcstructure(bytes),
-    () => adapter.createNativeMcstructure({ size: { x: 1, y: 1, z: 1 } }),
-    () => adapter.createNativeWorldLevelDat('World', 'void'),
-    () => adapter.applyNativeMcstructureEdits(bytes, []),
-    () => adapter.openNativeMcstructureSession(bytes)
+    () => adapter.parseMcstructure(bytes),
+    () => adapter.createMcstructure({ size: { x: 1, y: 1, z: 1 } }),
+    () =>
+      createWorld(
+        {
+          exists: async () => false,
+          createDirectory: vi.fn(),
+          writeText: vi.fn(),
+          writeBytes: vi.fn()
+        },
+        {
+          directory: 'worlds',
+          name: 'World',
+          generator: 'void'
+        }
+      ),
+    () => adapter.applyMcstructureEdits(bytes, []),
+    () => adapter.openMcstructureSession(bytes)
   ]
   for (const call of calls)
     await expect(call()).rejects.toMatchObject({ code: 'protocol-mismatch' })
@@ -48,13 +63,13 @@ it('negotiates once and sends the complete generated creation envelope to a comp
     }
     throw new Error(JSON.stringify(req))
   })
-  const { createNativeMcstructure } = await import('./tauriAdapter')
+  const { createMcstructure } = await import('./mcstructure')
   const options = {
     size: { x: 1, y: 2, z: 3 },
     initialBlock: { name: 'minecraft:stone', states: {}, version: 0 }
   }
-  await expect(createNativeMcstructure(options)).resolves.toEqual(new Uint8Array([1, 2, 3]))
-  await expect(createNativeMcstructure(options)).resolves.toEqual(new Uint8Array([1, 2, 3]))
+  await expect(createMcstructure(options)).resolves.toEqual(new Uint8Array([1, 2, 3]))
+  await expect(createMcstructure(options)).resolves.toEqual(new Uint8Array([1, 2, 3]))
   expect(invoke.mock.calls.map(([command]) => command)).toEqual([
     'salp_dispatch',
     'salp_dispatch',
@@ -86,7 +101,7 @@ it('sends raw structure bytes inline only after protocol negotiation', async () 
       }
     }
   })
-  const { parseNativeMcstructure } = await import('./tauriAdapter')
-  await parseNativeMcstructure(bytes)
+  const { parseMcstructure } = await import('./mcstructure')
+  await parseMcstructure(bytes)
   expect(invoke.mock.calls.map(([command]) => command)).toEqual(['salp_dispatch', 'salp_dispatch'])
 })

@@ -10,7 +10,7 @@ import {
   type Language
 } from '@salplabs/pegea/languages'
 import { renderCode } from '@salplabs/pegea/features'
-import { contributedLanguage, type ContributedLanguage } from '../../extensions/languages'
+import { contributedLanguage, type ContributedLanguage } from '~/extensions/languages'
 import { languageFromPath } from './editorLanguage'
 
 const LANGUAGES: Record<string, Language> = {
@@ -56,7 +56,7 @@ export function codeLanguage(id: string, languages?: readonly ContributedLanguag
 const NAMES: Record<string, string> = { js: 'javascript', ts: 'javascript', material: 'jsonc' }
 
 /** The language of a piece of code, by its name in Markdown or by the name of its file. */
-export function namedLanguage(name: string): Language {
+function namedLanguage(name: string): Language {
   if (name.includes('.')) return codeLanguage(languageFromPath(name))
   const id = NAMES[name] ?? name
   return LANGUAGES[id] ?? codeLanguage(languageFromPath(`code.${name}`))

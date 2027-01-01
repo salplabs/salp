@@ -1,4 +1,6 @@
-import { createSignal, onCleanup } from '@solidjs/signals'
+import { SerialQueue } from '@salplabs/task-queue'
+import { Cell } from '~/shared/cell'
+import { onCleanup } from '@solidjs/signals'
 import type {
   OpenedProject,
   ProjectSession,
@@ -31,18 +33,12 @@ export function useBuildSource(options: {
   openSession?: typeof openDraftSession
 }) {
   const open = options.openSession ?? openDraftSession
-  const [shown, setShown] = createSignal<TestedDraft | null>(null)
-  let selected: TestedDraft | null = null
+  const selected = new Cell<TestedDraft | null>(null)
   let opened: { root: string; key: string; session: ProjectSession } | null = null
   /** Asked for the next build only, with the profile it was asked for. */
   let once: { profile?: string; overwrite?: string[] } | null = null
   /** Builds and exports share one session, so they open, change and close it in turn. */
-  let turn: Promise<unknown> = Promise.resolve()
-  function inTurn<T>(step: () => Promise<T>): Promise<T> {
-    const next = turn.then(step)
-    turn = next.catch(() => {})
-    return next
-  }
+  const turns = new SerialQueue({ defer: true })
 
   async function close() {
     const closing = opened
@@ -51,42 +47,41 @@ export function useBuildSource(options: {
   }
   function closeInTurn() {
     once = null
-    void inTurn(close).catch(cause =>
-      console.warn('[salp] Could not close the build session of a draft.', cause)
-    )
+    void turns
+      .enqueue(close)
+      .catch(cause => console.warn('[salp] Could not close the build session of a draft.', cause))
   }
   onCleanup(() => {
-    selected = null
+    selected.set(null)
     closeInTurn()
   })
 
   return {
     /** The selected draft, for what shows it. */
-    current: shown,
+    current: () => selected.value,
     /** The selected draft, for commands: the signal follows a moment later. */
-    selected: () => selected,
+    selected: () => selected.now,
     /** Build `draft` from now on; without one, the project. */
     select(draft: TestedDraft | null) {
-      const same = selected?.id === draft?.id
-      selected = draft
-      setShown(() => draft)
+      const same = selected.now?.id === draft?.id
+      selected.set(draft)
       if (!same) closeInTurn()
     },
     /** Resolve the draft's targets again, or let its next build replace packs. */
     configure({ profile, overwrite }: SessionConfiguration) {
-      if (selected) once = { profile, overwrite }
+      if (selected.now) once = { profile, overwrite }
     },
     /** The session to build or export with; the one of `project` unless a draft is selected. */
     session: (project: OpenedProject): Promise<ProjectSession> =>
-      inTurn(async () => {
+      turns.enqueue(async () => {
         let draft: TestedDraft | null
         let root = ''
         // Another choice may arrive while the draft is looked up.
         do {
-          draft = selected
+          draft = selected.now
           if (!draft) return project.session
           root = await draft.root()
-        } while (selected !== draft)
+        } while (selected.now !== draft)
         const configuration = options.configuration()
         // Whatever becomes of this build, a later one doesn't repeat what was asked for it.
         const asked = once?.profile === configuration.profile ? once : null

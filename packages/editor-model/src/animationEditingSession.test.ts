@@ -3,7 +3,7 @@ import {
   parseAnimationDocument,
   serializeAnimationDocument,
   type AnimationDocument
-} from './animationEditor'
+} from './animationDocument'
 import { animationEvents } from './animationTimelineModel'
 import { AnimationEditingSession } from './animationEditingSession'
 

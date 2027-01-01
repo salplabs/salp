@@ -3,7 +3,7 @@ import { flushResourceWork, hasRunningWorkNow } from '~/workbench/resources/reso
 import { describe, expect, it, vi } from 'vitest'
 import { createSignal } from '@solidjs/signals'
 import { trackLifetimes } from '../../../../test/lifetimes'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { whenSettled as settledTick } from '~/shared/settled'
 import type {
   JigsawGraph,
   JigsawPlacedConnector,

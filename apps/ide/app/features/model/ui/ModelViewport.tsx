@@ -12,8 +12,8 @@ import {
   ViewportToolbar,
   ViewportToolRail
 } from '@salplabs/ui'
-import { MODEL_ROTATION_SNAP_STEPS, MODEL_SNAP_STEPS } from '../runtime/useModelSelectionState'
-import { MissingAssetsNotice } from '../../../../solid/vanillaPacks/MissingAssetsNotice'
+import { MODEL_ROTATION_SNAP_STEPS, MODEL_SNAP_STEPS } from '../runtime/modelViewSettings'
+import { MissingAssetsNotice } from '~/vanillaPacks/ui/MissingAssetsNotice'
 import { ModelPlayBar, type ScenarioPanel } from './ModelPlayBar'
 import { ModelItemDisplayMenu, ModelItemDisplayStatus } from './ModelItemDisplay'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'

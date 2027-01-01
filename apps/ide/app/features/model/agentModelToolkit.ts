@@ -10,7 +10,7 @@ import {
   compiledFaces,
   type IGeoSchema
 } from '@salplabs/model-viewer/core'
-import type { ModelToolkit } from '~/workbench/agent/visualToolkit'
+import type { ModelToolkit } from '~/workbench/agent/tools/visualToolkit'
 
 export function agentGeometry(
   value: unknown,

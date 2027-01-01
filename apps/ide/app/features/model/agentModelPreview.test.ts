@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { Model } from '@salplabs/model-viewer/scene'
 import { renderAgentModel } from './agentModelPreview'
-import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
+import { renderAgentFrames } from '~/workbench/preview/agentPreviewRenderer'
 
-vi.mock('~/shared/preview/agentPreviewRenderer', () => ({ renderAgentFrames: vi.fn() }))
+vi.mock('~/workbench/preview/agentPreviewRenderer', () => ({ renderAgentFrames: vi.fn() }))
 afterEach(() => vi.restoreAllMocks())
 const value = {
   'minecraft:geometry': [

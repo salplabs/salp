@@ -1,7 +1,7 @@
 import { createMemo, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Menu } from '../overlays/menu'
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 import { ToolbarButton, ToolbarToggleButton } from '../toolbar'
 import { OrientationGizmo } from './orientation-gizmo'
 import { ViewportBar, ViewportBarDivider } from './viewport-overlay'
@@ -16,7 +16,7 @@ const VIEWS: ReadonlyArray<{ label: string; value: CameraView; shortcuts: readon
   { label: 'Top', value: 'top', shortcuts: ['7'] },
   { label: 'Bottom', value: 'bottom', shortcuts: ['Alt', '7'] }
 ]
-export type ViewportToolbarProps = {
+type ViewportToolbarProps = {
   view: CameraView
   projection: 'perspective' | 'orthographic'
   quaternion?: readonly [number, number, number, number]

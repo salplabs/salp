@@ -3,7 +3,7 @@ import {
   createRuntimeLocalActionGroups,
   markGroupsRequiresEditorFocus
 } from '~/workbench/editor/localActionSources'
-import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
+import { editorPanelsOf } from '~/workbench/editorPanels/editorPanelLayoutCache'
 import { createDialogueEditorActions, type DialogueEditorActionState } from './dialogueActions'
 
 export const dialogueActionAdapter: EditorActionAdapter<DialogueEditorActionState> = {

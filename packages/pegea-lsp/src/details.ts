@@ -13,7 +13,7 @@ const ICONS = [
 ]
 
 /** A button below a problem. */
-export interface ProblemAction {
+interface ProblemAction {
   readonly label: string
   run(): void
 }

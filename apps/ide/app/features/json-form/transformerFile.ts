@@ -5,7 +5,7 @@ import {
   type FormDocument,
   type TransformerEdit
 } from '@salplabs/editor-json-form'
-import { Cell } from '~/utils/cell'
+import { Cell } from '~/shared/cell'
 import type { FormServer } from './formSchemas'
 
 const PAUSE_MS = 120

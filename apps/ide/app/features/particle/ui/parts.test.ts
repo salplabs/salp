@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
 import { createParticleEditTab } from '../particleContracts'
-import type { EditorSession } from '../../../workbench/editor/editorDefinitions'
-import { showSession } from '../../../../solid/runtime/editor/pane.fixture'
-import type { DocumentStudioModel } from '../../studio/ui/documentStudio'
+import type { EditorSession } from '~/workbench/editor/editorDefinitions'
+import { showSession } from '~/workbench/editor/pane.fixture'
+import type { DocumentStudioModel } from '~/workbench/studio/ui/documentStudio'
 import { particleEditParts } from './parts'
 
 it('shows an effect of the game without letting it be edited', () => {

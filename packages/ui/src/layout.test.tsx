@@ -1,7 +1,9 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { Divider, Panel, ResizeHandle, Separator, WorkbenchLayout } from './layout'
+import { Divider } from './divider'
+import { Panel } from './panel'
+import { ResizeHandle } from './resize-handle'
 
 function pointer(
   target: EventTarget,
@@ -201,8 +203,8 @@ describe('layout composition and focus', () => {
   it('keeps decorative separators out of the accessible control tree', () => {
     const result = render(() => (
       <>
-        <Separator decorative />
-        <Separator orientation="vertical" />
+        <Divider spacing="none" decorative />
+        <Divider spacing="none" orientation="vertical" />
       </>
     ))
     flush()
@@ -286,11 +288,11 @@ describe('Divider', () => {
     expect(divider.classList.contains('custom-divider')).toBe(true)
   })
 
-  it('keeps decorative lines out of the accessibility tree and retains zero-spacing compatibility', () => {
+  it('keeps decorative lines out of the accessibility tree and allows zero spacing', () => {
     const result = render(() => (
       <>
         <Divider decorative label="Visual grouping" icon="folder" />
-        <Separator aria-label="Editor boundary" />
+        <Divider spacing="none" aria-label="Editor boundary" />
       </>
     ))
     flush()
@@ -312,32 +314,17 @@ it('constructs composed layout slots once even when they are used for visibility
     return <span>{props.name}</span>
   }
   const view = render(() => (
-    <WorkbenchLayout
-      header={<Slot name="Chrome" />}
-      activityBar={<Slot name="Activity" />}
-      statusBar={<Slot name="Status" />}
+    <Panel
+      title={<Slot name="Title" />}
+      description={<Slot name="Description" />}
+      actions={<Slot name="Actions" />}
+      footer={<Slot name="Footer" />}
     >
-      <Panel
-        title={<Slot name="Title" />}
-        description={<Slot name="Description" />}
-        actions={<Slot name="Actions" />}
-        footer={<Slot name="Footer" />}
-      >
-        <Divider adornment={<Slot name="Divider content" />} />
-      </Panel>
-    </WorkbenchLayout>
+      <Divider adornment={<Slot name="Divider content" />} />
+    </Panel>
   ))
   flush()
-  for (const name of [
-    'Chrome',
-    'Activity',
-    'Status',
-    'Title',
-    'Description',
-    'Actions',
-    'Footer',
-    'Divider content'
-  ]) {
+  for (const name of ['Title', 'Description', 'Actions', 'Footer', 'Divider content']) {
     expect(mounted.mock.calls.filter(call => call[0] === name).length).toBe(1)
     expect(view.getAllByText(name).length).toBe(1)
   }

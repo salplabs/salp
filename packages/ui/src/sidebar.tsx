@@ -12,11 +12,12 @@ import {
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Input as UiInput } from '@ui-sdk/solid/input'
-import { Icon, Progress } from './primitives'
+import { Icon } from './icon'
+import { Progress } from './progress'
 import { ToolbarButton, ToolbarToggleButton } from './toolbar'
 import { Input } from './controls'
 import { ToggleGroup } from './toggle-group'
-import { Divider } from './layout'
+import { Divider } from './divider'
 import { Tooltip } from './overlays'
 import { PanelSection, SectionActions } from './section'
 import { HOVER_SCOPE_CLASS, HoverActions } from './hover-actions'
@@ -24,7 +25,7 @@ import { useSidebarSections } from './sidebar-sections'
 import type { SidebarAction, SidebarFilterToggle } from './sidebar-types'
 import { classes } from './classes'
 
-export type SidebarInlineMessage = { text: string; severity: 'error' | 'warning' }
+type SidebarInlineMessage = { text: string; severity: 'error' | 'warning' }
 
 /** Owns just the input's focus and settlement; project validation stays with the bridge. */
 export function SidebarInlineInput(props: {

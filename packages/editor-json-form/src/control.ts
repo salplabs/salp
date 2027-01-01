@@ -65,7 +65,7 @@ export function controlFor(
     : TEXT
 }
 
-export interface NumberRange {
+interface NumberRange {
   readonly low: number
   readonly high: number
   /** Both ends are known, so a bar can show where the number is. */

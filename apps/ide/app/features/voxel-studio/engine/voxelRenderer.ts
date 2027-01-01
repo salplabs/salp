@@ -5,7 +5,7 @@ import type * as Three from '@salplabs/scene'
 import type { VoxelGpuMesh, WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import { compileBedrockGeometry } from '@salplabs/model-viewer/core'
 import { createVoxelAtlas, type VoxelAtlas } from './voxelAtlas'
-import { missingTexture, type MissingAsset } from '~/shared/preview/missingAssets'
+import { missingTexture, type MissingAsset } from '~/workbench/preview/missingAssets'
 import type { BlockTextureStore } from './blockTextures'
 import { blockKey, type Cell, type Face, type StudioBlock } from './studioTypes'
 import type { Ray } from './voxelRaycast'
@@ -114,7 +114,7 @@ export async function createVoxelRenderer(options: {
   let recovering = true
   let interrupted = false
   const [three, initial] = await Promise.all([
-    import('~/shared/preview/scenePrimitives'),
+    import('~/workbench/preview/scenePrimitives'),
     openWorld(options.canvas, lost)
   ])
   let pass = initial

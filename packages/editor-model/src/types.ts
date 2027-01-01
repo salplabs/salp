@@ -52,7 +52,7 @@ export type ResolvedAnimationAssets = {
 }
 
 /** Seed kinds that can resolve into a grouped model preview. */
-export type GroupedPreviewSeedKind = 'geometry' | 'clientEntity' | 'block' | 'entity' | 'attachable'
+type GroupedPreviewSeedKind = 'geometry' | 'clientEntity' | 'block' | 'entity' | 'attachable'
 
 export type ResolvedGroupedPreviewAssets = {
   seedPath: string

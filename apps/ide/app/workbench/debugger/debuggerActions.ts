@@ -1,13 +1,9 @@
-import {
-  displayKeybindParts,
-  resolveKeybind,
-  type ActionKeybind,
-  type IdeAction
-} from '~/utils/actions'
+import type { ActionKeybind, IdeAction } from '~/shell/actions/actions'
+import { displayKeybindParts, resolveKeybind } from '~/shell/actions/keybinds'
 import type { ScriptDebugger } from './scriptDebugger'
 
 /** Same function keys as VS Code and other JavaScript debuggers. */
-export const DEBUG_KEYBINDS = {
+const DEBUG_KEYBINDS = {
   start: { key: 'd', primary: true, shift: true },
   continue: { key: 'F5' },
   pause: { key: 'F6' },
@@ -17,7 +13,7 @@ export const DEBUG_KEYBINDS = {
   stop: { key: 'F5', shift: true }
 } satisfies Record<string, ActionKeybind>
 
-export type DebuggerShortcuts = Record<keyof typeof DEBUG_KEYBINDS, string[]>
+type DebuggerShortcuts = Record<keyof typeof DEBUG_KEYBINDS, string[]>
 
 /** The keys to show for each command, as the user set them; empty for one without any. */
 export function debuggerShortcuts(): DebuggerShortcuts {

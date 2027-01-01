@@ -34,7 +34,7 @@ export type MorphDockApi = {
   focus(): void
 }
 
-export type MorphDockProps = Pick<
+type MorphDockProps = Pick<
   MorphSurfaceProps,
   | 'children'
   | 'preset'

@@ -1,10 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createLifetime, type Lifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
-import {
-  createVoxelClipboardBinding,
-  createVoxelClipboardStore
-} from '~/shared/voxelClipboardModel'
+import { createLifetime, type Lifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
+import { createVoxelClipboardStore } from '~/workbench/editor/voxelClipboardModel'
 import { createVoxelStudio } from '~/features/voxel-studio/engine/createVoxelStudio'
 import type { VoxelStudioSource } from '~/features/voxel-studio/engine/studioSource'
 
@@ -92,9 +89,7 @@ async function restoreStudio(owner: Lifetime, update: NonNullable<VoxelStudioSou
       viewState: { studio: { camera: pose } },
       textureContext: () => null,
       library: () => null,
-      libraryReady: () => null,
-      world: true,
-      clipboard: createVoxelClipboardBinding(createVoxelClipboardStore())
+      clipboard: createVoxelClipboardStore()
     })
   )
   studio.setViewport(document.createElement('div'))

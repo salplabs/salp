@@ -9,7 +9,6 @@ import {
 } from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspConnection } from './connection'
-import type { FileDiagnostics } from './diagnostics'
 import type { OpenDocument, Snapshot } from './documents'
 import { offsetOf, rangeOf } from './positions'
 
@@ -74,8 +73,7 @@ export interface Rename {
 export class FileCommands {
   constructor(
     private readonly file: OpenDocument,
-    private readonly connection: LspConnection,
-    private readonly diagnostics: FileDiagnostics
+    private readonly connection: LspConnection
   ) {}
 
   /** Formats the file or the selected part. Returns false if nothing was done. */
@@ -128,12 +126,12 @@ export class FileCommands {
     }).answer
   }
 
-  codeActions(from: number, to: number): Promise<(lsp.CodeAction | lsp.Command)[] | null> {
+  codeActions(from: number, to: number, context: lsp.CodeActionContext) {
     return this.connection.request('textDocument/codeAction', {
       textDocument: { uri: this.file.uri },
       range: rangeOf(this.file.document.text, from, to),
-      context: { diagnostics: this.diagnostics.forServer(from, to) }
-    }).answer
+      context
+    })
   }
 }
 

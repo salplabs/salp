@@ -1,5 +1,6 @@
-import { createSignal, untrack, type Accessor } from '@solidjs/signals'
-import { updatePreference } from '~/utils/idePreferences'
+import { Cell } from '~/shared/cell'
+import { untrack, type Accessor } from '@solidjs/signals'
+import { updatePreference } from '~/settings/idePreferences'
 
 /** The built-in profile for each way to test; its targets decide where builds go. */
 export type BuildMethod = 'dev' | 'server' | 'device'
@@ -53,7 +54,7 @@ export function useBuildMethod(options: {
   /** Build what changed, or everything from scratch when `full`. */
   build: (full: boolean) => Promise<void>
   /** Identifies the open project, so what follows a build never uses another one. */
-  project: () => string | undefined
+  sessionNow: () => object | undefined
   /** The last build's outcome. */
   phase: () => string
   /** Minecraft on this computer, which builds reload once its worlds connect to Salp. */
@@ -71,16 +72,15 @@ export function useBuildMethod(options: {
   server: { running: () => boolean; start: () => Promise<unknown> }
   device: { running: () => boolean; show: () => Promise<void> }
 }) {
-  const [choosing, setChoosing] = createSignal(false)
-  let downloading: { project: string; full: boolean } | undefined
-  /** Whether the build the chooser asked for starts over. */
-  let chosenFull = false
+  type Request = { session: object; full: boolean }
+  const prompt = new Cell<Request | null>(null)
+  let downloading: Request | undefined
 
   /** Tells whether the project and profile it was asked for are still in use. */
   function stillWanted(): () => boolean {
-    const project = options.project()
+    const session = options.sessionNow()
     const profile = untrack(options.profile)
-    return () => options.project() === project && untrack(options.profile) === profile
+    return () => options.sessionNow() === session && untrack(options.profile) === profile
   }
 
   /** Build, and tell whether what the build was for may still follow. */
@@ -110,11 +110,11 @@ export function useBuildMethod(options: {
 
   /** Build first, so errors show where every build's do, then download the export. */
   async function download(full: boolean) {
-    const project = options.project()
-    if (!project) return
+    const session = options.sessionNow()
+    if (!session) return
     // Asking again while it runs would download the same file twice.
-    if (downloading?.project === project && (downloading.full || !full)) return
-    const request = { project, full }
+    if (downloading?.session === session && (downloading.full || !full)) return
+    const request = { session, full }
     downloading = request
     const profile = untrack(options.profile)
     try {
@@ -127,30 +127,39 @@ export function useBuildMethod(options: {
   }
 
   return {
-    choosing,
+    choosing: () => prompt.value !== null,
     /** Whether Build downloads an export, which leaves watch builds nothing to update. */
     exports: () => !options.native(),
     /** Build where the profile says, asking first if the user hasn't chosen. */
     async build(full = false) {
       if (!untrack(options.native)) return download(full)
       if (untrack(options.asking)) {
-        chosenFull = full
+        const session = options.sessionNow()
+        if (!session) return
         options.minecraft.check()
-        setChoosing(true)
+        prompt.set({ session, full })
         return
       }
       await run(untrack(options.profile), full)
     },
     /** Test with `method`'s profile from now on, and build with it when the chooser asked. */
     async choose(method: BuildMethod, connectMinecraft = false) {
+      const request = prompt.now
+      const session = options.sessionNow()
+      if (request && request.session !== session) {
+        prompt.set(null)
+        return
+      }
       await options.chooseProfile(method)
+      if (request !== prompt.now) return
+      prompt.set(null)
+      if (session !== options.sessionNow()) return
       // Only a profile that took counts as an answer; otherwise Build asks again.
       updatePreference('askBuildProfile', false)
-      if (!untrack(choosing)) return
-      setChoosing(false)
+      if (!request) return
       if (connectMinecraft && method === 'dev') options.minecraft.connect()
-      await run(method, chosenFull)
+      await run(method, request.full)
     },
-    cancel: () => setChoosing(false)
+    cancel: () => prompt.set(null)
   }
 }

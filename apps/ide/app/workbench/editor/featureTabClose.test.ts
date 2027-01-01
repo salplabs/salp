@@ -3,8 +3,8 @@ import { workspaceActions, workspaceDefaults } from '../../../test/editorWorkspa
 import { mountOwner } from '../../../test/owner'
 
 import { expect, it } from 'vitest'
-import { useIdeWorkspace } from './useIdeWorkspace'
-import { useSalpEditorWorkspace, type SalpEditorWorkspaceView } from './useSalpEditorWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
+import { useSalpEditorWorkspace } from './useSalpEditorWorkspace'
 
 it('closes every member of a collapsed feature tab, each of them once', async () => {
   const documents = useIdeWorkspace()
@@ -14,7 +14,7 @@ it('closes every member of a collapsed feature tab, each of them once', async ()
     () => documents.open({ path: 'b.json', content: '{}', preview: false }).tab.id
   )
   const child = (documents.groupStore.getActiveTab() ?? null)!
-  let view!: SalpEditorWorkspaceView
+  let view!: ReturnType<typeof useSalpEditorWorkspace>
   const actions = workspaceActions()
   const wrapper = mountOwner(() => {
     view = useSalpEditorWorkspace({ documents, ...workspaceDefaults() }, actions)

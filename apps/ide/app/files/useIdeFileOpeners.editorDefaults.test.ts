@@ -2,12 +2,12 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createMemo } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { openingEditor, replaceEditors } from '../../test/editors'
-import { createIdeDocuments } from './useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { useIdeFileOpeners } from './useIdeFileOpeners'
-import { resetPreference, updatePreference } from '~/utils/idePreferences'
+import { resetPreference, updatePreference } from '~/settings/idePreferences'
 
-vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add: vi.fn() }) }))
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: vi.fn() }) }))
+vi.mock('./bedrockFileTypes', () => ({
   bedrockFileType: () => 'particle',
   knownBedrockFileType: () => 'particle',
   resolveBedrockFileType: async () => 'particle'
@@ -16,7 +16,6 @@ vi.mock('~/utils/bedrockFileTypes', () => ({
 afterEach(() => resetPreference('editorWorkflow'))
 
 it('routes plain opens through the chosen workflow while Open With still runs the named editor', async () => {
-  const documents = createIdeDocuments()
   const project = createTestProjectWorkspace({
     id: 'workflow',
     fs: { readText: async () => '{}', readBytes: async () => new Uint8Array() }
@@ -34,6 +33,7 @@ it('routes plain opens through the chosen workflow while Open With still runs th
       async () => {}
     )
   ])
+  const documents = createIdeDocuments()
   const text = vi.spyOn(documents, 'open')
   const openers = useIdeFileOpeners({
     workspace: project as never,

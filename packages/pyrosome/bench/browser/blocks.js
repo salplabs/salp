@@ -1,6 +1,6 @@
 import chest from '../../../../apps/site/content/guides/existing-addon/model.geo.json'
 import { packBlockModel } from '../../../../apps/ide/app/features/voxel-studio/engine/voxelGpuBuffers'
-import { compileBedrockGeometry } from '../../../model-viewer/lib/core/geometryCompiler'
+import { compileBedrockGeometry } from '../../../model-viewer/src/core/geometryCompiler'
 
 // Exercise the same packed shape and placement streams as Voxel Studio.
 // Use atlas fallback colors to isolate block placement from image loading.

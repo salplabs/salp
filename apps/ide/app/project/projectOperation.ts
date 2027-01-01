@@ -1,0 +1,119 @@
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
+import { OperationRetiredError, type OperationRetirement } from '@salplabs/ide-core/workspace'
+import type { OpenedProject, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
+import type { Accessor } from '@solidjs/signals'
+import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
+
+/** The open project, for rendering and for commands. */
+export type ProjectSelection = {
+  /** A signal. It follows a switch only after Solid has settled, so commands don't use it. */
+  project: Accessor<OpenedProject | null>
+  /** The project that is open right now. Reading it tracks nothing. */
+  projectNow(): OpenedProject | null
+  /**
+   * Calls `listener` before the change returns to its caller. The project stays the same object when
+   * it gets another name, build mode or profile.
+   */
+  subscribeProjectChange(
+    listener: (previous: OpenedProject | null, next: OpenedProject | null) => void
+  ): () => void
+}
+
+/** The project was closed, reopened or replaced while an operation was using it. */
+export class StaleProjectOperation extends OperationRetiredError {
+  constructor(retirement: OperationRetirement = 'superseded') {
+    super(retirement, 'Project operation is stale.')
+    this.name = 'StaleProjectOperation'
+  }
+}
+
+type ProjectDocuments = {
+  readonly controller: ProjectController
+  readResourceSource(path: string): Promise<string | undefined>
+}
+
+export function captureProjectOperation(
+  project: () => OpenedProject | null,
+  documents: ProjectDocuments,
+  ownsRequest: () => boolean = () => true
+) {
+  const opened = project()
+  if (!opened) return null
+  const { controller } = documents
+  const operation = controller.captureOperation(
+    () => project() === opened && ownsRequest(),
+    retirement => new StaleProjectOperation(retirement)
+  )
+  const { run, runWrite } = operation
+  // Operations with several steps, such as creating a world, check before each file access.
+  const fs: ProjectFileSystem = {
+    list: path => run(() => opened.fs.list(path)),
+    readText: path => run(() => opened.fs.readText(path)),
+    readBytes: path => run(() => opened.fs.readBytes(path)),
+    writeText: (path, text) => runWrite(() => opened.fs.writeText(path, text)),
+    writeBytes: (path, bytes) => runWrite(() => opened.fs.writeBytes(path, bytes)),
+    ...(opened.fs?.writeFiles
+      ? {
+          writeFiles: (files: readonly { path: string; bytes: Uint8Array }[]) =>
+            runWrite(() => opened.fs.writeFiles!(files))
+        }
+      : {}),
+    createFile: (path, text) => runWrite(() => opened.fs.createFile(path, text)),
+    createDirectory: path => runWrite(() => opened.fs.createDirectory(path)),
+    remove: path => runWrite(() => opened.fs.remove(path)),
+    rename: (from, to) => runWrite(() => opened.fs.rename(from, to)),
+    copy: (from, to) => runWrite(() => opened.fs.copy(from, to)),
+    exists: path => run(() => opened.fs.exists(path))
+  }
+  async function readCanonicalText(path: string): Promise<string | undefined> {
+    return run(() => documents.readResourceSource(path))
+  }
+  async function readText(path: string): Promise<string> {
+    const canonical = await readCanonicalText(path)
+    if (canonical !== undefined) return canonical
+    const disk = await fs.readText(path)
+    // A document may have been edited while the disk read was pending.
+    return (await readCanonicalText(path)) ?? disk
+  }
+  return Object.assign(operation, {
+    project: opened,
+    controller,
+    fs,
+    readCanonicalText,
+    readText
+  })
+}
+
+/** Operations of the open project, and what ends with it. */
+export function createProjectLifetime(
+  workspace: Pick<ProjectSelection, 'projectNow'>,
+  documents: ProjectDocuments & { subscribeActivation(listener: () => void): () => void }
+) {
+  return {
+    /**
+     * Starts an operation, or returns null without an open project. After an `await`, the operation
+     * tells whether the project is still open and `ownsRequest` still holds.
+     */
+    capture: (ownsRequest?: () => boolean) =>
+      captureProjectOperation(workspace.projectNow, documents, ownsRequest),
+    /** Calls `listener` when the project ends and when the next one starts. */
+    onEnd: documents.subscribeActivation
+  }
+}
+
+export type ProjectLifetime = ReturnType<typeof createProjectLifetime>
+export type ProjectOperation = NonNullable<ReturnType<typeof captureProjectOperation>>
+export type CaptureFileChangeNotifications = (
+  operation: ProjectOperation
+) => FileChangeNotifications
+export type FileChangeNotifications = {
+  (
+    path: string,
+    source: DraftSource | null,
+    options?: { emitAssetChange?: boolean; revision?: number; overlay?: boolean }
+  ): Promise<void>
+  batch?(
+    changes: readonly { path: string; source: string | null; revision?: number }[],
+    options?: { emitAssetChange?: boolean }
+  ): Promise<void>
+}

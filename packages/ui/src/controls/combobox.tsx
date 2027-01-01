@@ -9,7 +9,8 @@ import {
   createComboboxController,
   type ListFilter
 } from '@ui-sdk/solid/combobox'
-import { Icon, Spinner } from '../primitives'
+import { Icon } from '../icon'
+import { Spinner } from '../spinner'
 import { OverlayMountContext } from '../overlay-mount'
 import { placementSide, usePopupContainer } from '../overlays/placement'
 import { controlStyles as c } from '../controls.styles'

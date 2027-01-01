@@ -1,21 +1,16 @@
 import { editorServices } from './editorServices'
 import { vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
-import { useWorkspaceRecovery } from '~/project/useWorkspaceRecovery'
-import { createLifetime } from '~/runtime/owner'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
-import type { WorkspaceRecoveryStore } from '~/workbench/editor/workspaceRecovery'
+import { createIdeDocuments } from './workspace'
+import { useWorkspaceRecovery } from '~/workbench/recovery/useWorkspaceRecovery'
+import { createLifetime } from '~/shared/owner'
+import type { WorkspaceRecoveryStore } from '~/workbench/recovery/workspaceRecovery'
 import { createTestProjectWorkspace } from './projectWorkspace'
 import { memoryRecoveryStore } from './recoveryStore'
 import { savesText } from './savedFiles'
 
 /** A project on a disk in memory, its documents and their recovery. */
-export function recoveryFixture(
-  store?: WorkspaceRecoveryStore,
-  flushEditors?: () => Promise<void>,
-  initiallyEmpty = false
-) {
+export function recoveryFixture(store?: WorkspaceRecoveryStore, initiallyEmpty = false) {
   const scope = createLifetime()
   const disk = new Map<string, string | Uint8Array>([
     ['a.ts', 'const a = 1'],
@@ -48,7 +43,6 @@ export function recoveryFixture(
     initiallyEmpty ? null : initialProject
   )
   const documents = createIdeDocuments()
-  documents.tabHost.configureRegistry(editorCatalog())
   documents.resources.bindServices(
     editorServices({
       readText,
@@ -64,8 +58,7 @@ export function recoveryFixture(
       workspace: project,
       store: store ?? memory,
       publishBinary: vi.fn(),
-      report,
-      flushEditors
+      report
     })
   )!
   return {

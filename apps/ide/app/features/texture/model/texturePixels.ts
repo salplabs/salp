@@ -1,32 +1,19 @@
 import { makeImageData } from '@salplabs/asset-source/imageData'
 import { writeStripRegion, type StripRegion } from '@salplabs/editor-texture/sprite'
-import type { PixelRect } from '@salplabs/editor-texture'
-
-// A material view can be a frame behind, on another map or on a different
-// branch of history. Only the exact source buffer proves a partial upload safe.
-export const textureEdit = Symbol('textureEdit')
-export type EditedImage = ImageData & {
-  [textureEdit]?: { base: WeakRef<Uint8ClampedArray>; rect: PixelRect | null }
-}
-
 /** A freshly flattened strip. Studio relinquishes writes when it queues
  * the commit. The resource adopts the buffer once, then publishes a plain
  * state, so snapshots, transactions and later callers still clone normally. */
 export class StudioSnapshot {
   constructor(
-    readonly imageData: EditedImage,
-    readonly contentRevision: number,
-    base?: Uint8ClampedArray,
-    rect?: PixelRect | null
-  ) {
-    if (base && rect !== undefined) imageData[textureEdit] = { base: new WeakRef(base), rect }
-  }
+    readonly imageData: ImageData,
+    readonly contentRevision: number
+  ) {}
 }
 
 /** A revision owns just its changed pixels until a consumer asks for flat RGBA.
  * Flatten a whole burst into one allocation, without retaining its ancestors. */
 export class StudioDelta {
-  private image?: EditedImage
+  private image?: ImageData
   private submitted = false
 
   /** Only the first resource commit may adopt this revision. */
@@ -73,7 +60,7 @@ export class StudioDelta {
     return this.image
   }
 
-  get imageData(): EditedImage {
+  get imageData(): ImageData {
     if (this.image) return this.image
     const chain: StudioDelta[] = [this]
     let base = this.parent!

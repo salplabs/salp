@@ -1,8 +1,6 @@
-import { WORLD_CHUNK_AXIS } from '@salplabs/protocol'
-import { mapConcurrent } from '@salplabs/task-queue'
+import { readWorldColumns, worldVoxelData } from './worldColumns'
 import type {
   WorldBlockEditInput,
-  WorldBlockReadResult,
   WorldDimension,
   WorldPreviewSession
 } from '@salplabs/ide-runtime/protocol'
@@ -15,7 +13,6 @@ export type WorldDraftCell = {
 
 export type WorldDraft = { version: 1; worldPath: string; cells: WorldDraftCell[] }
 const MAX_DRAFT_CELLS = 1_000_000
-const CONCURRENT_COLUMN_READS = 8
 
 export function worldDraftCellKey(
   cell: Pick<WorldBlockEditInput, 'x' | 'y' | 'z'>,
@@ -37,16 +34,6 @@ function canonical(value: unknown): string {
     .join(',')}}`
 }
 
-export function worldVoxelData(read: WorldBlockReadResult, offset: number) {
-  const data = read.voxelData?.[offset]
-  const index = read.secondaryIndices?.[offset]
-  if (!index) return data
-  const secondaryBlock = read.palette[index]
-  if (!secondaryBlock) throw new Error('World read omitted a secondary block definition.')
-  if (secondaryBlock.name === 'minecraft:air' && !secondaryBlock.paletteNbt) return data
-  return { ...data, secondaryBlock }
-}
-
 export function sameWorldDraftCell(a: WorldBlockEditInput, b: WorldBlockEditInput): boolean {
   return (
     canonical(a.block) === canonical(b.block) &&
@@ -58,47 +45,24 @@ export function sameWorldDraftCell(a: WorldBlockEditInput, b: WorldBlockEditInpu
  * Read exact cells in bounded column boxes, including NBT attachments. Cells
  * of one column share their block objects; treat the result as immutable.
  */
-export async function readWorldDraftCells(
+async function readWorldDraftCells(
   session: WorldPreviewSession,
   cells: readonly WorldBlockEditInput[],
   dimension: WorldDimension
 ): Promise<Map<string, WorldBlockEditInput>> {
-  const columns = new Map<string, WorldBlockEditInput[]>()
-  for (const cell of cells) {
-    const key = `${Math.floor(cell.x / WORLD_CHUNK_AXIS)},${Math.floor(cell.z / WORLD_CHUNK_AXIS)}`
-    const column = columns.get(key) ?? []
-    column.push(cell)
-    columns.set(key, column)
-  }
   const result = new Map<string, WorldBlockEditInput>()
-  await mapConcurrent([...columns.values()], CONCURRENT_COLUMN_READS, async column => {
-    const min: [number, number, number] = [Infinity, Infinity, Infinity]
-    const max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
-    for (const cell of column) {
-      const point = [cell.x, cell.y, cell.z]
-      for (const i of [0, 1, 2] as const) {
-        min[i] = Math.min(min[i], point[i]!)
-        max[i] = Math.max(max[i], point[i]!)
-      }
-    }
-    const read = await session.readBlocks(min, max, dimension)
-    // The copies keep the result independent of the host's response.
-    const palette = read.palette.map(clone)
-    const sizeY = max[1] - min[1] + 1
-    const sizeZ = max[2] - min[2] + 1
-    for (const cell of column) {
-      const offset = ((cell.x - min[0]) * sizeY + cell.y - min[1]) * sizeZ + cell.z - min[2]
-      const block = palette[read.indices[offset] ?? -1]
-      if (!block) throw new Error('World recovery read omitted a block definition.')
-      const voxelData = worldVoxelData(read, offset)
-      result.set(worldDraftCellKey(cell, dimension), {
-        x: cell.x,
-        y: cell.y,
-        z: cell.z,
-        block,
-        voxelData: voxelData ? clone(voxelData) : {}
-      })
-    }
+  await readWorldColumns(session, cells, dimension, clone, (index, palette, read, offset) => {
+    const cell = cells[index]!
+    const block = palette[read.indices[offset] ?? -1]
+    if (!block) throw new Error('World recovery read omitted a block definition.')
+    const voxelData = worldVoxelData(read, offset)
+    result.set(worldDraftCellKey(cell, dimension), {
+      x: cell.x,
+      y: cell.y,
+      z: cell.z,
+      block,
+      voxelData: voxelData ? clone(voxelData) : {}
+    })
   })
   return result
 }
@@ -246,4 +210,32 @@ export function parseWorldDraft(value: unknown, worldPath: string): WorldDraft |
     seen.add(key)
   }
   return clone(draft)
+}
+
+export async function planWorldRecovery(opened: WorldPreviewSession, draft: WorldDraft) {
+  const groups = new Map<WorldDimension, WorldDraftCell[]>()
+  for (const cell of draft.cells) {
+    const cells = groups.get(cell.dimension) ?? []
+    cells.push(cell)
+    groups.set(cell.dimension, cells)
+  }
+  const replay = new Map<WorldDimension, WorldDraftCell[]>()
+  // Check the entire draft before staging any cell. Already-recovered
+  // values are accepted so replay remains safe after interrupted saves.
+  for (const [dimension, cells] of groups) {
+    const current = await readWorldDraftCells(
+      opened,
+      cells.map(cell => cell.before),
+      dimension
+    )
+    const changed: WorldDraftCell[] = []
+    for (const cell of cells) {
+      const existing = current.get(worldDraftCellKey(cell.before, dimension))!
+      if (sameWorldDraftCell(existing, cell.after)) continue
+      if (!sameWorldDraftCell(existing, cell.before)) return null
+      changed.push(cell)
+    }
+    replay.set(dimension, changed)
+  }
+  return replay
 }

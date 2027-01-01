@@ -10,13 +10,12 @@ pub mod index_queries;
 mod project_index;
 mod resources;
 mod schema_projection;
-pub use resources::{validate_bedrock_bundle, LightningResources};
+pub use resources::LightningResources;
 mod biome_tints;
 mod feature_catalog;
 mod feature_visual;
 mod jigsaw;
 pub mod jigsaw_assembly;
-mod lang;
 mod layers;
 mod lightning_cache;
 mod lightning_entry;
@@ -27,7 +26,7 @@ mod pack_spider;
 mod paged;
 mod reference_graph;
 mod sorted_names;
-pub use sorted_names::SortedNames;
+use sorted_names::SortedNames;
 mod script_query;
 mod translation_uses;
 mod unbuilt;
@@ -36,49 +35,45 @@ mod unused_files;
 mod world_blocks;
 
 pub use project_index::{
-    indexes_binary_contents, is_runtime_script, BedrockLanguageFile, BedrockProjectFile,
-    BedrockProjectIndex, BedrockScriptModule, BedrockTranslation, BedrockTranslationView,
-    DefinitionTargetPath, LensReferences, PathOccurrence, TypedSymbol,
+    indexes_binary_contents, is_runtime_script, BedrockProjectFile, BedrockProjectIndex,
+    DefinitionTargetPath, PathOccurrence, TypedSymbol,
 };
 mod project_index_session;
 pub use project_index_session::ProjectIndexSession;
 mod project_settings;
-pub use feature_catalog::{feature_catalog, FeatureCatalogEntry, FeatureCatalogVariant};
+use feature_catalog::feature_catalog;
+pub use feature_catalog::FeatureCatalogEntry;
 pub use feature_visual::{feature_visual, FeatureVisual};
 pub(crate) use jigsaw::is_vanilla_feature_identifier;
-pub use jigsaw::{
-    JigsawAnchorPoint, JigsawBlockEntityModifier, JigsawBlockState, JigsawDiagnosticSeverity,
-    JigsawDimensionalPadding, JigsawFeature, JigsawHeightmapProjection, JigsawIntProvider,
-    JigsawPackDiagnostic, JigsawPackIndex, JigsawPackIndexError, JigsawPoolAlias,
-    JigsawPoolElement, JigsawPoolElementKind, JigsawPositionPredicate, JigsawPredicate,
-    JigsawProcessor, JigsawProcessorList, JigsawProcessorRule, JigsawProjection, JigsawStartHeight,
-    JigsawStructureDefinition, JigsawStructureSet, JigsawStructureSetPlacement, JigsawTemplatePool,
-    JigsawWeightedAliasGroup, JigsawWeightedPool, JigsawWeightedStructure,
+pub use jigsaw::JigsawPackIndexError;
+use jigsaw::{
+    JigsawAnchorPoint, JigsawBlockEntityModifier, JigsawBlockState, JigsawFeature,
+    JigsawHeightmapProjection, JigsawIntProvider, JigsawPackDiagnostic, JigsawPackIndex,
+    JigsawPoolAlias, JigsawPoolElement, JigsawPoolElementKind, JigsawPositionPredicate,
+    JigsawPredicate, JigsawProcessor, JigsawProcessorList, JigsawProjection, JigsawStartHeight,
+    JigsawStructureDefinition, JigsawStructureSet, JigsawTemplatePool, JigsawWeightedAliasGroup,
+    JigsawWeightedPool,
 };
-pub use lang::{
-    parse as parse_lang, LangDocument, LangEntry, LangIssue, LangIssueKind, LangIssueSeverity,
-};
-pub use layers::{vanilla_prefix, AtlasIndex, Layers, PackLayer, TrackedQueries, VanillaLayer};
+pub use layers::{vanilla_prefix, Layers, PackLayer, VanillaLayer};
+use layers::{AtlasIndex, TrackedQueries};
 pub use lightning_cache::script_texts;
-pub use model_assets::{ModelAssetOwner, ModelAssets, ModelGeometryBinding};
+pub use model_assets::{ModelAssetOwner, ModelAssets};
+use pack_spider::PackSpiderGraph;
 pub use pack_spider::{
-    feature_group_for_path, feature_groups, feature_groups_with_graph, FeatureGroup,
-    FeatureGroupMember, FileId, LightningFileEntry, LightningStore, PackSpiderGraph,
+    feature_group_for_path, feature_groups, FeatureGroup, LightningFileEntry, LightningStore,
 };
 pub use project_settings::{bedrock_pack_roots, bedrock_project_settings};
-pub use reference_graph::{
-    file_references, FileReferences, ReferenceGraph, ReferenceLink, ReferenceSite,
+use reference_graph::ReferenceGraph;
+pub use reference_graph::{FileReferences, ReferenceLink, ReferenceSite};
+pub use salp_language_analysis::lang::{
+    parse as parse_lang, LangDocument, LangEntry, LangIssueKind, LangIssueSeverity,
 };
-pub use script_query::computed::{ScriptConstantUse, ScriptText, ScriptTextPart, ScriptTextUse};
+pub use script_query::computed::{ScriptText, ScriptTextPart, ScriptTextUse};
 pub use script_query::{
-    renamed_script_import, script_command_literals, script_format_literals, ScriptCommandLiteral,
-    ScriptLanguage,
+    renamed_script_import, script_command_literals, script_format_literals, ScriptLanguage,
 };
 pub use unused_files::UnusedFile;
-pub use world_blocks::{
-    WorldBlockDefinition, WorldBlockDiagnostic, WorldBlockError, WorldBlockLibrary,
-    WorldBlockSource, WorldBlockSources,
-};
+pub use world_blocks::{WorldBlockLibrary, WorldBlockSources};
 
 use salp_bedrock_catalog::{
     BedrockCatalog, BedrockProjectSettings, BedrockSchemaContext, BedrockSchemaError, PackRoots,

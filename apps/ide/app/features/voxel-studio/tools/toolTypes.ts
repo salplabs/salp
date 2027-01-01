@@ -1,16 +1,15 @@
-import type { Box, Cell, Face, StudioBlock, StudioEdit, StudioToolId } from '../engine/studioTypes'
+import type { Box, Cell, Face, StudioBlock, StudioEdit } from '../engine/studioTypes'
 import type { BrushShape, ShapeKind } from '../engine/shapes'
 import type { Ray, VoxelHit } from '../engine/voxelRaycast'
 
-export type PencilMode = 'place' | 'paint' | 'erase'
-type BrushMode = 'place' | 'paint' | 'erase'
+export type DrawMode = 'place' | 'paint' | 'erase'
 
 /** `auto` points directional blocks away from the surface they are placed on. */
 type PencilFacing = 'auto' | Face
 
 export type StudioToolOptions = {
-  pencil: { mode: PencilMode; facing: PencilFacing }
-  brush: { shape: BrushShape; radius: number; mode: BrushMode }
+  pencil: { mode: DrawMode; facing: PencilFacing }
+  brush: { shape: BrushShape; radius: number; mode: DrawMode }
   line: { thickness: number }
   shape: { kind: ShapeKind; hollow: boolean; thickness: number }
   fill: { connected: '3d' | '2d'; replaceAir: boolean }
@@ -76,7 +75,7 @@ export type ToolHost = {
   blockAt: (cell: Cell) => StudioBlock | null
   canEdit: (cell: Cell) => boolean
   /** Apply edits as one undoable operation. */
-  commit: (edits: StudioEdit[], label: string) => Promise<number>
+  commit: (edits: StudioEdit[], label: string, operation?: 'move' | 'place') => Promise<number>
   setPreview: (preview: ToolPreview | null) => void
   selection: () => Box | null
   setSelection: (box: Box | null) => void
@@ -91,7 +90,6 @@ export type ToolHost = {
 }
 
 export interface StudioTool {
-  readonly id: StudioToolId
   pointerDown?(pointer: ToolPointer): void
   pointerMove?(pointer: ToolPointer, dragging: boolean): void
   pointerUp?(pointer: ToolPointer): void

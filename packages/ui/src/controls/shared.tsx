@@ -1,6 +1,6 @@
 import { children, createContext, merge, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import type { Size } from '../primitives'
+import type { Size } from '../appearance'
 import { controlStyles as c } from '../controls.styles'
 
 export type ControlChrome = {

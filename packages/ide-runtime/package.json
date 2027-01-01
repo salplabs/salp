@@ -20,7 +20,6 @@
     "./lifecycle": "./src/pageLifecycle.ts",
     "./protocol": "./src/protocolEntry.ts",
     "./vanilla-resource": "./src/vanillaResource.ts",
-    "./service": "./src/serviceClient.ts",
     "./agent": "./src/nativeAgent.ts"
   },
   "scripts": {

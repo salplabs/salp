@@ -1,13 +1,7 @@
 import { Strings } from '@salplabs/columns'
 import { Edits, keyLength, type Lines } from './edits'
 import { write, type JsonEdit } from './jsonEdit'
-import {
-  childPointer,
-  escapePointerSegment,
-  lastPointerSegmentOf,
-  parentPointerOf,
-  uniqueKey
-} from './jsonPointer'
+import { childPointer, lastPointerSegmentOf, uniqueKey } from './jsonPointer'
 import { ARRAY, NONE, OBJECT, STRING, Tape } from './tape'
 
 /** A string with the lines of an editor's text. A line is told by where it starts. */
@@ -155,7 +149,7 @@ export function jsoncArrayLength(file: Jsonc, pointer: string): number {
 }
 
 /** Where a value is in the text. A member starts with its name, an item with its value. */
-export interface JsoncNodeLocation {
+interface JsoncNodeLocation {
   readonly start: number
   readonly end: number
   readonly valueStart: number
@@ -269,7 +263,7 @@ export function moveJsoncItem(
 
 /** The JSON pointer of a path. */
 export function pathPointer(path: readonly (string | number)[]): string {
-  return path.map(name => `/${escapePointerSegment(String(name))}`).join('')
+  return path.map(name => childPointer('', name)).join('')
 }
 
 /**
@@ -283,23 +277,9 @@ export function setJsoncPath(
 ): Jsonc {
   const target = pathPointer(path)
   if (value === undefined) return removeJsoncNode(file, target) ?? file
-  let next: Jsonc | null = null
-  if (hasJsoncValue(file, target)) next = replaceJsoncValue(file, target, value)
-  else {
-    let depth = path.length - 1
-    while (depth > 0 && !hasJsoncValue(file, pathPointer(path.slice(0, depth)))) {
-      const name = path[depth--]!
-      value = typeof name === 'number' ? [value] : { [name]: value }
-    }
-    const parent = parentPointerOf(pathPointer(path.slice(0, depth + 1)))
-    const name = path[depth]!
-    next =
-      jsoncValueKind(file, parent) === 'array'
-        ? typeof name === 'number'
-          ? appendJsoncArrayItem(file, parent, value)
-          : null
-        : appendJsoncObjectProperty(file, parent, String(name), value)
-  }
+  const next = file.change((tape, edits) =>
+    write(tape, edits, { kind: 'set', pointer: target, value }, path)
+  )
   if (next === null) throw new Error(`Could not write ${target}.`)
   return next
 }

@@ -1,16 +1,17 @@
-import { createSignal, onCleanup } from '@solidjs/signals'
+import { onCleanup } from '@solidjs/signals'
 import { AssetChangeBus, type AssetContent, type AssetKind } from '@salplabs/asset-source'
 import { discoverProjectFiles, parseJsonc, type OpenedProject } from '@salplabs/ide-runtime/browser'
 import { valueOf } from '@salplabs/json-source/tape'
-import { createAssetKindResolver } from '~/shared/preview/assetKinds'
-import { createDocumentFrames, draftChange } from '~/shared/preview/documentFrames'
+import { createAssetKindResolver } from '~/workbench/preview/assetKinds'
+import { createDocumentFrames, draftChange } from '~/workbench/preview/documentFrames'
 import type {
   CaptureFileChangeNotifications,
   ProjectLifetime,
   ProjectSelection
-} from '~/utils/projectOperation'
+} from '~/project/projectOperation'
+import { Cell } from '~/shared/cell'
 import type { IdeDocuments } from './useIdeDocuments'
-import type { useLanguageService } from '../language/useLanguageService'
+import type { useLanguageService } from '~/language/useLanguageService'
 
 export type ProjectFiles = ReturnType<typeof useProjectFiles>
 
@@ -108,34 +109,22 @@ export function useProjectFiles(options: {
     assetChanges.emit({ ...change, revision: ++assetRevision })
   }
 
-  let projectIndexVersion = 0
-  const [projectIndexRevision, setProjectIndexRevision] = createSignal(0)
-  let projectFilesCacheProject: OpenedProject | null = null
-  let projectFilesCacheRevision = -1
-  let projectFilesCachePromise: Promise<string[]> | null = null
+  const revision = new Cell(0)
+  let listing: { project: OpenedProject; files: Promise<string[]> } | undefined
 
   function markProjectIndexDirty() {
-    setProjectIndexRevision(++projectIndexVersion)
-    projectFilesCacheProject = null
-    projectFilesCacheRevision = -1
-    projectFilesCachePromise = null
+    listing = undefined
+    revision.set(revision.now + 1)
   }
 
   function list(opened: OpenedProject): Promise<string[]> {
-    if (
-      projectFilesCacheProject === opened &&
-      projectFilesCacheRevision === projectIndexVersion &&
-      projectFilesCachePromise
-    ) {
-      return projectFilesCachePromise
-    }
-    projectFilesCacheProject = opened
-    projectFilesCacheRevision = projectIndexVersion
-    projectFilesCachePromise = discoverProjectFiles(opened).catch(error => {
-      if (projectFilesCacheProject === opened) projectFilesCachePromise = null
+    if (listing?.project === opened) return listing.files
+    const files = discoverProjectFiles(opened).catch(error => {
+      if (listing?.files === files) listing = undefined
       throw error
     })
-    return projectFilesCachePromise
+    listing = { project: opened, files }
+    return files
   }
 
   const publisher = {
@@ -150,9 +139,9 @@ export function useProjectFiles(options: {
     publisher,
     assetChanges,
     /** Changes when files were added, moved or removed. */
-    revision: projectIndexRevision,
+    revision: () => revision.value,
     /** The same number at once, for commands. */
-    revisionNow: () => projectIndexVersion,
+    revisionNow: () => revision.now,
     /** Lists the files of `opened`, which the host reads only after changes. */
     list,
     /** The files of the project on screen. */

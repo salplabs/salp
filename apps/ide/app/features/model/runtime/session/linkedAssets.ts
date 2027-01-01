@@ -1,5 +1,5 @@
 import { createSignal, untrack } from '@solidjs/signals'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { modelPreviewSeedKindForPath } from '../../modelKinds'
 import { resolvePreviewAssetsFromCache } from '../../previewAssets'

@@ -1,8 +1,8 @@
 import { createSignal, flush } from '@solidjs/signals'
 import { traceParticleEffect } from '@salplabs/particle-renderer'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { createLifetime } from '~/runtime/owner'
-import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
+import { createLifetime } from '~/shared/owner'
+import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
 import { createParticleParts } from './runtime/particleParts'
 import { copyParticlePreviewSettings, DEFAULT_PARTICLE_PREVIEW_SETTINGS } from './types'
 

@@ -8,4 +8,4 @@ export {
   PARTICLE_PREVIEW_SETTINGS_VERSION,
   DEFAULT_PARTICLE_PREVIEW_SETTINGS
 } from '@salplabs/editor-particle'
-export type { ParticlePreviewContext } from '~/shared/preview/previewContext'
+export type { ParticlePreviewContext } from '~/workbench/preview/previewContext'

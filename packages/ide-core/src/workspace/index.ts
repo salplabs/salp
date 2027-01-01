@@ -1,10 +1,7 @@
 export {
   WorkspaceController,
   WorkspaceSources,
-  type WorkspaceControllerPorts,
-  type WorkspaceDocument,
   type WorkspacePlanProgress,
-  type WorkspaceOperation,
   type WorkspaceProjectIdentity
 } from './workspaceController'
 

@@ -1,23 +1,12 @@
-import {
-  createMemo,
-  createSignal,
-  Errored,
-  For,
-  Loading,
-  Match,
-  onSettled,
-  Show,
-  Switch,
-  untrack
-} from 'solid-js'
+import { JigsawLegend, JigsawOverlay } from './jigsaw/JigsawOverlay'
+import { StudioWelcome } from './StudioWelcome'
+import { createMemo, Errored, Loading, Match, onSettled, Show, Switch, untrack } from 'solid-js'
 import {
   Alert,
   Badge,
   Button,
   EditorPanelHost,
   Empty,
-  Icon,
-  Kbd,
   LoadingState,
   PanelIdentity,
   Select,
@@ -30,12 +19,13 @@ import {
   classes
 } from '@salplabs/ui'
 import { readableName } from '@salplabs/json-source'
-import { STUDIO_TOOLS } from '../../voxel-studio/studioToolList'
-import { boxSize, type StudioToolId } from '../../voxel-studio/engine/studioTypes'
+import {
+  STUDIO_TOOLS,
+  needsEditableSource,
+  isStudioTool
+} from '~/features/voxel-studio/studioToolList'
 import type { StructureResource } from '../structureResource'
-import { CONNECTOR_COLORS } from '../jigsaw/jigsawScene'
-import { cssColor, type JigsawSelection } from '../jigsaw/jigsawModel'
-import { StudioOpening } from '../../studio/ui/StudioOpening'
+import { StudioOpening } from '~/workbench/studio/ui/StudioOpening'
 import { useSpatialRuntime, type SpatialRuntime } from './useSpatialRuntime'
 import type { SpatialPaneModel } from './contracts'
 import { BlockBrowser } from './BlockBrowser'
@@ -47,9 +37,8 @@ import { StudioHotbar } from './StudioHotbar'
 import { StudioNavigation } from './StudioNavigation'
 import { StudioStatus } from './StudioStatus'
 import { JigsawControls } from './jigsaw/JigsawControls'
-import type { JigsawRuntime } from './jigsaw/createJigsawRuntime'
-import { lacksVanillaPacks, vanillaPacks } from '../../../shared/vanillaPacks'
-import { MissingAssetsNotice } from '../../../../solid/vanillaPacks/MissingAssetsNotice'
+import { lacksVanillaPacks, vanillaPacks } from '~/vanillaPacks'
+import { MissingAssetsNotice } from '~/vanillaPacks/ui/MissingAssetsNotice'
 import {
   JigsawInspectorActions,
   JigsawInspectorPanel,
@@ -171,7 +160,7 @@ function StudioBlocks(props: { runtime: SpatialRuntime }) {
       recent={s.persisted.recent}
       active={s.activeBlock()}
       icons={s.icons}
-      iconRevision={r.iconRevision()}
+      iconRevision={s.iconRevision()}
       usedLabel={r.kind === 'world' ? 'Nearby' : 'In this structure'}
       onChoose={block => {
         s.chooseBlock(block)
@@ -190,7 +179,7 @@ function InspectorTitle(props: { runtime: SpatialRuntime }) {
       : undefined
   return (
     <Show
-      when={r.studio.persisted.selection}
+      when={r.studio.selectionSize()}
       fallback={
         <PanelIdentity
           icon={r.kind === 'world' ? 'globe' : 'box'}
@@ -211,11 +200,11 @@ function InspectorTitle(props: { runtime: SpatialRuntime }) {
         />
       }
     >
-      {box => (
+      {dimensions => (
         <PanelIdentity
           icon="box-select"
           title="Selection"
-          subtitle={`${boxSize(box()).x} × ${boxSize(box()).y} × ${boxSize(box()).z} · ${(boxSize(box()).x * boxSize(box()).y * boxSize(box()).z).toLocaleString()} blocks`}
+          subtitle={`${dimensions().x} × ${dimensions().y} × ${dimensions().z} · ${(dimensions().x * dimensions().y * dimensions().z).toLocaleString()} blocks`}
         />
       )}
     </Show>
@@ -224,7 +213,7 @@ function InspectorTitle(props: { runtime: SpatialRuntime }) {
 function SelectionActions(props: { runtime: SpatialRuntime }) {
   const s = props.runtime.studio
   return (
-    <Show when={s.persisted.selection}>
+    <Show when={s.selectedRegion()}>
       <ToolbarButton
         label="Frame selection"
         icon="focus"
@@ -244,7 +233,7 @@ function StudioInspector(props: { runtime: SpatialRuntime }) {
   return (
     <div class="min-h-0 flex-1 overflow-y-auto">
       <Show
-        when={props.runtime.studio.persisted.selection}
+        when={props.runtime.studio.selectedRegion()}
         fallback={<SpatialDetails runtime={props.runtime} />}
       >
         <SelectionPanel runtime={props.runtime} />
@@ -290,9 +279,9 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
         }}
         class={classes(
           'absolute inset-0 block size-full touch-none select-none',
-          s.gesture() === 'look'
+          s.camera.gesture() === 'look'
             ? 'cursor-none'
-            : s.gesture()
+            : s.camera.gesture()
               ? 'cursor-grabbing'
               : s.placement()
                 ? 'cursor-copy'
@@ -303,7 +292,8 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
       />
       {/* Same layout as every studio: camera bar and gizmo on top, tools and their options on the rail. */}
       <StudioNavigation
-        runtime={r}
+        camera={s.camera}
+        frameSelection={s.frameSelection}
         context={r.isJigsaw ? undefined : <StudioContext runtime={r} />}
       />
       <Show when={!r.isJigsaw}>
@@ -314,10 +304,12 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
             label: tool.label,
             icon: tool.icon.replace(/^i-lucide-/, ''),
             shortcut: tool.key,
-            disabled: !s.editable() && tool.id !== 'select' && tool.id !== 'pick'
+            disabled: !s.editable() && needsEditableSource(tool.id)
           }))}
           value={s.persisted.tool}
-          onValueChange={id => s.setTool(id as StudioToolId)}
+          onValueChange={id => {
+            if (isStudioTool(id)) s.setTool(id)
+          }}
         >
           <StudioToolOptions runtime={r} />
         </ViewportToolRail>
@@ -416,7 +408,7 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
         </div>
       </Show>
       <Show when={r.jigsaw}>
-        <JigsawOverlay runtime={r} />
+        {jigsaw => <JigsawOverlay runtime={jigsaw()} source={r.source} openPath={r.openPath} />}
       </Show>
     </div>
   )
@@ -457,208 +449,5 @@ function StudioContext(props: { runtime: SpatialRuntime }) {
         />
       </Show>
     </>
-  )
-}
-type NextStep = {
-  tone?: 'info' | 'warning'
-  title: string
-  description: string
-  action: string
-  run(): void
-}
-function JigsawOverlay(props: { runtime: SpatialRuntime }) {
-  const r = props.runtime,
-    j = r.jigsaw!
-  const inspect = (selection: JigsawSelection) => {
-    j.editor.select(selection)
-    j.reveal()
-  }
-  /** Why nothing is shown yet, told as the next thing to do. */
-  const nextStep = createMemo<NextStep | null>(() => {
-    const e = j.editor
-    const error = e.assembly()?.error
-    const buildPiece = (path: string): NextStep => ({
-      title: 'The first piece is empty',
-      description: 'Build it, and put a jigsaw block wherever another piece should attach.',
-      action: 'Edit blocks',
-      run: () => r.openPath(path)
-    })
-    if (!error) {
-      const [only, more] = e.pieces()
-      void r.source.revision()
-      return only &&
-        !more &&
-        !r.source.loading() &&
-        r.source.usedBlocks().every(block => block.name.endsWith(':air'))
-        ? buildPiece(only.path)
-        : null
-    }
-    const model = e.model(),
-      structure = e.structure(),
-      set = e.structureSet()
-    if (e.undefinedKind())
-      return {
-        title: e.undefinedKind() === 'set' ? 'An empty structure set' : 'An empty jigsaw structure',
-        description: 'Answer a few questions to set it up.',
-        action: 'Set up',
-        run: j.reveal
-      }
-    if (set && !structure)
-      return {
-        title: 'Nothing to generate yet',
-        description: 'Add a jigsaw structure to this set.',
-        action: 'Add a structure',
-        run: () => inspect({ kind: 'set', path: set.path })
-      }
-    const start = structure?.startPool
-    const pool = start ? model?.pools.get(start) : undefined
-    if (structure && !model?.resolvePoolIdentifiers(start ?? '').some(id => model.pools.has(id)))
-      return {
-        title: 'No start pool yet',
-        description: 'The first piece is drawn from the start pool.',
-        action: 'Choose a pool',
-        run: () => inspect({ kind: 'structure', path: structure.path })
-      }
-    if (pool && !pool.elements.length)
-      return {
-        title: 'Add the first piece',
-        description: 'Every copy of the structure starts with a piece from this pool.',
-        action: 'Add a piece',
-        run: () => inspect({ kind: 'pool', identifier: pool.identifier })
-      }
-    const blank = pool?.elements.find(element => element.structurePath)?.structurePath
-    if (blank && /no renderable blocks/i.test(error)) return buildPiece(blank)
-    return {
-      tone: 'warning',
-      title: 'Nothing to assemble yet',
-      description: error,
-      action: 'Show problems',
-      run: () => j.showProblems(true)
-    }
-  })
-  return (
-    <>
-      <Show when={nextStep()}>
-        {step => (
-          <div class="pointer-events-auto absolute left-1/2 top-1/3 z-20 w-[min(26rem,calc(100%-2rem))] -translate-x-1/2">
-            <Alert
-              tone={step().tone ?? 'info'}
-              icon="puzzle"
-              title={step().title}
-              description={step().description}
-              actions={
-                <Button size="xs" variant="soft" onClick={step().run}>
-                  {step().action}
-                </Button>
-              }
-            />
-          </div>
-        )}
-      </Show>
-    </>
-  )
-}
-
-/**
- * What the connector colors mean, or the part under the pointer; stacked over
- * the controls. The pointer passes through, so covering a piece never ends its hover.
- */
-function JigsawLegend(props: { runtime: JigsawRuntime }) {
-  const j = props.runtime
-  return (
-    <Show
-      when={j.hoverInfo()}
-      fallback={
-        <Show when={j.view.connectors && j.editor.connectors().length}>
-          <div class="pointer-events-none! max-w-full">
-            <ViewportNotice class="pointer-events-none!">
-              <span class="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                <For each={Object.entries(CONNECTOR_COLORS)}>
-                  {entry => (
-                    <span class="flex items-center gap-1">
-                      <span class="size-2 rounded-sm" style={{ background: cssColor(entry[1]) }} />
-                      {entry[0] === 'unused' ? 'receiver' : entry[0]}
-                    </span>
-                  )}
-                </For>
-                <span class="text-[var(--salp-text-muted)]">
-                  Double-click a piece to edit its blocks
-                </span>
-              </span>
-            </ViewportNotice>
-          </div>
-        </Show>
-      }
-    >
-      {info => (
-        <div class="pointer-events-none! max-w-xs">
-          <ViewportNotice class="pointer-events-none!">
-            <p class="flex items-center gap-1.5 font-medium text-[var(--salp-text-highlighted)]">
-              <span
-                class="size-2.5 shrink-0 rounded-sm"
-                style={{ background: cssColor(info().color) }}
-              />
-              <span class="truncate">{info().title}</span>
-            </p>
-            <p class="text-[var(--salp-text-muted)]">{info().detail}</p>
-          </ViewportNotice>
-        </div>
-      )}
-    </Show>
-  )
-}
-
-const WELCOME_KEY = 'salp.voxelStudio.welcomeDismissed'
-function readWelcome() {
-  try {
-    return window.localStorage.getItem(WELCOME_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-/** First-run controls for building; dismissal is a per-browser convenience. */
-function StudioWelcome() {
-  const [dismissed, setDismissed] = createSignal(readWelcome())
-  const dismiss = () => {
-    setDismissed(true)
-    try {
-      window.localStorage.setItem(WELCOME_KEY, '1')
-    } catch {
-      // Storage may be unavailable; the card simply returns next time.
-    }
-  }
-  const rows: Array<[string[], string]> = [
-    [['Click'], 'place blocks with the Pencil'],
-    [['Right click'], 'remove a block'],
-    [['Right drag'], 'look around'],
-    [['W', 'A', 'S', 'D'], 'fly'],
-    [['1–9'], 'choose a hotbar block'],
-    [['?'], 'all shortcuts']
-  ]
-  return (
-    <Show when={!dismissed()}>
-      <section
-        aria-label="Start building"
-        class="pointer-events-auto absolute right-3 top-32 z-30 w-64 rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface-elevated)]/97 p-3 text-xs shadow-xl"
-      >
-        <div class="mb-2 flex items-center gap-2">
-          <Icon name="hammer" size="sm" class="text-[var(--salp-accent)]" />
-          <h3 class="flex-1 font-semibold text-[var(--salp-text-highlighted)]">Start building</h3>
-          <ToolbarButton label="Dismiss" icon="x" size="xs" onClick={dismiss} />
-        </div>
-        <ul class="space-y-1.5 text-[var(--salp-text)]">
-          <For each={rows}>
-            {row => (
-              <li class="flex items-center gap-2">
-                <span class="flex shrink-0 gap-0.5">
-                  <For each={row[0]}>{key => <Kbd size="xs">{key}</Kbd>}</For>
-                </span>
-                <span class="text-[var(--salp-text-muted)]">{row[1]}</span>
-              </li>
-            )}
-          </For>
-        </ul>
-      </section>
-    </Show>
   )
 }

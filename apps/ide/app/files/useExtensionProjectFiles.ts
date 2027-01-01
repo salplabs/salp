@@ -1,7 +1,7 @@
 import { FileChangedError, sameAuthoredBytes } from '@salplabs/ide-core/workspace'
 import type { ProjectFileHost, ProjectFileOpenOptions } from '@salplabs/ide-extension-api'
-import { unsavedDocumentPaths } from '~/utils/projectFiles'
-import type { VanillaImportOptions } from './useVanillaImport'
+import { unsavedDocumentPaths } from './projectFiles'
+import type { VanillaImportOptions } from '~/vanillaPacks/useVanillaImport'
 
 const normalize = (path: string) => {
   const normalized = path.replaceAll('\\', '/').replace(/^\.?\//, '')
@@ -42,7 +42,7 @@ export function useExtensionProjectFiles(
     async write(files, signal) {
       if (!files.length) return
       const owner = operation(signal)
-      const { createFilePlan } = await import('~/utils/filePlan')
+      const { createFilePlan } = await import('./filePlan')
       const capture = createFilePlan(owner, options.documents, options)
       const encoder = new TextEncoder()
       const writes = files.map(file => {
@@ -68,7 +68,7 @@ export function useExtensionProjectFiles(
       path = normalize(path)
       const owner = operation(signal)
       assertSaved([path])
-      const { createFilePlan } = await import('~/utils/filePlan')
+      const { createFilePlan } = await import('./filePlan')
       const plan = createFilePlan(owner, options.documents, options)
       const current = await plan.readText(path)
       assertSaved([path])

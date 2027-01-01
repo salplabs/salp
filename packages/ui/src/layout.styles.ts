@@ -3,8 +3,6 @@ export const TOOLBAR =
   'salp-toolbar flex min-h-8 flex-none items-center gap-1.5 p-0 data-[orientation=vertical]:flex-col data-[orientation=vertical]:items-stretch'
 export const SIDEBAR =
   'salp-sidebar flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--salp-surface)]'
-export const WORKBENCH =
-  'salp-workbench flex h-full min-h-0 min-w-0 flex-col overflow-hidden text-[var(--salp-text)]'
 export const PANEL =
   'salp-panel flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--salp-surface)]'
 export const PANEL_HEADER =
@@ -15,13 +13,6 @@ export const PANEL_DESCRIPTION =
   'salp-panel-description truncate text-xs text-[var(--salp-text-muted)]'
 export const PANEL_FOOTER =
   'salp-panel-footer flex-none border-t border-[var(--salp-divider-color,var(--salp-border))] p-3'
-export const SCROLL_AREA =
-  'salp-scroll-area min-h-0 min-w-0 overscroll-contain outline-none [scrollbar-width:thin] [scrollbar-color:var(--salp-border-accented)_transparent] focus-visible:bg-[color-mix(in_srgb,var(--salp-state-focus)_30%,var(--salp-surface))] focus-visible:shadow-[inset_0_2px_0_var(--salp-state-focus)]'
-export const SCROLL_ORIENTATION = {
-  vertical: 'overflow-x-hidden overflow-y-auto',
-  horizontal: 'overflow-x-auto overflow-y-hidden',
-  both: 'overflow-auto'
-} as const
 export const DIVIDER =
   'salp-divider group/divider relative flex flex-none items-center text-[var(--salp-text-dimmed)]'
 export const DIVIDER_ORIENTATION = {

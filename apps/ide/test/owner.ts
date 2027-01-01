@@ -1,4 +1,4 @@
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { setImmediate } from 'node:timers'
 import { flush } from 'solid-js'
 

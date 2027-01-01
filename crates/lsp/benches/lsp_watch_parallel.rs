@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use camino::Utf8PathBuf;
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
-use salp_analysis::{classify_workspace_path, file_uri};
+use salp_analysis::{file_uri, WorkspaceInput};
 use salp_fs::NativeFs;
 use salp_lsp::load_watched_file_batch;
 use salp_workspace::{SourceExclusions, WorkspaceSources};
@@ -51,7 +51,7 @@ fn setup_batch(
     NativeFs,
     Arc<WorkspaceSources>,
     SourceExclusions,
-    Vec<(Utf8PathBuf, Option<u64>, salp_analysis::WorkspacePathKind)>,
+    Vec<(Utf8PathBuf, Option<u64>, WorkspaceInput)>,
 ) {
     let fixture = Fixture::new(&file_count.to_string());
     fixture.write(
@@ -68,7 +68,7 @@ fn setup_batch(
             ),
         );
         let path = Utf8PathBuf::from(relative);
-        let kind = classify_workspace_path(&path);
+        let kind = WorkspaceInput::builtin(&path);
         planned.push((path, Some(2), kind));
     }
     let fs = NativeFs::new(&fixture.0);

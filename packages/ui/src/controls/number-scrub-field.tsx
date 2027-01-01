@@ -1,13 +1,13 @@
 import { children, createSignal, onSettled, Show, untrack, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 import { Field } from './field'
 import { FieldContext } from './shared'
 import { scrubPrecision, startNumberScrub } from './number-scrub'
 import { evaluateNumberExpression, formatStudioNumber } from './number-expression'
 import { classes } from '../classes'
 
-export type NumberScrubFieldProps = {
+type NumberScrubFieldProps = {
   /** Accessible name, for example `Origin X`; a visible `label` names the field instead. */
   ariaLabel?: string
   /** Visible label above the field. */

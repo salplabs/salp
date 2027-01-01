@@ -5,14 +5,14 @@ import {
   FileInputTrigger,
   formatFileSize
 } from '@ui-sdk/solid/file-input'
-import { ButtonFrame, type ButtonProps } from './primitives'
+import { ButtonFrame, type ButtonProps } from './button'
 
 /** The file sizes FilePicker reports, e.g. in its too-large message. */
 export { formatFileSize }
 
-export type FilePickerRejection = 'file-type' | 'file-too-large' | 'file-too-small' | (string & {})
+type FilePickerRejection = 'file-type' | 'file-too-large' | 'file-too-small' | (string & {})
 
-export type FilePickerProps = Pick<
+type FilePickerProps = Pick<
   ButtonProps,
   'variant' | 'tone' | 'size' | 'icon' | 'loading' | 'block' | 'class'
 > & {
@@ -32,7 +32,7 @@ export type FilePickerProps = Pick<
 }
 
 /** A sentence for the first reason a file was refused. */
-export function filePickerMessage(
+function filePickerMessage(
   file: File,
   reasons: readonly FilePickerRejection[],
   options: { accept?: readonly string[]; maxSize?: number } = {}

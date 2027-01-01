@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { FeatureBaseRef } from '~/shared/featurePlanning'
+import type { FeatureBaseRef } from '~/project/featurePlanning'
 import { createFeaturePinStore, PIN_LIMIT } from './featurePins'
 
 const pin = (path: string, extra: Partial<FeatureBaseRef> = {}): FeatureBaseRef => ({

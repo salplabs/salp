@@ -3,22 +3,41 @@ use super::*;
 use salp_fs::FileId;
 use std::borrow::Cow;
 
+pub(super) enum Reload {
+    Full,
+    Retry(BTreeSet<PathKey>),
+    Ready(Loaded),
+}
+
+pub(super) enum Loaded {
+    Unchanged,
+    Modules {
+        dirty: BTreeSet<FileId>,
+        changed: BTreeMap<PathKey, Option<FileId>>,
+        warnings: Vec<String>,
+        refresh_count: usize,
+    },
+}
+
+pub(super) struct RebuildPlan<'a> {
+    sources: BTreeSet<PathKey>,
+    script_changed: Vec<Utf8PathBuf>,
+    reads: salp_pipeline::TransformerReads<'a>,
+    pipeline_key: Option<String>,
+    deleted_backups: Vec<PathKey>,
+}
+
 impl BuildHost {
-    pub(super) async fn rebuild_inner(
-        &mut self,
+    /// A full build is required when the previous graph no longer describes
+    /// the loaders or the destinations of the packs.
+    pub(super) async fn plan_rebuild<'a>(
+        &self,
         changed: &[Utf8PathBuf],
-        pipeline: &dyn BuildPipeline,
-        txn: &mut RebuildTransaction,
-        publication: Publication,
-    ) -> Result<RebuildResult, BuildError> {
-        let schedule_started = Instant::now();
-        let restricted_program = salp_bundler::RestrictedScriptProgram::default();
-        let prev_ownership_rev = self.record.inputs().script_ownership_revision();
-        let prev_ownership = self.record.inputs().script_ownership_snapshot();
-        let affected_entries = self.record.inputs().script_affected_entries(changed);
-        let mut expanded = affected_entries.clone();
-        // Excludes `affected_entries` and `dependents`, so that script graphs
-        // only inspect files with changed contents.
+        pipeline: &'a dyn BuildPipeline,
+        additional: &BTreeSet<PathKey>,
+    ) -> Result<Option<RebuildPlan<'a>>, BuildError> {
+        let mut sources = self.record.inputs().script_affected_entries(changed);
+        // Script graphs only inspect files with changed contents.
         let mut script_changed: Vec<Utf8PathBuf> = Vec::with_capacity(changed.len());
         for path in changed {
             if self.is_pack_path(path)
@@ -31,7 +50,7 @@ impl BuildHost {
                 || self.graph.imported_by(path).next().is_some()
             {
                 script_changed.push(path.clone());
-                expanded.insert(path.into());
+                sources.insert(path.into());
             }
         }
         // A direct notification bypasses the walker. A link can also have
@@ -49,67 +68,32 @@ impl BuildHost {
                 .await;
         if !aliases.is_empty() {
             if aliases.iter().any(|path| self.graph.get(path).is_some()) {
-                let stats = self.full_rebuild(pipeline, publication, None).await?;
-                return Ok(RebuildResult {
-                    stats,
-                    delta: RebuildGraphDelta::default(),
-                });
+                return Ok(None);
             }
             for path in &aliases {
-                expanded.remove(path);
+                sources.remove(path);
             }
             script_changed.retain(|path| !aliases.contains_path(path));
         }
-        // Positive imports include script sources, npm metadata and manifests.
-        // Reload script and generator owners rather than merely marking their old loaded payload dirty.
-        let dependents: Vec<_> = expanded
-            .iter()
-            .flat_map(|path| self.graph.imported_by(path))
-            .filter_map(|path| {
-                let node = self.graph.get(&path)?;
-                if !matches!(node.loader.as_str(), "generator" | "script") {
-                    return None;
-                }
-                // A generated one has no source to reload; its generator emits
-                // it again, and it then runs with the new import.
-                Some(node.generated_by.as_deref().map_or(path, PathKey::from))
-            })
-            .collect();
-        expanded.extend(dependents);
-        let mut changed = expanded;
         pipeline
             .registry()
             .set_profile_enabled(self.options.profile);
-        let pipeline_key = pipeline.registry().cache_key().to_owned();
+        let pipeline_key = pipeline.registry().cache_key();
         let pipeline_changed = pipeline_key != self.pipeline_key;
         if pipeline_changed {
-            let plugin_paths = self
-                .graph
-                .iter()
-                .filter(|(_, node)| {
-                    node.finalized_by.is_none()
-                        && ((!is_builtin_loader(&node.loader, pipeline.registry())
-                            && node.loader != "passthrough")
-                            || node.transformers.iter().any(|transformer| {
-                                !is_builtin_transformer(&transformer.name, pipeline.registry())
-                            }))
-                })
-                .map(|(path, _)| PathKey::from(path))
-                .collect::<Vec<_>>();
-            changed.extend(plugin_paths);
-        }
-        if changed.is_empty() && !pipeline_changed {
-            return Ok(RebuildResult {
-                stats: BuildStats {
-                    files_discovered: self.graph.len(),
-                    input_revision: self.record.inputs().revision(),
-                    ..Default::default()
-                },
-                delta: RebuildGraphDelta {
-                    incremental: true,
-                    ..Default::default()
-                },
-            });
+            sources.extend(
+                self.graph
+                    .iter()
+                    .filter(|(_, node)| {
+                        node.finalized_by.is_none()
+                            && ((!is_builtin_loader(&node.loader, pipeline.registry())
+                                && node.loader != "passthrough")
+                                || node.transformers.iter().any(|transformer| {
+                                    !is_builtin_transformer(&transformer.name, pipeline.registry())
+                                }))
+                    })
+                    .map(|(path, _)| PathKey::from(path)),
+            );
         }
         // An extension can change which files its loaders read.
         let reassigned = pipeline_changed && {
@@ -119,61 +103,147 @@ impl BuildHost {
                 .map(|loader| &loader.config)
                 .eq(self.loaders.iter().map(|loader| &loader.config))
         };
-        if reassigned || pipeline_changed && pipeline.registry().has_project_global_hooks() {
-            let stats = self.full_rebuild(pipeline, publication, None).await?;
-            return Ok(RebuildResult {
-                stats,
-                delta: RebuildGraphDelta::default(),
-            });
-        }
-        if pipeline_changed {
-            txn.replace_pipeline_key(&mut self.pipeline_key, pipeline_key.clone());
-        }
-        // A manifest can redirect every artifact in its pack, including
-        // unchanged files that an incremental emit would leave behind.
-        if script_changed
-            .iter()
-            .any(|path| self.targets.reads_manifest(&self.config, path))
-            || self.requires_full_rebuild(&changed, pipeline)
+        // A manifest can redirect unchanged outputs too.
+        if reassigned
+            || pipeline_changed && pipeline.registry().has_project_global_hooks()
+            || script_changed
+                .iter()
+                .any(|path| self.targets.reads_manifest(&self.config, path))
         {
-            let stats = self.full_rebuild(pipeline, publication, None).await?;
-            return Ok(RebuildResult {
-                stats,
-                delta: RebuildGraphDelta::default(),
-            });
+            return Ok(None);
         }
-        self.expand_virtual_cowriters(&mut changed);
+        let mut deleted_backups = Vec::new();
+        for path in &script_changed {
+            if self
+                .graph
+                .get(path)
+                .is_some_and(|node| node.generated_by.is_some())
+            {
+                if self.record.inputs().view.content(path).is_some() {
+                    return Ok(None);
+                }
+                if self.generated.backups.contains_path(path) {
+                    deleted_backups.push(PathKey::from(path));
+                }
+            }
+        }
         let reads = pipeline.registry().prepare_reads(self.pack_files());
-        self.reload_reading_users(&mut changed, &reads, pipeline);
+        self.reload_reading_users(&mut sources, &reads, pipeline);
+        sources.extend(additional.iter().cloned());
+        let Some(sources) = self.rebuild_sources(sources) else {
+            return Ok(None);
+        };
+        if self.requires_full_rebuild(&sources, pipeline) {
+            return Ok(None);
+        }
+        Ok(Some(RebuildPlan {
+            sources,
+            script_changed,
+            reads,
+            deleted_backups,
+            pipeline_key: pipeline_changed.then(|| pipeline_key.to_owned()),
+        }))
+    }
+
+    /// Every reason to reload a module enters the same worklist. Generated
+    /// modules are recreated by their root. A shared output needs all writers
+    /// in source order, even those hidden by the last write.
+    fn rebuild_sources(&self, seeds: BTreeSet<PathKey>) -> Option<BTreeSet<PathKey>> {
+        let graph = &self.graph;
+        let mut visited = BTreeSet::new();
+        let mut sources = BTreeSet::new();
+        let mut pending = seeds.into_iter().collect::<Vec<_>>();
+        while let Some(path) = pending.pop() {
+            if !visited.insert(path.clone()) {
+                continue;
+            }
+            let root = graph
+                .get(&path)
+                .and_then(|node| node.generated_by.as_deref());
+            let id = graph.file_id(&path);
+            // A generated file covers a source here, or a deleted generator
+            // whose files still exist. Only a full build loads both.
+            if root.is_some()
+                && (self.record.inputs().view.content(&path).is_some()
+                    || id.is_some_and(|id| graph.written_by(id).next().is_some()))
+            {
+                return None;
+            }
+            if let Some(id) = id {
+                for reader in graph.importers_of(id) {
+                    if graph
+                        .node_at(reader)
+                        .is_some_and(|node| node.loader_reads(&path))
+                    {
+                        pending.push(graph.key_of(reader));
+                    }
+                }
+                for output in graph.written_by(id) {
+                    for writer in graph.writers_of(output) {
+                        if writer != id && !visited.contains_path(graph.path_of(writer)) {
+                            pending.push(graph.key_of(writer));
+                        }
+                    }
+                }
+            }
+            match root {
+                Some(root) => pending.push(PathKey::from(root)),
+                None => {
+                    sources.insert(path);
+                }
+            }
+        }
+        Some(sources)
+    }
+
+    pub(super) async fn load_rebuild(
+        &mut self,
+        plan: RebuildPlan<'_>,
+        pipeline: &dyn BuildPipeline,
+        txn: &mut RebuildTransaction,
+    ) -> Result<Reload, BuildError> {
+        let RebuildPlan {
+            sources: changed,
+            script_changed,
+            reads,
+            pipeline_key,
+            deleted_backups,
+        } = plan;
+        if changed.is_empty() && pipeline_key.is_none() && deleted_backups.is_empty() {
+            return Ok(Reload::Ready(Loaded::Unchanged));
+        }
+        if let Some(key) = pipeline_key {
+            txn.replace_pipeline_key(&mut self.pipeline_key, key);
+        }
+        for path in deleted_backups {
+            txn.take_backup(&mut self.generated.backups, &path);
+        }
+        let prev_ownership_rev = self.record.inputs().script_ownership_revision();
+        let prev_ownership = self.record.inputs().script_ownership_snapshot();
         // Scripts can add inputs during the rebuild, which continues with the
         // sources as they are now.
-        let snapshot = self.record.inputs().snapshot();
+        let inputs = LoadInputs {
+            snapshot: self.record.inputs().snapshot(),
+            program: salp_bundler::RestrictedScriptProgram::default(),
+            reads,
+            script_changed,
+        };
 
         let mut dirty = BTreeSet::new();
-        let mut virtual_queue = VecDeque::new();
+        let mut virtual_queue = LoadQueue::default();
         let mut virtual_warnings = Vec::new();
         let mut left_out = BTreeMap::<_, Vec<_>>::new();
-        // Changed paths enter as ids once. Files new in this rebuild have no
-        // id yet; they join `refresh` and `dirty` after loading.
-        let mut changed_ids = changed
-            .iter()
-            .map(|path| self.graph.file_id(path))
-            .collect::<Vec<_>>();
-        let mut refresh = changed_ids
-            .iter()
-            .flatten()
-            .copied()
-            .collect::<BTreeSet<_>>();
+        let mut changed = changed
+            .into_iter()
+            .map(|path| {
+                let id = self.graph.file_id(&path);
+                (path, id)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut refresh = BTreeSet::new();
         let mut dependency_only_candidates = BTreeSet::new();
-        // A changed file's children are replaced when it loads again; those
-        // it emits unchanged keep their node and are not rebuilt (see
-        // `mark_regenerated_children`).
-        let previous_children = changed_ids
-            .iter()
-            .flatten()
-            .flat_map(|&id| self.graph.children_of(id))
-            .collect::<Vec<_>>();
-        for &id in changed_ids.iter().flatten() {
+        for &id in changed.values().flatten() {
+            refresh.insert(id);
             refresh.extend(self.graph.importers_of(id));
             refresh.extend(self.graph.referencers_of(id));
             dirty.insert(id);
@@ -193,87 +263,48 @@ impl BuildHost {
             }
         }
         let manifest_changed = changed
-            .iter()
+            .keys()
             .any(|path| path.file_name() == Some("manifest.json"));
         // A deleted entry owns no scripts. Forget it before its former imports
         // load, so they check the manifest again instead of staying omitted.
-        for path in changed.iter() {
-            if snapshot.content(path).is_none() {
+        for path in changed.keys() {
+            if inputs.snapshot.content(path).is_none() {
                 self.record.change_inputs().remove_script_entry(path);
             }
         }
-        for (path, id) in changed.iter().zip(&mut changed_ids) {
+        for (path, id) in &mut changed {
             // An earlier changed file may have added this path, as a
             // dependency-only import.
             if id.is_none() {
                 *id = self.graph.file_id(path);
             }
-            let real_source_exists = snapshot.content(path).is_some();
-            if self
-                .graph
-                .node_of(*id)
-                .is_some_and(|node| node.generated_by.is_some())
-                && real_source_exists
-            {
-                let stats = self.full_rebuild(pipeline, publication, None).await?;
-                return Ok(RebuildResult {
-                    stats,
-                    delta: RebuildGraphDelta::default(),
-                });
-            }
-            if self
-                .graph
-                .node_of(*id)
-                .is_some_and(|node| node.generated_by.is_some())
-                && RebuildTransaction::backups(Some(txn), &mut self.virtual_backups)
-                    .remove(path)
-                    .is_some()
-            {
+            let Some(source) = inputs.snapshot.content(path) else {
+                self.generated.retire(&mut self.graph, path, txn);
+                self.remove_module(*id, &mut dependency_only_candidates);
                 continue;
-            }
-            if self
-                .graph
-                .node_of(*id)
-                .is_some_and(|node| node.dependency_only)
-            {
-                if !real_source_exists {
-                    self.remove_module(*id, &mut dependency_only_candidates);
-                } else if let Some(source) = snapshot.content(path) {
-                    if let Some(node) = id.and_then(|id| self.graph.node_at_mut(id)) {
-                        let content = ModuleContent::shared_javascript(source.clone());
-                        node.replace_source_content(content);
-                    }
+            };
+            // An earlier loader can have registered a pack source as an import.
+            // Only imports outside the packs stay dependency-only.
+            if !self.is_pack_path(path) {
+                if let Some(node) = id
+                    .and_then(|id| self.graph.node_at_mut(id))
+                    .filter(|node| node.dependency_only)
+                {
+                    node.replace_source_content(ModuleContent::shared_javascript(source.clone()));
                 }
                 continue;
             }
-            if !real_source_exists {
-                self.remove_generated_children(path, txn);
-                self.remove_module(*id, &mut dependency_only_candidates);
-                continue;
-            }
-            if !self.is_pack_path(path) {
-                continue;
-            }
             let (loader, overlap) = match_loader(path, &self.loaders)?;
-            // The host changes below while the loader is in use.
-            let loader = loader.cloned();
             if overlap.is_some()
-                || loader.as_ref().is_some_and(|loader| {
+                || loader.is_some_and(|loader| {
                     !is_builtin_loader(&loader.name, pipeline.registry())
                         && pipeline.registry().has_project_global_hooks()
                 })
             {
-                let stats = self.full_rebuild(pipeline, publication, None).await?;
-                return Ok(RebuildResult {
-                    stats,
-                    delta: RebuildGraphDelta::default(),
-                });
+                return Ok(Reload::Full);
             }
-            let source = snapshot
-                .content(path)
-                .expect("hydrated snapshot must contain remaining rebuild inputs");
             let Some(loader) = loader else {
-                self.remove_generated_children(path, txn);
+                self.generated.retire(&mut self.graph, path, txn);
                 *id = Some(self.graph.insert(ModuleNode::new(
                     path.to_path_buf(),
                     path.to_path_buf(),
@@ -314,142 +345,59 @@ impl BuildHost {
                 }
                 continue;
             }
-            // A queried load already applied the manifest rules.
-            let queried = super::super::load::query_load(
-                self.record.change_inputs(),
-                pipeline.registry(),
-                &loader,
-                path,
-                source.revision(),
-                self.options.mode,
-                &reads,
-            )?;
-            let (loaded, (imports, absent), script_topology_changed) = if let Some(loaded) = queried
-            {
-                (loaded, Default::default(), true)
-            } else {
-                let bytes = source.bytes();
-                let script_session = crate::queries::ScriptSession::with_incremental(
-                    self.record.change_inputs(),
-                    &restricted_program,
-                    &script_changed,
-                );
-                let prepared = pipeline
-                    .prepare_load(
-                        self.source_fs.as_ref(),
-                        &loader.name,
-                        path,
-                        bytes,
-                        &PrepareContext::new()
-                            .with_load(self.options.mode, loader.options.as_ref(), Some(&snapshot))
-                            .with_compiler(&script_session),
-                    )
-                    .await;
-                let topology_changed = if prepared.is_ok() {
-                    script_session.finish(path)
-                } else {
-                    true
-                };
-                drop(script_session);
-                let prepared = prepared?;
-                if let Some(manifest) = prepared.no_script_module.clone() {
-                    left_out
-                        .entry(manifest)
-                        .or_default()
-                        .push(path.clone().into_path_buf());
-                }
-                let mut loaded = prepared.finish(
-                    pipeline.registry(),
-                    &loader.name,
-                    path,
-                    bytes,
-                    self.options.mode,
-                    &loader.options.clone().unwrap_or_default(),
-                )?;
-                super::super::load::finish_load(
-                    pipeline.registry(),
-                    &loader,
-                    path,
-                    salp_pipeline::TransformerSource::Bytes(bytes),
-                    &reads,
-                    &mut loaded,
-                )?;
-                (
-                    loaded,
-                    (prepared.imports, prepared.absent),
-                    topology_changed,
-                )
+            let mut loads = LoadGraph {
+                pipeline,
+                graph: &mut self.graph,
+                capture: self.record.change_inputs(),
+                source_fs: self.source_fs.as_ref(),
+                generated: &mut self.generated,
+                warnings: &mut virtual_warnings,
+                txn: Some(txn),
+                queue: &mut virtual_queue,
             };
-            self.remove_generated_children(path, txn);
-            let virtual_files = loaded.virtual_files.clone();
-            if matches!(loader.name.as_str(), "generator" | "script") {
-                let module = insert_loaded_owned(
-                    &mut self.graph,
-                    path.clone().into_path_buf(),
-                    &loader.name,
-                    loaded,
-                    None,
-                );
-                *id = Some(module);
-                if loader.name == "generator" || script_topology_changed {
-                    super::super::load::record_script_imports(
-                        &mut self.graph,
-                        module,
-                        &imports,
-                        &absent,
-                        self.source_fs.as_ref(),
-                        self.record.change_inputs(),
-                        Some(txn),
+            *id = Some(
+                loads
+                    .reload_source(
+                        path,
+                        loader,
+                        source,
+                        &inputs,
+                        self.options.mode,
+                        &mut left_out,
                     )
-                    .await?;
-                }
-                mark_children(&self.graph, *id, &mut refresh, &mut dirty);
-            } else {
-                *id = Some(insert_loaded(
-                    &mut self.graph,
-                    path.clone().into_path_buf(),
-                    &loader.name,
-                    loaded,
-                ));
-            }
-            virtual_queue.extend(virtual_files.into_iter().map(|file| VirtualWork {
-                producer: path.clone().into_path_buf(),
-                root: path.clone().into_path_buf(),
-                path: file.path.to_string(),
-                bytes: file.bytes,
-            }));
-            mark_children(&self.graph, *id, &mut refresh, &mut dirty);
+                    .await?,
+            );
         }
 
-        drop(restricted_program);
-        process_virtual_inputs(
-            &mut virtual_queue,
-            self.record.change_inputs(),
-            self.source_fs.as_ref(),
+        drop(inputs.program);
+        LoadGraph {
+            pipeline,
+            graph: &mut self.graph,
+            capture: self.record.change_inputs(),
+            source_fs: self.source_fs.as_ref(),
+            generated: &mut self.generated,
+            warnings: &mut virtual_warnings,
+            txn: Some(txn),
+            queue: &mut virtual_queue,
+        }
+        .process_virtual_inputs(
             &self.config,
             &self.loaders,
-            pipeline,
             self.options.mode,
-            &reads,
-            &mut self.graph,
-            &mut self.virtual_backups,
-            &mut self.virtual_writers,
-            &mut virtual_warnings,
-            Some(txn),
+            &inputs.reads,
         )
         .await?;
-        for &id in &changed_ids {
-            mark_regenerated_children(&self.graph, id, &mut refresh, &mut dirty);
+        // A newly shared output needs the same source order as a cold build.
+        // Discover all such writers before evaluating or publishing anything.
+        let missing = self
+            .graph
+            .new_cowriters()
+            .filter(|&id| !changed.contains_path(self.graph.path_of(id)))
+            .map(|id| self.graph.key_of(id))
+            .collect::<BTreeSet<_>>();
+        if !missing.is_empty() {
+            return Ok(Reload::Retry(missing));
         }
-        // A former child that is no longer emitted, or was replaced by the
-        // authored file it had covered, is rebuilt too.
-        for child in previous_children {
-            if !self.graph.kept_since_rebuild(child) {
-                refresh.insert(child);
-                dirty.insert(child);
-            }
-        }
-
         let ownership_changed =
             self.record.inputs().script_ownership_revision() != prev_ownership_rev;
         let bundled_sources = if ownership_changed || !left_out.is_empty() {
@@ -470,11 +418,7 @@ impl BuildHost {
                     // A bundle can hide a warning about a missing script module.
                     // Check the manifest again when the last importer goes away.
                     if node.source_omitted {
-                        let stats = self.full_rebuild(pipeline, publication, None).await?;
-                        return Ok(RebuildResult {
-                            stats,
-                            delta: RebuildGraphDelta::default(),
-                        });
+                        return Ok(Reload::Full);
                     }
                     continue;
                 }
@@ -508,38 +452,18 @@ impl BuildHost {
                 &self.config,
             );
         } else {
-            // Ownership set did not change, so only newly reloaded non-script
-            // changed paths (e.g. a bundled JSON or legacy TS file) need their
-            // omitted flag re-applied in O(|changed|).
-            for path in &changed {
-                let is_pack_manifest =
-                    self.config.packs.values().any(|root| {
-                        PathKey::from(Utf8Path::new(root).join("manifest.json")) == *path
-                    });
-                if is_pack_manifest || !self.record.inputs().is_script_bundled_source(path) {
-                    continue;
-                }
-                if self
-                    .graph
-                    .get(path)
-                    .is_some_and(|node| node.loader == "script" && !node.source_omitted)
-                {
-                    continue;
-                }
-                let paths = std::iter::once(path.clone())
-                    .chain(self.graph.generated_children(path))
-                    .collect::<Vec<_>>();
-                for p in paths {
-                    if let Some(node) = self.graph.get_mut(&p) {
-                        node.omitted = true;
-                        node.source_omitted = true;
-                    }
-                }
+            let reloaded = changed
+                .keys()
+                .filter(|path| self.record.inputs().is_script_bundled_source(path))
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            if !reloaded.is_empty() {
+                super::super::load::omit_bundled_sources(&mut self.graph, &reloaded, &self.config);
             }
         }
         // Files new in this rebuild got their ids while loading.
-        refresh.extend(changed_ids.iter().flatten());
-        dirty.extend(changed_ids.iter().flatten());
+        refresh.extend(changed.values().flatten());
+        dirty.extend(changed.values().flatten());
         // The journal also sees virtual paths that were created, removed or
         // given new content, including replacements of authored files. Their
         // importers depend on the virtual path, independently of the
@@ -557,6 +481,10 @@ impl BuildHost {
                 (None, None) => false,
                 _ => true,
             };
+            if generated && !self.graph.kept_since_rebuild(id) {
+                refresh.insert(id);
+                dirty.insert(id);
+            }
             if generated && changed {
                 self.graph
                     .collect_dependents_of(id, &mut virtual_dependents);
@@ -583,11 +511,48 @@ impl BuildHost {
         for id in stale_dependency_only {
             self.graph.remove_at(id);
         }
-        for &id in changed_ids.iter().flatten() {
+        for &id in changed.values().flatten() {
             self.graph.collect_dependents_of(id, &mut dirty);
         }
-        let schedule_ms = schedule_started.elapsed().as_millis();
-        let refresh_count = refresh.len();
+        let mut warnings = virtual_warnings;
+        warnings.extend(super::super::load::left_out_scripts(
+            &self.config,
+            left_out,
+            &bundled_sources,
+        ));
+        Ok(Reload::Ready(Loaded::Modules {
+            dirty,
+            changed,
+            warnings,
+            refresh_count: refresh.len(),
+        }))
+    }
+
+    pub(super) async fn evaluate_rebuild(
+        &mut self,
+        loaded: Loaded,
+        pipeline: &dyn BuildPipeline,
+        schedule_ms: u128,
+    ) -> Result<RebuildResult, BuildError> {
+        let Loaded::Modules {
+            mut dirty,
+            changed,
+            warnings,
+            refresh_count,
+        } = loaded
+        else {
+            return Ok(RebuildResult {
+                stats: BuildStats {
+                    files_discovered: self.graph.len(),
+                    input_revision: self.record.inputs().revision(),
+                    ..Default::default()
+                },
+                delta: RebuildGraphDelta {
+                    incremental: true,
+                    ..Default::default()
+                },
+            });
+        };
         let evaluation = self.transform_and_finalize(&mut dirty, pipeline)?;
 
         let mut added = BTreeSet::new();
@@ -613,18 +578,11 @@ impl BuildHost {
         }
         let dirty_count = dirty.len();
         let changed_paths = changed
-            .iter()
-            .zip(&changed_ids)
-            .filter(|(_, id)| self.graph.node_of(**id).is_some())
-            .map(|(path, _)| path.clone())
+            .into_iter()
+            .filter(|(_, id)| self.graph.node_of(*id).is_some())
+            .map(|(path, _)| path)
             .collect::<BTreeSet<_>>();
 
-        let mut warnings = virtual_warnings;
-        warnings.extend(super::super::load::left_out_scripts(
-            &self.config,
-            left_out,
-            &bundled_sources,
-        ));
         let mut stats = self
             .prepare_dirty(
                 OutputChanges {
@@ -731,37 +689,95 @@ impl BuildHost {
     }
 }
 
-/// Refresh and rebuild what `id` generated in this rebuild, except files it
-/// emitted again unchanged, which kept their previous node.
-fn mark_regenerated_children(
-    graph: &ModuleGraph,
-    id: Option<FileId>,
-    refresh: &mut BTreeSet<FileId>,
-    dirty: &mut BTreeSet<FileId>,
-) {
-    let Some(id) = id else {
-        return;
-    };
-    for child in graph.children_of(id) {
-        if !graph.kept_since_rebuild(child) {
-            refresh.insert(child);
-            dirty.insert(child);
-        }
-    }
+struct LoadInputs<'a> {
+    snapshot: salp_workspace::SourceSnapshot,
+    program: salp_bundler::RestrictedScriptProgram,
+    script_changed: Vec<Utf8PathBuf>,
+    reads: salp_pipeline::TransformerReads<'a>,
 }
 
-/// Refresh and rebuild every module that `id` generated.
-fn mark_children(
-    graph: &ModuleGraph,
-    id: Option<FileId>,
-    refresh: &mut BTreeSet<FileId>,
-    dirty: &mut BTreeSet<FileId>,
-) {
-    let Some(id) = id else {
-        return;
-    };
-    for child in graph.children_of(id) {
-        refresh.insert(child);
-        dirty.insert(child);
+impl LoadGraph<'_> {
+    async fn reload_source(
+        &mut self,
+        path: &PathKey,
+        loader: &salp_project_config::LoaderConfig,
+        source: &salp_workspace::SourceContent,
+        inputs: &LoadInputs<'_>,
+        mode: BuildMode,
+        left_out: &mut BTreeMap<Utf8PathBuf, Vec<Utf8PathBuf>>,
+    ) -> Result<FileId, BuildError> {
+        let pipeline = self.pipeline;
+        // A queried load already applied the manifest rules.
+        let queried = super::super::load::query_load(
+            self.capture,
+            pipeline.registry(),
+            loader,
+            path,
+            source.revision(),
+            mode,
+            &inputs.reads,
+        )?;
+        let (loaded, prepared) = if let Some(loaded) = queried {
+            (loaded, None)
+        } else {
+            let bytes = source.bytes();
+            let script_session = crate::queries::ScriptSession::with_incremental(
+                self.capture,
+                &inputs.program,
+                &inputs.script_changed,
+            );
+            let prepared = pipeline
+                .prepare_load(
+                    self.source_fs,
+                    &loader.name,
+                    path,
+                    bytes,
+                    &PrepareContext::new()
+                        .with_load(mode, loader.options.as_ref(), Some(&inputs.snapshot))
+                        .with_compiler(&script_session),
+                )
+                .await?;
+            let topology_changed = script_session.finish(path);
+            drop(script_session);
+            if let Some(manifest) = prepared.no_script_module.clone() {
+                left_out
+                    .entry(manifest)
+                    .or_default()
+                    .push(path.clone().into_path_buf());
+            }
+            let mut loaded = prepared.finish(
+                pipeline.registry(),
+                &loader.name,
+                path,
+                bytes,
+                mode,
+                &loader.options.clone().unwrap_or_default(),
+            )?;
+            super::super::load::finish_load(
+                pipeline.registry(),
+                loader,
+                path,
+                salp_pipeline::TransformerSource::Bytes(bytes),
+                &inputs.reads,
+                &mut loaded,
+            )?;
+            (
+                loaded,
+                (topology_changed
+                    || pipeline.registry().builtin_loader(&loader.name)
+                        != Some(BuiltinLoader::Script))
+                .then_some(prepared),
+            )
+        };
+        self.apply(
+            path.to_path_buf(),
+            Origin::Source(None),
+            LoadedModule {
+                name: &loader.name,
+                output: loaded,
+                reads: prepared.as_ref(),
+            },
+        )
+        .await
     }
 }

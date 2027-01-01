@@ -1,6 +1,6 @@
-import type { FileOpenerDefinition, FileOpenerHost, FileOpenRequest } from '~/shared/fileOpeners'
+import type { FileOpenerDefinition, FileOpenerHost, FileOpenRequest } from '~/files/fileOpeners'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
-import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
+import { resolveBedrockFileType } from '~/files/bedrockFileTypes'
 import { supportsAnimationEditType, supportsModelEditSeedType } from './modelKinds'
 import { createModelEditTab, reuseModelEditTab } from './modelContracts'
 
@@ -165,7 +165,9 @@ async function openAnimationEdit(host: FileOpenerHost, request: FileOpenRequest)
             if (
               request.reuseAcrossGroups !== false &&
               tab?.kind === 'file' &&
-              !tab.featureSlot &&
+              !documents.tabGroups.groupForTab(tabId) &&
+              !documents.tabGroups.groupKey(tabId) &&
+              !tab.groupMemberPath &&
               sameDocumentPath(tab.path, path)
             )
               documents.closeTab(tabId)
@@ -200,7 +202,6 @@ const modelEditOpener: FileOpenerDefinition = {
     keywords: ['geometry', 'model', 'edit', 'rig']
   },
   supports: ({ fileType }) => supportsModelEditSeedType(fileType),
-  opensByDefault: ({ fileType }) => fileType === 'geometry',
   open: (request, host) => openModelEdit(host, request)
 }
 
@@ -222,7 +223,6 @@ export const modelFileOpeners: readonly FileOpenerDefinition[] = [
       keywords: ['animation', 'edit', 'keyframe']
     },
     supports: ({ fileType }) => supportsAnimationEditType(fileType),
-    opensByDefault: ({ fileType }) => supportsAnimationEditType(fileType),
     open: (request, host) => openAnimationEdit(host, request)
   }
 ]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { textureCreateTargetForDirectory } from '~/shared/assets/textureCreateTarget'
-import { normalizeTextureCreateInput } from '~/shared/assets/textureCreation'
+import { textureCreateTargetForDirectory } from '~/workbench/creation/textureCreateTarget'
+import { normalizeTextureCreateInput } from '~/workbench/creation/textureCreation'
 import { appendFlipbookTextureSource, createFlipbookEntry } from './textureFlipbookCreation'
 
 describe('flipbook texture creation', () => {

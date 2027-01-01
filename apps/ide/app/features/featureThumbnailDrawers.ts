@@ -10,8 +10,8 @@ import {
   recordThumbnailReads,
   type ThumbnailContext,
   type ThumbnailDrawers
-} from '~/shared/preview/featureThumbnails'
-import type { BlockIconContext, BlockIconSources } from './structure/featureBlockIcon'
+} from '~/workbench/preview/featureThumbnails'
+import type { BlockIconContext, BlockIconSources } from '~/features/structure/featureBlockIcon'
 
 /**
  * One block icon context per preview context, index revision and release:
@@ -103,15 +103,15 @@ export async function recordBlockSources(
 
 export const featureThumbnailDrawers: ThumbnailDrawers = {
   async model({ context, owner, size }) {
-    const { renderFeatureModelPreview } = await import('./model/featureModelPreview')
+    const { renderFeatureModelPreview } = await import('~/features/model/featureModelPreview')
     return renderFeatureModelPreview({ context, owner, decode: decodeImageBytes, size })
   },
   async modelView({ canvas, context, owner }) {
-    const { mountFeatureModelView } = await import('./model/featureModelPreview')
+    const { mountFeatureModelView } = await import('~/features/model/featureModelPreview')
     return mountFeatureModelView({ canvas, context, owner, decode: decodeImageBytes })
   },
   async block({ context, release, identifier, size }) {
-    const { renderFeatureBlockIcon } = await import('./structure/featureBlockIcon')
+    const { renderFeatureBlockIcon } = await import('~/features/structure/featureBlockIcon')
     const { png, sources } = await renderFeatureBlockIcon({
       identifier,
       context: blockContext(context, release),
@@ -122,8 +122,8 @@ export const featureThumbnailDrawers: ThumbnailDrawers = {
   },
   async structure({ bytes }) {
     const [{ structureAgentToolkit }, { renderStructureViews }] = await Promise.all([
-      import('./structure/agentStructureToolkit'),
-      import('./structure/agentStructureRender')
+      import('~/features/structure/agentStructureToolkit'),
+      import('~/features/structure/agentStructureRender')
     ])
     const [frame] = await renderStructureViews(await structureAgentToolkit.read(bytes), {
       views: ['isometric']

@@ -1,19 +1,20 @@
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { expect, it } from 'vitest'
-import type { IdeTabBase } from './ideTabs'
+import type { IdeTabBase } from '~/workbench/tabs/ideTabs'
 import { documentPathSuffix } from './documentIdentity'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { installEditor } from '../../../test/editors'
 import { TabHost } from './tabHost'
-import { useIdeWorkspace } from './useIdeWorkspace'
-import { createBinaryResource } from '../resources/binaryResource'
-import type { BinaryResource } from '../resources/editorResources'
+import { useIdeWorkspace } from '../../../test/workspace'
+import { createBinaryResource } from '~/workbench/resources/binaryResource'
+import type { BinaryResource } from '~/workbench/resources/editorResources'
 
 interface ProbeTab extends IdeTabBase {
   kind: 'binary-probe'
   path: string
   indexPath: string
 }
-declare module './ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     'binary-probe'?: ProbeTab
   }
@@ -50,7 +51,7 @@ it('hosts a second resource editor through its tab definition and shared binary 
       ]
     })
   })
-  const host = new TabHost({ registry })
+  const host = new TabHost(registry)
   const workspace = useIdeWorkspace([], { tabHost: host })
   const first = workspace.openEditorTab(makeTab('one')).tab
   const reused = workspace.openEditorTab(makeTab('ignored'), tab => {
@@ -122,7 +123,7 @@ it('reveals and retains dynamic secondary sources for an independent contributed
       ]
     })
   })
-  const host = new TabHost({ registry })
+  const host = new TabHost(registry)
   const workspace = useIdeWorkspace([], { tabHost: host })
   const first = workspace.openEditorTab({
     kind: 'binary-probe',
@@ -145,6 +146,8 @@ it('reveals and retains dynamic secondary sources for an independent contributed
   host.acquire(sibling)
   workspace.closeTab(first.id)
   expect(workspace.getResource('indexes/extra.json')?.dirty.value).toBe(true)
+  const drafts = workspace.resources.documents()
+  workspace.resources.discardOnRelease(drafts, new DiscardedEdits(drafts))
   workspace.closeTab(sibling.id)
   expect(workspace.getResource('indexes/index.json')).toBeUndefined()
   expect(workspace.getResource('indexes/extra.json')).toBeUndefined()

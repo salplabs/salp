@@ -19,7 +19,7 @@ export { TabLabel, TabAction, TabStatus } from './tab-chrome'
 export { TabStrip, type TabStripProps } from './tab-strip'
 export { TabGroupHeader, type TabGroupHeaderProps } from './tab-group-header'
 
-export type TabsVariant = 'segmented' | 'strip' | 'panel'
+type TabsVariant = 'segmented' | 'strip' | 'panel'
 export type PanelTabActiveSurface = 'neutral' | 'surface'
 type Appearance = {
   readonly variant: TabsVariant
@@ -49,7 +49,7 @@ type Root = {
   id: (part: 'tab' | 'panel', value: string) => string
 }
 const RootContext = createContext<Root>()
-export type TabsRootProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'onChange' | 'id'> & {
+type TabsRootProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'onChange' | 'id'> & {
   id?: string
   value: string
   onValueChange: (value: string) => void
@@ -114,7 +114,7 @@ export function TabsRoot(props: TabsRootProps) {
   )
 }
 
-export type TabListProps = JSX.HTMLAttributes<HTMLDivElement> & {
+type TabListProps = JSX.HTMLAttributes<HTMLDivElement> & {
   ariaLabel: string
   variant?: TabsVariant
   /** Panel selection uses neutral elevation by default, or the theme surface (white in light mode). */
@@ -302,7 +302,7 @@ export function TabTrigger(props: TabTriggerProps) {
   return <TabActionContext value={{ disabled }}>{tab()}</TabActionContext>
 }
 
-export type TabPanelProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'id'> & {
+type TabPanelProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'id'> & {
   value: string
   keepMounted?: boolean
   padded?: boolean
@@ -330,13 +330,13 @@ export function TabPanel(props: TabPanelProps) {
   )
 }
 
-export type TabItem = {
+type TabItem = {
   id: string
   label: JSX.Element
   disabled?: boolean
   content: () => JSX.Element
 }
-export type TabsProps = {
+type TabsProps = {
   value: string
   onValueChange: (value: string) => void
   items: readonly TabItem[]

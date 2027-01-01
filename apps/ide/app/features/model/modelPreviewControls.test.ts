@@ -1,4 +1,4 @@
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
@@ -11,11 +11,11 @@ import {
 import {
   serverBlockSessionDefinition,
   serverEntitySessionDefinition
-} from '../serverPreview/serverPreviewSessionDefinitions'
+} from '~/features/serverPreview/serverPreviewSessionDefinitions'
 import {
   createServerEntityPreviewTab,
   createServerBlockPreviewTab
-} from '../serverPreview/serverPreviewContracts'
+} from '~/features/serverPreview/serverPreviewContracts'
 
 const selection = (suffix: string) => ({
   geometries: [`first-${suffix}`, `second-${suffix}`],
@@ -34,7 +34,7 @@ describe('Model viewer toolbar ownership', () => {
         serverEntitySessionDefinition,
         serverBlockSessionDefinition
       ])
-      const host = new TabHost({ registry })
+      const host = new TabHost(registry)
       const model = host.acquire(createModelPreviewTab({ id: 'model', path: 'RP/entity/cow.json' }))
       const server = host.acquire(serverTab({ id: 'server', path: 'BP/entities/cow.json' }))
       model.updateViewState?.(draft =>

@@ -4,9 +4,9 @@ import type { VirtualAnchor } from '@ui-sdk/core'
 import { announce } from './announce'
 import { Popover } from './overlays/popover'
 import type { OverlayPlacement } from './overlays/types'
-import { Button } from './primitives'
+import { Button } from './button'
 
-export type GuidedTourAction = {
+type GuidedTourAction = {
   id: string
   label: string
   icon?: string
@@ -17,7 +17,7 @@ export type GuidedTourAction = {
 }
 
 /** An element on the page, found by selector or by a function, that may mount after the step opens. */
-export type GuidedTourTarget = string | (() => Element | null | undefined)
+type GuidedTourTarget = string | (() => Element | null | undefined)
 
 export type GuidedTourStep = {
   id: string
@@ -28,9 +28,9 @@ export type GuidedTourStep = {
   actions?: readonly GuidedTourAction[]
 }
 
-export type GuidedTourCloseReason = 'complete' | 'dismiss'
+type GuidedTourCloseReason = 'complete' | 'dismiss'
 
-export type GuidedTourProps = {
+type GuidedTourProps = {
   open: boolean
   /** Names the tour for assistive technology, such as `Your first mob`. */
   label: string
@@ -124,7 +124,7 @@ export function useTourTarget(
 type Box = { top: number; left: number; width: number; height: number }
 
 /** A click-through ring around the element a tour step points at; it follows scrolling and resizing. */
-export function TourSpotlight(props: { target: HTMLElement | null; padding?: number }) {
+function TourSpotlight(props: { target: HTMLElement | null; padding?: number }) {
   const [box, setBox] = createSignal<Box | null>(null, { ownedWrite: true })
   createEffect(
     () => props.target,

@@ -1852,7 +1852,7 @@ mod tests {
         ));
         assert_eq!(sanitize_namespace("3D Pack!"), "addon_3d_pack");
         assert_eq!(sanitize_namespace("!!"), "addon");
-        // Same vectors as `projectNamespace` in apps/ide/app/utils/newProject.test.ts.
+        // Same vectors as `projectNamespace` in apps/ide/app/project/library/newProject.test.ts.
         assert_eq!(sanitize_namespace("Über Pack"), "uber_pack");
         assert_eq!(sanitize_namespace("Café Crème"), "cafe_creme");
         assert_eq!(sanitize_namespace("ﬁre ①"), "fire_1");

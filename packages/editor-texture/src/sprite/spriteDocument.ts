@@ -20,6 +20,7 @@ export type SpriteChange = {
 }
 
 type HistoryEntry = {
+  readonly contentRevision: number
   readonly label: string
   readonly before: Sprite
   readonly after: Sprite
@@ -28,6 +29,8 @@ type HistoryEntry = {
 }
 
 type SpriteDocumentOptions = {
+  contentRevision?: number
+  discardUndoBefore?: (revision: number) => void
   /** Most undo steps kept. */
   limit?: number
   /** Approximate ceiling for pixel bytes retained by history. */
@@ -43,6 +46,9 @@ export const SPRITE_HISTORY_LIMIT = 500
  * span many document steps, and replaying them keeps layers and frames intact.
  */
 const DOCUMENT_HISTORY_LIMIT = SPRITE_HISTORY_LIMIT * 2
+// Separate views can edit the same file within one clock tick.
+let lastContentRevision = 0
+
 const DEFAULT_BYTE_BUDGET = 256 * 1024 * 1024
 
 /**
@@ -58,12 +64,17 @@ export class SpriteDocument {
   private retainedBytes = 0
   private open: Gesture | null = null
   private revisionValue = 0
+  private baseRevision: number
+  private readonly discardUndoBefore?: (revision: number) => void
   private readonly limit: number
   private readonly byteBudget: number
   private readonly acceptStructure?: (sprite: Sprite) => boolean
 
   constructor(sprite: Sprite, options: SpriteDocumentOptions = {}) {
     this.current = sprite
+    this.baseRevision = options.contentRevision ?? 0
+    lastContentRevision = Math.max(lastContentRevision, this.baseRevision)
+    this.discardUndoBefore = options.discardUndoBefore
     this.acceptStructure = options.acceptStructure
     this.limit = options.limit ?? DOCUMENT_HISTORY_LIMIT
     this.byteBudget = options.byteBudget ?? DEFAULT_BYTE_BUDGET
@@ -83,9 +94,31 @@ export class SpriteDocument {
     return this.open !== null
   }
 
-  /** Undo steps still available after applying the count and byte limits. */
-  get undoDepth(): number {
-    return this.undoStack.length
+  /** Identifies this state across undo, redo and edits from other views. */
+  get contentRevision(): number {
+    return this.undoStack.at(-1)?.contentRevision ?? this.baseRevision
+  }
+
+  get previousContentRevision(): number {
+    return this.undoStack.at(-2)?.contentRevision ?? this.baseRevision
+  }
+
+  /** One folded file edit can span several sprite gestures. */
+  moveTo(revision: number, changed: (change: SpriteChange) => void): boolean {
+    if (this.open || revision === this.contentRevision || revision < this.baseRevision) return false
+    const undo = revision < this.contentRevision
+    const entries = undo ? this.undoStack : this.redoStack
+    if (revision !== this.baseRevision) {
+      let i = entries.length - 1
+      while (i >= 0 && entries[i]!.contentRevision !== revision) i--
+      if (i < 0) return false
+    }
+    while (this.contentRevision !== revision) {
+      const change = undo ? this.undo() : this.redo()
+      if (!change) return false
+      changed(change)
+    }
+    return true
   }
 
   get canUndo(): boolean {
@@ -159,11 +192,16 @@ export class SpriteDocument {
     this.undoStack.push(entry)
     this.retainedBytes += entry.bytes
     for (const dropped of this.redoStack.splice(0)) this.retainedBytes -= dropped.bytes
+    const base = this.baseRevision
     while (
       this.undoStack.length > 1 &&
       (this.undoStack.length > this.limit || this.retainedBytes > this.byteBudget)
-    )
-      this.retainedBytes -= this.undoStack.shift()!.bytes
+    ) {
+      const dropped = this.undoStack.shift()!
+      this.baseRevision = dropped.contentRevision
+      this.retainedBytes -= dropped.bytes
+    }
+    if (base !== this.baseRevision) this.discardUndoBefore?.(this.baseRevision)
   }
 }
 
@@ -174,6 +212,8 @@ export class SpriteDocument {
  * the next one's undo step.
  */
 export class Gesture {
+  /** A grouped resize needs its identity before the gesture commits. */
+  readonly contentRevision = ++lastContentRevision
   private readonly edits = new Map<TiledImage, PixelEdit>()
   private readonly patches: PixelPatch[] = []
   private structural = false
@@ -234,6 +274,7 @@ export class Gesture {
       return null
     }
     const entry: HistoryEntry = {
+      contentRevision: this.contentRevision,
       label: this.label,
       before: this.before,
       after,

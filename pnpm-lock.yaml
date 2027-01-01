@@ -976,9 +976,6 @@ importers:
 
   packages/ui:
     dependencies:
-      '@salplabs/task-queue':
-        specifier: workspace:*
-        version: link:../task-queue
       '@solidjs/signals':
         specifier: 2.0.4
         version: 2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)

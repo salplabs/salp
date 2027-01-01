@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { replaceText, StringMatches } from '@salplabs/editor-json-form'
 import type { JsonPane } from '../jsonPane'
-import { SearchToolbar } from '../../../../solid/editor/SearchToolbar'
+import { SearchToolbar } from '~/workbench/codeEditor/ui/SearchToolbar'
 
 const CHANGED = 'The file changed. Review the updated preview before replacing.'
 /** How long the file has to rest before it is searched again. Typing in it never waits for that. */

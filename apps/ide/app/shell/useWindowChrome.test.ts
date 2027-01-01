@@ -49,10 +49,7 @@ describe('windowChromeMetrics', () => {
         'utf8'
       )
     )
-    const tokens = readFileSync(
-      new URL('../../solid/app-shell.tokens.css', import.meta.url),
-      'utf8'
-    )
+    const tokens = readFileSync(new URL('../boot/app-shell.tokens.css', import.meta.url), 'utf8')
     const radius = Number(tokens.match(/--salp-island-radius:\s*(\d+)px/)![1])
     const position = config.app.windows[0].trafficLightPosition
     expect(position.x).toBe(radius)

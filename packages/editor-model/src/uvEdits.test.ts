@@ -1,3 +1,4 @@
+import { type FaceName } from './geometrySchema'
 import { describe, expect, it } from 'vite-plus/test'
 import { createEditableGeometryPreview } from './editableGeometryPreview'
 import { layoutUvTemplate, scaleGeometryUvs } from './uvLayout'
@@ -7,7 +8,6 @@ import {
   serializeGeometryDocument,
   type EditableBone,
   type EditableCube,
-  type FaceName,
   type GeometryDocument
 } from './geometryEditor'
 import {

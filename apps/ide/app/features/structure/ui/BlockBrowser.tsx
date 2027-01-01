@@ -11,9 +11,13 @@ import {
   classes
 } from '@salplabs/ui'
 import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
-import { blockKey, shortBlockName, type StudioBlock } from '../../voxel-studio/engine/studioTypes'
-import type { BlockIconCache } from '../../voxel-studio/engine/blockIcons'
-import { STARTER_BLOCKS } from '../../voxel-studio/engine/studioState'
+import {
+  blockKey,
+  shortBlockName,
+  type StudioBlock
+} from '~/features/voxel-studio/engine/studioTypes'
+import type { BlockIconCache } from '~/features/voxel-studio/engine/blockIcons'
+import { STARTER_BLOCKS } from '~/features/voxel-studio/engine/studioState'
 import { readableName } from '@salplabs/json-source'
 
 function fallbackColor(name: string) {

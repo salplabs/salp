@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { savedTabGroupForFile } from './savedTabGroupFileOpen'
-import type { SavedTabGroup } from './savedTabGroups'
+import type { SavedTabGroup } from '~/workbench/tabs/savedTabGroups'
 
 function bookmark(id: string, updatedAt: number, path = 'BP/scripts/a.ts'): SavedTabGroup {
   return {

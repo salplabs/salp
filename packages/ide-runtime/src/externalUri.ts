@@ -23,3 +23,12 @@ export async function openExternalUri(uri: string): Promise<void> {
   }
   window.location.assign(uri)
 }
+
+/** Open documentation without replacing the active workspace. */
+export async function openDocumentationUrl(url: string): Promise<void> {
+  const destination = new URL(url)
+  if (destination.protocol !== 'https:') throw new Error('Documentation links must use HTTPS')
+  if (typeof window === 'undefined' && detectRuntimeKind() !== 'tauri')
+    throw new Error('Documentation requires a browser or desktop app')
+  return openExternalUri(destination.href)
+}

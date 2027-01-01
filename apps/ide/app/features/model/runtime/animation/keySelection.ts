@@ -30,34 +30,24 @@ export function markerAt(
 
 /** Which key the timeline and the inspector are on, and what it holds. */
 export function createKeySelection(
-  { selectedBoneName, selectedAnimation }: ModelAnimationBindingOptions,
+  {
+    selectedBoneName,
+    selectedBoneNameNow,
+    selectedAnimation
+  }: Pick<
+    ModelAnimationBindingOptions,
+    'selectedBoneName' | 'selectedBoneNameNow' | 'selectedAnimation'
+  >,
   { active, clock }: { active: ActiveClip; clock: AnimationClock }
 ) {
-  const [time, writeTime] = createSignal<number | null>(null)
-  const [channel, writeChannel] = createSignal<AnimationTransformChannel>('rotation')
+  const [time, setTime] = createSignal<number | null>(null)
+  const [channel, setChannel] = createSignal<AnimationTransformChannel>('rotation')
   const [side, setSide] = createSignal<AnimationKeyframeSide>('post')
   const [format, setFormat] = createSignal<AnimationKeyframeFormat>('simple')
   const [formatWarning, setFormatWarning] = createSignal<string | null>(null)
   const [marker, setMarker] = createSignal<AnimationMarker | null>(null)
   /** Bones posed in the viewport since the last keyframe / seek reload. */
   const [posedBoneNames, setPosedBoneNames] = createSignal<string[]>([])
-
-  // What the next edit changes. Signals show a new selection only after the flush.
-  const target = {
-    bone: untrack(selectedBoneName),
-    time: null as number | null,
-    channel: 'rotation' as AnimationTransformChannel
-  }
-  createEffect(selectedBoneName, bone => void (target.bone = bone))
-
-  function setTime(next: number | null) {
-    target.time = next
-    writeTime(next)
-  }
-  function setChannel(next: AnimationTransformChannel) {
-    target.channel = next
-    writeChannel(next)
-  }
 
   const channelDetails = createMemo(() => {
     const clip = active.clip()
@@ -114,9 +104,15 @@ export function createKeySelection(
   )
 
   return {
-    /** The bone, time and channel the next edit changes, also right after a command chose them. */
-    target: (): Readonly<typeof target> => target,
-    setTargetBone: (bone: string) => void (target.bone = bone),
+    // Commands may edit a key before the selection has flushed.
+    target: {
+      get bone() {
+        return selectedBoneNameNow()
+      },
+      get time() {
+        return setTime(current => current)
+      }
+    },
     time,
     setTime,
     channel,

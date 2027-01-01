@@ -1,7 +1,7 @@
 import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import { trackLifetimes } from '../../test/lifetimes'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { useServerMove } from './useServerMove'
 
 const newLifetime = trackLifetimes()

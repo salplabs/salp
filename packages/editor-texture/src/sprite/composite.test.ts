@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { compositeFrame, frameToRgba } from './composite'
+import { compositeFrame } from './composite'
 import { BLEND_MODES, blendPixel, packRgba } from './packedColor'
 import type { Sprite } from './sprite'
 import { applySpriteEdit, createSprite, type LayerProps } from './spriteEdits'
@@ -57,10 +57,6 @@ describe('compositeFrame', () => {
     const out = new Uint32Array(4).fill(123)
     compositeFrame(sprite, 'f1', { rect: { x: 39, y: 39, width: 2, height: 2 }, out })
     expect(Array.from(out)).toEqual([RED, 0, 0, 0])
-  })
-
-  it('returns RGBA bytes', () => {
-    expect(Array.from(frameToRgba(twoLayers({}), 'f1').subarray(0, 4))).toEqual([0, 0, 255, 255])
   })
 
   it.each(BLEND_MODES)('matches blendPixel pixel for pixel in %s mode', mode => {

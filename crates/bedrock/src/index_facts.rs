@@ -48,7 +48,7 @@ pub(crate) fn indexes_json(path: &str, source: &salp_revision::Revision) -> bool
 // removed. For scripts, callers also compare the paths that the imports of each
 // file tested.
 pub(crate) fn inventory_need(kind: Option<&str>) -> InventoryNeed {
-    kind.and_then(|kind| crate::project_index::compiled_lightning(indexing_catalog()?, kind))
+    kind.and_then(|kind| crate::file_facts::compiled_lightning(indexing_catalog()?, kind))
         .map_or(InventoryNeed::None, |instructions| {
             instructions.inventory_need()
         })

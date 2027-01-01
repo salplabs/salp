@@ -32,7 +32,13 @@ export function hasPaneWorkNow(resource: FlushableResource): boolean {
 
 /** The same, and also whether the file is being read or saved. */
 export function hasRunningWorkNow(resource: FlushableResource): boolean {
-  return Boolean(pending.get(resource)?.size || resource.hasPendingWork?.())
+  return hasPaneWorkNow(resource) || !!resource.hasPendingWork?.()
+}
+
+/** Wait for submitted edits without consuming failures needed by save and close. */
+export function waitForPaneEdits(resource: FlushableResource) {
+  const jobs = pending.get(resource)
+  return jobs?.size ? Promise.allSettled(jobs) : undefined
 }
 
 export async function flushResourceWork(resource: FlushableResource): Promise<void> {

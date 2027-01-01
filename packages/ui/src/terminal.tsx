@@ -16,7 +16,7 @@ export type TerminalController = {
   raw: () => XTerm | null
 }
 
-export type TerminalProps = {
+type TerminalProps = {
   ariaLabel?: string
   class?: string
   /** Inactive retained views skip fit and focus work. */

@@ -1,5 +1,5 @@
 import { useContext } from 'solid-js'
-import { EmbeddedCodeField } from '../../../../solid/editor/EmbeddedCodeField'
+import { EmbeddedCodeField } from '~/workbench/codeEditor/ui/EmbeddedCodeField'
 import { ModelCodeContext } from './ModelCodeContext'
 /** Molang fields borrow canonical LSP services while retaining an isolated editing session. */
 export function ModelExpressionField(props: {

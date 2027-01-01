@@ -1,11 +1,11 @@
 import type { IdeModelEditTab, IdeModelPreviewTab } from '../modelContracts'
 import type { ModelResource } from '../modelEditorResource'
-import type { ModelPreviewContext } from '../../../shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { previewResourceFor } from '~/workbench/editor/editorBindings'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import { linkedFilesOf } from '~/workbench/editor/linkedFiles'
 import type { PaneContent, SessionPane } from '~/workbench/editor/paneInput'
-import { studioPane } from '../../studio/ui/studioPane'
+import { studioPane } from '~/workbench/studio/ui/studioPane'
 import type { ModelPaneCallbacks, ModelPaneModel } from './contracts'
 
 /** The pane for models, which a preview only shows. */

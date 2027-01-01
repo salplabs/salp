@@ -1,6 +1,6 @@
 import { getOwner, runWithOwner } from '@solidjs/signals'
 import { entityEffectNames, type EntityState } from '@salplabs/model-viewer/core'
-import { viewAssetListener } from '~/shared/preview/assetListener'
+import { viewAssetListener } from '~/workbench/preview/assetListener'
 import {
   createEntityEffectSet,
   NO_NAMES,

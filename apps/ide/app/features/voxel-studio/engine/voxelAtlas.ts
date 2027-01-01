@@ -29,7 +29,7 @@ export type VoxelAtlas = ReturnType<typeof createVoxelAtlas>
  * later update every region without touching vertex buffers.
  */
 export function createVoxelAtlas(
-  three: typeof import('~/shared/preview/scenePrimitives'),
+  three: typeof import('~/workbench/preview/scenePrimitives'),
   supportedLayers = DEFAULT_LAYERS
 ) {
   const layers = Math.max(

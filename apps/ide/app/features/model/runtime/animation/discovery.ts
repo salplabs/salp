@@ -1,6 +1,6 @@
 import { onCleanup } from '@solidjs/signals'
 import { parseAnimationDocument } from '@salplabs/editor-model'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { readAnimationEditorData } from '../../animationEditorData'
 import type { ModelAnimationBindingOptions } from '../../modelAnimationBindingTypes'
@@ -18,7 +18,24 @@ import type { ViewerClips } from './viewerClips'
 
 /** Finds the animation files of the model, and opens one of them. */
 export function createAnimationDiscovery(
-  options: ModelAnimationBindingOptions,
+  options: Pick<
+    ModelAnimationBindingOptions,
+    | 'props'
+    | 'sidePanel'
+    | 'animationDocument'
+    | 'setAnimationDocument'
+    | 'activeAnimationPath'
+    | 'connectedAnimationPaths'
+    | 'selectedAnimation'
+    | 'setSelectedAnimation'
+    | 'setAnimateStatus'
+    | 'emitState'
+    | 'setConnectedAnimationPaths'
+    | 'readAnimationSource'
+    | 'modelResource'
+    | 'bindAnimationSource'
+    | 'document'
+  >,
   {
     requests,
     clock,
@@ -44,7 +61,6 @@ export function createAnimationDiscovery(
     connectedAnimationPaths,
     selectedAnimation,
     setSelectedAnimation,
-    setAnimationIds,
     setAnimateStatus,
     emitState
   } = options
@@ -66,7 +82,6 @@ export function createAnimationDiscovery(
 
   function clearDocument() {
     setAnimationDocument(null)
-    setAnimationIds([])
     setSelectedAnimation(null)
   }
 
@@ -136,7 +151,6 @@ export function createAnimationDiscovery(
       const selected = selectedAnimation()
       if (document && !pathChanged && !openTextChanged) {
         const ids = Object.keys(document.animations)
-        setAnimationIds(ids)
         if (!selected || !ids.includes(selected)) setSelectedAnimation(ids[0] ?? null)
         if (bindViewer) await viewerClips.reload({ play })
         keys.setPosedBoneNames([])
@@ -164,7 +178,6 @@ export function createAnimationDiscovery(
           return
         }
         const ids = Object.keys(parsed.animations)
-        setAnimationIds(ids)
         setSelectedAnimation(selected && ids.includes(selected) ? selected : (ids[0] ?? null))
         clock.setAnimateTime(0)
         keys.setTime(null)

@@ -861,7 +861,9 @@ async fn reroute_manifestless_pack(publish: bool, layout: LayoutChange) {
     let mut session = ProjectBuildHost::open(source.clone(), output.clone(), &config, options)
         .await
         .unwrap();
-    let (stats, permit) = session.prepare_build(&pipeline).await.unwrap();
+    let prepared = session.prepare_build(&pipeline).await.unwrap();
+    let stats = prepared.report();
+    let permit = prepared.into_permit();
     assert!(stats.files_written > 0);
     let old = salp_fs::project_child(Utf8Path::new(former), file);
     if publish {

@@ -27,8 +27,8 @@ const set = (form: FormDocument, models: Record<string, FormSchema | null>) => {
   )
   form.setModels(handles, Object.values(models), form.document.version)
 }
-const at = (form: FormDocument, pointer: string) => form.shapeAt(form.tape.find(pointer))
-const kinds = (form: FormDocument) => form['kinds'].count
+const at = (form: FormDocument, pointer: string) => form.values.shapeAt(form.tape.find(pointer))
+const kinds = (form: FormDocument) => form.values['kinds'].count
 
 describe('kinds of groups', () => {
   it('shares one shape between groups with the same schema, and forgets it with the last', () => {
@@ -76,7 +76,7 @@ describe('kinds of groups', () => {
     for (const form of [one, two]) set(form, { '/a': schema })
     for (const form of [one, two])
       for (const name of ['x', 'y'])
-        expect(form.schemaAt(form.tape.find(`/a/${name}`))).toBe(
+        expect(form.values.schemaAt(form.tape.find(`/a/${name}`))).toBe(
           schema.properties.find(property => property.name === name)!.schema
         )
     expect(at(one, '/a')).not.toBe(at(two, '/a'))
@@ -94,11 +94,13 @@ describe('items of lists', () => {
     const form = open({ a: { list: [{ speed: 1 }] }, b: { list: [{ speed: 1 }] } })
     const outer = group({ list: texts('walk') })
     set(form, { '/a': outer, '/b': outer, '/a/list': members, '/b/list': members })
-    const items = form.schemaAt(form.tape.find('/a/list/0'))!
+    const items = form.values.schemaAt(form.tape.find('/a/list/0'))!
     expect(items.options).toEqual([{ value: 'walk' }])
     expect(items.properties).toBe(members.properties)
-    expect(form.schemaAt(form.tape.find('/b/list/0'))).toBe(items)
-    expect(form.schemaAt(form.tape.find('/a/list/0/speed'))).toBe(members.properties[0]!.schema)
+    expect(form.values.schemaAt(form.tape.find('/b/list/0'))).toBe(items)
+    expect(form.values.schemaAt(form.tape.find('/a/list/0/speed'))).toBe(
+      members.properties[0]!.schema
+    )
     // One for both groups, and one for both lists.
     expect(kinds(form)).toBe(2)
   })
@@ -106,7 +108,7 @@ describe('items of lists', () => {
   it('follow a list that is declared in another way', () => {
     const form = open({ a: { list: [{ speed: 1 }] } })
     set(form, { '/a/list': members })
-    const options = () => form.schemaAt(form.tape.find('/a/list/0'))!.options
+    const options = () => form.values.schemaAt(form.tape.find('/a/list/0'))!.options
     expect(options()).toEqual([])
     for (const value of ['walk', 'run', 'walk']) {
       set(form, { '/a': group({ list: texts(value) }) })
@@ -125,7 +127,7 @@ describe('items of lists', () => {
     const form = open({ a: [{ speed: 1 }] })
     set(form, { '/a': members })
     form.edit({ kind: 'set', pointer: '/a', value: { speed: 1 } })
-    expect(form.schemaAt(form.tape.find('/a/speed'))).toBeNull()
+    expect(form.values.schemaAt(form.tape.find('/a/speed'))).toBeNull()
   })
 })
 

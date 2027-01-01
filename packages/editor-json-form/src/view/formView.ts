@@ -405,8 +405,8 @@ export class FormView {
   activate(row: number, keepsSelection = false): void {
     const { form } = this
     this.isTabbing = false
-    if (form.selectedCount && (!keepsSelection || !form.isSelected(row))) {
-      form.clearSelection()
+    if (form.values.selectedCount && (!keepsSelection || !form.isSelected(row))) {
+      form.values.clearSelection()
       this.invalidate()
     }
     this.anchor = row
@@ -444,10 +444,10 @@ export class FormView {
     const { form } = this
     const { rows, active } = form
     if (rows.kind[row] !== FIELD) return
-    if (!form.selectedCount && active !== NONE && rows.kind[active] === FIELD)
-      form.setSelected(rows.entry[active]!, true)
+    if (!form.values.selectedCount && active !== NONE && rows.kind[active] === FIELD)
+      form.values.setSelected(rows.entry[active]!, true)
     const entry = rows.entry[row]!
-    form.setSelected(entry, !form.isMarked(entry))
+    form.values.setSelected(entry, !form.values.isMarked(entry))
     form.activate(row)
     this.anchor = row
     this.invalidate()
@@ -552,7 +552,7 @@ export class FormView {
       return
     }
     const candidates = form.candidates(owner)
-    const shape = form.shapeAt(owner)?.schema ?? null
+    const shape = form.values.shapeAt(owner)?.schema ?? null
     const row = form.rows.of(owner)
     const pointer = tape.pointer(owner)
     const isFree = !shape || !!shape.dynamic || !shape.properties.length
@@ -708,8 +708,8 @@ export class FormView {
         return true
       }
       case 'Escape':
-        if (!form.selectedCount) return form.isPaged && this.leave()
-        form.clearSelection()
+        if (!form.values.selectedCount) return form.isPaged && this.leave()
+        form.values.clearSelection()
         this.invalidate()
         return true
     }
@@ -726,12 +726,13 @@ export class FormView {
     if (owner === NONE || tape.kind(owner) > ARRAY) return
     const isWhole = (group: number) => {
       for (let at = group + 1; at < tape.after(group); at = tape.after(at))
-        if (!form.isMarked(at)) return false
+        if (!form.values.isMarked(at)) return false
       return true
     }
     while (owner !== form.root && isWhole(owner)) owner = tape.parent(owner)
-    form.clearSelection()
-    for (let at = owner + 1; at < tape.after(owner); at = tape.after(at)) form.setSelected(at, true)
+    form.values.clearSelection()
+    for (let at = owner + 1; at < tape.after(owner); at = tape.after(at))
+      form.values.setSelected(at, true)
     if (active === NONE && rows.count) form.activate(0)
     this.invalidate()
     this.host.moved?.()

@@ -3,7 +3,7 @@ import { Dynamic, type JSX } from '@solidjs/web'
 import { HOVER_ACTIONS_CLASS, HOVER_SCOPE_CLASS } from './hover-actions'
 import { classes } from './classes'
 
-export interface ListGroupProps extends JSX.HTMLAttributes<HTMLDivElement> {}
+interface ListGroupProps extends JSX.HTMLAttributes<HTMLDivElement> {}
 
 /** Rows share one bordered container with hairline dividers instead of nested rounded cards. */
 export function ListGroup(props: ListGroupProps) {
@@ -22,8 +22,8 @@ export function ListGroup(props: ListGroupProps) {
   )
 }
 
-export type ListItemVariant = 'row' | 'card' | 'featured'
-export interface ListItemProps extends Omit<JSX.HTMLAttributes<HTMLElement>, 'title'> {
+type ListItemVariant = 'row' | 'card' | 'featured'
+interface ListItemProps extends Omit<JSX.HTMLAttributes<HTMLElement>, 'title'> {
   as?: 'article' | 'div'
   /** `row` sits inside a ListGroup, `card` stands alone in a grid, `featured` leads a page. */
   variant?: ListItemVariant

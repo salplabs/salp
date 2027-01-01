@@ -1,21 +1,15 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { whenSettled } from '~/runtime/settled'
-import { createLifetime } from '~/runtime/owner'
+import { whenSettled } from '~/shared/settled'
+import { createLifetime } from '~/shared/owner'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { LintDiagnostic, LintReport } from '@salplabs/ide-runtime/protocol'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { createProjectLintPlanApplier } from './projectLintOperations'
-import { createIdeDocuments } from '../files/useIdeDocuments'
-import { createProjectLifetime } from '~/utils/projectOperation'
-import {
-  createMissingFixTargets,
-  lintProblems,
-  matchingDiagnostic,
-  planFixes,
-  safeFixes,
-  useProjectLint
-} from './useProjectLint'
+import { createMissingFixTargets, createProjectLintPlanApplier } from './projectLintOperations'
+import { createIdeDocuments } from '../../test/workspace'
+import { createProjectLifetime } from '~/project/projectOperation'
+import { lintProblems, matchingDiagnostic, planFixes, safeFixes } from './lintFixes'
+import { useProjectLint } from './useProjectLint'
 
 function position(line: number, character: number, offset: number) {
   return { line, character, offset }
@@ -267,7 +261,7 @@ function openProject(project: OpenedProject | null, documents = createIdeDocumen
 }
 
 describe('useProjectLint', () => {
-  it('settles a newer lint request and pending save before exposing its report', async () => {
+  it('publishes only the latest scheduled check while earlier callers get their own reports', async () => {
     const finishes: Array<(value: LintReport) => void> = []
     const lint = vi.fn(
       () =>
@@ -282,24 +276,23 @@ describe('useProjectLint', () => {
     const service = scope.run(() =>
       useProjectLint({ lifetime, overlays: () => [], applyPlan: async () => 0 })
     )!
-    let done = false
-    const waiting = service.settle().then(value => {
-      done = true
-      return value
-    })
+    const first = service.run()
     await vi.waitFor(() => expect(lint).toHaveBeenCalledOnce())
     const newer = service.run()
     await vi.waitFor(() => expect(lint).toHaveBeenCalledTimes(2))
-    finishes[0]!(report([]))
-    await Promise.resolve()
-    expect(done).toBe(false)
     service.schedule(60_000)
-    finishes[1]!(report([]))
-    await newer
+    service.schedule(0)
     await vi.waitFor(() => expect(lint).toHaveBeenCalledTimes(3))
     const fresh = report([diagnostic({ message: 'Missing manifest' })])
     finishes[2]!(fresh)
-    expect(await waiting).toBe(fresh)
+    await vi.waitFor(() => expect(service.report()).toBe(fresh))
+    const second = report([])
+    finishes[1]!(second)
+    expect(await newer).toBe(second)
+    const original = report([])
+    finishes[0]!(original)
+    expect(await first).toBe(original)
+    await whenSettled()
     expect(service.report()).toBe(fresh)
     scope.dispose()
   })
@@ -321,7 +314,7 @@ describe('useProjectLint', () => {
         applyPlan: async () => 0
       })
     )!
-    const waiting = service.settle()
+    const waiting = service.run()
     workspace.select(null)
     await whenSettled()
     finish()
@@ -364,7 +357,7 @@ describe('useProjectLint', () => {
     })
     await whenSettled()
     expect(state.problems().get('BP/notes.txt')).toHaveLength(1)
-    expect(state.fixable()).toBe(1)
+    expect(safeFixes(state.report()!.diagnostics).length).toBe(1)
     expect(await state.fixAll()).toBe(1)
     expect(applyPlan).toHaveBeenCalledOnce()
 

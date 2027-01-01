@@ -1,29 +1,27 @@
-import { retainReadonlyResourcePath } from '../resources/resourceAccess'
-import { createEffect, createSignal, runWithOwner, onCleanup } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
-import { isSourceDocumentTab, type IdeTab } from './ideTabs'
-import type { EditorDefinitionRegistry, EditorSession } from './editorDefinitions'
-import { editorPanelWorkspaceKey } from '../panels/editorPanelLayoutCache'
+import type { EditorCatalog } from './editorCatalog'
+import type { PathMove } from './studioFiles'
+import type { WorkspaceSources } from '@salplabs/ide-core/workspace'
+import type { PaneCommands, EditorPaneHandle } from './editorRegistry'
+import { createEffect, untrack } from '@solidjs/signals'
+import { createLifetime } from '~/shared/owner'
+import type { EditorGroupStore } from '~/workbench/tabs/ideGroups'
+import { isSourceDocumentTab, type IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorSession } from './editorDefinitions'
+import { editorPanelWorkspaceKey } from '~/workbench/editorPanels/editorPanelLayoutCache'
 import { normalizeDocumentPath } from './documentIdentity'
-import { TabStateStore } from './tabState'
-import { isUnsavedNow, UnsavedWork } from './unsavedWork'
+import { TabStateStore } from '~/workbench/tabs/tabState'
+import { isUnsavedNow, UnsavedWork } from '~/workbench/recovery/unsavedWork'
 import {
-  editsFiles,
-  isEditableTab,
-  keepsSessionOnRename,
-  tabIdentity,
-  tabSourcePaths
-} from './tabs'
-import { EditorResourceRegistry, type EditorResourceHandle } from '../resources/editorResourceStore'
-import type { AnyEditorResource, DocumentResource } from '../resources/editorResources'
-import { historyControllerFor } from '../resources/editorResources'
-import { releaseAll } from '../resources/resourceOwnership'
-import { flushResourceWork } from '../resources/resourcePendingWork'
-
-export type TabInstance = EditorSession
+  EditorResourceRegistry,
+  type EditorResourceHandle
+} from '~/workbench/resources/editorResourceStore'
+import type { AnyEditorResource, DocumentResource } from '~/workbench/resources/editorResources'
+import { historyControllerFor } from '~/workbench/resources/editorResources'
+import { releaseAll } from '~/workbench/resources/resourceOwnership'
+import { flushResourceWork } from '~/workbench/resources/resourcePendingWork'
 
 type TabSession = {
-  instance: TabInstance
+  instance: EditorSession
   handles: readonly EditorResourceHandle<AnyEditorResource>[]
 }
 
@@ -31,6 +29,7 @@ type TabSession = {
 type TabSlot = {
   /** Missing while the editor loads. */
   session: TabSession | null
+  files?: { release(): void }[]
 }
 
 /**
@@ -43,39 +42,54 @@ export class TabHost {
   readonly state: TabStateStore
   readonly resources: EditorResourceRegistry
   readonly unsavedWork: UnsavedWork
-  private registry: EditorDefinitionRegistry | null
-  private definitionVersion = 0
-  private readonly definitionState = createSignal(0)
-  readonly definitionRevision = this.definitionState[0]
-  private registryGeneration = 0
-  private pathRemapDepth = 0
-  private adoptingReadonly = false
+  private workspaceGeneration = 0
   private tabs: () => readonly IdeTab[] = () => []
   private pinConfiguredTab?: (tabId: string) => void
+  private readonly panes = new Map<string, PaneCommands>()
+
+  /** A moved tab can connect its new pane before the old one leaves. */
+  connectPane(id: string, read: PaneCommands): () => void {
+    this.panes.set(id, read)
+    return () => {
+      if (this.panes.get(id) === read) this.panes.delete(id)
+    }
+  }
+
+  paneNow(id: string): EditorPaneHandle | null {
+    return this.panes.get(id)?.() ?? null
+  }
+
+  *panesNow(): IterableIterator<EditorPaneHandle> {
+    for (const read of this.panes.values()) {
+      const pane = read()
+      if (pane) yield pane
+    }
+  }
+
   private readonly slots = new Map<string, TabSlot>()
   /** Closed tabs whose files still finish their work. */
   private readonly closing = new Map<string, Promise<void>>()
 
-  constructor(options?: {
-    registry?: EditorDefinitionRegistry
-    state?: TabStateStore
-    resources?: EditorResourceRegistry
-  }) {
-    this.registry = options?.registry ?? null
+  constructor(
+    readonly editors: EditorCatalog,
+    options?: {
+      state?: TabStateStore
+      resources?: EditorResourceRegistry
+    }
+  ) {
     this.state = options?.state ?? new TabStateStore()
     this.resources = options?.resources ?? new EditorResourceRegistry()
     this.unsavedWork = new UnsavedWork(this.resources, {
       list: () => this.tabs(),
       find: id => this.tab(id),
-      isEditable: isEditableTab,
+      isEditable: this.editors.tabs.isEditableTab,
       sessionResources: tab => this.sessionOf(tab.id)?.resources,
       sourcePaths: tab => this.sourcePaths(tab)
     })
-    this.resources.onEdit = document => this.pinViewsOf(document)
-    this.resources.openPaths = () =>
-      this.tabs()
-        .filter(tab => !this.sessionOf(tab.id))
-        .flatMap(tab => this.sourcePaths(tab))
+    this.resources.onEdit = document => {
+      // The first edit can precede publication of the dirty flag.
+      if (!untrack(this.resources.unsaved).has(document)) this.pinViewsOf(document)
+    }
     this.lifetime.run(() =>
       createEffect(this.resources.unsaved, unsaved => {
         for (const resource of unsaved) this.pinViewsOf(resource)
@@ -89,11 +103,11 @@ export class TabHost {
     return slot
   }
 
-  private sessionOf(tabId: string): TabInstance | undefined {
+  private sessionOf(tabId: string): EditorSession | undefined {
     return this.slots.get(tabId)?.session?.instance
   }
 
-  private sessions(): TabInstance[] {
+  private sessions(): EditorSession[] {
     return [...this.slots.values()].flatMap(({ session }) => session?.instance ?? [])
   }
 
@@ -101,72 +115,78 @@ export class TabHost {
     return this.sessionOf(tabId)?.tab ?? this.tabs().find(tab => tab.id === tabId)
   }
 
-  get definitionRegistry(): EditorDefinitionRegistry | null {
-    return this.registry
-  }
-
-  configureTabs(tabs: () => readonly IdeTab[], pin?: (tabId: string) => void): void {
+  configureTabs(
+    tabs: () => readonly IdeTab[],
+    groups?: Pick<EditorGroupStore, 'read' | 'pinTab'>
+  ): void {
     this.tabs = tabs
-    this.pinConfiguredTab = pin
+    if (!groups) return
+    this.pinConfiguredTab = id => groups.pinTab(id)
+    this.lifetime.run(() =>
+      createEffect(
+        () => groups.read().tabs,
+        tabs =>
+          untrack(() => {
+            if (this.resources.unsaved().size)
+              for (const tab of tabs)
+                if (tab.preview && this.isDirtyNow(tab.id)) groups.pinTab(tab.id)
+          })
+      )
+    )
   }
 
-  /** Runs for every edit, so it leaves at the flag that nearly all tabs have already lost. */
   private pinViewsOf(resource: AnyEditorResource): void {
     for (const tab of this.tabs()) if (tab.preview) this.pinViewOf(tab, resource)
-    for (const { tab } of this.sessions()) if (tab.preview) this.pinViewOf(tab, resource)
+    if (!this.pinConfiguredTab)
+      for (const { session } of this.slots.values())
+        if (session?.instance.tab.preview) this.pinViewOf(session.instance.tab, resource)
   }
 
   private pinViewOf(tab: IdeTab, resource: AnyEditorResource): void {
-    if (!isEditableTab(tab) || !this.resourcesOf(tab).includes(resource)) return
+    if (!this.editors.tabs.isEditableTab(tab) || !this.resourcesOf(tab).includes(resource)) return
     // Before the flag changes, so that the layout notices.
     this.pinConfiguredTab?.(tab.id)
     tab.preview = false
   }
 
-  configureRegistry(registry: EditorDefinitionRegistry): void {
-    this.registry = registry
-    this.registryGeneration++
-    this.definitionVersion++
-    runWithOwner(null, () => this.definitionState[1](this.definitionVersion))
-  }
-
   hasDefinition(kind: IdeTab['kind']): boolean {
-    return this.registry?.list().some(definition => definition.kind === kind) ?? false
-  }
-
-  /** Whether `acquire` works at once, without `prepare`. */
-  isPrepared(tab: IdeTab): boolean {
-    return this.hasDefinition(tab.kind)
+    return this.editors.list().some(definition => definition.kind === kind)
   }
 
   async prepare(tab: IdeTab): Promise<() => boolean> {
-    const registry = this.registry
-    const generation = this.registryGeneration
+    const generation = this.workspaceGeneration
     const slot = this.slot(tab.id)
-    if (!registry) throw new Error('Editor registry is not configured.')
-    await registry.ensure?.(tab.kind)
-    if (generation !== this.registryGeneration)
+    await this.editors.ensure(tab.kind)
+    if (generation !== this.workspaceGeneration)
       throw new Error('Editor workspace changed while loading.')
     if (this.slots.get(tab.id) !== slot) throw new Error('Editor tab closed while loading.')
-    registry.get(tab.kind)
+    this.editors.get(tab.kind)
     // Recheck at session creation too: close can run between promise resolution
     // and the pane's continuation, after the checks above have completed.
-    return () => generation === this.registryGeneration && this.slots.get(tab.id) === slot
+    return () => generation === this.workspaceGeneration && this.slots.get(tab.id) === slot
   }
 
   sourcePaths(tab: IdeTab): readonly string[] {
-    const known = tabSourcePaths(tab)
+    const known = this.editors.tabs.tabSourcePaths(tab)
     if (!known.length) return []
     const paths =
       this.sessionOf(tab.id)?.resources.flatMap(resource => resource.sourcePaths ?? []) ?? []
     return [...new Set([tab.path, ...(paths.length ? paths : known)])]
   }
 
-  /** Every file whose drafts this tab owns, linked files it does not represent included. */
-  ownedPaths(tab: IdeTab): readonly string[] {
-    const held =
-      this.sessionOf(tab.id)?.resources.flatMap(resource => resource.heldPaths ?? []) ?? []
-    return [...new Set([...this.sourcePaths(tab), ...held])]
+  /**
+   * Keeps the files of a tab open until it closes. Its session can open some of them later, like the
+   * animation of a model, and a resource can add more.
+   */
+  admit(tab: IdeTab): void {
+    const slot = this.slot(tab.id)
+    const previous = slot.files
+    const editable = this.editors.tabs.editsFiles(tab)
+    const paths = new Set(this.editors.tabs.tabSourcePaths(tab))
+    for (const resource of slot.session?.instance.resources ?? [])
+      if (resource.kind === 'binary') for (const path of resource.sourcePaths ?? []) paths.add(path)
+    slot.files = [...paths].map(path => this.resources.leaseFile(path, editable))
+    if (previous) releaseAll(previous)
   }
 
   /** Navigation can represent related files without changing canonical save ownership. */
@@ -178,40 +198,37 @@ export class TabHost {
       ...new Set(
         [
           ...this.sourcePaths(tab),
-          ...tabSourcePaths(tab),
+          ...this.editors.tabs.tabSourcePaths(tab),
           ...related,
-          tab.featureSlot?.memberPath
+          tab.groupMemberPath
         ].filter((path): path is string => !!path)
       )
     ]
   }
 
   /** A rename keeps mounted resources/history alive while their ownership metadata moves. */
-  remapPaths(from: string, to: string, remapTabs: () => void, adoptReadonly = false): void {
-    this.pathRemapDepth++
-    this.adoptingReadonly = adoptReadonly
-    try {
-      this.resources.moveFiles(from, to)
-      remapTabs()
-      this.state.movePlaces(from, to)
-      for (const session of this.sessions()) {
-        if (adoptReadonly || keepsSessionOnRename(session.tab))
-          session.identity = tabIdentity(session.tab)
-      }
-    } finally {
-      this.pathRemapDepth--
-      this.adoptingReadonly = false
+  remapPaths(
+    from: string,
+    to: string,
+    companions: readonly PathMove[],
+    groups: EditorGroupStore,
+    sources: WorkspaceSources,
+    adoptReadonly = false
+  ): void {
+    this.resources.moveFiles(from, to, adoptReadonly, companions)
+    groups.remapPath(from, to, adoptReadonly, companions)
+    for (const session of this.sessions()) {
+      if (adoptReadonly || this.editors.tabs.keepsSessionOnRename(session.tab))
+        session.identity = this.editors.tabs.tabIdentity(session.tab)
+    }
+    for (const [source, target] of [[from, to] as const, ...companions]) {
+      this.state.movePlaces(source, target)
+      sources.remap(source, target)
     }
   }
 
-  private retainsDuringRename(tab: IdeTab): boolean {
-    // Synchronous pane watchers see each reactive path write before remapTabs
-    // returns. Keep opted-in sessions until their final identity is installed.
-    return this.pathRemapDepth > 0 && (this.adoptingReadonly || keepsSessionOnRename(tab))
-  }
-
   /** A renamed file keeps its state for the next session. Anything else starts afresh. */
-  private dropState(old: TabInstance, tab: IdeTab): void {
+  private dropState(old: EditorSession, tab: IdeTab): void {
     const document = isSourceDocumentTab(tab) && this.resources.documentAt(tab.path)
     if (document && old.definition.kind === tab.kind && old.resources.includes(document))
       this.state.handOver(tab.id)
@@ -219,13 +236,13 @@ export class TabHost {
   }
 
   identity(tab: IdeTab): string {
-    return tabIdentity(tab)
+    return this.editors.tabs.tabIdentity(tab)
   }
 
-  acquire(tab: IdeTab): TabInstance {
+  acquire(tab: IdeTab): EditorSession {
     const slot = this.slot(tab.id)
     const existing = slot.session?.instance
-    const identity = tabIdentity(tab)
+    const identity = this.editors.tabs.tabIdentity(tab)
     // Reactive callers may supply a new proxy for the same logical tab. Object
     // identity is therefore not a safe lifetime boundary. Conversely, the
     // same id can be reused for a different document or editor kind, which
@@ -235,20 +252,14 @@ export class TabHost {
       if (this.isDirtyNow(tab.id)) tab.preview = false
       return existing
     }
-    const definitionRegistry = this.registry
-    if (!definitionRegistry) {
-      throw new Error(
-        'TabHost must be configured with an editor definition registry before acquiring a tab.'
-      )
-    }
-    const definition = definitionRegistry.get(tab.kind)
+    const definition = this.editors.get(tab.kind)
     // Acquire replacement source ownership before releasing the old session.
     // Features may share canonical documents across different composite inputs.
     const owner = this.lifetime.run(() => createLifetime())
     if (!owner) throw new Error('Editor tab host has been disposed.')
     let setup: ReturnType<typeof definition.createSession>
     try {
-      if (tab.readonly) owner.run(() => onCleanup(retainReadonlyResourcePath(tab.path)))
+      if (tab.readonly) owner.run(() => this.resources.file(tab.path, true))
       setup = owner.run(() => definition.createSession({ tab, resources: this.resources }))!
     } catch (error) {
       owner.dispose()
@@ -279,7 +290,7 @@ export class TabHost {
     const snapshotViewState = this.state.snapshotReader<EditorSession['viewState']>(tab.id)
     const resourceHandles = setup.resources
     const resources = resourceHandles.map(handle => handle.resource)
-    const history = editsFiles(tab)
+    const history = this.editors.tabs.editsFiles(tab)
       ? historyControllerFor(
           resources.find(
             resource => 'history' in resource || 'undo' in resource || 'redo' in resource
@@ -292,7 +303,7 @@ export class TabHost {
             | undefined
         )
       : undefined
-    const instance: TabInstance = {
+    const instance: EditorSession = {
       tab,
       identity,
       workspaceKey: editorPanelWorkspaceKey(this.resources.services.project),
@@ -309,12 +320,12 @@ export class TabHost {
       dispose: () => {
         if (disposed) return
         disposed = true
-        // First, because a tab without a session keeps what it shows open.
         if (slot.session?.instance === instance) slot.session = null
         releaseAll([...resourceHandles, { release: () => owner.dispose() }])
       }
     }
     slot.session = { instance, handles: resourceHandles }
+    this.admit(tab)
     if (this.isDirtyNow(tab.id)) tab.preview = false
     return instance
   }
@@ -330,7 +341,7 @@ export class TabHost {
 
   private editableResources(tabId: string): readonly AnyEditorResource[] {
     const tab = this.tab(tabId)
-    return tab && isEditableTab(tab) ? this.resourcesOf(tab) : []
+    return tab && this.editors.tabs.isEditableTab(tab) ? this.resourcesOf(tab) : []
   }
 
   /** Whether a file of the tab has unsaved changes, for commands. */
@@ -353,18 +364,18 @@ export class TabHost {
     read()
     const instance = this.sessionOf(tabId)
     const tab = this.tab(tabId)
-    if (!tab || !isEditableTab(tab)) return false
+    if (!tab || !this.editors.tabs.isEditableTab(tab)) return false
     return instance
       ? instance.resources.some(resource => unsaved().has(resource))
       : this.sourcePaths(tab).some(path => unsavedPaths[normalizeDocumentPath(path)])
   }
 
-  private isFor(instance: TabInstance, tab: IdeTab): boolean {
-    return instance.identity === tabIdentity(tab) || this.retainsDuringRename(tab)
+  private isFor(instance: EditorSession, tab: IdeTab): boolean {
+    return instance.identity === this.editors.tabs.tabIdentity(tab)
   }
 
   /** The session of a tab. With `tab`, only if it belongs to what that shows now. */
-  get(tabId: string, tab?: IdeTab): TabInstance | undefined {
+  get(tabId: string, tab?: IdeTab): EditorSession | undefined {
     const instance = this.sessionOf(tabId)
     return instance && (!tab || this.isFor(instance, tab)) ? instance : undefined
   }
@@ -377,8 +388,12 @@ export class TabHost {
     void this.close(tab.id)
   }
 
+  whenClosed(tabId: string): Promise<void> {
+    return this.closing.get(tabId) ?? Promise.resolve()
+  }
+
   release(tabId: string) {
-    void this.close(tabId)
+    void this.closeSessionOf(tabId)
   }
 
   /**
@@ -387,12 +402,26 @@ export class TabHost {
    * Concurrent closes for the same tab share one promise.
    */
   close(tabId: string): Promise<void> {
-    const session = this.slots.get(tabId)?.session
+    return this.closeSessionOf(
+      tabId,
+      this.tabs().find(tab => tab.id === tabId)
+    )
+  }
+
+  private closeSessionOf(tabId: string, remaining?: IdeTab): Promise<void> {
+    const slot = this.slots.get(tabId)
+    const session = slot?.session
     // First, so that what still loads for the tab is dropped. If the tab is open and only gets
     // another session, for example after a rename, its files count as shown from here on.
+    this.panes.delete(tabId)
     this.slots.delete(tabId)
+    if (remaining && slot) this.admit(remaining)
+    if (slot?.files) releaseAll(slot.files)
     const before = this.closing.get(tabId)
     if (!session) return before ?? Promise.resolve()
+    if (this.editors.tabs.editsFiles(session.instance.tab)) {
+      for (const resource of session.instance.resources) this.resources.releaseBackground(resource)
+    }
     const closing = Promise.all([before, this.closeSession(session)])
       .then(() => {})
       .finally(() => {
@@ -404,17 +433,20 @@ export class TabHost {
 
   private async closeSession({ instance, handles }: TabSession): Promise<void> {
     const failures: unknown[] = []
-    for (const handle of handles)
-      for (const settle of [
-        () => flushResourceWork(handle.resource),
-        () => handle.resource.close?.()
-      ])
-        try {
-          // Another tab can open the file while its work finishes.
-          if (handle.isLast()) await settle()
-        } catch (error) {
-          failures.push(error)
-        }
+    for (const handle of handles) {
+      if (handle.references() !== 1) continue
+      try {
+        await flushResourceWork(handle.resource)
+      } catch (error) {
+        failures.push(error)
+      }
+      // A new lease or an unsaved edit may have arrived during the flush.
+      try {
+        if (handle.isLast()) await handle.resource.close?.()
+      } catch (error) {
+        failures.push(error)
+      }
+    }
     try {
       instance.dispose()
     } catch (error) {
@@ -434,10 +466,10 @@ export class TabHost {
   }
 
   async clear(): Promise<void> {
-    this.registryGeneration++
+    this.workspaceGeneration++
     const failures: unknown[] = []
     const closing = [...new Set([...this.slots.keys(), ...this.closing.keys()])].map(id =>
-      this.close(id)
+      this.closeSessionOf(id)
     )
     for (const result of await Promise.allSettled(closing)) {
       if (result.status === 'rejected') failures.push(result.reason)
@@ -456,6 +488,7 @@ export class TabHost {
         failures.push(error)
       }
     }
+    this.panes.clear()
     this.slots.clear()
     try {
       this.resources.clear()

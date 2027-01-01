@@ -8,6 +8,8 @@ function image(width = 1, height = 1): ImageData {
 }
 function material(): TextureMaterialSnapshot {
   return {
+    documentPath: null,
+    documentSource: '',
     sourcePath: 'RP/textures/blocks/test.png',
     document: {
       formatVersion: '1.21.30',
@@ -46,10 +48,7 @@ it('borrows strips at the same animation slot for every map and reports incompat
   )
   state.animation = {
     sourcePath: 'RP/textures/blocks/test.png',
-    resolved,
-    activeSlot: 0,
-    viewMode: 'single',
-    previewPlaying: false
+    resolved
   }
   state.images = { color: pixels, normal: pixels, metalness_emissive_roughness_subsurface: pixels }
   const result = textureMaterialPreview(state)
@@ -80,10 +79,7 @@ it('keeps a raw image useful while sidecar JSON is invalid and preserves color-u
   state.activeLayer = 'heightmap'
   state.animation = {
     sourcePath: 'RP/textures/items/test.png',
-    resolved: null,
-    activeSlot: 0,
-    viewMode: 'single',
-    previewPlaying: false
+    resolved: null
   }
   const result = textureMaterialPreview(state)
   expect(result.input.color_unlit?.uniform).toBe('#ffffff')

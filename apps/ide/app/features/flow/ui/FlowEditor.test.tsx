@@ -8,7 +8,7 @@ import { keyOf, titleOf } from '../flowCards'
 import { buttonOf } from '../flowHeaderButtons'
 import type { FlowPane } from '../flowPane'
 import { closeFlowPanes, ENTITY, openFlowPane } from '../flowPaneFixture'
-import { jsonRowCommandForKey } from '../../json-form/ui/rowCommands'
+import { jsonRowCommandForKey } from '~/features/json-form/ui/rowCommands'
 import type { FlowServices } from './contracts'
 import { FlowEditor } from './FlowEditor'
 
@@ -264,7 +264,7 @@ describe('a form next to its card', () => {
     const { pane, card, json, findByRole, header } = await show()
     const addTo = async (name: string, node: number, row = NONE) => {
       pane.selection.select([node], row)
-      pane.capabilities.addInside()
+      pane.adding.addInside()
       flush()
       const dialog = await findByRole('dialog')
       const field = await vi.waitFor(() => {
@@ -284,7 +284,7 @@ describe('a form next to its card', () => {
     expect(json().components['minecraft:health']).toHaveProperty('first')
     expect(json().components['minecraft:health']).toHaveProperty('second')
     pane.setReadonly(true)
-    pane.capabilities.addInside()
+    pane.adding.addInside()
     expect(pane.overlays.current.now).toBeNull()
   })
 
@@ -351,7 +351,7 @@ describe('the list', () => {
     const addTo = async (node: number, name: string) => {
       pane.selection.select([node])
       pane.view.element.focus()
-      pane.capabilities.addInside()
+      pane.adding.addInside()
       flush()
       const dialog = await findByRole('dialog')
       expect(dialog.ariaLabel).toBe(`Add to ${titleOf(pane.flow, node)}`)

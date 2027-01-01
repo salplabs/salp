@@ -25,17 +25,20 @@ The form edits the text of the document and shares undo and redo with its other 
 - All rows have the same height. Row elements are reused while scrolling.
 - There is one input element, which moves to the edited value.
 - Edits are minimal and preserve comments and formatting.
-- Expanded, selected and edited values are tracked by an ID that follows the value through edits.
+- `Tags.follow` releases IDs of deleted values and updates the positions of surviving IDs. Selection, expansion and editing use these IDs.
+- Each problem keeps its ID, current entry, original JSON pointer and diagnostic together. The form orders problems by entry for row lookup.
+- While filtering, `FormMatches` counts text and label matches together with schema suggestions. A new schema can change the suggestions without another text scan.
 
-| File              | Contents                                                 |
-| ----------------- | -------------------------------------------------------- |
-| `formDocument.ts` | The rows of a document and all changes to them           |
-| `rows.ts`         | The entry and depth of each row                          |
-| `textSearch.ts`   | Search, and replacement in strings                       |
-| `shapes.ts`       | Data shared by groups of the same kind                   |
-| `formSchema.ts`   | Converts editor models of the language server to schemas |
-| `control.ts`      | Selects the control for a value                          |
-| `view/`           | Rows, input, pickers, gestures and commands              |
+| File               | Contents                                                 |
+| ------------------ | -------------------------------------------------------- |
+| `formDocument.ts`  | The rows of a document and all changes to them           |
+| `rows.ts`          | The entry and depth of each row                          |
+| `textSearch.ts`    | Row filtering, schema suggestions and string replacement |
+| `shapes.ts`        | Data shared by groups of the same kind                   |
+| `formSchema.ts`    | Converts editor models of the language server to schemas |
+| `control.ts`       | Selects the control for a value                          |
+| `view/`            | Rows, input, pickers and gestures                        |
+| `view/commands.ts` | Row commands and their default shortcuts                 |
 
 Lifetimes: the shape named by the language server owns its schema, which all files share. Each group references its `Kind`, which is freed with the last group of that kind. Rows compare with what they last rendered and skip unchanged DOM writes.
 

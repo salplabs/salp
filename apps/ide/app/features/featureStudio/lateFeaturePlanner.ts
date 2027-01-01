@@ -1,8 +1,8 @@
-import { captureProjectOperation } from '~/utils/projectOperation'
-import { createLatePart } from '~/runtime/latePart'
-import type { FeaturePlanner } from '~/shared/featurePlanning'
+import { captureProjectOperation } from '~/project/projectOperation'
+import { createLatePart } from '~/shared/latePart'
+import type { FeaturePlanner } from '~/project/featurePlanning'
 import { featureRoots, featureSourceOf, plannedKinds } from './featureOrigins'
-import type { FeaturePlannerOptions } from './featurePlanner'
+import type { FeaturePlannerOptions } from './featureBases'
 
 /**
  * Create Feature's planner. Naming kinds and sources works at once; what lists, reads and

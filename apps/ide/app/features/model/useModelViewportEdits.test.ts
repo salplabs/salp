@@ -1,4 +1,4 @@
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
 import { createMemo as createDerived, createSignal as createCell } from '@solidjs/signals'
 import {
@@ -11,12 +11,12 @@ import {
   serializeGeometryDocument,
   type EditableBone
 } from '@salplabs/editor-model'
-import type { ModelSidePanel } from './runtime/useModelSelectionState'
+import { type ModelSidePanel } from './runtime/modelViewSettings'
 import { makeBone } from '../../../test/modelBone'
 
 function createHarness(
   boneList: EditableBone[] = [makeBone('body', { pivot: [0, 0, 0], cubes: [] })],
-  animate?: UseModelViewportEditsOptions['animate']
+  applyViewportPose?: UseModelViewportEditsOptions['applyViewportPose']
 ) {
   const [bones] = createCell(boneList)
   const [selectedBoneName, setSelectedBoneName] = createCell<string | null>(null)
@@ -26,7 +26,9 @@ function createHarness(
   const [selectedFace, setSelectedFace] = createCell<
     'north' | 'south' | 'east' | 'west' | 'up' | 'down'
   >('north')
-  const [sidePanel, setSidePanel] = createCell<ModelSidePanel>(animate ? 'animate' : 'none')
+  const [sidePanel, setSidePanel] = createCell<ModelSidePanel>(
+    applyViewportPose ? 'animate' : 'none'
+  )
   const [tool, writeTool] = createCell<'select' | 'move' | 'rotate' | 'scale' | 'pivot'>('move')
   const [snap, writeSnap] = createCell(false)
   const [snapStep, setSnapStep] = createCell(1)
@@ -62,18 +64,15 @@ function createHarness(
 
   const edits = useModelViewportEdits({
     sidePanel,
-    animate,
+    applyViewportPose: applyViewportPose ?? vi.fn(),
     tool,
     writeTool,
     snap,
     snapStep,
     bones,
-    setSelectedBoneName,
     selectedBoneGroup,
-    setSelectedCubeIndex,
     selectedCubes,
-    setSelectedLocatorName,
-    setSelectedFace,
+    selectFace: setSelectedFace,
     isElementLocked: () => false,
     selectBone,
     selectCube,
@@ -119,63 +118,19 @@ function createHarness(
 }
 
 describe('useModelViewportEdits', () => {
-  it.each([
-    { ids: ['qa:clip'], stops: true },
-    { ids: ['qa:clip', 'qa:other'], stops: false }
-  ])(
-    'stops animation transport only when a pose command removes the final playing clip: $ids',
-    async ({ ids, stops }) => {
-      const viewer = {}
-      const [playingAnimationIds, setPlayingAnimationIds] = createCell([...ids])
-      const [animateTime, setAnimateTime] = createCell(0)
-      const [selectedKeyframeTime, setSelectedKeyframeTime] = createCell<number | null>(null)
-      const [, setSelectedKeyframeChannel] = createCell<'position' | 'rotation' | 'scale'>(
-        'position'
-      )
-      const [, setSelectedAnimationMarker] = createCell<{
-        channel: 'position' | 'rotation' | 'scale'
-        time: number
-        bones: string[]
-      } | null>(null)
-      const [posedBoneNames, setPosedBoneNames] = createCell<string[]>([])
-      const [, setAnimateStatus] = createCell<string | null>(null)
-      const animate: NonNullable<UseModelViewportEditsOptions['animate']> = {
-        playing: () => true,
-        playingAnimationIds,
-        setPlayingAnimationIds,
-        selectedAnimation: () => 'qa:clip',
-        animationDocument: () => null,
-        animateTime,
-        setAnimateTime,
-        selectedKeyframeTime,
-        setSelectedKeyframeTime,
-        setSelectedKeyframeChannel,
-        setSelectedAnimationMarker,
-        posedBoneNames,
-        setPosedBoneNames,
-        setAnimateStatus,
-        capturePoses: () => null,
-        applyDocument: vi.fn(),
-        stopViewerClip: vi.fn(),
-        stopTransport: vi.fn(),
-        getViewer: () => viewer,
-        seek: vi.fn()
-      }
-      const h = createHarness(undefined, animate)
-      h.edits.onViewportTransform({
-        selection: { bone: 'body', cube: null },
-        mode: 'move',
-        position: [1, 0, 0],
-        rotation: [0, 0, 0],
-        scale: [1, 1, 1]
-      })
-      // Transport is a command consequence; it must not wait for native publication.
-      expect(animate.stopViewerClip).toHaveBeenCalledWith(viewer, 'qa:clip')
-      expect(animate.stopTransport).toHaveBeenCalledTimes(stops ? 1 : 0)
-      await whenSettled()
-      expect(animate.playingAnimationIds()).toEqual(ids.filter(id => id !== 'qa:clip'))
-    }
-  )
+  it('hands a completed gizmo move to the pose editor without changing geometry', () => {
+    const pose = vi.fn()
+    const h = createHarness(undefined, pose)
+    h.edits.onViewportTransform({
+      selection: { bone: 'body', cube: null },
+      mode: 'move',
+      position: [1, 0, 0],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1]
+    })
+    expect(pose).toHaveBeenCalledExactlyOnceWith('body', 'move')
+    expect(h.mutations).toEqual([])
+  })
 
   it('clears selection and returns to the select tool when clicking empty space', async () => {
     const h = createHarness()

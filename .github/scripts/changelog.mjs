@@ -119,7 +119,7 @@ const mergedTags = root =>
   git(root, 'tag', '--merged', 'HEAD', '--list', 'v*').split('\n').filter(Boolean)
 
 /** Commits on the main line after `from`, newest first, with the files they changed. */
-export function commitsBetween(from, to = 'HEAD', root = ROOT) {
+function commitsBetween(from, to = 'HEAD', root = ROOT) {
   const log = git(
     root,
     ...['log', '--first-parent', '--diff-merges=first-parent', '--name-only'],

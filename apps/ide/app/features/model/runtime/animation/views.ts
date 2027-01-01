@@ -20,7 +20,14 @@ function formatDelta(delta: readonly number[] | null): string {
 
 /** What the timeline and the inspector of a key show and do. */
 export function timelineView(
-  options: ModelAnimationBindingOptions,
+  options: Pick<
+    ModelAnimationBindingOptions,
+    | 'activeAnimationPath'
+    | 'props'
+    | 'selectedBoneName'
+    | 'currentElementLocked'
+    | 'selectBoneByName'
+  >,
   {
     active,
     clock,
@@ -210,7 +217,15 @@ export function timelineView(
 
 /** What the list of clips shows and does. */
 export function clipsView(
-  options: ModelAnimationBindingOptions,
+  options: Pick<
+    ModelAnimationBindingOptions,
+    | 'animateStatus'
+    | 'animationDocument'
+    | 'connectedAnimationPaths'
+    | 'activeAnimationPath'
+    | 'modelResource'
+    | 'selectedAnimation'
+  >,
   {
     active,
     discovery,
@@ -238,7 +253,7 @@ export function clipsView(
       return options.modelResource()?.value.value?.animationDirty ?? false
     },
     get animationIds() {
-      return options.animationIds()
+      return clips.ids()
     },
     get selectedAnimation() {
       return options.selectedAnimation()

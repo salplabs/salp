@@ -12,12 +12,12 @@ import {
   runWithOwner,
   until
 } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { heldWhileHidden } from '@salplabs/ui/view-shown'
-import type { SaveResult } from '~/utils/documentWriter'
-import { isNotFound } from '~/utils/notFound'
-import { sameBytes } from '~/utils/sameBytes'
-import { History } from '../editor/history'
+import type { SaveResult } from '~/files/documentWriter'
+import { isNotFound } from '~/files/notFound'
+import { sameBytes } from '~/shared/sameBytes'
+import { History } from '~/workbench/editor/history'
 import type {
   BinaryResource,
   BinaryResourceOptions,
@@ -44,7 +44,7 @@ export function createProjectBinaryResource<T>(
     ...resourceOptions,
     identity,
     sourcePaths: () => [file.path],
-    readonly: () => options.readonly?.() || isReadonlyResourcePath(file.path),
+    readonly: () => options.readonly?.() || (file.readonly ?? isReadonlyResourcePath(file.path)),
     readExternal: () => services.readExternalBytes(file.path),
     ...(publishBinaryOverlay
       ? {
@@ -53,7 +53,7 @@ export function createProjectBinaryResource<T>(
             isCurrent?: () => boolean
           ) => {
             if (isCurrent && !isCurrent()) return
-            return services.publishBinaryOverlay(file.path, bytes, dirty)
+            return services.publishBinaryOverlay(file.path, bytes, dirty, 'shared')
           }
         }
       : {}),
@@ -408,7 +408,7 @@ function createOwnedBinaryResource<T>(
         if (!isCurrent()) return
         draft.bytes = encoded
         encodedRevision = expectedRevision
-        await options.onOverlay?.({ bytes: encoded.slice(), dirty: file.isChanged() }, isCurrent)
+        await options.onOverlay?.({ bytes: encoded, dirty: file.isChanged() }, isCurrent)
       }, isCurrent)
       .catch(cause => {
         // Disposal cancels an encoder that still runs. The edit just ends.
@@ -529,12 +529,16 @@ function createOwnedBinaryResource<T>(
     throw failure
   }
 
-  async function write(
-    bytes: Uint8Array,
-    hasNewerEdits: () => boolean
-  ): Promise<SaveResult<Uint8Array>> {
-    await options.save!(bytes, { checkDisk, hasNewerEdits })
-    return { kind: 'written', published: (async () => options.afterSave?.())() }
+  function write(bytes: Uint8Array, hasNewerEdits: () => boolean): SaveResult<Uint8Array> {
+    const onDisk = Promise.resolve(options.save!(bytes, { checkDisk, hasNewerEdits })).then(
+      () => ({ kind: 'written' }) as const
+    )
+    const published = onDisk.then(async result => {
+      await options.afterSave?.()
+      return result
+    })
+    void published.catch(() => {})
+    return { onDisk, published }
   }
 
   function load(bytesValue: Uint8Array): Promise<boolean> {
@@ -593,9 +597,6 @@ function createOwnedBinaryResource<T>(
         ? options.sourcePaths()
         : (options.sourcePaths ?? [])
     },
-    get heldPaths() {
-      return options.heldPaths?.() ?? []
-    },
     read: heldWhileHidden(reactiveRead),
     snapshot,
     value: port('value'),
@@ -624,6 +625,7 @@ function createOwnedBinaryResource<T>(
     restoreDraft: file.restoreDraft,
     flush: lifecycle.flush,
     hasPendingWork: lifecycle.hasPendingWork,
+    hasPendingEdits: () => lifecycle.pendingEdits > 0,
     hasUnsavedChangesNow: () => snapshot().dirty,
     load,
     applyExternal: bytes => file.applyExternal(new Uint8Array(bytes)),

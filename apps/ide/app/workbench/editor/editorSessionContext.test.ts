@@ -1,9 +1,9 @@
 import { createSignal } from '@solidjs/signals'
-import { whenSettled as settled } from '~/runtime/settled'
+import { whenSettled as settled } from '~/shared/settled'
 import { expect, it } from 'vitest'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 
-import { createDocumentResource } from '../resources/editorResources'
+import { createDocumentResource } from '~/workbench/resources/editorResources'
 import type { EditorSession } from './editorDefinitions'
 import { historyControllerFor } from './history'
 import { useEditorSessionBinding } from './editorSessionContext'

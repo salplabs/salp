@@ -49,7 +49,7 @@ export function createInspection(session: DebuggerSession, openFile: OpenFile) {
   let isStackPending = false
 
   const watches = createWatches({
-    isPausedNow: () => session.values.now.status === 'paused',
+    isPausedNow: () => session.phaseNow().kind === 'paused',
     inFrame() {
       const frame = now.selectedFrame?.id
       return expression => evaluate(expression, frame, 'watch')
@@ -142,7 +142,7 @@ export function createInspection(session: DebuggerSession, openFile: OpenFile) {
         path = await openFile(frame.filename, frame.line, frame.column || 1)
       } catch (cause) {
         // Its variables can be read without the file. Why a step was refused matters more.
-        if (!session.values.now.error) session.fail(epoch, cause)
+        if (!session.errorNow()) session.fail(epoch, cause)
       }
       if (!isCurrent()) return
       values.set({ sourcePath: path ?? null })
@@ -160,7 +160,7 @@ export function createInspection(session: DebuggerSession, openFile: OpenFile) {
     try {
       const frames = ((await session.command('stackTrace', { threadId: now.thread })) ??
         []) as Frame[]
-      if (!session.isCurrent(epoch) || current !== run || session.values.now.status !== 'paused')
+      if (!session.isCurrent(epoch) || current !== run || session.phaseNow().kind !== 'paused')
         return
       isStackPending = false
       values.set({ frames })

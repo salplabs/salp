@@ -1,8 +1,8 @@
 /** The shades of a palette. */
-export const THEME_SHADES = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const
+const THEME_SHADES = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const
 export type ThemeMode = 'light' | 'dark'
-export type ThemePalette = Record<string, string>
-export type ThemeColor = string | ThemePalette
+type ThemePalette = Record<string, string>
+type ThemeColor = string | ThemePalette
 
 const colorRoles = {
   background: '--salp-surface',
@@ -48,7 +48,7 @@ export function themeRoleReferences(): Record<string, string> {
   )
 }
 
-export type ThemeAppearance = {
+type ThemeAppearance = {
   mode: ThemeMode
   colors?: Record<string, ThemeColor>
   palettes?: Record<string, ThemePalette>

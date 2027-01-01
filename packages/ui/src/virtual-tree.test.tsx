@@ -419,6 +419,35 @@ describe('VirtualTree', () => {
     expect(resolved).toHaveBeenCalledWith('row-2')
   })
 
+  it('reads only nearby rows to extend a small selection in a large tree', async () => {
+    const read = vi.fn((row: number) => row)
+    const selection = vi.fn()
+    const result = render(() => (
+      <VirtualTree
+        label="Lazy files"
+        items={{
+          length: 10_000,
+          at: read,
+          rowOf: Number,
+          placeOf: row => ({ level: 1, parent: -1, position: row + 1, siblings: 10_000 })
+        }}
+        itemKey={String}
+        multiselect
+        onSelectionChange={selection}
+        renderRow={row => String(row.item)}
+      />
+    ))
+    await settled()
+    const rows = result.getAllByRole('treeitem')
+    fireEvent.mouseDown(rows[3]!)
+    flush()
+    read.mockClear()
+    fireEvent.mouseDown(rows[1]!, { shiftKey: true })
+    flush()
+    expect(selection).toHaveBeenLastCalledWith(['1', '2', '3'], '1')
+    expect(read.mock.calls.length).toBeLessThan(100)
+  })
+
   it('combines pointer ranges and modifier selection while keeping right-click selection intact', async () => {
     const result = await controlled(items(8))
     fireEvent.mouseDown(result.api.rowElement('row-1')!)

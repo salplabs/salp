@@ -3,7 +3,7 @@ import { createMemo } from 'solid-js'
 /** Elements are added in steps, so resizing a list doesn't change the pool with every row. */
 const STEP = 4
 
-export type RowPool = {
+type RowPool = {
   /** One entry per row element. An entry keeps its element for as long as the list exists. */
   slots(): readonly number[]
   /** The row that a slot shows now, or -1 while its element has to hide. */

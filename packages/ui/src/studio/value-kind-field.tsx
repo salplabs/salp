@@ -5,7 +5,7 @@ import { ToolbarToggleButton } from '../toolbar'
 import { SegmentedControl } from './segmented-control'
 import { classes } from '../classes'
 
-export type ValueKindOption<T extends string> = {
+type ValueKindOption<T extends string> = {
   value: T
   label: string
   icon: string
@@ -13,7 +13,7 @@ export type ValueKindOption<T extends string> = {
   refusal?: string | null
 }
 
-export type ValueKindFieldProps<T extends string> = {
+type ValueKindFieldProps<T extends string> = {
   label: string
   kind: T
   kinds: readonly ValueKindOption<T>[]

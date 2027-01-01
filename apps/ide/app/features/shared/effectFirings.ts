@@ -4,7 +4,7 @@
  * Studio about a particle's identifier; both show the same list.
  */
 import type { EntityState } from '@salplabs/model-viewer/core'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 
 type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json =>
@@ -93,7 +93,7 @@ export async function findParticleUsers(
   })
   // Reading an entity pulls in the model viewer, which an unused effect never needs.
   if (!paths.length) return []
-  const { loadEntityState } = await import('../model/entityStateSources')
+  const { loadEntityState } = await import('~/features/model/entityStateSources')
   const users = await Promise.all(
     [...new Set(paths)].map(async (path): Promise<ParticleUser | null> => {
       const state = await loadEntityState(context, path)

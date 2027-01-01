@@ -1,9 +1,4 @@
-import {
-  extractFrameImageData,
-  flipbookLayoutIsReadOnly,
-  type FlipbookLayout,
-  type ResolvedFlipbook
-} from './flipbook'
+import { flipbookLayoutIsReadOnly, type ResolvedFlipbook } from './flipbook'
 
 type TextureSetFlipbookValidation = {
   valid: boolean
@@ -58,14 +53,4 @@ export function validateTextureSetFlipbookLayers(
   }
 
   return { valid: true, message: null }
-}
-
-/** Extract the source slot used by an animated texture-set material. */
-export function extractTextureSetFrame(
-  image: ImageData,
-  slot: number,
-  layout: FlipbookLayout
-): ImageData {
-  const clampedSlot = Math.max(0, Math.min(layout.slotCount - 1, Math.floor(slot)))
-  return extractFrameImageData(image, clampedSlot, layout)
 }

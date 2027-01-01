@@ -1,9 +1,10 @@
-import type { useIdeAppActions } from '~/shell/useIdeAppActions'
+import type { useIdeAppActions } from '~/shell/actions/useIdeAppActions'
 import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
-import { onKeybindChange, type KeybindTarget } from '~/utils/actions'
-import { createKeybindChords } from '~/utils/keybindChords'
-import { isContentEditableTarget, isUiInputTarget } from '~/utils/keyboard'
-import { locationMouseNavigation } from '~/utils/locationHistory'
+import type { KeybindTarget } from '~/shell/actions/actions'
+import { onKeybindChange } from '~/shell/actions/keybinds'
+import { createKeybindChords } from '~/shell/actions/keybindChords'
+import { isContentEditableTarget, isUiInputTarget } from '~/shell/actions/keyboard'
+import { locationMouseNavigation } from '~/workbench/editor/locationHistory'
 import { editorKeybindTargets } from '~/workbench/codeEditor/editorKeymapMetadata'
 
 export function createShortcuts({

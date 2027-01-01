@@ -1,14 +1,14 @@
 import type { CiReport } from '@salplabs/ide-runtime/browser'
-import type { ProjectLifetime } from '~/utils/projectOperation'
-import type { useToast } from '~/shell/useToast'
-import { taskProgress } from '~/shared/taskProgress'
+import type { ProjectLifetime } from '~/project/projectOperation'
+import type { useToast } from '~/shell/notifications/useToast'
+import { taskProgress } from '~/shell/taskProgress'
 
 type Toast = Parameters<ReturnType<typeof useToast>['add']>[0]
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
 
 /** What a run says in a toast. The full report is in its summary. */
-export function localCiResult(report: CiReport): Pick<Toast, 'title' | 'description' | 'color'> {
+function localCiResult(report: CiReport): Pick<Toast, 'title' | 'description' | 'color'> {
   const { check, error, exports } = report
   const warnings = check?.warnings ? plural(check.warnings, 'warning') : undefined
   if (check && !check.passed) {

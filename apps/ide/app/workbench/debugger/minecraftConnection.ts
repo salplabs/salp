@@ -6,14 +6,14 @@ import type {
 import type { Breakpoints } from './breakpoints'
 import type { ConnectionSettings } from './connectionSettings'
 import type { DebuggerConsole } from './debuggerConsole'
-import { errorMessage, type DebuggerSession } from './debuggerSession'
+import type { DebuggerSession } from './debuggerSession'
 import { createValues } from './debuggerValues'
 import type { ScriptTarget } from './scriptTarget'
 
 type Attached = Extract<DebuggerResponse, { type: 'attached' }>
 type Waiting = Extract<DebuggerResponse, { type: 'waiting' }>
 
-export type DebuggerConfigurationPatch = {
+type DebuggerConfigurationPatch = {
   target?: string
   passcode?: string
   peerConfirmed?: boolean
@@ -69,13 +69,15 @@ export function createMinecraftConnection(options: {
   const detach = (sessionId: string) => send({ type: 'detach', sessionId })
 
   async function start() {
-    await dispose()
-    const epoch = session.nextEpoch()
+    const disconnect = dispose()
+    const epoch = session.epoch()
+    await disconnect
+    if (!session.isCurrent(epoch)) return
     session.setError('')
     target.values.set({ warnings: [] })
     try {
       settings.validate()
-      if (settings.values.now.buildFirst) await build()
+      if (settings.values.now.buildFirst) await build(epoch)
       if (!session.isCurrent(epoch)) return
       await target.refreshProject()
       if (!session.isCurrent(epoch)) return
@@ -99,13 +101,13 @@ export function createMinecraftConnection(options: {
     }
   }
 
-  async function build() {
+  async function build(epoch: number) {
     session.enter({ kind: 'building' })
     values.set({ lastBuildFailed: false })
     try {
       await options.build()
     } catch (error) {
-      values.set({ lastBuildFailed: true })
+      if (session.isCurrent(epoch)) values.set({ lastBuildFailed: true })
       throw error
     }
   }
@@ -127,7 +129,7 @@ export function createMinecraftConnection(options: {
 
   const joinRequest = (): DebuggerRequest => ({
     type: 'join',
-    sessionId: session.values.now.sessionId,
+    sessionId: session.sessionIdNow(),
     targetModuleUuids: target.uuids(),
     remote: settings.values.now.bindHost === '0.0.0.0',
     rejoin
@@ -228,8 +230,10 @@ export function createMinecraftConnection(options: {
       await target.loadSources()
       if (!session.isCurrent(epoch)) return
       await breakpoints.syncAll()
+      if (!session.isCurrent(epoch)) return
       if (settings.values.now.pauseOnExceptions)
         await send({ type: 'setPauseOnExceptions', sessionId, enabled: true })
+      if (!session.isCurrent(epoch)) return
       await session.command('resume')
       if (!session.isCurrent(epoch)) return
       session.enter({ kind: 'running', sessionId })
@@ -248,7 +252,7 @@ export function createMinecraftConnection(options: {
 
   /** Whether a failure in listen mode came from Minecraft disconnecting. */
   async function hasLeft(epoch: number) {
-    const { sessionId } = session.values.now
+    const sessionId = session.sessionIdNow()
     if (!isListening() || !sessionId || !session.isCurrent(epoch)) return false
     try {
       const response = (await send({ type: 'poll', sessionId, waitMs: 0 })) as {
@@ -261,7 +265,7 @@ export function createMinecraftConnection(options: {
   }
 
   async function poll(epoch: number) {
-    const { sessionId } = session.values.now
+    const sessionId = session.sessionIdNow()
     if (!sessionId || !session.isCurrent(epoch)) return
     try {
       const response = (await send({ type: 'poll', sessionId, waitMs: POLL_WAIT_MS })) as {
@@ -297,7 +301,7 @@ export function createMinecraftConnection(options: {
 
   /** Follow the same session once Minecraft connects again; breakpoints and watches stay. */
   function waitAgain() {
-    const { sessionId } = session.values.now
+    const sessionId = session.sessionIdNow()
     if (!sessionId) return
     const epoch = session.nextEpoch()
     clearTimeout(timer)
@@ -313,9 +317,9 @@ export function createMinecraftConnection(options: {
    * connected to Salp stays connected for live reload.
    */
   async function dispose() {
-    const { sessionId } = session.values.now
+    const sessionId = session.sessionIdNow()
     session.enter({ kind: 'idle' })
-    session.nextEpoch()
+    const epoch = session.nextEpoch()
     // Consent is for the session that asked, not the next one.
     rejoin = null
     offer = null
@@ -335,7 +339,7 @@ export function createMinecraftConnection(options: {
     try {
       await detach(sessionId)
     } catch (error) {
-      session.setError(errorMessage(error))
+      session.fail(epoch, error)
     }
   }
 

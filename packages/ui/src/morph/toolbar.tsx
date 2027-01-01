@@ -12,7 +12,7 @@ export type MorphToolbarTool = {
   shortcut?: string
   disabled?: boolean
 }
-export type MorphToolbarProps = {
+type MorphToolbarProps = {
   ariaLabel: string
   tools: readonly MorphToolbarTool[]
   value: string | null

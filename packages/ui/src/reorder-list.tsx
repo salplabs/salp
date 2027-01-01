@@ -1,6 +1,7 @@
 import { For, omit } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { createParts } from '@ui-sdk/solid/primitive'
+import type { ListMove } from './list-move'
 import { reorderList } from './reorder-list.primitive'
 
 const { Root, Item, Handle } = createParts(reorderList, {
@@ -9,16 +10,14 @@ const { Root, Item, Handle } = createParts(reorderList, {
   handle: 'button'
 })
 
-type Move = { key: string; from: number; to: number }
-
-export type ReorderListProps = Omit<
+type ReorderListProps = Omit<
   JSX.HTMLAttributes<HTMLDivElement>,
   'role' | 'onChange' | 'children' | 'style'
 > & {
   /** Every item's key in the order they show. */
   value: readonly string[]
   /** An item was dropped somewhere new: `moved.key` went from index `from` to `to`. */
-  onValueChange(value: string[], moved: Move): void
+  onValueChange(value: string[], moved: ListMove): void
   disabled?: boolean
   itemLabel?: (key: string) => string | undefined
   /** Renders one `ReorderItem` with that key, in the order it shows now. */
@@ -32,7 +31,6 @@ export type ReorderListProps = Omit<
  */
 export function ReorderList(props: ReorderListProps) {
   const rest = omit(props, 'value', 'onValueChange', 'disabled', 'itemLabel', 'children', 'style')
-  let moved: Move | undefined
   return (
     <Root
       {...rest}
@@ -40,20 +38,14 @@ export function ReorderList(props: ReorderListProps) {
       value={[...props.value]}
       disabled={props.disabled ?? false}
       itemLabel={props.itemLabel}
-      onItemMove={(move: Move) => (moved = move)}
-      onValueChange={(value: string[], details: { cancel(): void }) => {
-        details.cancel()
-        const move = moved
-        moved = undefined
-        if (move) props.onValueChange(value, move)
-      }}
+      onItemMove={props.onValueChange}
     >
       {state => <For each={state.order}>{key => props.children(key)}</For>}
     </Root>
   )
 }
 
-export type ReorderItemProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'role' | 'style'> & {
+type ReorderItemProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'role' | 'style'> & {
   value: string
   style?: JSX.CSSProperties
 }
@@ -63,7 +55,7 @@ export function ReorderItem(props: ReorderItemProps) {
   return <Item {...props} />
 }
 
-export type ReorderHandleProps = Omit<JSX.HTMLAttributes<HTMLButtonElement>, 'style'> & {
+type ReorderHandleProps = Omit<JSX.HTMLAttributes<HTMLButtonElement>, 'style'> & {
   /** The key of the item it moves. */
   value: string
   style?: JSX.CSSProperties

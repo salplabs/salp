@@ -1,11 +1,24 @@
-/** Capabilities shared by the World and Structure feature panes. */
-export type VoxelStudioCapabilities = {
-  tool?: () => 'select' | 'pencil' | 'brush' | 'line' | 'shape' | 'fill' | 'extrude' | 'pick'
-  setTool?: (
-    tool: 'select' | 'pencil' | 'brush' | 'line' | 'shape' | 'fill' | 'extrude' | 'pick'
-  ) => void
-  view?: () => 'perspective' | 'top' | 'front' | 'side'
-  setView?: (view: 'perspective' | 'top' | 'front' | 'side') => void
+import type { PreviewAssetStore } from '~/workbench/preview/assetStore'
+import type { WorldBlocks } from '@salplabs/ide-runtime/browser'
+import type { BlockTextureContext } from './engine/blockTextures'
+import type { StudioToolId } from './studioToolList'
+import type { CameraView } from './engine/studioTypes'
+import type { StructureLayer } from './adapters/structureStudioSourceModel'
+
+export type VoxelPreviewContext = BlockTextureContext & {
+  revision?: () => number
+  indexReady?: () => boolean
+  indexError?: () => string | null
+  assetStore?: PreviewAssetStore
+  projectNamespace?: () => string | null
+  requestWorldBlocks?: () => Promise<WorldBlocks>
+}
+
+type VoxelStudioCapabilities = {
+  tool?: () => StudioToolId
+  setTool?: (tool: StudioToolId) => void
+  view?: () => CameraView
+  setView?: (view: CameraView) => void
   editable?: () => boolean
   grid?: () => boolean
   toggleGrid?: () => void
@@ -13,8 +26,8 @@ export type VoxelStudioCapabilities = {
   frameSelection?: () => void
   openBlocks?: () => void
   /** Structures only. */
-  layer?: () => 'primary' | 'secondary'
-  selectLayer?: (layer: 'primary' | 'secondary') => void
+  layer?: () => StructureLayer
+  selectLayer?: (layer: StructureLayer) => void
   focusViewport?: () => void
 }
 

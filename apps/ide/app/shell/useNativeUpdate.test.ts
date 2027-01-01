@@ -1,9 +1,9 @@
 import { flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import type { NativeUpdate } from '@salplabs/protocol'
-import { createTaskProgress } from '~/shared/taskProgress'
+import { createTaskProgress } from './taskProgress'
 import { createNativeUpdater, type NativeUpdaterOptions } from './useNativeUpdate'
-import { createToastQueue } from './useToast'
+import { createToastQueue } from './notifications/useToast'
 
 const update: NativeUpdate = {
   version: '0.2.0',
@@ -27,7 +27,7 @@ function setup(overrides: Partial<NativeUpdaterOptions> = {}) {
       onProgress({ downloaded: 512, total: 1024 })
     }),
     install: vi.fn(async () => undefined),
-    prepareRestart: vi.fn(async () => true),
+    prepareRestart: vi.fn((install: () => Promise<boolean>) => install()),
     toast,
     tasks,
     ...overrides
@@ -81,13 +81,15 @@ describe('createNativeUpdater', () => {
   })
 
   it('installs only after editor state is saved or discarded', async () => {
-    const prepareRestart = vi.fn(async () => false)
+    const prepareRestart = vi
+      .fn<NativeUpdaterOptions['prepareRestart']>()
+      .mockResolvedValueOnce(false)
     const { updater, options, action } = setup({ prepareRestart })
     await updater.check('stable')
     await action()
     await action()
     expect(options.install).not.toHaveBeenCalled()
-    prepareRestart.mockResolvedValue(true)
+    prepareRestart.mockImplementation(install => install())
     await action()
     expect(options.install).toHaveBeenCalledOnce()
   })

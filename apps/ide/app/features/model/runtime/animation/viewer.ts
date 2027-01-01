@@ -5,7 +5,9 @@ import type {
 } from '../../modelAnimationBindingTypes'
 
 /** The viewer that plays the clips. There is none until the preview has loaded. */
-export function createTimelineViewer({ getPreviewPanel }: ModelAnimationBindingOptions) {
+export function createTimelineViewer(
+  getPreviewPanel: ModelAnimationBindingOptions['getPreviewPanel']
+) {
   const owner = getOwner()
   const current = (): ModelAnimationPreviewViewer | null => getPreviewPanel()?.getViewer?.() ?? null
 

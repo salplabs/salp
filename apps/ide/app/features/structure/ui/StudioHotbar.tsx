@@ -64,7 +64,7 @@ export function StudioHotbar(props: { runtime: SpatialRuntime }) {
                       <BlockIcon
                         block={block()}
                         icons={s.icons}
-                        revision={props.runtime.iconRevision()}
+                        revision={s.iconRevision()}
                         size={34}
                       />
                     )}

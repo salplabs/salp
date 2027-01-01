@@ -1,9 +1,13 @@
+import { editorCatalog } from '../../test/editors'
 import { editorServices } from '../../test/editorServices'
 import { savesText, savesWith } from '../../test/savedFiles'
-import { createParticleEditTab, createParticlePreviewTab } from './particle/particleContracts'
+import {
+  createParticleEditTab,
+  createParticlePreviewTab
+} from '~/features/particle/particleContracts'
 import { createModelEditTab, createModelPreviewTab } from '~/features/model/modelContracts'
 import { createTextureTab } from '~/features/texture/textureContracts'
-import { createFlowTab } from './flow/flowContracts'
+import { createFlowTab } from '~/features/flow/flowContracts'
 import { describe, expect, it, vi } from 'vitest'
 import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import {
@@ -24,24 +28,18 @@ import {
   createDocumentResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../test/workspace'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import type { FlowResource } from '~/features/flow/flowEditorResource'
 import type { ModelResource } from '~/features/model/modelEditorResource'
-import {
-  createDiffTab,
-  createFileTab,
-  createMediaTab,
-  type IdeTab
-} from '~/workbench/editor/ideTabs'
+import { createDiffTab, createFileTab, createMediaTab, type IdeTab } from '~/workbench/tabs/ideTabs'
 
 describe('editor session factories', () => {
   it.each([false, true])(
     'preserves text edits held by a Flow session (background retainer: %s)',
     async retainBackground => {
-      const host = new TabHost({
-        registry: createEditorDefinitionRegistry(),
+      const host = new TabHost(createEditorDefinitionRegistry(), {
         resources: new EditorResourceRegistry(
           editorServices({
             readExternalText: async () => '{}',
@@ -55,8 +53,7 @@ describe('editor session factories', () => {
       host.configureTabs(() => tabs)
       if (retainBackground) {
         const opened = host.resources.acquireDocument(file.path, { initialSource: '{}' })
-        host.resources.keep(opened.resource)
-        opened.release()
+        host.resources.openInBackground(opened)
       }
       try {
         const text = host.acquire(file).resources[0] as DocumentResource
@@ -89,7 +86,7 @@ describe('editor session factories', () => {
     // `structuredClone` rejects; editors clone and freeze their documents.
     const lazy = (source: string) => new Proxy(JSON.parse(source), {})
     const resources = new EditorResourceRegistry()
-    const workspace = useIdeWorkspace([], { tabHost: new TabHost({ resources }) })
+    const workspace = useIdeWorkspace([], { tabHost: new TabHost(editorCatalog(), { resources }) })
     workspace.resources.bindServices(editorServices({ parseJsonc: lazy }))
     workspace.openInBackground({ path: 'BP/shared.json', content: '{"a": {"b": [1]}}' })
     const shared = workspace.getResource('BP/shared.json')!
@@ -201,7 +198,7 @@ describe('editor session factories', () => {
   it('shares the workspace document and persistence contract with editor definitions', async () => {
     const resources = new EditorResourceRegistry()
     const saves: string[] = []
-    const workspace = useIdeWorkspace([], { tabHost: new TabHost({ resources }) })
+    const workspace = useIdeWorkspace([], { tabHost: new TabHost(editorCatalog(), { resources }) })
     workspace.resources.bindServices(
       editorServices({
         parseJsonc: source => JSON.parse(source),
@@ -369,7 +366,7 @@ describe('editor session factories', () => {
   it('keeps a document dirty when the persistence boundary rejects a save', async () => {
     const resources = new EditorResourceRegistry(
       editorServices({
-        saveText: async () => {
+        saveText: () => {
           throw new Error('The disk is full.')
         }
       })

@@ -4,7 +4,7 @@ import {
   assetPathCandidates,
   type PreviewAssetStore,
   type PreviewTextureAsset
-} from '~/shared/preview/assetStore'
+} from '~/workbench/preview/assetStore'
 
 type UseModelUvTextureOptions = {
   /** Read at call time — the selected path can be upgraded mid-load. */
@@ -105,14 +105,14 @@ export function useModelUvTexture(options: UseModelUvTextureOptions) {
       asset.path === `${selected}.jpeg` ||
       asset.path === `${selected}.tga`
     if (!matches) return
-    const texturePathsValue1 = options.texturePaths()
+    const texturePaths = options.texturePaths()
     if (selected !== asset.path) {
-      if (!texturePathsValue1.includes(asset.path)) {
+      if (!texturePaths.includes(asset.path)) {
         options.setTexturePaths(
-          texturePathsValue1.map(entry => (entry === selected ? asset.path : entry))
+          texturePaths.map(entry => (entry === selected ? asset.path : entry))
         )
-        if (!texturePathsValue1.includes(asset.path))
-          options.setTexturePaths([...texturePathsValue1, asset.path])
+        if (!texturePaths.includes(asset.path))
+          options.setTexturePaths([...texturePaths, asset.path])
       }
       options.setTexturePathQuietly(asset.path)
     }

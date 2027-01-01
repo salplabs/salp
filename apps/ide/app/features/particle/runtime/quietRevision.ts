@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
-import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
+import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
 
 /** How long the project has to stay the same, in milliseconds. */
 const QUIET = 120

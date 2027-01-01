@@ -5,15 +5,15 @@ import type {
   TransactionResource,
   WorkspaceResource
 } from '@salplabs/ide-core/workspace'
-import type { ReadonlyPort } from '~/runtime/ports'
-import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
+import type { ReadonlyPort } from './ports'
+import type { PreviewRuntimeHost } from '~/workbench/editorPanels/previewRuntimeSession'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
-import type { DocumentHistory } from '../editor/documentHistory'
+import type { DocumentHistory } from '~/workbench/editor/documentHistory'
 import type { EditorServices, FileServices } from './editorServices'
 import type { DiskRead } from './fileSync'
 import type { OpenFile } from './openFiles'
-import type { SavedBinary, SaveResult } from '~/utils/documentWriter'
-import type { HistorySelections, ReversibleHistory } from '../editor/history'
+import type { SavedBinary, SaveResult } from '~/files/documentWriter'
+import type { HistorySelections, ReversibleHistory } from '~/workbench/editor/history'
 
 export type EditorResourceKind =
   | 'document'
@@ -31,12 +31,10 @@ export type EditorResourceBase<T> = {
   readonly identity: string
   /** Canonical source paths represented by this resource for workspace queries. */
   readonly sourcePaths?: readonly string[]
-  /** What a collection consists of. */
+  /** Files that this resource saves and reverts with its own changes. */
   members?(): readonly AnyEditorResource[]
   /** Files presented together by this editor, without acquiring save/history ownership. */
   navigationPaths?(): readonly string[]
-  /** Files whose drafts this resource owns too, but which another editor represents. */
-  readonly heldPaths?: readonly string[]
   /** Admit a rename before disk effects; an optional reservation releases after remap or failure. */
   prepareRename?(from: string, to: string): undefined | (() => void)
   /** Waits for the accepted saves. Later ones start once the returned function has run. */
@@ -53,6 +51,8 @@ export type EditorResourceBase<T> = {
   readonly error: ReadonlyPort<string | null>
   readonly dirty: ReadonlyPort<boolean>
   flush?(): Promise<void>
+  /** Accepted edits still waiting to run or publish. */
+  hasPendingEdits?(): boolean
   /** Synchronous signal for writes that have not yet updated dirty state. */
   hasPendingWork?(): boolean
   /** Authoritative dirty/admitted-edit state for commands before reactive settlement. */
@@ -144,8 +144,6 @@ export type DocumentResource = Omit<
       readonly sourceEdit?: { base: number; from: number; to: number; added: number }
     }
     subscribeEdits?(listener: () => void): () => void
-    /** Accepted edits waiting for parse/publication; initial reads never count as edits. */
-    hasPendingEdits?(): boolean
     setTransactionOwner(owner: ResourceTransactions): void
     createTransaction(scope?: object): ResourceTransaction
     readonly kind: 'document'
@@ -336,7 +334,7 @@ export type DocumentResourceOptions = DocumentStart & {
   ) => void | Promise<void>
   /** Optional initial project read, owned and cancelled with the document graph. */
   initialRead?: (signal: AbortSignal) => Promise<DiskRead<string>>
-  save?: (text: string) => Promise<SaveResult>
+  save?: (text: string) => SaveResult
   revert?: () => Promise<DiskRead<string>>
 }
 
@@ -386,8 +384,6 @@ export type BinaryResourceOptions<T> = {
    * closes afterwards.
    */
   revert?: (kept?: KeptFiles) => Promise<Uint8Array | undefined>
-  /** Files beside its own that the resource saves and reverts too. */
-  heldPaths?: () => readonly string[]
   /** Retained documents can defer full encoding until the save boundary. */
   encodeOnCommit?: boolean
   /** Coalesce expensive overlays while retaining each edit in history. */

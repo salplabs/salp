@@ -82,4 +82,3 @@ export function createKeyframeCommands({
     }
   }
 }
-export type KeyframeCommands = ReturnType<typeof createKeyframeCommands>

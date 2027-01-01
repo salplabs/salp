@@ -3,7 +3,7 @@ import { createSignal } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BuildStats } from '@salplabs/protocol'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { settle } from '../../test/settle'
 import { useDeviceLink } from './useDeviceLink'
 

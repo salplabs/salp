@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Dialog } from './overlays'
-import { Button } from './primitives'
+import { Button } from './button'
 
 export type ConfirmationTicket = {
   id: string | number
@@ -10,7 +10,7 @@ export type ConfirmationTicket = {
   confirmLabel?: string
   danger?: boolean
 }
-export type ConfirmationDialogProps = {
+type ConfirmationDialogProps = {
   ticket: ConfirmationTicket | null
   pending?: boolean
   children?: JSX.Element

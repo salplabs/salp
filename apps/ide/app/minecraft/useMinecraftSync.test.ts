@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BuildStats, MachineSettings, MinecraftInstall } from '@salplabs/protocol'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { HostFailure } from '@salplabs/ide-runtime/protocol'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { settle } from '../../test/settle'
 import { minecraftSyncTarget, replaceDescription, useMinecraftSync } from './useMinecraftSync'
 
@@ -73,6 +73,7 @@ async function setup(installs: MinecraftInstall[] = [release, preview]) {
   const sync = owner.run(() =>
     useMinecraftSync({
       project,
+      projectNow: project,
       native: () => true,
       toast,
       profile: () => 'dev',
@@ -263,6 +264,23 @@ describe('useMinecraftSync', () => {
     )
     expect(toast.add).not.toHaveBeenCalled()
   })
+
+  it.each(['/project', '/other'])(
+    'does not rebuild a replacement project at %s with previous pack approvals',
+    async locationKey => {
+      const { sync, toast, configureSession, runBuild, setProject } = await setup()
+      const configuring = Promise.withResolvers<void>()
+      configureSession.mockReturnValueOnce(configuring.promise)
+      sync.afterUnmanagedPack('behavior@minecraft')
+      toast.add.mock.calls.at(-1)![0].actions[0].onClick()
+      expect(configureSession).toHaveBeenCalledOnce()
+      setProject({ origin: 'native', locationKey } as OpenedProject)
+      await settle()
+      configuring.resolve()
+      await settle()
+      expect(runBuild).not.toHaveBeenCalled()
+    }
+  )
 
   it('replaces only the pack the build stopped at, then builds again', async () => {
     const { sync, toast, configureSession, runBuild } = await setup()

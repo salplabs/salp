@@ -1,13 +1,13 @@
 import { createSignal } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import type { ModelEditPanelProps } from '../controllerTypes'
 import type { ModelEditState } from './state'
 import { createUvTexture } from './uvTexture'
 
 // The view around the studio decides when changed files reach it. This test has no view.
-vi.mock('~/shared/preview/assetListener', () => ({
+vi.mock('~/workbench/preview/assetListener', () => ({
   viewAssetListener: <T>(listener: T) => listener
 }))
 

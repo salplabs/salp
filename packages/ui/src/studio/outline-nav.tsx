@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon, type Tone } from '../primitives'
+import { Icon } from '../icon'
+import { type Tone } from '../appearance'
 import { createParts } from '@ui-sdk/solid/primitive'
 import { Menu, Tooltip } from '../overlays'
 import { ContextMenu } from '../overlays/context-menu'
@@ -12,7 +13,7 @@ import { classes } from '../classes'
 
 const { Root: NavRoot, Item: NavItem } = createParts(outlineNav, { root: 'nav', item: 'button' })
 
-export type OutlineNavItem = {
+type OutlineNavItem = {
   id: string
   label: string
   icon?: string
@@ -54,7 +55,7 @@ export type OutlineNavGroup = {
   action?: OutlineNavAction
   items: readonly OutlineNavItem[]
 }
-export type OutlineNavProps = {
+type OutlineNavProps = {
   groups: readonly OutlineNavGroup[]
   value: string | null
   onValueChange(id: string): void
@@ -238,7 +239,7 @@ function OutlineHeaderAction(props: { action: OutlineNavAction }) {
 }
 
 /** A group header: its label, and its action while the section is hovered or focused. */
-export function OutlineSectionHeader(props: {
+function OutlineSectionHeader(props: {
   label: string
   action?: OutlineNavAction
   compact?: boolean

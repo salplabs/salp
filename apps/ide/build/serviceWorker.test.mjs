@@ -32,7 +32,6 @@ const version = (name, more = {}) =>
     'index.html': `<html><head></head>${name}</html>`,
     'style.css': `style ${name}`,
     '.vite/manifest.json': '{}',
-    'solid/index.html': 'development page',
     [`assets/app-${name}.js`]: `app ${name}`,
     'assets/shared-1.js': 'shared',
     [`assets/salp_wasm_workspace_bg-${name}.wasm.gz`]: `engine ${name}`,

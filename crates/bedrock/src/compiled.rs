@@ -64,9 +64,7 @@ pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
     let data = salp_bedrock_data::BedrockDataHandle::current().map_err(|e| e.to_string())?;
     crate::materials::MaterialLibrary::read_vanilla(&data)?;
     let catalog = crate::BedrockCatalog::bundled().map_err(|error| error.to_string())?;
-    let instructions = crate::pack_spider::compile_instructions(&catalog)?;
-    let groups =
-        crate::project_index::compile_group_tables(catalog.symbol_reference_edges(), &instructions);
+    let (instructions, groups) = crate::pack_spider::compile::compile_instructions(&catalog)?;
     Ok(vec![
         (
             salp_bedrock_data::compiled_path(PACK_SPIDER),
@@ -146,7 +144,7 @@ pub fn check(data: &BedrockData) -> Result<(), String> {
         data,
         PACK_SPIDER,
     )?;
-    try_decode::<crate::project_index::GroupTables>(data, SYMBOL_GROUPS)?;
+    try_decode::<crate::pack_spider::symbols::GroupTables>(data, SYMBOL_GROUPS)?;
     let lightning = data
         .compiled(LIGHTNING)
         .map_err(|error| error.to_string())?;

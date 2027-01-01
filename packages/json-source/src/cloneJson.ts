@@ -1,3 +1,5 @@
+import { setJsonMember } from './jsonPointer'
+
 /**
  * An independent copy of a JSON value, for code that mutates a parsed
  * document. Lazy document views from `@salplabs/protocol`'s `openJsonBuffer`
@@ -12,17 +14,7 @@ export function cloneJson<T>(value: T): T {
   if (typeof clone === 'function') return clone() as T
   if (Array.isArray(value)) return value.map(cloneJson) as T
   const out: Record<string, unknown> = {}
-  for (const key of Object.keys(value)) {
-    const item = cloneJson((value as Record<string, unknown>)[key])
-    // `__proto__` stays an own member, as `JSON.parse` creates it.
-    if (key === '__proto__')
-      Object.defineProperty(out, key, {
-        value: item,
-        enumerable: true,
-        writable: true,
-        configurable: true
-      })
-    else out[key] = item
-  }
+  for (const key of Object.keys(value))
+    setJsonMember(out, key, cloneJson((value as Record<string, unknown>)[key]))
   return out as T
 }

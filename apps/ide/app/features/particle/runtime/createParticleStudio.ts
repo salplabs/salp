@@ -8,22 +8,16 @@ import {
   onSettled,
   untrack
 } from '@solidjs/signals'
-import { particleSectionOfPointer, type ParticleSectionId } from '@salplabs/editor-particle'
-import {
-  BEDROCK_MODEL_UNITS_PER_BLOCK,
-  parseParticleDocument,
-  type ParticleConfig
-} from '@salplabs/particle-renderer/core'
+import type { ParticleSectionId } from '@salplabs/editor-particle'
 import { isVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/browser'
-import type { ParticleBounds, ParticleRuntime } from '@salplabs/particle-renderer'
-import { whenSettled } from '~/runtime/settled'
-import { assetPathsMatch } from '~/shared/preview/assetStore'
-import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
-import type { FooterHintApi } from '~/workbench/panels/footerHints'
+import type { ParticleRuntime } from '@salplabs/particle-renderer'
+import { whenSettled } from '~/shared/settled'
+import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
+import type { FooterHintApi } from '~/workbench/editorPanels/footerHints'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
 import { missingFileError } from '~/workbench/resources/resourceAccess'
-import type { FeatureRuntime } from '../../studio/runtime/featureRuntime'
+import type { FeatureRuntime } from '~/workbench/studio/runtime/featureRuntime'
 import type { ParticleOnEntity } from '../particleContracts'
 import type { ParticleEditorActionState } from '../particleActions'
 import { particleEditorFooterHints } from '../particleFooterHints'
@@ -45,10 +39,12 @@ import { createParticleTimeline } from './particleTimeline'
 import { createParticleStageEntity } from './particleStageEntity'
 import { createParticleUsers } from './particleUsers'
 import { particleDuplicate } from '../particleDuplicate'
-import type { EffectFiring, ParticleUser } from '../../shared/effectFirings'
-import { covering, createParticleParts } from './particleParts'
+import type { EffectFiring, ParticleUser } from '~/features/shared/effectFirings'
+import { createParticleParts } from './particleParts'
 import { createParticleTraces, type ParticleTraces } from './particleTraces'
 import { createParticleTransport } from './particleTransport'
+import { createParticleProblems } from './particleProblems'
+import { createParticleFraming, type FramedStage } from './particleFraming'
 import { createQuietRevision } from './quietRevision'
 
 export type ParticleStudioProps = {
@@ -83,26 +79,6 @@ type ViewState = {
   framed?: FramedStage
 }
 
-/** What was on the stage when the camera was last framed. */
-type FramedStage = {
-  movement: string
-  shown: string | null
-  linkedBounds: boolean
-  /** The chosen entity when the tab was left, even if it was not shown. */
-  entity?: string | null
-}
-
-type ParticleProblem = {
-  id: string
-  severity: 'error' | 'warning' | 'info'
-  message: string
-  location?: string
-  /** Where to fix it; the Recipe marks this section. */
-  section?: ParticleSectionId
-  /** The event it is about, for problems inside Events. */
-  event?: string
-}
-
 /**
  * Particle Studio's composition root. It owns what is open and the session
  * state, and wires the parts: the document (reading and editing the effect),
@@ -124,10 +100,6 @@ export function createParticleStudio(
     ? { playing: savedPlayback.playing === true, time: Number(savedPlayback.time ?? 0) }
     : { playing: actionState()?.playing ?? true, time: actionState()?.time ?? 0 }
 
-  /** Known once the parts were read; the panel layout exists before them. */
-  const [linked, setLinked] = createSignal(false)
-  const panelDescriptors = createMemo(() => particlePanelDescriptors(linked()))
-  const layout = features.panels(panelDescriptors)
   const [view, setView] = createSignal<ParticleView>(
     isParticleView(stored?.view) ? stored.view : 'recipe'
   )
@@ -155,7 +127,7 @@ export function createParticleStudio(
   const [solo, setSolo] = createSignal<string | null>(null)
   const isShown = (path: string) => {
     // An edit can unlink the soloed or muted effect, and with it the button to undo that.
-    if (!linked()) return true
+    if (!parts.linked()) return true
     const alone = solo()
     return alone !== null && parts.list().some(entry => entry.path === alone)
       ? alone === path
@@ -163,30 +135,14 @@ export function createParticleStudio(
   }
 
   // The open file keeps playing whichever recipe is shown.
-  const rootSource = createMemo(() => {
-    const value = features.document()?.parsed.value
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null
-  })
-  const rootConfig = createMemo<ParticleConfig | null>(() => {
-    const source = rootSource()
-    if (!source) return null
-    try {
-      return parseParticleDocument({ path: props.path, source })
-    } catch {
-      return null
-    }
-  })
-  const partDocument = createMemo(() => {
-    const path = part()
-    return path === null ? features.document() : props.links?.open(path)
-  })
-
   const document = createParticleDocument({
-    path: partPath,
+    path: () => props.path,
+    resource: features.document,
+    linked: () => {
+      const path = part()
+      return path === null ? null : { path, resource: props.links?.open(path) }
+    },
     readonly: readOnly,
-    resource: partDocument,
     onCommitted: async () => {
       await assets.refreshTexturePath()
       emitState()
@@ -199,20 +155,22 @@ export function createParticleStudio(
   const rootTraces = createParticleTraces({
     locator: entity.locator,
     path: () => props.path,
-    source: rootSource,
-    config: rootConfig,
+    source: document.root.parsed,
+    config: document.root.config,
     settings: previewSettings,
     picked: () => (part() === null ? picked() : null)
   })
   const parts = createParticleParts({
     context: () => props.context,
     path: () => props.path,
-    source: rootSource,
+    source: document.root.parsed,
     links: () => props.links ?? null,
     settings: previewSettings,
     locator: entity.locator,
     trace: rootTraces.effect
   })
+  const panelDescriptors = createMemo(() => particlePanelDescriptors(parts.linked()))
+  const layout = features.panels(panelDescriptors)
   const partRun = () => {
     const path = part()
     return path === null ? null : parts.run(path)
@@ -235,10 +193,10 @@ export function createParticleStudio(
     settled: () => shownTraces().settled()
   }
   /** When everything a one-shot effect leads to is over. */
-  const endsAt = () => {
+  const endsAt = createMemo(() => {
     const end = rootTraces.endsAt()
     return end === null ? null : Math.max(end, parts.lastEnd())
-  }
+  })
   const transport = createParticleTransport({
     previewSettings,
     setPreviewSettings,
@@ -303,7 +261,7 @@ export function createParticleStudio(
       : null
   }
   const rootName = () => {
-    const effect = rootSource()?.particle_effect as
+    const effect = document.root.parsed()?.particle_effect as
       | { description?: { identifier?: unknown } }
       | undefined
     const identifier = effect?.description?.identifier
@@ -320,53 +278,7 @@ export function createParticleStudio(
       })
   )
 
-  /** Every problem in one list: source, fields, events and the renderer. */
-  const problems = createMemo<ParticleProblem[]>(() => {
-    const list: ParticleProblem[] = []
-    const sourceError = document.sourceError()
-    if (sourceError) list.push({ id: 'source', severity: 'error', message: sourceError })
-    const editError = document.editError()
-    if (editError) list.push({ id: 'edit', severity: 'error', message: editError })
-    for (const [pointer, message] of Object.entries(document.errors))
-      list.push({
-        id: `field:${pointer}`,
-        severity: 'error',
-        message,
-        location: pointer,
-        section: particleSectionOfPointer(pointer) ?? undefined
-      })
-    for (const event of document.effect()?.events ?? [])
-      if (!event.defined)
-        list.push({
-          id: `event:${event.name}`,
-          severity: 'warning',
-          message: `“${event.name}” is triggered but never defined.`,
-          section: 'events',
-          event: event.name
-        })
-    for (const [index, entry] of transport.diagnostics().entries()) {
-      // The other effects' problems show on their parts.
-      if (entry.path && !assetPathsMatch(entry.path, partPath())) continue
-      list.push({
-        id: `runtime:${index}:${entry.code}`,
-        severity:
-          entry.severity === 'error' ? 'error' : entry.severity === 'warning' ? 'warning' : 'info',
-        message: entry.message,
-        location: entry.component,
-        section: entry.code.startsWith('texture')
-          ? 'look'
-          : (particleSectionOfPointer(`/particle_effect/components/${entry.component ?? ''}`) ??
-            undefined)
-      })
-    }
-    return list
-  })
-  const problemCount = createMemo(
-    () => problems().filter(problem => problem.severity !== 'info').length
-  )
-  function problemsAt(section: ParticleSectionId) {
-    return problems().filter(problem => problem.section === section)
-  }
+  const problems = createParticleProblems(document, transport.diagnostics, partPath)
 
   createEffect(
     () => [loading(), view(), { ...openSections }] as const,
@@ -423,12 +335,12 @@ export function createParticleStudio(
       const resource = props.links?.open(next)
       if (!resource) return
       await resource.flushEdits()
+      if (token !== selection) return
       const { missing, editError } = resource.snapshot()
       const problem =
         missingFileError(resource, missing) ?? (resource.document.text.length ? null : editError)
       if (problem) return document.setEditError(problem)
     }
-    if (token !== selection) return
     document.invalidate()
     timeline.setPick(null)
     setPicked(null)
@@ -436,22 +348,10 @@ export function createParticleStudio(
     setPart(next)
     show('recipe')
     await whenSettled()
+    if (token !== selection) return
     await assets.refreshTexturePath()
-    emitState()
+    if (token === selection) emitState()
   }
-  /** Whether a part has something wrong, wherever its recipe is. */
-  const partProblem = (path: string | null) =>
-    path === null ||
-    transport
-      .diagnostics()
-      .some(entry => entry.severity !== 'info' && !!entry.path && assetPathsMatch(entry.path, path))
-  createEffect(
-    () => parts.linked(),
-    now => {
-      setLinked(now)
-    },
-    { defer: true }
-  )
   createEffect(panelDescriptors, () => untrack(layout.refreshDescriptors), { defer: true })
   // An event may stop starting the effect that is being looked at.
   createEffect(
@@ -492,7 +392,7 @@ export function createParticleStudio(
         time: transport.time(),
         previewSettings: settingsSnapshot(),
         previewSettingsVersion: PARTICLE_PREVIEW_SETTINGS_VERSION,
-        ...(framed && framedPath === props.path && { framed: { ...framed, entity: entityPath() } })
+        ...framing.snapshot()
       })
     )
   }
@@ -581,7 +481,7 @@ export function createParticleStudio(
       await assets.refreshTexturePath()
       await whenSettled()
       const preview = transport.preview()
-      if (!hasCamera()) {
+      if (!framing.hasCamera()) {
         preview?.setCameraView?.(cameraView)
         if (session?.projection) preview?.setProjection?.(session.projection)
       }
@@ -595,77 +495,17 @@ export function createParticleStudio(
     }
   }
 
-  /** Everything the effect covers over its run, so the view does not depend on the moment. */
-  const frame = () =>
-    transport
-      .preview()
-      ?.frameAll(
-        covering(rootTraces.effect()?.bounds ?? null, parts.bounds()) ?? undefined,
-        entity.bounds()
-      )
-  /** The picked particle's whole path, or everything while none is picked. */
-  const frameSelection = () => {
-    const path = picked() === null ? null : traces.life()
-    if (!path?.points.length) return frame()
-    transport.preview()?.frameAll(
-      path.points.reduce<ParticleBounds | null>((box, { position, size }) => {
-        const reach = Math.max(...size) * BEDROCK_MODEL_UNITS_PER_BLOCK
-        return covering(box, {
-          min: position.map(value => value - reach) as ParticleBounds['min'],
-          max: position.map(value => value + reach) as ParticleBounds['max']
-        })
-      }, null) ?? undefined
-    )
-  }
-  // An effect opens filling the stage, however small or large it is. A moving
-  // emitter covers more ground and an entity takes room, so both frame again.
-  let framed: FramedStage | null = null
-  let framedPath: string | null = null
-  // A tab that comes back keeps its camera while the entity and the linked
-  // effects it was framed with load again.
-  let returning = false
-  const savedView = () => {
-    const saved = features.viewState() as ViewState | null
-    return saved?.camera?.path === props.path ? saved : null
-  }
-  const hasCamera = () => (framed && framedPath === props.path) || savedView() !== null
-  const entityPath = () => previewSettings.entity?.path ?? null
-  createEffect(
-    () =>
-      [
-        transport.ready(),
-        rootTraces.effect(),
-        previewSettings.movement,
-        entity.shown(),
-        !!parts.bounds(),
-        entityPath(),
-        !loading() && !entity.loading() && parts.settled()
-      ] as const,
-    ([ready, traced, movement, shown, linkedBounds, wanted, isSettled]) =>
-      untrack(() => {
-        if (!ready || !traced || traced.movement !== movement) return
-        if (framedPath !== props.path) {
-          framedPath = props.path
-          framed = savedView()?.framed ?? null
-          returning = framed !== null
-        }
-        const stage = { movement: JSON.stringify(movement), shown, linkedBounds }
-        const isSame =
-          framed?.movement === stage.movement &&
-          framed.shown === shown &&
-          framed.linkedBounds === linkedBounds
-        if (returning && framed?.movement === stage.movement && framed.entity === wanted) {
-          // What cannot come back, such as a deleted entity, leaves the camera alone too.
-          if (!isSame && isSettled) framed = stage
-          returning = !isSame && !isSettled
-          return
-        }
-        returning = false
-        if (isSame) return
-        framed = stage
-        frame()
-      })
-  )
+  const framing = createParticleFraming({
+    path: () => props.path,
+    viewState: () => features.viewState() as ViewState | null,
+    loading,
+    transport,
+    rootTraces,
+    parts,
+    entity,
+    previewSettings,
+    selection: () => (picked() === null ? null : traces.life())
+  })
 
   async function reload() {
     await transport.preview()?.reload?.()
@@ -740,6 +580,7 @@ export function createParticleStudio(
     void untrack(load)
   })
   onCleanup(() => {
+    selection++
     document.dispose()
     saveSession()
   })
@@ -766,16 +607,16 @@ export function createParticleStudio(
           void whenSettled(() => emitState())
         },
         toggleProjection: () => transport.preview()?.toggleProjection(),
-        frameAll: frame,
-        frameSelection
+        frameAll: framing.frame,
+        frameSelection: framing.frameSelection
       },
       assetLinks: { openSource, openTexture }
     },
     reload,
     undo: document.undo,
     redo: document.redo,
-    canUndo: () => document.canUndo(),
-    canRedo: () => document.canRedo()
+    canUndo: document.canUndo,
+    canRedo: document.canRedo
   }
 
   return {
@@ -794,7 +635,7 @@ export function createParticleStudio(
     showCurve,
     picked,
     pickParticle,
-    frame,
+    frame: framing.frame,
     previewSettings,
     document,
     transport,
@@ -805,7 +646,6 @@ export function createParticleStudio(
     part,
     partPath,
     selectPart,
-    partProblem,
     muted: (path: string) => !!muted[path],
     setMuted: (path: string, value: boolean) =>
       setMuted(draft => {
@@ -822,8 +662,6 @@ export function createParticleStudio(
     assets,
     timeline,
     problems,
-    problemCount,
-    problemsAt,
     users,
     usersOpen,
     setUsersOpen,

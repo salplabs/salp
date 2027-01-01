@@ -77,10 +77,10 @@ export function useModelStructureCommands(context: ModelStructureCommandContext)
     mutate(
       () => {
         promoteGeometryBones(geometry)
-        const boneByNameValue1 = boneByName()
+        const owners = boneByName()
         if (first.kind === 'cube') {
           // Nest under the owning bone so inherited rotation keeps cubes in place.
-          const owner = boneByNameValue1.get(first.bone)!
+          const owner = owners.get(first.bone)!
           const cubeRefs = refs.filter(
             (ref): ref is Extract<ModelElementRef, { kind: 'cube' }> => ref.kind === 'cube'
           )
@@ -120,7 +120,7 @@ export function useModelStructureCommands(context: ModelStructureCommandContext)
           const group: EditableBone = { name, parent: owner.name, pivot, cubes: moved }
           geometry.bones.splice(geometry.bones.indexOf(owner) + 1, 0, group)
         } else {
-          const primary = boneByNameValue1.get(first.bone)!
+          const primary = owners.get(first.bone)!
           const group: EditableBone = {
             name,
             ...(primary.parent ? { parent: primary.parent } : {}),
@@ -128,7 +128,7 @@ export function useModelStructureCommands(context: ModelStructureCommandContext)
             cubes: []
           }
           for (const ref of refs) {
-            const bone = boneByNameValue1.get(ref.bone)
+            const bone = owners.get(ref.bone)
             if (!bone) continue
             promoteBoneField(bone, 'parent')
             bone.parent = name

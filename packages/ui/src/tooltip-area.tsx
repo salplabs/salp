@@ -3,7 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { hintRef, type HintProps } from './overlays/hint'
 import { applyRest, ownProps } from './rest'
 
-export type TooltipAreaProps = Omit<
+type TooltipAreaProps = Omit<
   JSX.HTMLAttributes<HTMLElement>,
   'title' | 'children' | 'class' | 'style' | 'ref' | 'role' | 'tabindex'
 > &

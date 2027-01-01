@@ -6,23 +6,15 @@ import {
   reorderMessage,
   type ChangeDetails,
   type ReorderDraft,
-  type ReorderOrientation,
-  type ReorderReason
+  type ReorderOrientation
 } from '@ui-sdk/core'
+
+import { listMove, type MoveListItem } from './list-move'
 
 type SortableOptions = {
   value?: string[]
-  defaultValue?: string[]
-  onValueChange?: (value: string[], details: ChangeDetails<ReorderReason>) => void
-  /**
-   * Runs just before `onValueChange` with the item that was dropped somewhere new.
-   * Passing it means the host applies the move itself, so a drop whose value change
-   * it cancels is still announced as a drop, not as a put-back. Returning `false`
-   * means the host refused the move, so it is announced as a put-back.
-   */
-  onItemMove?: (move: { key: string; from: number; to: number }) => boolean | void
+  onItemMove?: MoveListItem
   selected?: string | null
-  defaultSelected?: string | null
   onSelectedChange?: (
     selected: string | null,
     details: ChangeDetails<'item-press' | 'list-navigation'>
@@ -42,11 +34,8 @@ export const sortable = definePrimitive({
   name: 'sortable',
   options: {
     value: 'list',
-    defaultValue: 'list',
-    onValueChange: 'callback',
     onItemMove: 'callback',
     selected: 'value',
-    defaultSelected: 'value',
     onSelectedChange: 'callback',
     orientation: 'string',
     locked: 'boolean',
@@ -54,9 +43,9 @@ export const sortable = definePrimitive({
   },
   controlled: ['value', 'selected'],
   state: (options: SortableOptions) => ({
-    value: options.value ?? options.defaultValue ?? [],
+    value: options.value ?? [],
     moving: null as ReorderDraft | null,
-    selected: options.selected ?? options.defaultSelected ?? null,
+    selected: options.selected ?? null,
     focused: null as string | null,
     orientation: options.orientation ?? 'vertical',
     locked: options.locked ?? false
@@ -89,16 +78,11 @@ export const sortable = definePrimitive({
       slot: 'item',
       key: 'value',
       draft: 'moving',
-      set: (value, details) => {
-        const { moving, value: before } = context.store.get()
-        const onItemMove = context.options().onItemMove
-        if (moving && onItemMove) {
-          const to = value.indexOf(moving.key)
-          const taken = onItemMove({ key: moving.key, from: before.indexOf(moving.key), to })
-          applied =
-            taken === false ? null : { key: moving.key, position: to + 1, total: value.length }
-        }
-        return change('value', value, details)
+      set: value => {
+        const move = listMove(context.store.get(), value)
+        if (move && context.options().onItemMove?.(value, move) !== false)
+          applied = { key: move.key, position: move.to + 1, total: value.length }
+        return false
       },
       message: message => {
         const moved = applied

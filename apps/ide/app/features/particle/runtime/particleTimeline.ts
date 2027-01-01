@@ -10,6 +10,7 @@ import {
   type ParticleGradientStop,
   type ParticleSectionId
 } from '@salplabs/editor-particle'
+import { particleAge } from '@salplabs/particle-renderer/core'
 import type { ParticlePathPoint } from '@salplabs/particle-renderer'
 import { adjacentTimelineTime } from '@salplabs/ui'
 import type { TimelineSurfaceTrack } from '~/features/timeline/timelineContracts'
@@ -131,11 +132,13 @@ export function createParticleTimeline(options: {
     if (!(range > 0)) return null
     const interpolant = String(tint.interpolant ?? '')
     const read = document.read(childPointer(TINT_POINTER, 'interpolant')).value
-    const seconds = /^\s*(?:v|variable)\.particle_age\s*$/i.test(interpolant)
-      ? 1
-      : read.kind === 'life' && read.from === 0 && read.to > 0 && !read.curve && !read.vary
-        ? life.lifetime / read.to
-        : null
+    const name = /^\s*(?:v|variable)\s*\.\s*(\w+)\s*$/i.exec(interpolant)?.[1]?.toLowerCase()
+    const seconds =
+      name === particleAge.name || name === particleAge.alias
+        ? 1
+        : read.kind === 'life' && read.from === 0 && read.to > 0 && !read.curve && !read.vary
+          ? life.lifetime / read.to
+          : null
     return seconds === null ? null : { range, seconds, list: parseGradientStops(tint, range) }
   })
 

@@ -1,7 +1,7 @@
 import { ariaKeyshortcuts, formatShortcut } from '@ui-sdk/core'
 
 export type KeyboardPlatform = 'mac' | 'windows' | 'linux'
-export type KeyboardKey = { label: string; description?: string }
+type KeyboardKey = { label: string; description?: string }
 
 /** The platform whose keyboard conventions apply, from the browser's platform string. */
 export function keyboardPlatform(): KeyboardPlatform {

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
-import type { ClaudeQuery } from './runners'
+import type { ClaudeQuery } from './claude'
 import { createAgentHost } from './host'
 import type { AgentEvent, AgentTurnRequest } from './protocol'
 import { capabilityScenarios } from './test/capabilityScenarios'

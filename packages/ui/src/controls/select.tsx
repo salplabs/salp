@@ -2,9 +2,10 @@ import { createMemo, createSignal, createUniqueId, For, onSettled, Show, untrack
 import { Portal, type JSX } from '@solidjs/web'
 import { classes } from '../classes'
 import { bindLayer } from '../layer'
-import { Icon, Spinner } from '../primitives'
+import { Icon } from '../icon'
+import { Spinner } from '../spinner'
 import { OverlayMountContext } from '../overlay-mount'
-import { afterMenuClose } from '../overlays/menu-close'
+import { restoreMenuFocus } from '../overlays/menu-close'
 import { placementSide, usePopupContainer } from '../overlays/placement'
 import { openPopup } from '../overlays/place-popup'
 import { createElementTypeahead, createTypeahead, typesText } from '../overlays/typeahead'
@@ -50,11 +51,7 @@ export function Select(source: SelectProps) {
     untrack(() => {
       if (!locked() && value !== props.value) props.onValueChange(value)
     })
-  afterMenuClose(
-    open,
-    () => trigger,
-    () => {}
-  )
+  restoreMenuFocus(open, () => trigger)
   const find = createTypeahead<SelectOption>(option => option.label.toLowerCase())
   const keydown = (event: KeyboardEvent) =>
     untrack(() => {

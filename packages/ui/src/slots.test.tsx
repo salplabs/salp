@@ -4,7 +4,9 @@ import type { JSX } from '@solidjs/web'
 import { describe, expect, it } from 'vite-plus/test'
 import { Field, Input } from './controls'
 import { Dialog, Popover } from './overlays'
-import { Alert, Button, Card } from './primitives'
+import { Alert } from './alert'
+import { Button } from './button'
+import { Card } from './card'
 
 describe('owned JSX slots', () => {
   const cases: Array<[string, Component<{ slot: JSX.Element }>]> = [

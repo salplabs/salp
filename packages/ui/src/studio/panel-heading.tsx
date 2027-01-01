@@ -1,8 +1,8 @@
 import { Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 
-export type PanelHeadingProps = {
+type PanelHeadingProps = {
   title: JSX.Element
   icon?: string
   /** Small label above the title, for example the kind of item inspected. */

@@ -1,5 +1,5 @@
 import { createStore, reconcile, runWithOwner, type Store } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 
 /** Copy portable drafts while retaining opaque handles and accessor identities. */
 function copy<T>(value: T): T {

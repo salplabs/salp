@@ -31,6 +31,8 @@ mod schema_graph;
 #[cfg(any(test, feature = "compile"))]
 mod schema_reach;
 
+mod constraints;
+use constraints::SchemaConstraintsExt;
 mod spelling;
 mod validation;
 mod validator;
@@ -169,83 +171,6 @@ impl Eq for BedrockSchemaFix {}
 
 /// Fixes offered per finding; more choices than this become noise.
 const MAX_SCHEMA_FIXES: usize = 3;
-
-trait SchemaConstraintsExt {
-    fn collect(&mut self, schema: Schema<'_>);
-    fn merge(&mut self, incoming: Self);
-}
-
-impl SchemaConstraintsExt for BedrockSchemaConstraints {
-    /// Record every keyword of `schema` that is still unset.
-    fn collect(&mut self, schema: Schema<'_>) {
-        fn number(schema: Schema<'_>, key: &str, slot: &mut Option<serde_json::Number>) {
-            if slot.is_none() {
-                *slot = schema.get(key).and_then(Schema::as_number);
-            }
-        }
-        fn count(schema: Schema<'_>, key: &str, slot: &mut Option<u64>) {
-            if slot.is_none() {
-                *slot = schema.get(key).and_then(Schema::as_u64);
-            }
-        }
-        fn text(schema: Schema<'_>, key: &str, slot: &mut Option<String>) {
-            if slot.is_none() {
-                *slot = schema.get(key).and_then(Schema::as_str).map(str::to_owned);
-            }
-        }
-        number(schema, "minimum", &mut self.minimum);
-        number(schema, "maximum", &mut self.maximum);
-        // Draft-04 spells exclusive bounds as booleans next to `minimum`.
-        match schema.get("exclusiveMinimum").and_then(Schema::as_bool) {
-            Some(true) if self.exclusive_minimum.is_none() => {
-                self.exclusive_minimum = self.minimum.take();
-            }
-            _ => number(schema, "exclusiveMinimum", &mut self.exclusive_minimum),
-        }
-        match schema.get("exclusiveMaximum").and_then(Schema::as_bool) {
-            Some(true) if self.exclusive_maximum.is_none() => {
-                self.exclusive_maximum = self.maximum.take();
-            }
-            _ => number(schema, "exclusiveMaximum", &mut self.exclusive_maximum),
-        }
-        number(schema, "multipleOf", &mut self.multiple_of);
-        count(schema, "minLength", &mut self.min_length);
-        count(schema, "maxLength", &mut self.max_length);
-        text(schema, "pattern", &mut self.pattern);
-        text(schema, "format", &mut self.format);
-        count(schema, "minItems", &mut self.min_items);
-        count(schema, "maxItems", &mut self.max_items);
-        self.unique_items |= schema.get("uniqueItems").and_then(Schema::as_bool) == Some(true);
-        count(schema, "minProperties", &mut self.min_properties);
-        count(schema, "maxProperties", &mut self.max_properties);
-    }
-
-    fn merge(&mut self, incoming: Self) {
-        macro_rules! fill {
-            ($($field:ident),*) => {$(
-                if self.$field.is_none() {
-                    self.$field = incoming.$field;
-                }
-            )*};
-        }
-        fill!(
-            minimum,
-            maximum,
-            exclusive_minimum,
-            exclusive_maximum,
-            multiple_of,
-            min_length,
-            max_length,
-            pattern,
-            format,
-            min_items,
-            max_items,
-            min_properties,
-            max_properties
-        );
-        self.unique_items |= incoming.unique_items;
-    }
-}
 
 /// Prefix-filtered schema values used by editor completion.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -996,7 +921,6 @@ mod model_projection;
 mod reference_places;
 mod schema_shape;
 mod value_menu;
-pub use model_projection::BedrockPropertyProjection;
 pub use value_menu::{ValuePage, MENU_PAGE};
 
 /// Whether the caller no longer wants the answer. Once true it stays true: a
@@ -1848,7 +1772,7 @@ impl BedrockCatalog {
 
     /// Title/description text for a lightning-backed reference target.
     pub fn reference_source_label(&self, kind: &str, path: &str) -> String {
-        crate::schema_keywords::format_reference_source(self.feature_label(kind), path)
+        crate::reference_presentation::format_identity_detail(self.feature_label(kind), path)
     }
 
     /// A catalog of its own, not shared with [`Self::bundled`], for tests.
@@ -3275,10 +3199,7 @@ fn missing_required_root_diagnostics(
     instance: salp_json::JsonNode<'_>,
 ) -> Option<Vec<BedrockSchemaDiagnostic>> {
     let object = instance.as_object()?;
-    // The root holds a handful of keywords: scan them rather than hash.
-    let schema = schema.as_object()?;
-    let keyword = |name: &str| validator::schema_keyword(schema, name);
-    let required = keyword("required").and_then(Schema::as_array)?;
+    let required = schema.as_object()?.get("required")?.as_array()?;
     let root_span = instance.span();
     let root_pointer_span = salp_syntax::Span::new(root_span.start, root_span.start + 1);
     let missing = required

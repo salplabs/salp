@@ -7,22 +7,22 @@ import { encodeImageBytes } from '~/shared/image/imageCodec'
 import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
 import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../test/workspace'
 import {
   EditorResourceRegistry,
   type EditorResourceHandle
 } from '~/workbench/resources/editorResourceStore'
 import type { AnyEditorResource } from '~/workbench/resources/editorResources'
-import { acquireModelResource, snapshotModelResourceState } from './model/modelEditorResource'
+import { acquireModelResource } from '~/features/model/modelEditorResource'
 import {
   acquireJigsawPreviewResource,
   acquireStructureResource
-} from './structure/structureResource'
+} from '~/features/structure/structureResource'
 import {
   acquireTextureResource,
   acquireTextureSetResource,
   type TextureResourceState
-} from './texture/textureEditorResource'
+} from '~/features/texture/textureEditorResource'
 
 const TEXT = 'Pack/scripts/a.ts'
 const TEXTURE = 'Pack/textures/a.tga'
@@ -107,7 +107,7 @@ async function setup() {
   })
   const resources = new EditorResourceRegistry(services)
   const workspace = useIdeWorkspace([], {
-    tabHost: new TabHost({ registry: createEditorDefinitionRegistry(), resources })
+    tabHost: new TabHost(createEditorDefinitionRegistry(), { resources })
   })
   cleanups.push(() => workspace.disposeActivation())
 
@@ -129,17 +129,14 @@ async function setup() {
   } satisfies Record<string, (path: string) => EditorResourceHandle<AnyEditorResource>>
 
   const rename = (from: string, to: string, fail?: Error) =>
-    workspace.controller.renamePath(from, to, {
-      async renameOnDisk() {
-        if (fail) throw fail
-        for (const [path, content] of [...disk])
-          if (path === from || path.startsWith(`${from}/`)) {
-            disk.delete(path)
-            disk.set(to + path.slice(from.length), content)
-          }
-      },
-      publishMutation: async () => {},
-      remap: workspace.remapPath
+    workspace.controller.withMoveReservation(from, to, async () => {
+      if (fail) throw fail
+      for (const [path, content] of [...disk])
+        if (path === from || path.startsWith(`${from}/`)) {
+          disk.delete(path)
+          disk.set(to + path.slice(from.length), content)
+        }
+      workspace.remapPath(from, to)
     })
   /** Every path that an open resource would read, save or show. */
   const paths = () =>
@@ -147,7 +144,7 @@ async function setup() {
       .list()
       .flatMap(resource => [
         ...(resource.sourcePaths ?? []),
-        ...(resource.heldPaths ?? []),
+        ...(resource.members?.().flatMap(member => member.sourcePaths ?? []) ?? []),
         ...(resource.navigationPaths?.() ?? [])
       ])
   return { workspace, resources, disk, writes, subscriptions, acquire, rename, paths }
@@ -254,7 +251,7 @@ it('shows a model at the new path of its files', async () => {
   const f = await setup()
   const model = f.acquire.model(MODEL).resource
   await model.load(
-    snapshotModelResourceState({
+    {
       geometry: { formatVersion: '1.21.0', geometries: [], extras: {}, legacy: false },
       geometrySourceSnapshot: f.disk.get(MODEL) as string,
       geometryPath: MODEL,
@@ -264,7 +261,7 @@ it('shows a model at the new path of its files', async () => {
       animationDirty: false,
       locks: {},
       selection: { geometry: 0, bone: null, cube: null, locator: null, face: 'north' }
-    }),
+    },
     { publish: false }
   )
   model.bindSources({ geometryPath: MODEL, animationPath: ANIMATION })

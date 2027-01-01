@@ -1,4 +1,4 @@
-import { screenAlignedAxes, type OutlinerElementRef } from '@salplabs/editor-model'
+import { screenAlignedAxes, type ModelElementRef } from '@salplabs/editor-model'
 import { plainGeometry } from '../geometryDraft'
 import type { ViewportTransformPayload } from '../useModelViewportEdits'
 import type { ModelEditState } from './state'
@@ -12,7 +12,7 @@ export function createViewCommands(
 ) {
   return {
     selectAllCubes() {
-      const refs: OutlinerElementRef[] = plainGeometry(selection.bones()).flatMap(bone =>
+      const refs: ModelElementRef[] = plainGeometry(selection.bones()).flatMap(bone =>
         bone.cubes.map((_, index) => ({ kind: 'cube' as const, bone: bone.name, index }))
       )
       if (refs.length) selection.setOutlinerSelection(refs, refs[0]!)

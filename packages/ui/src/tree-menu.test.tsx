@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vite-plus/test'
 import type { MenuItem } from './overlays'
 import { SidebarInlineInput } from './sidebar'
 import { Tree, TreeRow, type TreeHandle } from './tree'
-import { TreeContextMenu } from './tree-menu'
+import { TreeContextMenu } from './overlays/context-menu'
 
 const rows = [{ id: 'one', label: 'One.json' }]
 
@@ -292,4 +292,18 @@ describe('shared tree context menus', () => {
     await Promise.resolve()
     expect(action).not.toHaveBeenCalled()
   })
+})
+
+it('reads tree actions only when the menu opens or a command runs', () => {
+  const groups = vi.fn(() => [[{ id: 'rename', label: 'Rename' }]])
+  const view = render(() => (
+    <TreeContextMenu ariaLabel="File actions" groups={groups()}>
+      <div role="tree" aria-label="Files" />
+    </TreeContextMenu>
+  ))
+  flush()
+  expect(groups).not.toHaveBeenCalled()
+  fireEvent.contextMenu(view.getByRole('tree'))
+  flush()
+  expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeDefined()
 })

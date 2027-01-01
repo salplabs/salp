@@ -1,7 +1,7 @@
 import { createEffect } from '@solidjs/signals'
 import { describe, expect, it } from 'vitest'
-import { createLifetime } from '../app/runtime/owner'
-import { whenSettled } from '../app/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 
 export type ResourceOwnershipFixture = {
   resource: object

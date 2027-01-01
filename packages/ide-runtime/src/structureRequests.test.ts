@@ -9,12 +9,13 @@ vi.mock('@tauri-apps/api/core', async () => ({
 vi.mock('@salplabs/salp-wasm/bedrock-data', () => ({ default: 'https://example.test/bedrock.bin' }))
 vi.mock('./languageOps', async () => ({
   ...(await vi.importActual<typeof import('./languageOps')>('./languageOps')),
-  languageCreateMcstructure: ports.create
+  languageService: () => ({ request: ports.create })
 }))
-import { createNativeMcstructure } from './tauriAdapter'
-import { createWebMcstructure } from './webAdapter'
+import { installRuntimeKind, resetRuntimeKindForTests } from './runtimeKind'
+import { createMcstructure } from './mcstructure'
 
 afterEach(() => {
+  resetRuntimeKindForTests()
   vi.resetAllMocks()
   vi.unstubAllGlobals()
 })
@@ -42,9 +43,11 @@ it('sends the same generated creation request through native and browser adapter
     domain: 'world',
     response: { type: 'structureBytes', contents: new Uint8Array([1, 2, 3]) }
   })
-  ports.create.mockResolvedValue(new Uint8Array([1, 2, 3]))
-  await expect(createNativeMcstructure(options)).resolves.toEqual(new Uint8Array([1, 2, 3]))
-  await expect(createWebMcstructure(options)).resolves.toEqual(new Uint8Array([1, 2, 3]))
+  ports.create.mockResolvedValue({ contents: new Uint8Array([1, 2, 3]) })
+  installRuntimeKind('tauri')
+  await expect(createMcstructure(options)).resolves.toEqual(new Uint8Array([1, 2, 3]))
+  resetRuntimeKindForTests()
+  await expect(createMcstructure(options)).resolves.toEqual(new Uint8Array([1, 2, 3]))
   expect(ports.invoke).toHaveBeenCalledOnce()
   expect(ports.invoke.mock.calls[0]?.slice(0, 2)).toEqual([
     'salp_dispatch',
@@ -55,5 +58,8 @@ it('sends the same generated creation request through native and browser adapter
       }
     }
   ])
-  expect(ports.create).toHaveBeenCalledWith(toStructureCreateRequest(options))
+  expect(ports.create).toHaveBeenCalledWith({
+    domain: 'world',
+    request: { type: 'createStructure', ...toStructureCreateRequest(options) }
+  })
 })

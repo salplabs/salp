@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web'
 
-export type PropertyRowProps = {
+type PropertyRowProps = {
   label: string
   /** Associates the label with a single control; omit for grouped controls. */
   for?: string

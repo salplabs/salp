@@ -1,6 +1,13 @@
+import { Cell } from '~/shared/cell'
+import { extractPalette } from '@salplabs/editor-texture'
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
-import { packedToHex, packHex, type PackedColor } from '@salplabs/editor-texture/sprite'
-import type { TexturePalette, TexturePaletteStore } from '~/shared/assets/texturePalettes'
+import {
+  packedToHex,
+  packHex,
+  type Sprite,
+  type PackedColor
+} from '@salplabs/editor-texture/sprite'
+import type { TexturePalette, TexturePaletteStore } from '~/workbench/creation/texturePalettes'
 
 type Draft = { readonly id: string; index: number; readonly color: PackedColor }
 
@@ -12,16 +19,12 @@ const lastPicked = new WeakMap<TexturePaletteStore, string>()
  * for the whole project in `salp/texture-palettes.json`. Swatches added or
  * removed while a saved palette is shown change that palette.
  */
-export function createStudioPalettes(options: {
-  store(): TexturePaletteStore | null
-  /** Colors found in the texture, shown when no saved palette is picked. */
-  textureColors: Accessor<readonly PackedColor[]>
-  setTextureColors(colors: readonly PackedColor[]): void
-}) {
+export function createStudioPalettes(getStore: Accessor<TexturePaletteStore | null>) {
+  const [textureColors, setTextureColors] = createSignal<readonly PackedColor[]>([])
   const [pickedId, setPickedId] = createSignal<string | null>(null)
-  const [busy, setBusy] = createSignal(false)
+  const busy = new Cell(false)
   const [error, setError] = createSignal<string | null>(null)
-  const store = createMemo(() => options.store())
+  const store = createMemo(getStore)
   // Each project's store loads its file once; the last palette picked there comes back.
   createEffect(store, next => {
     setPickedId(next ? (lastPicked.get(next) ?? null) : null)
@@ -33,26 +36,21 @@ export function createStudioPalettes(options: {
    * Saved swatches being edited show their new colors before the palette file
    * catches up, one draft per swatch. A draft's index follows reorders.
    */
-  const [drafts, setDrafts] = createSignal<readonly Draft[]>([])
-  /** The drafts as of now; signal reads stay stale until settled. */
-  let draftList: readonly Draft[] = []
-  const changeDrafts = (next: readonly Draft[]) => setDrafts((draftList = next))
+  const drafts = new Cell<readonly Draft[]>([])
   /** A reorder still being written shows in its new order right away. */
   const [moving, setMoving] = createSignal<{ id: string; colors: readonly string[] } | null>(null)
   const colors = createMemo<readonly PackedColor[]>(() => {
     const palette = active()
-    if (!palette) return options.textureColors()
+    if (!palette) return textureColors()
     const reordered = moving()
     const hexes = reordered?.id === palette.id ? reordered.colors : palette.colors
     const packed = hexes.flatMap(hex => packHex(hex) ?? [])
-    for (const draft of drafts())
+    for (const draft of drafts.value)
       if (draft.id === palette.id && draft.index < packed.length) packed[draft.index] = draft.color
     return packed
   })
   let updateTimer: ReturnType<typeof setTimeout> | undefined
-  /** The swatch whose write `flushUpdate` holds. */
-  let pendingSwatch: Draft | null = null
-  let flushUpdate: (() => Promise<void>) | null = null
+  let pending: { draft: Draft; store: TexturePaletteStore } | null = null
 
   /** Store writes run one after another, so an edit lands after a reorder still being written. */
   let writes: Promise<unknown> = Promise.resolve()
@@ -66,9 +64,6 @@ export function createStudioPalettes(options: {
     setError(cause instanceof Error ? cause.message : String(cause))
   }
 
-  /** A store change is running, as plain state: the `busy` signal reads stale until settled. */
-  let changing = false
-
   /** Run one store change at a time and report what failed. */
   async function change(run: (store: TexturePaletteStore) => Promise<unknown>): Promise<boolean> {
     const current = untrack(store)
@@ -76,9 +71,8 @@ export function createStudioPalettes(options: {
       setError('Project palette storage is unavailable.')
       return false
     }
-    if (changing) return false
-    changing = true
-    setBusy(true)
+    if (busy.now) return false
+    busy.set(true)
     setError(null)
     try {
       // A swatch edit still waiting to be written lands first, so indexes stay right.
@@ -89,8 +83,7 @@ export function createStudioPalettes(options: {
       report(cause)
       return false
     } finally {
-      changing = false
-      setBusy(false)
+      busy.set(false)
     }
   }
 
@@ -107,24 +100,48 @@ export function createStudioPalettes(options: {
   /** Write the pending swatch color now; a picker drag writes once it pauses. */
   async function flush() {
     clearTimeout(updateTimer)
-    const run = flushUpdate
-    flushUpdate = null
-    await run?.()
+    if (!pending) return
+    const { draft, store } = pending
+    pending = null
+    // Reorders queued later change the displayed index while this edit waits.
+    const at = draft.index
+    try {
+      await serial(() => store.updateColor(draft.id, at, packedToHex(draft.color)))
+      setError(null)
+    } catch (cause) {
+      report(cause)
+    } finally {
+      drafts.set(drafts.now.filter(other => other !== draft))
+    }
+  }
+
+  function moveDrafts(id: string, from: number, to: number) {
+    for (const draft of drafts.now)
+      if (draft.id === id) draft.index = movedIndex(draft.index, from, to)
+    if (drafts.now.length) drafts.set([...drafts.now])
   }
 
   return {
+    reset(next: Sprite) {
+      const image = next.cels.values().next().value?.image
+      const colors = image ? extractPalette(image, 64, 65_536) : []
+      // A new or near-empty texture starts from a general-purpose ramp palette.
+      setTextureColors(
+        (colors.length > 1 ? colors : STARTER_PALETTE).flatMap(hex => packHex(hex) ?? [])
+      )
+    },
     available: () => !!store(),
     saved,
     active,
     colors,
-    busy,
+    busy: () => busy.value,
     error,
     pick,
     add(color: PackedColor) {
       const palette = untrack(active)
       if (!palette) {
-        const current = untrack(options.textureColors)
-        if (!current.includes(color >>> 0)) options.setTextureColors([...current, color >>> 0])
+        const current = untrack(textureColors)
+        if (!current.includes(color >>> 0)) setTextureColors([...current, color >>> 0])
         return
       }
       void change(async store => {
@@ -135,7 +152,7 @@ export function createStudioPalettes(options: {
     remove(index: number) {
       const palette = untrack(active)
       if (!palette) {
-        options.setTextureColors(untrack(options.textureColors).filter((_, at) => at !== index))
+        setTextureColors(untrack(textureColors).filter((_, at) => at !== index))
         return
       }
       void change(store => store.removeColor(palette.id, index))
@@ -149,34 +166,27 @@ export function createStudioPalettes(options: {
     move(from: number, to: number): boolean | Promise<boolean> {
       const palette = untrack(active)
       if (!palette) {
-        const next = [...untrack(options.textureColors)]
+        const next = [...untrack(textureColors)]
         const [color] = next.splice(from, 1)
         if (color === undefined) return false
         next.splice(to, 0, color)
-        options.setTextureColors(next)
+        setTextureColors(next)
         return true
       }
-      if (!untrack(store) || changing) return false
+      if (!untrack(store) || busy.now) return false
       // A swatch edit waiting to be written queues ahead of the reorder, at its current index.
       void flush()
-      // No other reorder is being written (they wait for `changing`), so the file's order is current.
       const shown = [...palette.colors]
       const [hex] = shown.splice(from, 1)
       if (hex === undefined) return false
       shown.splice(to, 0, hex)
       setMoving({ id: palette.id, colors: shown })
       // Drafts are shown in the new order; their writes keep the index the file has when they run.
-      for (const draft of draftList)
-        if (draft.id === palette.id) draft.index = movedIndex(draft.index, from, to)
-      changeDrafts([...draftList])
+      moveDrafts(palette.id, from, to)
       return change(store => store.reorder(palette.id, from, to)).then(moved => {
         setMoving(null)
         // The file kept its order; drafts go back to where its swatches are.
-        if (!moved) {
-          for (const draft of draftList)
-            if (draft.id === palette.id) draft.index = movedIndex(draft.index, to, from)
-          changeDrafts([...draftList])
-        }
+        if (!moved) moveDrafts(palette.id, to, from)
         return moved
       })
     },
@@ -184,39 +194,24 @@ export function createStudioPalettes(options: {
     update(index: number, color: PackedColor) {
       const palette = untrack(active)
       if (!palette) {
-        const next = [...untrack(options.textureColors)]
+        const next = [...untrack(textureColors)]
         if (index >= next.length) return
         next[index] = color >>> 0
-        options.setTextureColors(next)
+        setTextureColors(next)
         return
       }
       // A pending write for another swatch lands now instead of being replaced; its draft stays until then.
-      if (flushUpdate && (pendingSwatch?.id !== palette.id || pendingSwatch.index !== index))
+      if (pending && (pending.draft.id !== palette.id || pending.draft.index !== index))
         void flush()
+      const current = untrack(getStore)
+      if (!current) return
       const draft: Draft = { id: palette.id, index, color: color >>> 0 }
-      changeDrafts([
-        ...draftList.filter(other => other.id !== palette.id || other.index !== index),
+      drafts.set([
+        ...drafts.now.filter(other => other.id !== palette.id || other.index !== index),
         draft
       ])
-      pendingSwatch = draft
+      pending = { draft, store: current }
       clearTimeout(updateTimer)
-      const store = untrack(options.store)
-      flushUpdate = async () => {
-        if (!store) return
-        // The index as the file will have it when this write runs: it queues after
-        // any reorder already queued, and before any reorder queued later.
-        const at = draft.index
-        try {
-          await serial(() => store.updateColor(draft.id, at, packedToHex(color)))
-          setError(null)
-        } catch (cause) {
-          report(cause)
-        } finally {
-          // A newer edit of the same swatch replaced this draft and keeps showing.
-          changeDrafts(draftList.filter(other => other !== draft))
-          if (pendingSwatch === draft) pendingSwatch = null
-        }
-      }
       updateTimer = setTimeout(() => void flush(), 150)
     },
     flush,
@@ -249,4 +244,54 @@ export function movedIndex(index: number, from: number, to: number): number {
   if (from < index && index <= to) return index - 1
   if (to <= index && index < from) return index + 1
   return index
+}
+
+/** Ramps of earth, foliage, stone, water, ore and skin tones for blank textures. */
+const STARTER_PALETTE = [
+  '#14100e',
+  '#2b211c',
+  '#4a3628',
+  '#6e4f35',
+  '#94704a',
+  '#bf9a66',
+  '#1c2a14',
+  '#2f4a1f',
+  '#46702b',
+  '#62963a',
+  '#86bd4f',
+  '#b5de7a',
+  '#18181c',
+  '#2e2e35',
+  '#4a4a55',
+  '#6b6b78',
+  '#9393a0',
+  '#c4c4cc',
+  '#0f1b33',
+  '#1d3561',
+  '#2c5797',
+  '#3f80c9',
+  '#6cb0e8',
+  '#b4e0fa',
+  '#2b0f4a',
+  '#4e1d86',
+  '#7b3fd1',
+  '#a874f0',
+  '#d3b5ff',
+  '#f3e6ff',
+  '#3d1410',
+  '#7a241a',
+  '#b83a26',
+  '#e0633a',
+  '#f29a5c',
+  '#fbd09a',
+  '#5c3d00',
+  '#9a6c00',
+  '#d9a400',
+  '#f5d33d',
+  '#fff08f',
+  '#ffffff'
+]
+
+export function cssColor(color: PackedColor): string {
+  return `rgba(${color & 0xff},${(color >>> 8) & 0xff},${(color >>> 16) & 0xff},${((color >>> 24) / 255).toFixed(3)})`
 }

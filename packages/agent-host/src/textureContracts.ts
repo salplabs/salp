@@ -139,7 +139,6 @@ export const textureOperationSchema = {
 } as const
 
 export type TextureOperation = InputValue<typeof textureOperationSchema>
-export type TexturePoint = InputValue<typeof point>
 
 const path = { ...text, description: 'Project-relative path, using forward slashes.' } as const
 const geometry = { ...text, description: 'Model .geo.json path or geometry identifier.' } as const

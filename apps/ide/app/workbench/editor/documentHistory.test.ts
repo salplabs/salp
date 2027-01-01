@@ -1,9 +1,9 @@
 import { createEffect } from '@solidjs/signals'
 import { EditorModel, mainRange, singleSelection, Text } from '@salplabs/pegea'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createDocumentResource } from '../resources/editorResources'
+import { createDocumentResource } from '~/workbench/resources/editorResources'
 import { SourceText } from './sourceText'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { trackLifetimes } from '../../../test/lifetimes'
 import { savesWith } from '../../../test/savedFiles'
 

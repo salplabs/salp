@@ -9,9 +9,9 @@ import {
 
 import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { browserStorage, readStored, writeStored } from '~/utils/persistentStorage'
-import type { ProblemDiagnostic } from '~/utils/problems'
-import { createLatePart } from '~/runtime/latePart'
+import { browserStorage, readStored, writeStored } from '~/shared/persistentStorage'
+import type { ProblemDiagnostic } from '~/workbench/problems/problems'
+import { createLatePart } from '~/shared/latePart'
 
 const MAX_BYTES = 512 * 1024
 
@@ -49,7 +49,7 @@ export function useContentLogDiagnostics(options: {
   const rawText = createMemo(() => snapshot().text)
   // Loads with the first log, or when the startup is over.
   const parser = createLatePart(async () => {
-    const module = await import('~/utils/contentLog')
+    const module = await import('./contentLog')
     return () => module
   })
   const parsed = createMemo(() => {

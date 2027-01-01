@@ -15,6 +15,10 @@ Agents write to a draft in `salp/.local/drafts/<id>`, one per thread, which cont
 
 ## Tools
 
+Define a tool in `packages/agent-host/src/tools.ts`. Put its requirements, effects, Desk access and initial loading policy with its schema. By default a tool requires an open project. Use `requires: []` for one that works without a project.
+
+Implement the tool in `apps/ide/app/workbench/agent/tools/tools.ts`, or in `agentThreadTools.ts` for a tool marked `thread: true`. TypeScript checks both switches against the catalog. Keep tool implementations behind the dynamic import in `toolRunner.ts`.
+
 - The list of tools is fixed per turn. Reject other tools, and explain which requirement is missing.
 - `ok: true` means that the tool ran. Report separately what was checked and whether the project has errors.
 - After a timeout, a write may have happened. Read the file before retrying.
@@ -22,6 +26,12 @@ Agents write to a draft in `salp/.local/drafts/<id>`, one per thread, which cont
 - Put all information for the model into the text result. Claude Code hides the text if a result has `structuredContent`.
 - Read files including unsaved changes. Reject edits of a file that changed since the agent read it.
 - Previews have their own camera and don't affect the undo history.
+
+## Turns and replies
+
+In `packages/agent-host/src`, `runners.ts` selects the program for warm starts and turns. `claude.ts` and `codex.ts` own their processes. Each emits `AgentEvent` values. A provider can return a function that reads a suggestion after the host emits `done`.
+
+In `apps/ide/app/workbench/agent`, `transcript.ts` applies events to the stored row format. `outcomes.ts` groups those rows into replies and folds repeated work. The Solid projection keeps finished replies stable while the last rows grow.
 
 ## Development
 

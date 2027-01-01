@@ -10,16 +10,16 @@ import {
   createSignal,
   untrack
 } from 'solid-js'
-import { useBiomeTintPreviewState } from '../../biome/ui'
-import type { ModelPreviewSelection } from '../../model/types'
-import type { ModelRuntime } from '../../model/runtime/runtime'
-import type { ModelPreviewPanelInput } from '../../model/runtime/preview/types'
-import { useModelPreviewPanel } from '../../model/runtime/useModelPreviewPanel'
+import { useBiomeTintPreviewState } from '~/features/biome/ui'
+import type { ModelPreviewSelection } from '~/features/model/types'
+import type { ModelRuntime } from '~/features/model/runtime/runtime'
+import type { ModelPreviewPanelInput } from '~/features/model/runtime/preview/types'
+import { useModelPreviewPanel } from '~/features/model/runtime/useModelPreviewPanel'
 import type { ServerCoordinatePreviewData, ServerCoordinatePreviewExtractor } from '../types'
-import type { PreviewResource } from '../../../workbench/resources/editorResources'
-import { ModelViewport } from '../../model/ui/ModelViewport'
-import type { DocumentStudioModel } from '../../studio/ui/documentStudio'
-import { useDocumentStudio } from '../../studio/ui/useDocumentStudio'
+import type { PreviewResource } from '~/workbench/resources/editorResources'
+import { ModelViewport } from '~/features/model/ui/ModelViewport'
+import type { DocumentStudioModel } from '~/workbench/studio/ui/documentStudio'
+import { useDocumentStudio } from '~/workbench/studio/ui/useDocumentStudio'
 
 export type ServerCoordinateProps = Omit<ModelPreviewPanelInput, 'previewResource'> & {
   previewResource: PreviewResource<ServerCoordinatePreviewData>

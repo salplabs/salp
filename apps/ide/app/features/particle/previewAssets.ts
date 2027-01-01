@@ -1,5 +1,5 @@
 import type { ResolvedParticleAssets } from './types'
-import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
+import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
 
 function asStringList(value: unknown): string[] {
   return Array.isArray(value) ? value.map(String).filter(Boolean) : []

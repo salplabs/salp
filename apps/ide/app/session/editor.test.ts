@@ -38,9 +38,10 @@ it('closes a structure that opens after its project ended', async () => {
   const opening = Promise.withResolvers<{ close(): Promise<void> }>()
   openStructure.mockReturnValueOnce(opening.promise)
   const opened = services.openMcstructureSession(new Uint8Array())
-  documents.endProject()
+  const closing = documents.dispose()
   const close = vi.fn(async () => {})
   opening.resolve({ close })
   await expect(opened).rejects.toThrow()
   expect(close).toHaveBeenCalledOnce()
+  await closing
 })

@@ -4,7 +4,8 @@
  * per-tool availability that needs `IDE_TOOLS`.
  */
 
-export type CapabilityState = 'ready' | 'pending' | 'unavailable' | 'unknown'
+const STATES = ['ready', 'pending', 'unavailable', 'unknown'] as const
+type CapabilityState = (typeof STATES)[number]
 export type CapabilityStatus = { state: CapabilityState; reason?: string }
 export type ToolRequirement =
   | 'project'
@@ -33,7 +34,6 @@ export type AgentProjectCapabilities = {
   rendering: CapabilityStatus
   gpu: CapabilityStatus
 }
-const STATES: readonly CapabilityState[] = ['ready', 'pending', 'unavailable', 'unknown']
 /** The value as a plain object, or null for arrays, null and primitives. */
 export const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value)

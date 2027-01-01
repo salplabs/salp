@@ -8,7 +8,10 @@ import type { TimelineViewer } from './viewer'
 
 /** Marks the keyed bones in the viewport, and draws the poses of the keys around the playhead. */
 export function createOnionSkin(
-  { selectedAnimation, sidePanel }: ModelAnimationBindingOptions,
+  {
+    selectedAnimation,
+    sidePanel
+  }: Pick<ModelAnimationBindingOptions, 'selectedAnimation' | 'sidePanel'>,
   {
     viewer,
     active,

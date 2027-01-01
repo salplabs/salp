@@ -1,6 +1,6 @@
 //! Prepare a complete build transaction; publication belongs to the caller.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::sync::Arc;
 
@@ -24,8 +24,9 @@ use super::super::types::{
     BuildError, BuildOptions, BuildPipeline, BuildProfile, BuildStats, PrepareContext,
 };
 use super::{
-    capture_build_snapshot, input_parallelism, insert_loaded_at, load_inputs_parallel,
-    match_loader, prepare_loaders, process_virtual_inputs, LoadInput, VirtualWork,
+    capture_build_snapshot, input_parallelism, insert_loaded_node, load_inputs_parallel,
+    match_loader, prepare_loaders, GeneratedFiles, LoadGraph, LoadInput, LoadQueue, LoadedModule,
+    Origin,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -286,7 +287,7 @@ pub(super) async fn prepare_captured(
         ..Default::default()
     });
 
-    let (graph, virtual_backups, virtual_writers, direct, early) = discover_and_load_modules(
+    let (graph, generated, direct, early) = discover_and_load_modules(
         source_fs.clone(),
         config,
         capture,
@@ -320,15 +321,14 @@ pub(super) async fn prepare_captured(
         graph,
         pipeline_key,
         cache,
-        virtual_backups,
-        virtual_writers,
+        generated,
         output_registry: OutputRegistry::default(),
         finalizer_runs: Default::default(),
-        built: Default::default(),
-        warmed: true,
         output_session_id,
-        pending_output: None,
-        record: crate::queries::BuildRecord::new(std::mem::take(capture)),
+        record: super::super::session::record::BuildRecord::new(
+            std::mem::take(capture),
+            scope.is_none(),
+        ),
         exclusions,
     };
     let result = async {
@@ -386,8 +386,7 @@ pub(super) async fn prepare_captured(
             profile.plugin_hooks = pipeline.registry().hook_profile();
         }
         pending.stats = stats.clone();
-        host.pending_output = Some(pending);
-        host.record.issue_permit(&host.output_session_id);
+        host.record.prepare(&host.output_session_id, pending);
         Ok(stats)
     }
     .await;
@@ -421,21 +420,10 @@ async fn discover_and_load_modules(
     snapshot: &salp_workspace::SourceSnapshot,
     files: &[Utf8PathBuf],
     allow_direct: bool,
-) -> Result<
-    (
-        ModuleGraph,
-        BTreeMap<PathKey, ModuleNode>,
-        BTreeMap<PathKey, BTreeSet<PathKey>>,
-        bool,
-        EarlyOutputs,
-    ),
-    BuildError,
-> {
+) -> Result<(ModuleGraph, GeneratedFiles, bool, EarlyOutputs), BuildError> {
     let load_started = Instant::now();
     let (mut graph, ids) = ModuleGraph::with_sources(files.iter().map(|path| path.as_str()));
-    let mut virtual_queue = VecDeque::new();
-    let mut virtual_backups = BTreeMap::new();
-    let mut virtual_writers = BTreeMap::new();
+    let mut generated = GeneratedFiles::default();
     let mut load_inputs = Vec::new();
     let registry = pipeline.registry();
     let reads = registry.prepare_reads(|| files.into());
@@ -540,7 +528,7 @@ async fn discover_and_load_modules(
                 && registry.uses_builtin_encoder(loader)
         });
     for (id, path, loader, loaded) in cached_loads {
-        insert_loaded_at(&mut graph, id, path, loader, loaded);
+        insert_loaded_node(&mut graph, Some(id), path, loader, loaded, None);
     }
     if direct {
         for input in load_inputs {
@@ -560,7 +548,7 @@ async fn discover_and_load_modules(
                 ),
             );
         }
-        return Ok((graph, virtual_backups, virtual_writers, true, early));
+        return Ok((graph, generated, true, early));
     }
     let initial_load = load_started.elapsed();
     let script_prepare_started = Instant::now();
@@ -631,41 +619,36 @@ async fn discover_and_load_modules(
         .count();
     let load_phase_started = Instant::now();
     let loaded_inputs = load_inputs_parallel(&load_inputs, options.mode, pipeline, &reads);
-    for (input, loaded) in load_inputs.iter().zip(loaded_inputs) {
+    let mut loads = LoadGraph {
+        pipeline,
+        graph: &mut graph,
+        capture,
+        source_fs: source_fs.as_ref(),
+        generated: &mut generated,
+        warnings: &mut stats.warnings,
+        txn: None,
+        queue: &mut LoadQueue::default(),
+    };
+    for (input, loaded) in load_inputs.into_iter().zip(loaded_inputs) {
         let loaded = loaded?;
         if let Some(loader) = &input.loader {
             let loaded = loaded.expect("load result prepared");
             if let (Some(profile), Some(generator)) = (&mut *profile, &loaded.generator_profile) {
                 profile.generators.push(generator.clone());
             }
-            let virtual_files = loaded.virtual_files.clone();
-            insert_loaded_at(
-                &mut graph,
-                input.id,
-                input.path.clone(),
-                &loader.name,
-                loaded,
-            );
-            virtual_queue.extend(virtual_files.into_iter().map(|file| VirtualWork {
-                producer: input.path.clone(),
-                root: input.path.clone(),
-                path: file.path.to_string(),
-                bytes: file.bytes,
-            }));
-            if matches!(loader.name.as_str(), "generator" | "script") {
-                super::record_script_imports(
-                    &mut graph,
-                    input.id,
-                    &input.prepared.imports,
-                    &input.prepared.absent,
-                    source_fs.as_ref(),
-                    capture,
-                    None,
+            loads
+                .apply(
+                    input.path,
+                    Origin::Source(Some(input.id)),
+                    LoadedModule {
+                        name: &loader.name,
+                        output: loaded,
+                        reads: Some(&input.prepared),
+                    },
                 )
                 .await?;
-            }
         } else {
-            graph.insert_at(
+            loads.graph.insert_at(
                 input.id,
                 ModuleNode::new(
                     input.path.clone(),
@@ -681,22 +664,9 @@ async fn discover_and_load_modules(
             );
         }
     }
-    process_virtual_inputs(
-        &mut virtual_queue,
-        capture,
-        source_fs.as_ref(),
-        config,
-        loaders,
-        pipeline,
-        options.mode,
-        &reads,
-        &mut graph,
-        &mut virtual_backups,
-        &mut virtual_writers,
-        &mut stats.warnings,
-        None,
-    )
-    .await?;
+    loads
+        .process_virtual_inputs(config, loaders, options.mode, &reads)
+        .await?;
     super::omit_bundled_sources(&mut graph, &bundled_sources, config);
     graph.collect_dependencies();
     graph.check_acyclic()?;
@@ -705,5 +675,5 @@ async fn discover_and_load_modules(
         profile.peak_parallelism = input_parallelism();
         profile.load_calls = load_call_count;
     }
-    Ok((graph, virtual_backups, virtual_writers, false, early))
+    Ok((graph, generated, false, early))
 }

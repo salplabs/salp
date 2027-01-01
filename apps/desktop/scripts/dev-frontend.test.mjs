@@ -11,19 +11,18 @@ vi.mock('cross-spawn', () => ({ spawn: vi.fn(() => ({ on: vi.fn(), once: vi.fn()
 vi.mock('./prepare-resources.mjs', () => ({ prepareResources: vi.fn() }))
 vi.mock('./prepare-dev.mjs', () => ({ prepareDev: vi.fn() }))
 
-test.each(['dev-frontend', 'dev-solid'])('%s uses the Windows launcher for pnpm', async script => {
+test('dev-frontend uses the Windows launcher for pnpm', async () => {
   const mockProcess = Object.create(process, {
     platform: { value: 'win32' },
-    argv: { value: ['node', script] },
+    argv: { value: ['node', 'dev-frontend'] },
     on: { value: vi.fn() }
   })
   vi.stubGlobal('process', mockProcess)
   try {
-    if (script === 'dev-solid') await import('./dev-solid.mjs')
-    else await import('./dev-frontend.mjs')
+    await import('./dev-frontend.mjs')
     const [command, args] = spawn.mock.lastCall
     expect(command).toBe('pnpm')
-    expect(args.slice(0, 3)).toEqual(['exec', script === 'dev-solid' ? 'tauri' : 'vp', 'dev'])
+    expect(args.slice(0, 3)).toEqual(['exec', 'vp', 'dev'])
   } finally {
     vi.unstubAllGlobals()
     vi.clearAllMocks()

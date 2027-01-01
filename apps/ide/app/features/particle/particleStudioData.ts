@@ -66,7 +66,7 @@ export const PARTICLE_CURVE_TYPES = [
   { label: 'Bézier chain', value: 'bezier_chain' }
 ] as const
 
-export const PARTICLE_MATERIALS = [
+const PARTICLE_MATERIALS = [
   { label: 'Alpha test', value: 'particles_alpha' },
   { label: 'Blend', value: 'particles_blend' },
   { label: 'Additive', value: 'particles_add' },

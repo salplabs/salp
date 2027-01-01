@@ -51,47 +51,6 @@ export function spriteToStrip(
   return { width, height, rgba: new Uint8ClampedArray(pixels.buffer) }
 }
 
-type PatchedStrip = {
-  width: number
-  height: number
-  rgba: Uint8ClampedArray
-  /** Bounding rect of changed strip pixels, or `null` when only hidden/reference layers changed. */
-  dirty: PixelRect | null
-}
-
-/**
- * Incrementally update only the dirty regions of a previously flattened strip
- * after a non-structural {@link SpriteChange}. Returns `null` when a full
- * flatten ({@link spriteToStrip}) is required (structural edit or size mismatch).
- */
-export function patchSpriteStrip(
-  sprite: Sprite,
-  previous: { width: number; height: number; rgba: Uint8ClampedArray },
-  change: SpriteChange,
-  options: Omit<CompositeOptions, 'rect' | 'out'> = {}
-): PatchedStrip | null {
-  if (change.structure) return null
-  const { width, height: frameHeight } = sprite
-  const stripHeight = frameHeight * sprite.frames.length
-  if (
-    previous.width !== width ||
-    previous.height !== stripHeight ||
-    previous.rgba.byteLength !== width * stripHeight * 4
-  ) {
-    return null
-  }
-
-  const regions = spriteStripRegions(sprite, change, options)
-  const rgba = new Uint8ClampedArray(previous.rgba)
-  const dst = new Uint32Array(rgba.buffer)
-  let stripDirty: PixelRect | null = null
-  for (const { rect, pixels } of regions) {
-    writeStripRegion(dst, width, rect, pixels)
-    stripDirty = stripDirty ? unionPixelRect(stripDirty, rect) : rect
-  }
-  return { width, height: stripHeight, rgba, dirty: stripDirty }
-}
-
 export type StripRegion = { rect: PixelRect; pixels: Uint32Array }
 
 /** Capture changed pixels immediately, before the next gesture mutates the sprite.

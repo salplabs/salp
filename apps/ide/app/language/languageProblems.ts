@@ -1,6 +1,6 @@
 import { createSignal } from '@solidjs/signals'
 import type { Diagnostic } from 'vscode-languageserver-protocol'
-import { ProblemTable } from '~/utils/problemTable'
+import { ProblemTable } from '~/workbench/problems/problemTable'
 
 /** Coalesce diagnostics published during a workspace sweep into one update. */
 const FLUSH_MS = 50

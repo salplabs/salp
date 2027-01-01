@@ -28,7 +28,7 @@ const MenuGroupContext = createContext<MenuGroupContextValue | null>(null)
 /** Internal connection used by Menu. */
 export const useMenuGroup = () => useContext(MenuGroupContext)
 
-export type MenuGroupProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'role' | 'aria-label'> & {
+type MenuGroupProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'role' | 'aria-label'> & {
   ariaLabel: string
   /** Arrow navigation wraps by default. */
   loop?: boolean

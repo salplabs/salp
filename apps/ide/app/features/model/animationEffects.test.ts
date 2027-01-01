@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import {
-  collectParticleEffectNames,
-  resolveParticleOwnerPaths,
-  resolveParticlePath
-} from './animationEffects'
+import { documentEffects, resolveParticleOwnerPaths, readParticleEffect } from './animationEffects'
 import { parseAnimationDocument } from '@salplabs/editor-model'
 
 describe('animationEffects', () => {
@@ -20,7 +16,7 @@ describe('animationEffects', () => {
         }
       }
     }`)
-    expect(collectParticleEffectNames(doc).sort()).toEqual(['minecraft:basic_flame', 'smoke'])
+    expect(documentEffects(doc).particles.sort()).toEqual(['minecraft:basic_flame', 'smoke'])
   })
 
   it('resolves an animation short name through its client entity mapping', async () => {
@@ -33,22 +29,25 @@ describe('animationEffects', () => {
       ['animation.hero'],
       ['geometry.hero']
     )
-    const resolved = await resolveParticlePath(
+    const resolved = await readParticleEffect(
       {
         requestLightningFind: async ({ matches }) =>
           matches.includes('demo:lumia') ? ['RP/particles/lumia.json'] : [],
-        readText: async () =>
-          JSON.stringify({
-            'minecraft:client_entity': {
-              description: { particle_effects: { lumia: 'demo:lumia' } }
-            }
-          }),
+        readBytes: vi.fn(),
+        readText: async path =>
+          path.includes('/particles/')
+            ? '{"particle_effect":{}}'
+            : JSON.stringify({
+                'minecraft:client_entity': {
+                  description: { particle_effects: { lumia: 'demo:lumia' } }
+                }
+              }),
         parseJsonc: async text => JSON.parse(text)
       },
       'lumia',
       ownerPaths
     )
-    expect(resolved).toBe('RP/particles/lumia.json')
+    expect(resolved).toMatchObject({ path: 'RP/particles/lumia.json' })
   })
 
   it('starts every owner lookup before any resolves and collects paths in request order', async () => {
@@ -86,14 +85,16 @@ describe('animationEffects', () => {
 
   it('does not guess a filename for an unowned short name', async () => {
     await expect(
-      resolveParticlePath(
+      readParticleEffect(
         {
           requestLightningFind: async () => [],
+          readBytes: vi.fn(),
           readText: async () => '{}',
           parseJsonc: async text => JSON.parse(text)
         },
-        'hook_burst'
+        'hook_burst',
+        []
       )
-    ).resolves.toBeNull()
+    ).resolves.toEqual({ kind: 'particle', name: 'hook_burst' })
   })
 })

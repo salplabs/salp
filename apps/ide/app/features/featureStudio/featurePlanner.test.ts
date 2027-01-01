@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { FeatureCatalogEntry, FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { encode, decode, featureProject, boxTemplate } from '../../../test/featureFixtures'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import { createLateFeaturePlanner } from './lateFeaturePlanner'
 import {
   featureFileRole,
@@ -10,7 +10,7 @@ import {
   type FeatureGenerator,
   type FeaturePlan,
   type FeaturePlanResult
-} from '~/shared/featurePlanning'
+} from '~/project/featurePlanning'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -473,6 +473,21 @@ describe('feature planner', () => {
     const replaced = planned(await test.planner.plan(request({ name: 'Mud Pig II' })))
     await replaced.commit({ overwrite: true })
     expect(decode(test.files.get('BP/entities/mud_pig.json'))).toContain('demo:mud_pig')
+  })
+
+  it('preserves a definition edited after planning an overwrite', async () => {
+    const path = 'BP/entities/mud_pig.json'
+    const original = pig('demo:mud_pig')
+    const test = harness({ [path]: original })
+    test.documents.open({ path, content: original, preview: false })
+    const plan = planned(await test.planner.plan(request()))
+    const edited = pig('demo:mud_pig', 77)
+    const resource = test.documents.getResource(path)!
+    await resource.commit(edited, { allowInvalid: true })
+    await expect(plan.commit({ overwrite: true })).rejects.toThrow()
+    expect(decode(test.files.get(path))).toBe(original)
+    expect(test.files.size).toBe(1)
+    expect(await test.documents.readResourceSource(path)).toBe(edited)
   })
 
   it('stops a plan whose project changed', async () => {

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vite-plus/test'
 import type { StructureOperation } from '@salplabs/agent-host/structureContracts'
-import type { StructureGrid } from '~/workbench/agent/structureToolkit'
+import type { StructureGrid } from '~/workbench/agent/tools/structureToolkit'
 import { applyStructureOperations, parseBlockSpec } from './agentStructureOps'
-import { MAX_OPERATION_CELLS } from '../voxel-studio/engine/shapes'
+import { MAX_OPERATION_CELLS } from '~/features/voxel-studio/engine/shapes'
 
 const AIR = { name: 'minecraft:air', states: {}, version: 1 }
 

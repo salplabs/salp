@@ -86,7 +86,7 @@ export type BuildChange =
     })
 
 /** A lint run against the session's project; the host supplies the root. */
-export type ProjectLintOptions = Omit<LintRunRequest, 'rootPath'>
+type ProjectLintOptions = Omit<LintRunRequest, 'rootPath'>
 export type {
   LintCategory,
   LintDiagnostic,
@@ -314,21 +314,6 @@ export const EMPTY_STRUCTURE_VOXEL_CHANGES: StructureVoxelChanges = {
   index: new Uint32Array(0),
   primary: new Int32Array(0),
   secondary: new Int32Array(0)
-}
-
-export function structureVoxelChanges(
-  entries: Array<{ index: number; primary: number; secondary: number }>
-): StructureVoxelChanges {
-  const index = new Uint32Array(entries.length)
-  const primary = new Int32Array(entries.length)
-  const secondary = new Int32Array(entries.length)
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i]!
-    index[i] = entry.index
-    primary[i] = entry.primary
-    secondary[i] = entry.secondary
-  }
-  return { index, primary, secondary }
 }
 
 export type StructureScenePatch = {

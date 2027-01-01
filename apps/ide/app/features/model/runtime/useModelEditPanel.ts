@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import { FACE_NAMES, projectBlockUv } from '@salplabs/editor-model'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { modelPreviewSeedKindForPath } from '../modelKinds'
 import { useModelAnimationBinding } from './animation/useModelAnimationBinding'
 import type { ModelEditPanelCallbacks, ModelEditPanelProps } from './controllerTypes'
@@ -25,13 +25,9 @@ import type { ModelRuntime } from './runtime'
 import { useModelEditSession } from './session/useModelEditSession'
 import { useModelElementCommands } from './useModelElementCommands'
 import { useModelOutlinerDnd } from './useModelOutlinerDnd'
-import type { ModelEditTool } from './useModelSelectionState'
-import {
-  useModelUvEdit,
-  UV_PX_PER_TEXEL_MAX,
-  UV_PX_PER_TEXEL_MIN,
-  UV_SNAP_STEPS
-} from './useModelUvEdit'
+import { type ModelEditTool } from './modelViewSettings'
+import { UV_PX_PER_TEXEL_MAX, UV_PX_PER_TEXEL_MIN } from './uvViewport'
+import { useModelUvEdit, UV_SNAP_STEPS } from './useModelUvEdit'
 import { useModelViewportEdits } from './useModelViewportEdits'
 
 export type {
@@ -107,7 +103,7 @@ export function useModelEditPanel(
   })
   const { mutate, beginGesture, endGesture } = session
   const texture = createUvTexture(props, state)
-  bindModelLoading(props, { state, openAnimation, animation, preview, session })
+  bindModelLoading(props, { state, openAnimation, animation, session })
 
   // State for the others
   const locks = createModelLocks({
@@ -130,28 +126,7 @@ export function useModelEditPanel(
     ...selection,
     sidePanel,
     snapStep: createMemo(() => selection.viewport().snapStep),
-    animate: {
-      playing: transport.animatePlaying,
-      playingAnimationIds: clock.playingAnimationIds,
-      setPlayingAnimationIds: clock.setPlayingAnimationIds,
-      selectedAnimation: openAnimation.selectedAnimation,
-      animationDocument: openAnimation.animationDocument,
-      animateTime: clock.animateTime,
-      setAnimateTime: clock.setAnimateTime,
-      selectedKeyframeTime: keys.time,
-      setSelectedKeyframeTime: keys.setTime,
-      setSelectedKeyframeChannel: keys.setChannel,
-      setSelectedAnimationMarker: keys.setMarker,
-      posedBoneNames: keys.posedBoneNames,
-      setPosedBoneNames: keys.setPosedBoneNames,
-      setAnimateStatus: openAnimation.setAnimateStatus,
-      capturePoses: animation.capturePoses,
-      applyDocument: animation.applyDocument,
-      stopViewerClip: (viewer, id) => transport.stopViewerAnimation(viewer as never, id),
-      stopTransport: transport.stopAnimateTransport,
-      getViewer: () => previewRef()?.getViewer() ?? null,
-      seek: timeline.onAnimateSeek
-    },
+    applyViewportPose: animation.applyViewportPose,
     isElementLocked,
     keepUvFitted,
     emitState,
@@ -396,7 +371,6 @@ export function useModelEditPanel(
     selectedFace: selection.selectedFace,
     selectionCount: selection.selectionCount,
     editSelection: selection.editSelection,
-    viewportEditTool: selection.viewportEditTool,
     hiddenBoneNames: selection.hiddenBoneNames,
     tool: selection.tool,
     setTool,
@@ -436,7 +410,3 @@ export function useModelEditPanel(
     exposed
   }
 }
-
-export type ModelEditPanelView = ReturnType<typeof useModelEditPanel>
-
-export type ModelAnimationGraph = ModelEditPanelView['graph']

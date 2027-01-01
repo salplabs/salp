@@ -5,7 +5,7 @@ import {
   type StructuredToolOutput,
   type ToolResultData
 } from './toolResults'
-import { AGENT_TOOLS, CORE_TOOLS, IDE_TOOLS, toolEffects, type IdeToolSpec } from './tools'
+import { IDE_TOOLS, toolEffects, type IdeToolSpec } from './tools'
 
 export const MCP_PROTOCOL_VERSIONS = [
   '2024-11-05',
@@ -58,7 +58,7 @@ function providerCallId(meta: unknown): string | null {
 export function toolAnnotations(tool: IdeToolSpec) {
   const effects = toolEffects(tool)
   const writes = effects.some(effect => ['project_write', 'output_publish'].includes(effect))
-  const changesThread = AGENT_TOOLS.has(tool.name) && tool.name !== 'ReadAgents'
+  const changesThread = tool.thread === true && tool.name !== 'ReadAgents'
   const createsOnly = tool.name === 'CreateModelTexture'
   return {
     readOnlyHint: !writes && !changesThread,
@@ -125,7 +125,7 @@ async function handleOne(
               annotations: toolAnnotations(tool),
               _meta: {
                 'salp/effects': toolEffects(tool),
-                'anthropic/alwaysLoad': CORE_TOOLS.has(tool.name)
+                'anthropic/alwaysLoad': tool.alwaysLoad ?? false
               }
             }
           : {})

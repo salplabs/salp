@@ -1,5 +1,5 @@
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
-import type { FlowPositions } from './flowDocument'
+import type { FlowPositions } from './flowLayout'
 import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import { ARRAY, Edits, NONE, OBJECT, TapeReader, type Tape } from '@salplabs/json-source/tape'
 

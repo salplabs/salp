@@ -60,7 +60,11 @@ Snapshots are copy-on-write clones. A write copies only the affected page.
 3. Finalize each pack once. Finalizers see the same files and not each other's results.
 4. Write all changed files together.
 
-`BuildRecord` in `salp_project` stores what a build read: the input files and their states, and the import graph of each script and generator. Rebuilds and exports use it to find out what changed. After a failed build, the previous graph is restored, and missing files are checked again in the next build.
+`BuildRecord` in `salp_project` holds the captured inputs, graph coverage, prepared output and last published revision. Editing an input revokes the permit. The next preparation can still use the unpublished bytes. A partial build can publish its changes. The dependency graph is current only after a complete graph has been committed.
+
+The editor reads transformed content from a `PreparedBuild` while the browser decides whether to allow the write. A new preparation replaces the previous one even when the revision stays the same. The service sends reload notifications only for the destinations of a `CommittedBuild`. The on-disk cache records which files Salp owns across sessions.
+
+A loader reports files it read and paths it tried that were missing in `PreparedLoad`. It returns generated files in `LoadOutput`. `LoadGraph::apply` registers these together for new, changed and generated files. When a loader input changes, the build reloads the source that produced the module. Transformer arguments are resolved separately. The script bundler tracks its own graph, which can include cycles. A failed rebuild restores the previous graph.
 
 A build runs on a snapshot and needs a permit to write. Changed inputs and newer builds of the same session revoke the permit, edits in other sessions don't. If a write fails, Salp restores the files it already replaced. A crash while writing can leave an incomplete pack, which the next build repairs.
 
@@ -76,12 +80,12 @@ Previews, studios and go-to-definition resolve a file in this order:
 2. The saved project file
 3. The selected vanilla pack
 
-Use `salp_bedrock::Layers` for this. The paths it returns are final and need no further lookup. `apps/ide/app/shared/preview/layeredFiles.ts` does the same for images and other binary files in the app.
+Use `salp_bedrock::Layers` for this. The paths it returns are final and need no further lookup. `apps/ide/app/workbench/preview/layeredFiles.ts` does the same for images and other binary files in the app.
 
 ## App
 
 - `packages/ide-core` contains the workspace without UI. `packages/editor-*` and `packages/ui` don't import the app, `ide-core` or `ide-runtime`. They use wire types from `@salplabs/protocol`.
-- `apps/ide/app/features` has one folder for each feature, with its components in `ui/`. `apps/ide/solid/editors.ts` lists the editors. Studios are loaded when they are opened.
+- Each folder of `apps/ide/app` owns one area, with its components in `ui/`. `apps/ide/app/features` has one folder for each studio, and `editors.ts` in it lists the editors. Studios are loaded when they are opened. The [Solid rules](solid-frontend.md#structure) list the folders.
 - Each open file has one document with its unsaved changes and undo history, shared by all views. An edit of several files is one undo step.
 - Closing a project cancels its pending work. A write that has started finishes, and its result is discarded.
 - `apps/site` is independent of the app.

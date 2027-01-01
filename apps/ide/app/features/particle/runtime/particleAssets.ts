@@ -1,7 +1,8 @@
-import { createSignal } from '@solidjs/signals'
+import { createMemo, createSignal, onCleanup } from '@solidjs/signals'
+import { Cell } from '~/shared/cell'
 import type { ParticleEffectEdit } from '@salplabs/editor-particle'
-import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
-import { isNotFound } from '~/utils/notFound'
+import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
+import { isNotFound } from '~/files/notFound'
 import { resolveParticleAssets } from '../previewAssets'
 import {
   PARTICLE_SPRITE_LAYOUT,
@@ -30,20 +31,20 @@ export function createParticleAssets(options: {
   const [candidates, setCandidates] = createSignal<Array<{ label: string; value: string }>>([])
   /** Names of the materials the project's `.material` files define. */
   const [materials, setMaterials] = createSignal<string[]>([])
-  const [applying, setApplying] = createSignal(false)
-  // Signals publish at flush; a plain flag stops a double click starting two copies.
-  let busy = false
+  const applying = new Cell(false)
+  const recipePath = createMemo(options.path)
+  const recipeContext = createMemo(options.context)
+  const recipe = createMemo(() => {
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    return { path: recipePath(), context: recipeContext(), signal: controller.signal }
+  })
 
   async function refreshTexturePath() {
-    const context = options.context()
+    const { path, context, signal } = recipe()
     if (!context) return
-    try {
-      options.transport.setTexturePath(
-        (await resolveParticleAssets(context, options.path())).texturePath
-      )
-    } catch {
-      options.transport.setTexturePath(null)
-    }
+    const { texturePath } = await resolveParticleAssets(context, path)
+    if (!signal.aborted) options.transport.setTexturePath(texturePath)
   }
 
   async function refreshCandidates() {
@@ -75,8 +76,11 @@ export function createParticleAssets(options: {
   }
 
   /** Copy a bundled sprite into the project unless a (possibly edited) copy exists. */
-  async function ensureSprite(sprite: ParticleStudioSprite, path: string) {
-    const context = options.context()
+  async function ensureSprite(
+    sprite: ParticleStudioSprite,
+    path: string,
+    { context, signal }: ReturnType<typeof recipe>
+  ) {
     if (!context) throw new Error('This project cannot store textures.')
     try {
       await context.readBytes(path)
@@ -88,7 +92,10 @@ export function createParticleAssets(options: {
       throw new Error(
         'This project cannot create the selected texture. Your particle has not changed.'
       )
-    await context.writeBytes(path, await spriteTextureBytes(sprite))
+    if (signal.aborted) return
+    const bytes = await spriteTextureBytes(sprite)
+    if (signal.aborted) return
+    await context.writeBytes(path, bytes)
     context.assetStore?.invalidateAsset(path)
   }
 
@@ -96,24 +103,27 @@ export function createParticleAssets(options: {
     sprite: ParticleStudioSprite,
     edit: (texture: string) => ParticleEffectEdit
   ): Promise<boolean> {
-    if (busy || !options.document.editable()) return false
-    busy = true
-    setApplying(true)
+    if (applying.now || !options.document.editable()) return false
+    const target = recipe()
+    const { signal } = target
+    applying.set(true)
     try {
-      const pack = options.context()?.packRoots?.().resourcePack
-      const path = spriteTexturePathForParticle(options.path(), sprite.value, pack)
-      await ensureSprite(sprite, path)
+      const pack = target.context?.packRoots?.().resourcePack
+      const path = spriteTexturePathForParticle(target.path, sprite.value, pack)
+      await ensureSprite(sprite, path, target)
+      if (signal.aborted) return false
       const committed = await options.document.edit(
         edit(textureReferenceForProjectPath(path, pack))
       )
+      if (signal.aborted) return false
       if (committed) options.transport.setTexturePath(path)
       return committed
     } catch (error) {
-      options.document.setEditError(error instanceof Error ? error.message : String(error))
+      if (!signal.aborted)
+        options.document.setEditError(error instanceof Error ? error.message : String(error))
       return false
     } finally {
-      busy = false
-      setApplying(false)
+      applying.set(false)
     }
   }
 
@@ -178,15 +188,15 @@ export function createParticleAssets(options: {
 
   /** Fill this file with a copy of another effect; only the identifier stays. */
   async function copyEffect(path: string): Promise<boolean> {
-    const context = options.context()
-    if (!context || busy || !options.document.editable()) return false
-    busy = true
-    setApplying(true)
+    const { context, signal } = recipe()
+    if (!context || applying.now || !options.document.editable()) return false
+    applying.set(true)
     try {
       const copied = (await context.parseJsonc(await context.readText(path))) as {
         format_version?: unknown
         particle_effect?: { description?: object }
       } | null
+      if (signal.aborted) return false
       if (!copied?.particle_effect) throw new Error('This file has no particle effect to copy.')
       const committed = await options.document.edit({
         kind: 'batch',
@@ -202,17 +212,17 @@ export function createParticleAssets(options: {
           }
         ]
       })
-      if (committed) {
-        await refreshTexturePath()
-        await play()
-      }
-      return committed
+      if (!committed || signal.aborted) return false
+      await refreshTexturePath()
+      if (signal.aborted) return false
+      await play()
+      return !signal.aborted
     } catch (error) {
-      options.document.setEditError(error instanceof Error ? error.message : String(error))
+      if (!signal.aborted)
+        options.document.setEditError(error instanceof Error ? error.message : String(error))
       return false
     } finally {
-      busy = false
-      setApplying(false)
+      applying.set(false)
     }
   }
 
@@ -221,7 +231,7 @@ export function createParticleAssets(options: {
   return {
     candidates,
     materials,
-    applying,
+    applying: () => applying.value,
     refreshTexturePath,
     refreshCandidates,
     refreshMaterials,

@@ -1,12 +1,11 @@
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { createEffect } from '@solidjs/signals'
 import { createSignal, createMemo, getOwner, untrack } from '@solidjs/signals'
 import type { Accessor } from '@solidjs/signals'
 import type {
   McStructureEdit,
   McStructurePreview,
-  StructureRegionPreview,
-  VoxelCellData
+  StructureRegionPreview
 } from '@salplabs/ide-runtime/protocol'
 import type { StructureResource } from '~/features/structure/structureResource'
 import type { RegionSink, VoxelStudioSource } from '../engine/studioSource'
@@ -18,6 +17,8 @@ import {
   isAirBlock,
   type Box,
   type Cell,
+  type ReadCell,
+  type StudioEdit,
   type StudioBlock
 } from '../engine/studioTypes'
 
@@ -142,7 +143,7 @@ export function createStructureStudioSource(options: {
           options.layer()
         )
       : null
-    const cells: Array<Cell & { block: StudioBlock; voxelData?: VoxelCellData }> = []
+    const cells: ReadCell[] = []
     let offset = 0
     for (let x = box.min.x; x <= box.max.x; x++) {
       for (let y = box.min.y; y <= box.max.y; y++) {
@@ -162,9 +163,7 @@ export function createStructureStudioSource(options: {
     return cells
   }
 
-  async function apply(
-    edits: Array<Cell & { block: StudioBlock | null; voxelData?: VoxelCellData }>
-  ): Promise<number> {
+  async function apply(edits: StudioEdit[]): Promise<number> {
     const resource = options.resource()
     const current = preview()
     if (!resource || !current) return 0

@@ -1,8 +1,8 @@
 import { createSignal } from '@solidjs/signals'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { LiveReloadStatus, ReloadPolicy } from '@salplabs/protocol'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import { useLiveReload } from './useLiveReload'
 
 const native = vi.hoisted(() => ({

@@ -4,16 +4,14 @@ import { featureContexts } from './featureComposition'
 it('adds what the texture studio asks the window for', () => {
   const requestSetup = vi.fn()
   const contexts = featureContexts({
-    model: { id: 'model' } as never,
-    image: { id: 'image' } as never,
-    particle: { id: 'particle' } as never,
+    previews: { shared: { id: 'shared' } as never, project: null },
     textureActions: { requestSetup },
     isCurrent: () => true
   })
   expect(contexts).toMatchObject({
-    model: { id: 'model' },
-    texture: { id: 'image' },
-    particle: { id: 'particle' }
+    model: { id: 'shared', requestModelAssets: expect.any(Function) },
+    texture: { id: 'shared', parseTextureSet: expect.any(Function) },
+    particle: { id: 'shared', requestLightningCacheData: expect.any(Function) }
   })
   const setup = { path: 'RP/a.png', width: 16, height: 16 }
   contexts.texture.actions!.requestSetup(setup)

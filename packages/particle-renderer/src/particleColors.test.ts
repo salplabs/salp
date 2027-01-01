@@ -2,20 +2,20 @@ import { expect, it } from 'vite-plus/test'
 import type { ParticleState } from './arena'
 import type { ParticleColor } from './config'
 import { resolveParticleColor, writeParticleColor } from './particleColors'
-import { type CachedExpression, literalNumber } from './particleEvaluation'
+import { type CachedExpression } from './particleEvaluation'
 
 /** Samples a tint whose non-numeric expressions name entries of `variables`. */
 function sample(color: ParticleColor, variables: Record<string, number> = {}) {
   const names = new Map<CachedExpression, string>()
   const resolved = resolveParticleColor(color, expression => {
-    const literal = literalNumber(expression)
-    const compiled: CachedExpression = literal === undefined ? {} : { literal }
+    const literal = Number(expression)
+    const compiled: CachedExpression = Number.isFinite(literal) ? { staticValue: literal } : {}
     names.set(compiled, String(expression))
     return compiled
   })
   const host = {
     evaluateCompiledParticle: (_: ParticleState, expression: CachedExpression) =>
-      expression.literal ?? variables[names.get(expression)!]!
+      expression.staticValue ?? variables[names.get(expression)!]!
   }
   const target = new Float64Array(6)
   writeParticleColor(host, {} as ParticleState, resolved, target, 1)

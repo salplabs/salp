@@ -54,7 +54,11 @@ async fn large_copied_files_publish_their_prepared_bytes() {
         .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
         .unwrap();
     let mut session = open(root).await;
-    let (_, permit) = session.prepare_build(&pipeline).await.unwrap();
+    let permit = session
+        .prepare_build(&pipeline)
+        .await
+        .unwrap()
+        .into_permit();
     std::fs::write(root.join("RP/sounds/a.ogg"), sound(7)).unwrap();
     session.commit_build(permit, &pipeline).await.unwrap();
     assert_eq!(

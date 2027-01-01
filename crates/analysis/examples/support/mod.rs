@@ -28,12 +28,14 @@ impl Files {
                     .to_string_lossy()
                     .replace('\\', "/");
                 // Hosts load the bytes of binaries the index reads, as here.
-                let (source, bytes) =
-                    if self.index_binaries && salp_analysis::indexes_binary_contents(&rel) {
-                        (Default::default(), Some(Arc::from(bytes)))
-                    } else {
-                        (String::from_utf8(bytes).unwrap_or_default().into(), None)
-                    };
+                let (source, bytes) = if self.index_binaries
+                    && salp_analysis::WorkspaceInput::builtin(rel.as_str().into())
+                        == salp_analysis::WorkspaceInput::Bytes
+                {
+                    (Default::default(), Some(Arc::from(bytes)))
+                } else {
+                    (String::from_utf8(bytes).unwrap_or_default().into(), None)
+                };
                 out.push(WorkspaceFileEntry {
                     bytes,
                     path: rel,

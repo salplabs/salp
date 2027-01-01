@@ -1,5 +1,6 @@
+import type { DirectoryEntriesHandle } from './directoryListings'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { createHandleFileSystem, type DirectoryEntriesHandle } from './handleFs'
+import { createHandleFileSystem } from './handleFs'
 import {
   directory,
   file,
@@ -217,6 +218,43 @@ describe('File System Access filesystem copy', () => {
     expect(await fs.readText('to/sub/b.txt')).toBe('theirs')
     expect(await fs.readText('from/sub/b.txt')).toBe('ours')
     expect(await fs.readText('from/a.txt')).toBe('a')
+  })
+
+  it('returns every file if one of them cannot be removed during a move', async () => {
+    const sub = directory({ 'free.txt': file('free'), 'locked.txt': file('locked') })
+    const root = directory({
+      from: directory({ sub, empty: directory() }),
+      'locked.txt': file('1')
+    })
+    const fs = createHandleFileSystem(testRoot(root))
+    const remove = TestDirectoryHandle.prototype.removeEntry
+    const removed = vi
+      .spyOn(TestDirectoryHandle.prototype, 'removeEntry')
+      .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
+        const isOriginal = this.name !== 'moved' && !(root.children.get('to') && this.name === 'to')
+        if (name === 'locked.txt' && isOriginal && isLocked) {
+          isLocked = false
+          throw new DOMException('locked', 'NoModificationAllowedError')
+        }
+        return remove.call(this, name, options)
+      })
+    let isLocked = true
+    try {
+      await expect(fs.rename('from', 'to')).rejects.toThrow('locked')
+      expect(await fs.exists('to')).toBe(false)
+      expect(await fs.readText('from/sub/free.txt')).toBe('free')
+      expect(await fs.readText('from/sub/locked.txt')).toBe('locked')
+      expect(await fs.exists('from/empty')).toBe(true)
+      isLocked = true
+      await expect(fs.rename('locked.txt', 'moved.txt')).rejects.toThrow('locked')
+      expect(await fs.exists('moved.txt')).toBe(false)
+      expect(await fs.readText('locked.txt')).toBe('1')
+      await fs.rename('from', 'to')
+    } finally {
+      removed.mockRestore()
+    }
+    expect(await fs.readText('to/sub/locked.txt')).toBe('locked')
+    expect(await fs.exists('from')).toBe(false)
   })
 
   it('moves a file larger than one chunk without dropping bytes', async () => {

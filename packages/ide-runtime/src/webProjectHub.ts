@@ -14,40 +14,40 @@ import type {
   LinkedLibraryEntry,
   OpenedProject,
   ProjectCatalogEntry,
-  ProjectFileSystem,
   ProjectHubCapabilities,
   ProjectOriginKind,
   SalpBuildMode,
   ScaffoldOptions
 } from './contracts'
 import {
-  createHandleFileSystem,
   directoryHasConfig,
   getOpfsProjectsDir,
-  getOrCreateChildDirectory,
-  type DirectoryEntriesHandle
-} from './handleFs'
+  getOrCreateChildDirectory
+} from './directoryHandles'
+import { createHandleFileSystem } from './handleFs'
 import { setUpFolder, type ConfirmFolderSetup } from './folderSetup'
-import { permissionFromState } from './permissions'
 import { pickProjectDirectory } from './directoryPicker'
 import { isFileSystemAccessSupported } from './runtimeKind'
-
-async function openWebProjectSession(
-  ...args: Parameters<typeof import('./webAdapter').openWebProjectSession>
-): ReturnType<typeof import('./webAdapter').openWebProjectSession> {
-  const { openWebProjectSession: open } = await import('./webAdapter')
-  return open(...args)
-}
+import {
+  makeId,
+  PROJECTS_LOCK,
+  setupLock,
+  OPFS_PROJECT_LOCATION_PREFIX,
+  withCatalogLock,
+  isCurrentProject,
+  catalogLocationKey,
+  opfsProjectName,
+  resolveOpfsProjectHandle,
+  verifyProjectDirectory,
+  resolveWebProjectDirectoryHandle
+} from './webProjectLocation'
+import type { CheckedWebProject } from './webCatalog'
 
 async function scaffoldWebProject(
   ...args: Parameters<typeof import('./webAdapter').scaffoldWebProject>
 ): ReturnType<typeof import('./webAdapter').scaffoldWebProject> {
   const { scaffoldWebProject: scaffold } = await import('./webAdapter')
   return scaffold(...args)
-}
-
-function now(): number {
-  return Date.now()
 }
 
 async function defaultScaffoldOptions(name: string): Promise<ScaffoldOptions> {
@@ -68,360 +68,6 @@ async function defaultScaffoldOptions(name: string): Promise<ScaffoldOptions> {
   }
 }
 
-function makeId(prefix: string): string {
-  return `${prefix}_${crypto.randomUUID()}`
-}
-
-let catalogScan = 0
-
-const PROJECTS_LOCK = 'salp.opfs.projects'
-const setupLock = (name: string) => `salp.opfs.setup.${name}`
-const OPFS_PROJECT_LOCATION_PREFIX = 'opfs:projects/'
-
-// Catalog reads and edits also run in browsers without Web Locks. OPFS
-// creation still requires a cross-tab reservation, so paths cannot be reused
-// by the app there.
-function withCatalogLock<T>(name: string, work: () => Promise<T>, mode: LockMode = 'exclusive') {
-  return navigator.locks?.request ? navigator.locks.request(name, { mode }, work) : work()
-}
-
-async function isCurrentProject(
-  project: Pick<ProjectCatalogEntry, 'id' | 'origin' | 'locationKey'>
-) {
-  const { projects } = await loadCatalogMeta()
-  return projects.some(
-    entry => entry.id === project.id && catalogLocationKey(entry) === catalogLocationKey(project)
-  )
-}
-
-function catalogLocationKey(project: Pick<ProjectCatalogEntry, 'origin' | 'locationKey'>): string {
-  return `${project.origin}:${project.locationKey}`
-}
-
-function sameCatalogEntry(a: ProjectCatalogEntry, b: ProjectCatalogEntry): boolean {
-  return (
-    a.id === b.id &&
-    a.name === b.name &&
-    a.origin === b.origin &&
-    a.locationKey === b.locationKey &&
-    a.libraryId === b.libraryId &&
-    a.favorite === b.favorite &&
-    a.lastOpenedAt === b.lastOpenedAt &&
-    a.createdAt === b.createdAt &&
-    a.permission === b.permission &&
-    a.valid === b.valid &&
-    a.error === b.error
-  )
-}
-
-function opfsProjectName(
-  project: Pick<ProjectCatalogEntry, 'origin' | 'locationKey'>
-): string | null {
-  if (project.origin !== 'opfs' || !project.locationKey.startsWith(OPFS_PROJECT_LOCATION_PREFIX)) {
-    return null
-  }
-  const name = project.locationKey.slice(OPFS_PROJECT_LOCATION_PREFIX.length)
-  return name && !name.includes('/') ? name : null
-}
-
-/** Only a missing directory proves the project is gone. Storage access can fail temporarily. */
-async function resolveOpfsProjectHandle(name: string): Promise<FileSystemDirectoryHandle | null> {
-  try {
-    const projects = await getOpfsProjectsDir(false)
-    return await projects.getDirectoryHandle(name)
-  } catch (error) {
-    if (error instanceof Error && error.name === 'NotFoundError') return null
-    throw error
-  }
-}
-
-async function verifyProjectDirectory(
-  stored: FileSystemDirectoryHandle,
-  current: FileSystemDirectoryHandle
-) {
-  if (!(await stored.isSameEntry(current))) throw new Error('The project folder has been replaced.')
-}
-
-export async function resolveWebProjectDirectoryHandle(
-  project: Pick<ProjectCatalogEntry, 'id' | 'origin' | 'locationKey'>
-): Promise<FileSystemDirectoryHandle | null> {
-  const name = opfsProjectName(project)
-  if (!name) return project.origin === 'opfs' ? null : getDirectoryHandle(project.id)
-  // A stored handle can outlive a temporary outage, but also a deleted directory.
-  const opfsHandle = await resolveOpfsProjectHandle(name).catch(async error => {
-    const stored = await getDirectoryHandle(project.id)
-    if (!stored) throw error
-    return stored
-  })
-  if (!opfsHandle) return null
-  // The folder may have been deleted and its path reused while storage
-  // was opening. A same-path handle alone does not establish project identity.
-  return withCatalogLock(
-    PROJECTS_LOCK,
-    async () => {
-      const stored = await getDirectoryHandle(project.id)
-      if (stored) await verifyProjectDirectory(stored, opfsHandle)
-      return (await isCurrentProject(project)) ? opfsHandle : null
-    },
-    'shared'
-  )
-}
-
-const PROJECT_DISCOVERY_BATCH_SIZE = 8
-
-async function* configuredProjectDirectories(
-  entries: AsyncIterable<[string, FileSystemHandle]>,
-  signal?: AbortSignal
-): AsyncGenerator<[string, FileSystemDirectoryHandle | null]> {
-  let pending: Promise<[string, FileSystemDirectoryHandle | null] | undefined>[] = []
-  const finishBatch = async () => {
-    const results = await Promise.all(pending)
-    signal?.throwIfAborted()
-    pending = []
-    return results.filter(result => result !== undefined)
-  }
-
-  for await (const [name, handle] of entries) {
-    signal?.throwIfAborted()
-    if (handle.kind !== 'directory') continue
-    const projectHandle = handle as FileSystemDirectoryHandle
-    pending.push(
-      directoryHasConfig(projectHandle).then(
-        valid => (valid ? [name, projectHandle] : undefined),
-        // A failed probe cannot establish that an existing project is gone.
-        () => [name, null]
-      )
-    )
-    if (pending.length === PROJECT_DISCOVERY_BATCH_SIZE) {
-      yield* await finishBatch()
-    }
-  }
-  if (pending.length) {
-    yield* await finishBatch()
-  }
-}
-
-async function discoverOpfsProjects(
-  meta: CatalogMeta,
-  handles: StoredHandleRecord[],
-  signal?: AbortSignal
-): Promise<void> {
-  let projects: FileSystemDirectoryHandle
-  try {
-    projects = await getOpfsProjectsDir(false)
-  } catch {
-    // OPFS is optional for web projects, and the projects directory may not
-    // exist yet. Existing FSA/direct catalog entries remain usable.
-    return
-  }
-
-  const entries = (projects as DirectoryEntriesHandle).entries
-  if (typeof entries !== 'function') {
-    return
-  }
-
-  const byLocation = new Map<string, ProjectCatalogEntry>()
-  for (const project of meta.projects) {
-    const key = catalogLocationKey(project)
-    if (project.origin === 'opfs' && !byLocation.has(key)) {
-      byLocation.set(key, project)
-    }
-  }
-  const discovered: ProjectCatalogEntry[] = []
-
-  for await (const [name, projectHandle] of configuredProjectDirectories(
-    entries.call(projects),
-    signal
-  )) {
-    if (!projectHandle) continue
-    const locationKey = `${OPFS_PROJECT_LOCATION_PREFIX}${name}`
-    const existing = byLocation.get(catalogLocationKey({ origin: 'opfs', locationKey }))
-    const createdAt = existing?.createdAt ?? now()
-    const project: ProjectCatalogEntry = existing
-      ? {
-          ...existing,
-          permission: 'granted',
-          valid: true,
-          error: undefined
-        }
-      : {
-          id: makeId('opfs'),
-          name,
-          origin: 'opfs',
-          locationKey,
-          lastOpenedAt: createdAt,
-          createdAt,
-          permission: 'granted',
-          valid: true
-        }
-
-    handles.push({ id: project.id, kind: 'project', handle: projectHandle })
-    discovered.push(project)
-  }
-
-  const discoveredByLocation = new Map(
-    discovered.map(project => [catalogLocationKey(project), project] as const)
-  )
-  const mergedByLocation = new Map<string, ProjectCatalogEntry>()
-  for (const project of meta.projects) {
-    const merged = discoveredByLocation.get(catalogLocationKey(project)) ?? project
-    const key = catalogLocationKey(merged)
-    if (!mergedByLocation.has(key)) {
-      mergedByLocation.set(key, merged)
-    }
-  }
-  for (const project of discovered) {
-    const key = catalogLocationKey(project)
-    if (!mergedByLocation.has(key)) {
-      mergedByLocation.set(key, project)
-    }
-  }
-  const merged = [...mergedByLocation.values()]
-
-  const changed =
-    merged.length !== meta.projects.length ||
-    merged.some((project, index) => {
-      const previous = meta.projects[index]
-      return previous === undefined || !sameCatalogEntry(project, previous)
-    })
-  if (changed) {
-    meta.projects = merged
-  }
-}
-
-async function discoverLinkedLibraryProjects(
-  meta: CatalogMeta,
-  handles: StoredHandleRecord[],
-  signal?: AbortSignal
-): Promise<void> {
-  const byLocation = new Map<string, ProjectCatalogEntry>()
-  for (const project of meta.projects) {
-    if (project.origin === 'fsa-library' && !byLocation.has(catalogLocationKey(project))) {
-      byLocation.set(catalogLocationKey(project), project)
-    }
-  }
-
-  const discovered: ProjectCatalogEntry[] = []
-  const scannedLibraryIds = new Set<string>()
-  for (const library of meta.libraries) {
-    signal?.throwIfAborted()
-    const libraryHandle = await getDirectoryHandle(library.id)
-    if (!libraryHandle) {
-      continue
-    }
-    const permission = permissionFromState(await queryHandlePermission(libraryHandle))
-    if (permission !== 'granted') {
-      continue
-    }
-
-    let projects: FileSystemDirectoryHandle
-    try {
-      projects = await libraryHandle.getDirectoryHandle('projects')
-    } catch {
-      continue
-    }
-
-    const entries = (projects as DirectoryEntriesHandle).entries
-    if (typeof entries !== 'function') {
-      continue
-    }
-    scannedLibraryIds.add(library.id)
-
-    for await (const [name, projectHandle] of configuredProjectDirectories(
-      entries.call(projects),
-      signal
-    )) {
-      const locationKey = `library:${library.id}/projects/${name}`
-      const existing = byLocation.get(
-        catalogLocationKey({
-          origin: 'fsa-library',
-          locationKey
-        })
-      )
-      if (!projectHandle) {
-        // Keep the entry for normal validation, which reports the access error.
-        if (existing) discovered.push(existing)
-        continue
-      }
-      const createdAt = existing?.createdAt ?? library.createdAt
-      const project: ProjectCatalogEntry = existing
-        ? {
-            ...existing,
-            permission: 'granted',
-            valid: true,
-            error: undefined
-          }
-        : {
-            id: makeId('libproj'),
-            name,
-            origin: 'fsa-library',
-            locationKey,
-            libraryId: library.id,
-            lastOpenedAt: library.lastUsedAt,
-            createdAt,
-            permission: 'granted',
-            valid: true
-          }
-
-      handles.push({ id: project.id, kind: 'project', handle: projectHandle })
-      discovered.push(project)
-    }
-  }
-
-  const discoveredByLocation = new Map(
-    discovered.map(project => [catalogLocationKey(project), project] as const)
-  )
-  const mergedByLocation = new Map<string, ProjectCatalogEntry>()
-  for (const project of meta.projects) {
-    if (
-      project.origin === 'fsa-library' &&
-      project.libraryId &&
-      scannedLibraryIds.has(project.libraryId) &&
-      !discoveredByLocation.has(catalogLocationKey(project))
-    ) {
-      continue
-    }
-    const merged = discoveredByLocation.get(catalogLocationKey(project)) ?? project
-    const key = catalogLocationKey(merged)
-    if (!mergedByLocation.has(key)) {
-      mergedByLocation.set(key, merged)
-    }
-  }
-  for (const project of discovered) {
-    const key = catalogLocationKey(project)
-    if (!mergedByLocation.has(key)) {
-      mergedByLocation.set(key, project)
-    }
-  }
-  const merged = [...mergedByLocation.values()]
-  const changed =
-    merged.length !== meta.projects.length ||
-    merged.some((project, index) => {
-      const previous = meta.projects[index]
-      return previous === undefined || !sameCatalogEntry(project, previous)
-    })
-  if (changed) {
-    meta.projects = merged
-  }
-}
-
-/**
- * File system for a catalog project when it is readable without user activation.
- * Returns `null` instead of prompting, so it is safe for background previews.
- */
-export async function catalogProjectFileSystem(
-  project: Pick<ProjectCatalogEntry, 'id' | 'origin' | 'locationKey'>
-): Promise<ProjectFileSystem | null> {
-  const handle = await resolveWebProjectDirectoryHandle(project)
-  if (!handle) {
-    return null
-  }
-  if (project.origin !== 'opfs' && (await queryHandlePermission(handle, 'read')) !== 'granted') {
-    return null
-  }
-  return createHandleFileSystem(handle)
-}
-
 export function webHubCapabilities(): ProjectHubCapabilities {
   const fsa = isFileSystemAccessSupported()
   return {
@@ -432,257 +78,6 @@ export function webHubCapabilities(): ProjectHubCapabilities {
     fileSystemAccess: fsa,
     runtime: 'web'
   }
-}
-
-/** Merge validation into current metadata without undoing foreground edits.
- * Entries removed while scanning stay removed; newly linked folders and opened
- * projects survive, and user-owned names/favorites/recency always win.
- */
-function reconcileCatalog(current: CatalogMeta, baseline: CatalogMeta, scanned: CatalogMeta): void {
-  const before = new Map(baseline.projects.map(project => [project.id, project]))
-  const observed = new Map(scanned.projects.map(project => [project.id, project]))
-  const libraries = new Map(current.libraries.map(library => [library.id, library]))
-  const projects = current.projects.flatMap(project => {
-    const original = before.get(project.id)
-    if (!original || catalogLocationKey(original) !== catalogLocationKey(project)) return [project]
-    const checked = observed.get(project.id)
-    if (!checked) {
-      // Only a completed linked-library scan removes entries. Preserve an
-      // entry changed concurrently and let the next refresh validate it.
-      return sameCatalogEntry(project, original) ? [] : [project]
-    }
-    // A foreground open may have validated access after this scan started.
-    if (
-      project.lastOpenedAt !== original.lastOpenedAt ||
-      project.permission !== original.permission ||
-      project.valid !== original.valid ||
-      project.error !== original.error
-    )
-      return [project]
-    return [
-      { ...project, permission: checked.permission, valid: checked.valid, error: checked.error }
-    ]
-  })
-  const locations = new Set(projects.map(catalogLocationKey))
-  const originalLocations = new Set(baseline.projects.map(catalogLocationKey))
-  for (const project of scanned.projects) {
-    const key = catalogLocationKey(project)
-    if (originalLocations.has(key) || locations.has(key)) continue
-    if (project.origin === 'opfs' && current.pendingOpfs?.includes(project.locationKey)) continue
-    if (project.libraryId) {
-      const original = baseline.libraries.find(library => library.id === project.libraryId)
-      if (!original || libraries.get(original.id)?.locationKey !== original.locationKey) continue
-    }
-    projects.push(project)
-    locations.add(key)
-  }
-  current.projects = projects
-  const originalLibraries = new Map(baseline.libraries.map(library => [library.id, library]))
-  const checkedLibraries = new Map(scanned.libraries.map(library => [library.id, library]))
-  current.libraries = current.libraries.map(library => {
-    const checked = checkedLibraries.get(library.id)
-    return checked && originalLibraries.get(library.id)?.locationKey === library.locationKey
-      ? { ...library, permission: checked.permission }
-      : library
-  })
-}
-
-/** A saved project whose folder, permission and config were read, and its folder. */
-export type CheckedWebProject = {
-  entry: ProjectCatalogEntry
-  /** Null unless the project can be opened as it is. */
-  handle: FileSystemDirectoryHandle | null
-  /** When the check began. */
-  checkedAt: number
-}
-
-/** Check one saved project without requesting a permission grant or scanning other folders. */
-export async function checkWebCatalogProject(
-  project: ProjectCatalogEntry
-): Promise<CheckedWebProject> {
-  const checkedAt = Date.now()
-  return { ...(await inspectProject(project)), checkedAt }
-}
-
-async function inspectProject(
-  project: ProjectCatalogEntry
-): Promise<Omit<CheckedWebProject, 'checkedAt'>> {
-  try {
-    const handle = await resolveWebProjectDirectoryHandle(project)
-    if (!handle)
-      return {
-        entry: { ...project, permission: 'missing', valid: false, error: 'Handle missing' },
-        handle: null
-      }
-    // The folder cannot be read without the permission, which then is the answer.
-    const config = directoryHasConfig(handle)
-    void config.catch(() => undefined)
-    const permission = permissionFromState(await queryHandlePermission(handle))
-    if (permission !== 'granted') return { entry: { ...project, permission }, handle: null }
-    const valid = await config
-    return {
-      entry: { ...project, permission, valid, error: valid ? undefined : 'Missing config.json' },
-      handle: valid ? handle : null
-    }
-  } catch (error) {
-    return {
-      entry: {
-        ...project,
-        permission: 'unknown',
-        error: error instanceof Error ? error.message : String(error)
-      },
-      handle: null
-    }
-  }
-}
-
-/** What the page reads about the remembered project before the workbench has loaded. */
-export type WebStartup = {
-  projectId: string
-  catalog: Promise<CatalogMeta>
-  /** Null when the catalog does not list the project any more. */
-  project: Promise<CheckedWebProject | null>
-}
-
-let startup: WebStartup | null = null
-
-/** Read the catalog and check the remembered project once, for everyone who needs them. */
-export function beginWebStartup(projectId: string): WebStartup {
-  const catalog = loadCatalogMeta()
-  const project = catalog.then(({ projects }) => {
-    const entry = projects.find(entry => entry.id === projectId)
-    return entry ? checkWebCatalogProject(entry) : null
-  })
-  // Whoever takes the record reports a catalog that cannot be read.
-  void project.catch(() => undefined)
-  return (startup = { projectId, catalog, project })
-}
-
-/** The first catalog scan takes the record. Everything later reads anew. */
-export function takeWebStartup(): WebStartup | null {
-  const taken = startup
-  startup = null
-  return taken
-}
-
-/** Publish saved metadata before filesystem discovery and permission checks. */
-export async function listWebCatalog(
-  options: {
-    onMetadata?: (catalog: CatalogMeta) => void | Promise<void>
-    signal?: AbortSignal
-    /** The catalog, if it has just been read. */
-    metadata?: Promise<CatalogMeta>
-  } = {}
-): Promise<CatalogMeta> {
-  const scan = ++catalogScan
-  const baseline = await (options.metadata ?? loadCatalogMeta())
-  options.signal?.throwIfAborted()
-  // A remembered project is verified first; unrelated discovery starts afterward.
-  await options.onMetadata?.({
-    projects: baseline.projects.map(project => ({ ...project })),
-    libraries: baseline.libraries.map(library => ({ ...library }))
-  })
-  options.signal?.throwIfAborted()
-  const meta: CatalogMeta = {
-    projects: baseline.projects.map(project => ({ ...project })),
-    libraries: baseline.libraries.map(library => ({ ...library }))
-  }
-  const handles: StoredHandleRecord[] = []
-  await discoverOpfsProjects(meta, handles, options.signal)
-  options.signal?.throwIfAborted()
-  await discoverLinkedLibraryProjects(meta, handles, options.signal)
-  options.signal?.throwIfAborted()
-  const stagedHandles = new Map(handles.map(record => [record.id, record]))
-  const savedIds = new Set(baseline.projects.map(project => project.id))
-  meta.projects = await Promise.all(
-    meta.projects.map(async project => {
-      try {
-        // Discovery only stages directories with a config. OPFS belongs to
-        // this origin, but linked projects still need a write permission check.
-        const discovered = stagedHandles.get(project.id)?.handle
-        if (discovered) {
-          // A scan must not replace the identity used to confirm a future deletion.
-          const stored = savedIds.has(project.id) ? await getDirectoryHandle(project.id) : null
-          if (stored) {
-            stagedHandles.delete(project.id)
-            await verifyProjectDirectory(stored, discovered)
-          }
-          if (project.origin === 'opfs') return project
-        }
-        const handle = discovered ?? (await resolveWebProjectDirectoryHandle(project))
-        if (!handle)
-          return {
-            ...project,
-            permission: 'missing' as const,
-            valid: false,
-            error: 'Handle missing'
-          }
-        const permission = permissionFromState(await queryHandlePermission(handle))
-        if (discovered || permission !== 'granted') return { ...project, permission }
-        const valid = await directoryHasConfig(handle)
-        return { ...project, permission, valid, error: valid ? undefined : 'Missing config.json' }
-      } catch (error) {
-        if (savedIds.has(project.id)) stagedHandles.delete(project.id)
-        return {
-          ...project,
-          permission: 'unknown' as const,
-          error: error instanceof Error ? error.message : String(error)
-        }
-      }
-    })
-  )
-  meta.libraries = await Promise.all(
-    meta.libraries.map(async library => {
-      try {
-        const handle = await getDirectoryHandle(library.id)
-        const permission = handle
-          ? permissionFromState(await queryHandlePermission(handle))
-          : ('missing' as const)
-        return { ...library, permission }
-      } catch {
-        return { ...library, permission: 'unknown' as const }
-      }
-    })
-  )
-  options.signal?.throwIfAborted()
-  const publish = () => {
-    const writes = [...stagedHandles.values()]
-    return updateCatalogMeta(current => {
-      if (options.signal?.aborted || scan !== catalogScan) {
-        writes.length = 0
-        return
-      }
-      reconcileCatalog(current, baseline, meta)
-    }, writes)
-  }
-  const newFolders = meta.projects.filter(
-    project => project.origin === 'opfs' && !savedIds.has(project.id)
-  )
-  if (!newFolders.length || !navigator.locks?.request) return publish()
-  // Scaffolding or import may have failed while this scan waited for
-  // linked folders. Only publish new paths that still exist at commit.
-  return navigator.locks.request(PROJECTS_LOCK, async () => {
-    for (const project of newFolders) {
-      options.signal?.throwIfAborted()
-      const discovered = stagedHandles.get(project.id)?.handle
-      if (!discovered) continue
-      const ready = await navigator.locks.request(
-        setupLock(discovered.name),
-        { ifAvailable: true },
-        async lock => {
-          if (!lock) return false
-          const current = await resolveOpfsProjectHandle(discovered.name).catch(() => null)
-          return current && current.isSameEntry(discovered).catch(() => false)
-        }
-      )
-      if (!ready) stagedHandles.delete(project.id)
-    }
-    meta.projects = meta.projects.filter(
-      project =>
-        project.origin !== 'opfs' || savedIds.has(project.id) || stagedHandles.has(project.id)
-    )
-    return publish()
-  })
 }
 
 /** Refresh an entry still in the catalog; false when it isn't. */
@@ -811,7 +206,7 @@ async function openFromHandle(
   const matched = catalog
     ? {
         id: meta.id,
-        createdAt: meta.createdAt ?? now(),
+        createdAt: meta.createdAt ?? Date.now(),
         locationKey: meta.locationKey,
         favorite: meta.favorite
       }
@@ -825,6 +220,7 @@ async function openFromHandle(
   const confirmed =
     checked && meta.origin !== 'opfs' ? confirmPickedProject(meta, handle) : undefined
   void confirmed?.catch(() => undefined)
+  const { openWebProjectSession } = await import('./webAdapter')
   const session = await openWebProjectSession(handle, { ...options, lazy: true })
   const entry: ProjectCatalogEntry = {
     id,
@@ -833,8 +229,8 @@ async function openFromHandle(
     locationKey,
     libraryId: meta.libraryId,
     favorite: matched?.favorite ?? meta.favorite,
-    lastOpenedAt: now(),
-    createdAt: matched?.createdAt ?? meta.createdAt ?? now(),
+    lastOpenedAt: Date.now(),
+    createdAt: matched?.createdAt ?? meta.createdAt ?? Date.now(),
     permission: 'granted',
     valid: true
   }
@@ -1070,8 +466,8 @@ export async function linkProjectsLibrary(
           attempt => ` (${attempt + 1})`
         ),
       locationKey: existing?.locationKey ?? `library:${id}`,
-      createdAt: existing?.createdAt ?? now(),
-      lastUsedAt: now(),
+      createdAt: existing?.createdAt ?? Date.now(),
+      lastUsedAt: Date.now(),
       permission: 'granted'
     }
     const handles: StoredHandleRecord[] = []

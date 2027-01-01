@@ -1,9 +1,9 @@
 import { children as resolveChildren } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 import { classes } from './classes'
 
-export type SidebarNoticeProps = {
+type SidebarNoticeProps = {
   children: JSX.Element
   actions?: JSX.Element
   tone?: 'neutral' | 'danger' | 'warning'

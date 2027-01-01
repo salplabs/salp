@@ -21,6 +21,7 @@ export {
   type Response
 } from '@salplabs/protocol'
 
+export { createNativeGit } from './nativeGit'
 export { takeStartupCatalog } from './nativeStartup'
 
 /** Shell-only desktop APIs (menu/close/terminal/reveal) — not service domain wrappers. */
@@ -30,7 +31,6 @@ export {
   pickNativeProjectLibraryDirectory,
   scaffoldNativeLibraryProject,
   scaffoldNativeProject,
-  createNativeGit,
   openNativeProjectSession,
   openNativeTerminalSession,
   createNativeFileSystem,

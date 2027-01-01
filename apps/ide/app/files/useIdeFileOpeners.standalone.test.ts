@@ -1,12 +1,13 @@
+import { editorCatalog } from '../../test/editors'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createMemo } from '@solidjs/signals'
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from './useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { useIdeFileOpeners } from './useIdeFileOpeners'
-import { createOpenedFileStore } from '~/utils/openedFiles'
-import { clearBedrockFileTypeCache } from '~/utils/bedrockFileTypes'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import { createOpenedFileStore } from './openedFiles'
+import { clearBedrockFileTypeCache } from './bedrockFileTypes'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 
 const resolveAnimationAssets = vi.hoisted(() => vi.fn(async () => null))
 vi.mock('~/features/model/previewAssets', async original => ({
@@ -47,7 +48,7 @@ afterEach(async () => {
 function fixture(source: string, modelContext: ModelPreviewContext | null = null) {
   const documents = createIdeDocuments()
   documentsToDispose.push(documents)
-  const files = createOpenedFileStore()
+  const files = createOpenedFileStore(editorCatalog().tabs)
   const read = vi.fn<() => Promise<Uint8Array>>(async () => new TextEncoder().encode(source))
   const path = files.add({
     id: 'external',

@@ -4,18 +4,8 @@ import {
 } from '@salplabs/editor-texture'
 import type { TextureSetInput, TextureUniform } from '../model/textureSetRenderer'
 import type { TextureMaterialSnapshot } from './contracts'
+import { textureSetFields } from '../textureSetDocument'
 
-const maps = [
-  'color',
-  'color_unlit',
-  'normal',
-  'heightmap',
-  'metalness',
-  'emissive',
-  'roughness',
-  'metalness_emissive_roughness',
-  'metalness_emissive_roughness_subsurface'
-] as const
 export function textureMaterialPreview(state: TextureMaterialSnapshot, step = 0) {
   const source = state.document?.layers ?? {}
   const image = (name: string) => state.images[name] ?? null
@@ -30,7 +20,7 @@ export function textureMaterialPreview(state: TextureMaterialSnapshot, step = 0)
       : null
   const resolved = state.animation?.resolved
   const frames = Object.fromEntries(
-    maps
+    textureSetFields
       .filter(name => name === color || (name !== 'color' && name !== 'color_unlit'))
       .filter(usable)
       .map(name => [name === color ? 'color' : name, image(name)])

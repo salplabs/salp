@@ -1,6 +1,6 @@
 import { setContext } from '@solidjs/signals'
-import type { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
-import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/editor/featureTabProject'
+import type { useIdeWorkspace } from './workspace'
+import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/tabs/featureTabProject'
 
 export function installFeatureTabProject(
   documents: ReturnType<typeof useIdeWorkspace>,

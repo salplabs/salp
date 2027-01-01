@@ -1,7 +1,7 @@
 import { Button, NumberScrubField, SegmentedControl, Select } from '@salplabs/ui'
 import { Show, untrack } from 'solid-js'
-import { createCurveGraph } from '../../shared/curveGraph/createCurveGraph'
-import { CurveGraphView } from '../../studio/ui/CurveGraphView'
+import { createCurveGraph } from '~/features/shared/createCurveGraph'
+import { CurveGraphView } from '~/features/shared/ui/CurveGraphView'
 import { useParticle } from './ParticleContext'
 
 const percent = (share: number) => `${Number((share * 100).toFixed(1))}%`

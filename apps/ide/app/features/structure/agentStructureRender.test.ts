@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import type { StructureGrid } from '~/workbench/agent/structureToolkit'
+import type { StructureGrid } from '~/workbench/agent/tools/structureToolkit'
 import { blockColor, isometricFaces, orthographicPixels } from './agentStructureRender'
 
 const palette = [

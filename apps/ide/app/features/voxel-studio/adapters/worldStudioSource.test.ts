@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemo, createSignal } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled as settledTick } from '~/shared/settled'
 import { MAX_WORLD_EDITS_PER_REQUEST } from '@salplabs/protocol'
 import type {
   WorldDimension,
@@ -13,7 +13,9 @@ import { AIR, type StudioBlock, type StudioEdit } from '../engine/studioTypes'
 import type { RegionUpload } from '../engine/voxelRenderer'
 import { clipboardFromCells, placementEdits, stackEdits } from '../engine/selectionOps'
 import { createRegionUploadQueue } from '../engine/regionUploadQueue'
-import { createWorldStudioSource, sectionsForCells } from './worldStudioSourceModel'
+import { createWorldStudioSource } from './worldStudioSourceModel'
+
+import { sectionsForCells } from './worldRegions'
 
 const STONE: StudioBlock = { name: 'minecraft:stone', states: {}, version: 1 }
 const GOLD: StudioBlock = { name: 'minecraft:gold_block', states: {}, version: 1 }
@@ -37,7 +39,12 @@ function fixture(renderDistance = 4, farDistance = 0) {
   }))
   const resource = {
     error: { value: null },
-    value: { value: { occupancy: { get: vi.fn((_x: number, _z: number) => 0) }, descriptor: {} } },
+    value: {
+      value: {
+        occupancy: { get: vi.fn((_x: number, _z: number): number | undefined => 0) },
+        descriptor: {}
+      }
+    },
     admitLoads: vi.fn(),
     reloadSummaries: vi.fn(async () => {}),
     readBlocks,
@@ -47,7 +54,7 @@ function fixture(renderDistance = 4, farDistance = 0) {
   }
   let generation = 0
   resource.admitLoads.mockImplementation(() => ({
-    __brand: 'WorldLoadEpoch' as const,
+    owner: Symbol(),
     generation: ++generation
   }))
   const source = createWorldStudioSource({
@@ -295,7 +302,7 @@ describe('batched world streaming', () => {
     expect(resource.loadRegions).toHaveBeenLastCalledWith(
       [],
       'overworld',
-      expect.objectContaining({ __brand: 'WorldLoadEpoch' }),
+      resource.admitLoads.mock.results[0]!.value,
       { partitioned: true, sections: [[0, 0, 0]] }
     )
     expect(sink.set.mock.calls.map(([upload]) => upload.key)).toEqual(['0,0,0'])
@@ -338,6 +345,27 @@ describe('batched world streaming', () => {
     ])
     for (let index = 0; index < 8; index++) await Promise.resolve()
     expect(sink.set.mock.calls.map(([upload]) => upload.mesh)).toEqual([current, upper])
+    source.dispose?.()
+  })
+
+  it('keeps new sections when a delayed stream reports an empty region', async () => {
+    const { source, resource, frame } = fixture()
+    resource.value.value.occupancy.get.mockImplementation((x, z) => (x === 0 && z === 0 ? 1 : 0))
+    const pending = Promise.withResolvers<WorldRegionOutcome[]>()
+    resource.loadRegions.mockImplementationOnce(() => pending.promise)
+    await settledTick()
+    source.update?.(CELL)
+    await frame()
+    const edited = { ...mesh(0, 0), sectionY: 0, palette: [GOLD] }
+    resource.loadRegions.mockResolvedValueOnce([
+      { regionX: 0, regionZ: 0, sectionY: 0, mesh: edited }
+    ])
+    await source.apply([{ ...CELL, block: GOLD }])
+    pending.resolve([{ regionX: 0, regionZ: 0 }])
+    await frame()
+    const sink = { set: vi.fn((_upload: RegionUpload) => {}), remove: vi.fn(), clear: vi.fn() }
+    source.attach(sink)
+    expect(sink.set.mock.calls.map(([upload]) => upload.mesh)).toEqual([edited])
     source.dispose?.()
   })
 
@@ -394,7 +422,7 @@ describe('batched world streaming', () => {
     expect(resource.loadRegions).toHaveBeenLastCalledWith(
       [],
       'overworld',
-      expect.objectContaining({ __brand: 'WorldLoadEpoch' }),
+      resource.admitLoads.mock.results[0]!.value,
       {
         partitioned: true,
         sections: [
@@ -433,6 +461,63 @@ describe('coarse distant terrain', () => {
   async function settle(frame: () => Promise<void>, frames = 12) {
     for (let index = 0; index < frames; index++) await frame()
   }
+
+  it.each(['mesh', 'missing', 'rejection'])(
+    'retries a coarse request after an edit invalidates its delayed %s',
+    async result => {
+      const { source, resource, frame } = fixture(1, 16)
+      resource.value.value.occupancy.get.mockImplementation((x, z) =>
+        x === 3 && z === 0 ? 0xffff : 0
+      )
+      answer(resource)
+      const respond = resource.loadRegions.getMockImplementation()!
+      const held = Promise.withResolvers<void>()
+      let requests = 0
+      resource.loadRegions.mockImplementation(async (...args) => {
+        const lod = args[3]?.lod
+        if (!lod || ++requests !== 1) return respond(...args)
+        await held.promise
+        if (result === 'rejection') throw new Error('obsolete')
+        if (result === 'missing') return [{ regionX: 3, regionZ: 0, lod, error: 'obsolete' }]
+        return respond(...args)
+      })
+      const sink = { set: vi.fn((_upload: RegionUpload) => {}), remove: vi.fn(), clear: vi.fn() }
+      source.attach(sink)
+      await settledTick()
+      source.update?.({ x: 32, y: 64, z: 32 })
+      await settle(frame)
+      expect(requests).toBe(1)
+      await source.apply([{ ...CELL, x: 3 * 64 + 1, block: GOLD }])
+      held.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(sink.set).not.toHaveBeenCalled()
+      await settle(frame)
+      await settledTick()
+      expect(requests).toBe(2)
+      expect(source.error()).toBeNull()
+      expect(sink.set).toHaveBeenCalledTimes(1)
+      source.dispose?.()
+    }
+  )
+
+  it('rebuilds invalidated distant terrain while the camera stands still', async () => {
+    const { source, resource, frame } = fixture(1, 16)
+    resource.value.value.occupancy.get.mockImplementation((x, z) =>
+      x === 3 && z === 0 ? 0xffff : 0
+    )
+    answer(resource)
+    await settledTick()
+    source.update?.({ x: 32, y: 64, z: 32 })
+    await settle(frame)
+    await settledTick()
+    expect(source.stats().coarse).toBe(1)
+    await source.apply([{ ...CELL, x: 3 * 64 + 1, block: GOLD }])
+    await settle(frame)
+    await settledTick()
+    expect(source.stats().coarse).toBe(1)
+    source.dispose?.()
+  })
 
   it('loads full detail first, then coarse rings beyond it', async () => {
     const { source, resource, frame } = fixture(1, 16)
@@ -615,6 +700,40 @@ describe('coarse distant terrain', () => {
 })
 
 describe('world edit history', () => {
+  it('allows previews only in loaded or confirmed empty columns', async () => {
+    const { source, resource } = fixture()
+    await settledTick()
+    const mask = resource.value.value.occupancy.get
+    mask.mockReturnValue(undefined)
+    expect(source.canEdit(CELL)).toBe(false)
+    mask.mockReturnValue(1)
+    expect(source.canEdit(CELL)).toBe(false)
+    mask.mockReturnValue(0)
+    expect(source.canEdit(CELL)).toBe(true)
+    source.dispose?.()
+  })
+
+  it('checks air against the full read before staging a placement and its undo', async () => {
+    const { source, readBlocks, applyEdits } = fixture()
+    await settledTick()
+    const empty = { ...CELL, x: 2 }
+    readBlocks.mockResolvedValue({ palette: [STONE, AIR], indices: [0, 1] })
+    expect(source.blockAt(CELL)).toBeNull()
+    expect(
+      await source.apply(
+        [
+          { ...CELL, block: GOLD },
+          { ...empty, block: GOLD }
+        ],
+        'place'
+      )
+    ).toBe(1)
+    expect(applyEdits).toHaveBeenCalledExactlyOnceWith([{ ...empty, block: GOLD }], 'overworld')
+    await source.undo()
+    expect(applyEdits).toHaveBeenLastCalledWith([{ ...empty, erase: true }], 'overworld')
+    source.dispose?.()
+  })
+
   it('updates reactive history consumers after edits, undo, redo and reset', async () => {
     const { source, readBlocks } = fixture()
     const observer = createLifetime()
@@ -1277,4 +1396,16 @@ describe('precomputed solid mask queries', () => {
     expect(source.blockAt({ x: 0, y: 0, z: 0 })).toEqual(DIAMOND)
     source.dispose?.()
   })
+})
+
+it('cancels the queued terrain frame when the parent owner closes', async () => {
+  const parent = createLifetime()
+  const f = parent.run(() => fixture())
+  await settledTick()
+  f.source.update?.({ x: 0, y: 64, z: 0 })
+  expect(f.frames.size).toBe(1)
+  parent.dispose()
+  expect(f.frames.size).toBe(0)
+  await f.frame()
+  expect(f.resource.loadRegionOccupancy).not.toHaveBeenCalled()
 })

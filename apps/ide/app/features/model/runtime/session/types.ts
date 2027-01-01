@@ -1,9 +1,9 @@
 import type { Accessor, Setter } from '@solidjs/signals'
-import type { AnimationDocument, GeometryDocument } from '@salplabs/editor-model'
+import type { AnimationDocument, EditableGeometry, GeometryDocument } from '@salplabs/editor-model'
 import type { GeometryChange } from '@salplabs/model-viewer/editor'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import type { ModelResource, ModelSelectionSnapshot } from '../../modelEditorResource'
-import type { ModelSidePanel } from '../useModelSelectionState'
+import { type ModelSidePanel } from '../modelViewSettings'
 
 export type ModelEditSessionProps = {
   path: string
@@ -30,7 +30,6 @@ export type ModelEditSessionOptions = {
   setAnimationDocument: Setter<AnimationDocument | null>
   activeAnimationPath: Accessor<string | null>
   setActiveAnimationPath: Setter<string | null>
-  setAnimationIds: Setter<string[]>
   setAnimateStatus: Setter<string | null>
   texturePath: Accessor<string | null>
   setTexturePath: Setter<string | null>
@@ -38,13 +37,12 @@ export type ModelEditSessionOptions = {
   setTexturePaths: Setter<string[]>
   sidePanel: Accessor<ModelSidePanel>
   captureSelection: () => ModelSelectionSnapshot
-  restoreSelection: (selection: ModelSelectionSnapshot) => void
-  seedSelectionFromGeometry: (geometryIndex?: number, geometryCount?: number) => void
+  restoreSelection: (selection: ModelSelectionSnapshot, geometryCount: number) => number
   clearOutlinerVisibility: () => void
   lockedElements: Accessor<Record<string, boolean>>
   setLockedElements: Setter<Record<string, boolean>>
   stopAnimateTransport: () => void
-  syncPreviewGeometry: () => void
+  syncPreviewGeometry: (geometry: EditableGeometry | null) => void
   reloadPreview: () => void
   reloadViewerAnimations: (options?: { play?: boolean }) => Promise<void>
   emitState: () => void

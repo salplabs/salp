@@ -1,6 +1,8 @@
 import { createContext, createMemo, For, omit, Show, untrack, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon, Mark, Spinner, type IconProps } from './primitives'
+import { Icon, type IconProps } from './icon'
+import { Mark } from './mark'
+import { Spinner } from './spinner'
 import { TOOLBAR_BUTTON_PROPS, toolbarButton, type ToolbarButtonProps } from './toolbar'
 import { VirtualTree, type VirtualTreeHandle, type VirtualTreeProps } from './virtual-tree'
 import { treeStyles as t } from './tree.styles'
@@ -20,7 +22,7 @@ export function Tree<T>(props: TreeProps<T>) {
 const RowDisabledContext = createContext<() => boolean>(() => false)
 
 type Highlights = readonly (readonly [number, number])[]
-export type TreeTwistie = 'open' | 'closed' | 'loading' | 'none' | 'hidden'
+type TreeTwistie = 'open' | 'closed' | 'loading' | 'none' | 'hidden'
 /**
  * One row of a tree. It is a single flat template, because a list creates and updates many: name
  * further attributes here instead of passing the rest on.
@@ -237,7 +239,7 @@ export function TreeIndicator(props: {
   )
 }
 
-export type TreeIconProps = Pick<IconProps, 'name' | 'size' | 'label' | 'title'> & {
+type TreeIconProps = Pick<IconProps, 'name' | 'size' | 'label' | 'title'> & {
   color?: string | null
   class?: JSX.ClassValue
 }
@@ -258,7 +260,7 @@ export function TreeIcon(props: TreeIconProps) {
   )
 }
 
-export type TreeLabelProps = {
+type TreeLabelProps = {
   label: string
   highlights?: Highlights
   preview?: boolean
@@ -311,7 +313,7 @@ export function TreeDescription(props: { children?: JSX.Element }) {
   )
 }
 
-export type TreeActionButtonProps = ToolbarButtonProps & {
+type TreeActionButtonProps = ToolbarButtonProps & {
   reveal?: 'always' | 'hover'
   placeholder?: JSX.Element
 }

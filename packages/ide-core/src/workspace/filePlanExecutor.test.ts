@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vite-plus/test'
 import { WorkspaceController } from './workspaceController'
 import { isOperationRetired } from './capturedOperation'
-import { executeFilePlan, FilePlanFailure } from './filePlanExecutor'
+import { executeFilePlan } from './filePlanExecutor'
 
 const bytes = (text: string) => new TextEncoder().encode(text)
 function fixture() {
@@ -87,7 +87,7 @@ it('preserves newer saved contents during compensation and reports their exact p
       throw new Error('disk failed')
     }
   })
-  const error = (await f.run().catch(error => error)) as FilePlanFailure
+  const error = await f.run().catch(error => error)
   expect(error.outcome.recovery).toEqual([
     { path: 'a', message: expect.stringContaining('newer contents were preserved') }
   ])
@@ -256,7 +256,7 @@ it('reads, writes and verifies files concurrently, and stops admitting writes af
       recoverPublication: async () => {},
       onProgress: completed => progress.push(completed)
     })
-  const failure = (await run('2').catch(error => error)) as FilePlanFailure
+  const failure = await run('2').catch(error => error)
   expect(failure.outcome).toMatchObject({ committed: false, recovery: [] })
   expect(failure.outcome.restored).toEqual([...written].sort((a, b) => +b - +a))
   expect(written.length).toBeLessThan(names.length)

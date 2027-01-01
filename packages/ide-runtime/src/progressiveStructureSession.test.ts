@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 import {
   EMPTY_STRUCTURE_VOXEL_CHANGES,
-  structureVoxelChanges,
   type StructureRegionPreview,
   type StructureScenePatch,
   type StructureSceneSnapshot
@@ -48,7 +47,11 @@ function host() {
     ),
     applyEdits: vi.fn(async (): Promise<StructureScenePatch> => ({
       generation: 1,
-      voxels: structureVoxelChanges([{ index: 0, primary: -1, secondary: -1 }]),
+      voxels: {
+        index: Uint32Array.of(0),
+        primary: Int32Array.of(-1),
+        secondary: Int32Array.of(-1)
+      },
       regions: [region(0)]
     })),
     undo: vi.fn(async () => null),

@@ -135,8 +135,8 @@ pub async fn run_stdio() -> Result<(), ServerError> {
                     .await;
                 written?;
                 // Deliver foreground responses before starting background work.
-                let responses =
-                    workspace.dispatch(&mut server, message, Dispatcher::handle_deferred_encoded);
+                let (responses, event) = server.deferred(message, crate::outbound::Encoding::Json);
+                workspace.observe(&server, event);
                 for response in responses {
                     write_outbound(&mut output, response)?;
                 }

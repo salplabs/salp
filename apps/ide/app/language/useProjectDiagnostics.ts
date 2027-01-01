@@ -1,7 +1,7 @@
 import { createMemo, type Accessor } from '@solidjs/signals'
-import type { BuildState } from '../builds/useBuildSession'
-import type { ProblemDiagnostic } from '~/utils/problems'
-import { problemsOf, problemSummary, type ProblemTable } from '~/utils/problemTable'
+import type { BuildState } from '~/builds/useBuildSession'
+import type { ProblemDiagnostic } from '~/workbench/problems/problems'
+import { problemsOf, problemSummary, type ProblemTable } from '~/workbench/problems/problemTable'
 
 /**
  * Providers retain their own lifecycles; aggregation never clears another source.

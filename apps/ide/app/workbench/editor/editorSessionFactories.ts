@@ -1,9 +1,9 @@
-import type { IdeFileTab, IdeMediaTab, IdeDiffTab } from './ideTabs'
+import type { IdeFileTab, IdeMediaTab, IdeDiffTab } from '~/workbench/tabs/ideTabs'
 import {
   createPreviewResource,
   createReadonlyResource,
   type AnyEditorResource
-} from '../resources/editorResources'
+} from '~/workbench/resources/editorResources'
 import type { EditorSessionFactoryContext, EditorSessionSetup } from './editorDefinitions'
 import { normalizeDocumentPath } from './documentIdentity'
 import { extensionOf, mimeForPath } from './mediaKinds'

@@ -1,5 +1,5 @@
-import { whenSettled } from '~/runtime/settled'
-import { createLifetime } from '~/runtime/owner'
+import { whenSettled } from '~/shared/settled'
+import { createLifetime } from '~/shared/owner'
 import { createSignal } from '@solidjs/signals'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 

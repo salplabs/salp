@@ -17,6 +17,7 @@ import {
   placeTarget,
   unitBox,
   type StudioTool,
+  type DrawMode,
   type ToolHost,
   type ToolPointer
 } from './toolTypes'
@@ -33,7 +34,7 @@ const NEIGHBORS: Cell[] = [
 /** Accumulates the cells of one drag so a whole stroke is one undo step. */
 function createStroke(host: ToolHost, accepts: (cell: Cell) => boolean = () => true) {
   const cells = new Map<string, Cell>()
-  let erase = false
+  let mode: DrawMode = 'place'
   let last: Cell | null = null
   let facing: Face | null = null
 
@@ -53,7 +54,7 @@ function createStroke(host: ToolHost, accepts: (cell: Cell) => boolean = () => t
   }
 
   function show() {
-    host.setPreview({ cells: [...cells.values()], block: erase ? null : strokeBlock() })
+    host.setPreview({ cells: [...cells.values()], block: mode === 'erase' ? null : strokeBlock() })
   }
 
   return {
@@ -63,9 +64,9 @@ function createStroke(host: ToolHost, accepts: (cell: Cell) => boolean = () => t
     get last() {
       return last
     },
-    start(nextErase: boolean, nextFacing: Face | null = null) {
+    start(nextMode: DrawMode, nextFacing: Face | null = null) {
       cells.clear()
-      erase = nextErase
+      mode = nextMode
       last = null
       facing = nextFacing
     },
@@ -81,12 +82,16 @@ function createStroke(host: ToolHost, accepts: (cell: Cell) => boolean = () => t
       last = null
       host.setPreview(null)
       if (!list.length) return
-      if (!erase && !block) {
+      if (mode !== 'erase' && !block) {
         host.notify('Choose a block first: press 1–9 or open the Blocks panel.', 'error')
         return
       }
-      const edits: StudioEdit[] = list.map(cell => ({ ...cell, block: erase ? null : block }))
-      await host.commit(edits, label)
+      const edits: StudioEdit[] = list.map(cell => ({
+        ...cell,
+        block: mode === 'erase' ? null : block
+      }))
+      if (mode === 'place') await host.commit(edits, label, 'place')
+      else await host.commit(edits, label)
     },
     cancel() {
       const had = cells.size > 0
@@ -125,12 +130,11 @@ export function createPencilTool(host: ToolHost): StudioTool {
   }
 
   return {
-    id: 'pencil',
     pointerDown(pointer) {
       const mode = host.options().pencil.mode
       const cell = target(pointer)
       if (!cell) return
-      stroke.start(mode === 'erase', facingFor(pointer))
+      stroke.start(mode, facingFor(pointer))
       if (pointer.shift && lastCommitted) {
         stroke.add(lineCells(lastCommitted, cell))
       }
@@ -194,11 +198,10 @@ export function createBrushTool(host: ToolHost): StudioTool {
   }
 
   return {
-    id: 'brush',
     pointerDown(pointer) {
       const cell = center(pointer)
       if (!cell) return
-      stroke.start(host.options().brush.mode === 'erase')
+      stroke.start(host.options().brush.mode)
       stroke.moveTo(cell, footprint)
     },
     pointerMove(pointer, dragging) {
@@ -282,7 +285,6 @@ export function createLineTool(host: ToolHost): StudioTool {
   }
 
   return {
-    id: 'line',
     pointerDown(pointer) {
       const cell = placeTarget(pointer)
       if (!cell) return

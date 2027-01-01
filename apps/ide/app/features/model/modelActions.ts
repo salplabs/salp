@@ -4,9 +4,9 @@ import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorA
 import {
   createEditorPanelActionGroup,
   type EditorPanelActionState
-} from '~/workbench/panels/editorPanels'
+} from '~/workbench/editorPanels/editorPanels'
 import { MODEL_PANEL_DESCRIPTORS } from './modelPanels'
-import type { ModelCameraView, ModelViewportSettings } from './runtime/useModelSelectionState'
+import { type ModelCameraView, type ModelViewportSettings } from './runtime/modelViewSettings'
 
 export type ModelEditActionState = {
   tool: 'select' | 'move' | 'rotate' | 'scale' | 'pivot'

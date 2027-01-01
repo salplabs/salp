@@ -1,3 +1,7 @@
+import { Columns } from './tapeColumns'
+import { Reader } from './sourceReader'
+import { decodePointerSegment, escapePointerSegment, setJsonMember } from './jsonPointer'
+import { arrayIndex, invalidEscape } from './pointerPath'
 import { CommentRanges, MULTILINE, TRAILING } from './commentRanges'
 import { grown, type Strings } from '@salplabs/columns'
 import type { Text } from '@salplabs/pegea/document'
@@ -36,194 +40,6 @@ const ADOPTED = -2
 /** After so many members out of order, it is faster to know where all of them are. */
 const MOST_SEARCHES = 8
 
-const escaped = (name: string) =>
-  /[~/]/.test(name) ? name.replaceAll('~', '~0').replaceAll('/', '~1') : name
-
-const COLUMNS = ['kind', 'start', 'length', 'size', 'parent', 'keyBack', 'key'] as const
-
-class Columns {
-  kind: Uint8Array<ArrayBuffer>
-  start: Int32Array<ArrayBuffer>
-  length: Int32Array<ArrayBuffer>
-  /** Entries up to the next sibling, itself included. */
-  size: Int32Array<ArrayBuffer>
-  /** The container around it, or {@link NONE}. */
-  parent: Int32Array<ArrayBuffer>
-  /** From the start of the key to the start of the value, or 0 without a key. */
-  keyBack: Int32Array<ArrayBuffer>
-  key: Int32Array<ArrayBuffer>
-  count = 0
-
-  constructor(room: number) {
-    this.kind = new Uint8Array(room)
-    this.start = new Int32Array(room)
-    this.length = new Int32Array(room)
-    this.size = new Int32Array(room)
-    this.parent = new Int32Array(room)
-    this.keyBack = new Int32Array(room)
-    this.key = new Int32Array(room)
-  }
-
-  reserve(count: number): void {
-    if (count <= this.kind.length) return
-    // Half as much again, because what is not used is the largest part of a file in memory.
-    this.resize(Math.max(count, this.kind.length + (this.kind.length >> 1)))
-  }
-
-  /** Lets go of most of the room that a guess was wrong about. */
-  trim(): void {
-    const { count } = this
-    if (this.kind.length > count + (count >> 3) + 64) this.resize(count + (count >> 4))
-  }
-
-  private resize(length: number): void {
-    for (const name of COLUMNS) {
-      const column = new (this[name].constructor as typeof Int32Array)(length)
-      column.set(this[name].subarray(0, length))
-      this[name] = column as Int32Array<ArrayBuffer> & Uint8Array<ArrayBuffer>
-    }
-  }
-
-  push(kind: number, start: number, keyBack: number, key: number, parent: number): number {
-    const at = this.count++
-    if (at === this.kind.length) this.reserve(this.count)
-    this.kind[at] = kind
-    this.start[at] = start
-    this.parent[at] = parent
-    this.keyBack[at] = keyBack
-    this.key[at] = key
-    return at
-  }
-
-  /** Puts all entries of `from` in the place of those from `first` to `end`. */
-  splice(first: number, end: number, from: Columns): void {
-    const { count } = this
-    const next = first + from.count
-    this.reserve(count + next - end)
-    for (const name of COLUMNS) {
-      const column = this[name]
-      if (next !== end) column.copyWithin(next, end, count)
-      const source = from[name]
-      // Faster than a view of the source for the few entries of a typical edit.
-      if (from.count < 256) for (let at = 0; at < from.count; at++) column[first + at] = source[at]!
-      else column.set(source.subarray(0, from.count), first)
-    }
-    this.count = count + next - end
-  }
-}
-
-const isSpace = (code: number) =>
-  code <= 32 ? code === 32 || code === 10 || code === 13 || code === 9 : code === 0xfeff
-
-/** Reads a text in pieces, because an edit rarely needs more than the first one. */
-class Reader {
-  private piece = ''
-  private base = 0
-  private end = 0
-  private text: Source | undefined
-
-  /** From a position on, with everything up to another one at once. */
-  open(text: Source, from: number, to = from): void {
-    this.text = text
-    this.base = from
-    this.end = to
-    this.piece = text.slice(from, to)
-  }
-
-  /** The character that {@link pastSpace} has stopped at, or -1 behind the end. */
-  code = 0
-
-  /** The first position from here on without white space. */
-  pastSpace(position: number): number {
-    for (;;) {
-      const { piece } = this
-      const { length } = piece
-      let at = position - this.base
-      while (at < length) {
-        // Mostly the indentation of a line.
-        const code = piece.charCodeAt(at)
-        if (code !== 32 && !isSpace(code)) {
-          this.code = code
-          return at + this.base
-        }
-        at++
-      }
-      position = at + this.base
-      if (this.at(position) < 0) {
-        this.code = -1
-        return position
-      }
-    }
-  }
-
-  /** The first position from here on that ends a string or is special in it. */
-  pastLetters(position: number): number {
-    for (;;) {
-      const { piece } = this
-      const { length } = piece
-      let at = position - this.base
-      while (at < length) {
-        const code = piece.charCodeAt(at)
-        if (code === 34 || code === 92 || code < 32) break
-        at++
-      }
-      position = at + this.base
-      if (at < length || this.at(position) < 0) return position
-    }
-  }
-
-  /** The character at a position, or -1 behind the end. Never goes back before where it was opened. */
-  at(position: number): number {
-    if (position >= this.end && !this.extend(position)) return -1
-    return this.piece.charCodeAt(position - this.base)
-  }
-
-  /** Where the next `text` starts, or the end of everything. */
-  find(text: string, position: number): number {
-    for (;;) {
-      const at = this.piece.indexOf(text, position - this.base)
-      if (at >= 0) return at + this.base
-      if (!this.extend(this.end)) return this.end
-    }
-  }
-
-  private extend(position: number): boolean {
-    const text = this.text!
-    if (position >= text.length) return false
-    const end = Math.min(
-      text.length,
-      Math.max(position + 1, this.end + Math.max(256, this.piece.length))
-    )
-    this.piece += text.slice(this.end, end)
-    this.end = end
-    return true
-  }
-
-  /** Lets go of the text, which can be a large one. */
-  close(): void {
-    this.piece = ''
-    this.end = 0
-    this.text = undefined
-  }
-
-  /** Whether a quoted text without anything special in it starts at a position. */
-  hasQuoted(text: string, position: number): boolean {
-    const { piece } = this
-    const at = position - this.base
-    // Behind the end of the piece it is not found, and is read the longer way.
-    return (
-      piece.charCodeAt(at + text.length + 1) === 34 &&
-      piece.charCodeAt(at) === 34 &&
-      piece.startsWith(text, at + 1)
-    )
-  }
-
-  slice(from: number, to: number): string {
-    if (to > this.end) this.extend(to - 1)
-    return this.piece.slice(from - this.base, to - this.base)
-  }
-}
-
 /**
  * The numbers that one reader of a tape gave to entries. They stay with their entries when the file
  * changes. Each reader has its own, so that several can share a tape.
@@ -231,10 +47,10 @@ class Reader {
 export class Tags {
   private column: Int32Array<ArrayBuffer>
   /** The numbers of entries that are gone, until the reader has seen to them. */
-  lost = new Int32Array(16)
-  lostCount = 0
+  private lost = new Int32Array(16)
+  private lostCount = 0
 
-  constructor(private readonly tape: { readonly count: number }) {
+  constructor(private readonly tape: Pick<Tape<Source>, 'count' | 'damage'>) {
     this.column = new Int32Array(tape.count + (tape.count >> 3) + 16).fill(NONE)
   }
 
@@ -247,9 +63,28 @@ export class Tags {
     this.column[entry] = tag
   }
 
-  /** Writes down where the entry of every number is now, from the entry `first` on. */
-  locate(places: Int32Array, first: number): void {
+  /** Preserve the initiating reader's tags when a move swaps two adjacent subtrees or ranges. */
+  reordered({ first, split, end }: { first: number; split: number; end: number }) {
+    const ids = new Int32Array(end - first)
+    ids.set(this.column.subarray(split, end))
+    ids.set(this.column.subarray(first, split), end - split)
+    return { first, ids }
+  }
+
+  /** Release vanished tags before recording where the survivors are. A reader that missed
+   * updates must rebuild all positions, even if the last edit only changed a value. */
+  follow(
+    isWhole: boolean,
+    places: Int32Array,
+    release: (tag: number) => void,
+    moved?: { first: number; ids: Int32Array } | null
+  ): void {
     const { column, tape } = this
+    if (moved) column.set(moved.ids, moved.first)
+    else for (let at = 0; at < this.lostCount; at++) release(this.lost[at]!)
+    this.lostCount = 0
+    if (!isWhole && !moved && tape.damage.isSameShape) return
+    const first = isWhole ? 0 : (moved?.first ?? tape.damage.first)
     for (let at = first; at < tape.count; at++) if (column[at] !== NONE) places[column[at]!] = at
   }
 
@@ -495,18 +330,8 @@ export class Tape<T extends Source = Text> {
       return items
     }
     const members: Record<string, unknown> = {}
-    for (let at = entry + 1; at < end; at = this.after(at)) {
-      const key = this.keyText(at)
-      const value = this.value(at)
-      if (key === '__proto__')
-        Object.defineProperty(members, key, {
-          value,
-          configurable: true,
-          enumerable: true,
-          writable: true
-        })
-      else members[key] = value
-    }
+    for (let at = entry + 1; at < end; at = this.after(at))
+      setJsonMember(members, this.keyText(at), this.value(at))
     return members
   }
 
@@ -515,7 +340,7 @@ export class Tape<T extends Source = Text> {
     const { key, parent } = this.entries
     let pointer = ''
     for (let at = entry; parent[at] !== NONE; at = parent[at]!)
-      pointer = `/${key[at]! < 0 ? this.indexOf(at) : escaped(this.keyText(at))}${pointer}`
+      pointer = `/${key[at]! < 0 ? this.indexOf(at) : escapePointerSegment(this.keyText(at))}${pointer}`
     return pointer
   }
 
@@ -531,7 +356,7 @@ export class Tape<T extends Source = Text> {
         const next = entries[found.length]
         if (next === undefined || next >= end) return
         if (next < this.after(at))
-          visit(at, `${pointer}/${isList ? index : escaped(this.keyText(at))}`)
+          visit(at, `${pointer}/${isList ? index : escapePointerSegment(this.keyText(at))}`)
       }
     }
     if (entries.length) visit(0, '')
@@ -580,7 +405,7 @@ export class Tape<T extends Source = Text> {
         let at = NONE
         if (pointer[from] !== '/') break
         if (this.kind(entry) === ARRAY) {
-          const index = /^\d+$/.test(name) ? Number(name) : Infinity
+          const index = arrayIndex(name)
           // From the item before it, if that was the last one here.
           const isBehind = parent[way[depth]!] === entry && indices[depth]! <= index
           let place = isBehind ? indices[depth]! : 0
@@ -590,8 +415,8 @@ export class Tape<T extends Source = Text> {
           indices[depth] = index
         } else {
           if (name.includes('~')) {
-            if (/~(?![01])/.test(name)) break
-            name = name.replaceAll('~1', '/').replaceAll('~0', '~')
+            if (invalidEscape.test(name)) break
+            name = decodePointerSegment(name)
           }
           const id = this.strings.find(name)
           // Most of the time, this is another member of an object that was visited already.

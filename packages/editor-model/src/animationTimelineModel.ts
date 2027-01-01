@@ -1,11 +1,9 @@
 import {
-  animationEventTracks,
-  isKeyframeMap,
   ANIMATION_EVENT_TRACK_NAMES,
-  type AnimationClip,
-  type AnimationEventTrackName,
-  type AnimationEventValue
-} from './animationEditor'
+  type AnimationEventTrackName
+} from '@salplabs/model-viewer/core'
+import { isKeyframeMap, type AnimationClip } from './animationDocument'
+import { eventTrack, type AnimationEventValue } from './animationClip'
 
 const ANIMATION_TRANSFORM_CHANNELS = ['position', 'rotation', 'scale'] as const
 export type AnimationTransformChannel = (typeof ANIMATION_TRANSFORM_CHANNELS)[number]
@@ -27,7 +25,7 @@ export type AnimationEventDetail = {
   value: AnimationEventValue
 }
 
-type AnimationEventRow = {
+export type AnimationEventRow = {
   name: AnimationEventTrackName
   times: number[]
 }
@@ -76,30 +74,30 @@ export function animationChannelLanes(clip: AnimationClip | null): AnimationChan
 
 export function animationEvents(clip: AnimationClip | null): AnimationEventDetail[] {
   if (!clip) return []
-  return animationEventTracks(clip)
-    .flatMap(({ name, track }) =>
-      Object.entries(track).flatMap(([stamp, value]) => {
-        const time = Number(stamp)
-        return Number.isFinite(time) ? [{ track: name, time, value }] : []
-      })
-    )
-    .sort((a, b) => a.time - b.time || a.track.localeCompare(b.track))
+  const events: AnimationEventDetail[] = []
+  for (const name of ANIMATION_EVENT_TRACK_NAMES) {
+    const track = eventTrack(clip, name)
+    if (!track) continue
+    for (const [stamp, value] of Object.entries(track)) {
+      const time = Number(stamp)
+      if (Number.isFinite(time)) events.push({ track: name, time, value })
+    }
+  }
+  return events.sort((a, b) => a.time - b.time || a.track.localeCompare(b.track))
 }
 
-export function animationEventTimes(clip: AnimationClip | null): number[] {
-  return [...new Set(animationEvents(clip).map(event => event.time))].sort((a, b) => a - b)
-}
-
-export function animationEventRows(clip: AnimationClip | null): AnimationEventRow[] {
-  if (!clip) return []
-  const tracks = new Map(animationEventTracks(clip).map(({ name, track }) => [name, track]))
-  return ANIMATION_EVENT_TRACK_NAMES.map(name => ({
-    name,
-    times: Object.keys(tracks.get(name) ?? {})
-      .map(Number)
-      .filter(Number.isFinite)
-      .sort((a, b) => a - b)
-  }))
+/** Events already follow time order. Keep duplicate stamps on their own row. */
+export function animationEventTimeline(clip: AnimationClip | null) {
+  const events = animationEvents(clip)
+  const rows: AnimationEventRow[] = clip
+    ? ANIMATION_EVENT_TRACK_NAMES.map(name => ({ name, times: [] }))
+    : []
+  const times: number[] = []
+  for (const event of events) {
+    if (times.at(-1) !== event.time) times.push(event.time)
+    rows.find(row => row.name === event.track)!.times.push(event.time)
+  }
+  return { events, rows, times }
 }
 
 export function eventValueText(value: AnimationEventValue): string {

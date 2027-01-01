@@ -1,11 +1,11 @@
 import { createMemo, createSignal, For, Show, onSettled, untrack } from 'solid-js'
 import { Input } from './controls/text-fields'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 import { panelWindow } from './panel-window'
 import { formatMetric } from './time-series-chart'
 
 export type MetricRow = { label: string; values: readonly (string | number)[] }
-export type MetricTableProps = {
+type MetricTableProps = {
   title: string
   icon?: string
   rows: readonly MetricRow[]

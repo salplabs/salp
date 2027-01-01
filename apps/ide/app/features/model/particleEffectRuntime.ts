@@ -1,6 +1,6 @@
 import { ParticleRuntime } from '@salplabs/particle-renderer'
-import { resolvePreviewTextureSource } from '~/shared/preview/assetStore'
-import { resolveParticleDocument } from '../shared/particleDocuments'
+import { resolvePreviewTextureSource } from '~/workbench/preview/assetStore'
+import { resolveParticleDocument } from '~/features/shared/particleDocuments'
 import type { ParticleEffectsContext } from './animationEffects'
 
 /** A particle runtime resolving its documents and textures through the project. */

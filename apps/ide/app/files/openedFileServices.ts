@@ -1,9 +1,8 @@
 import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
 import { withoutProject, type FileServices } from '~/workbench/resources/editorServices'
-import { saveDocument } from '~/utils/documentWriter'
-import { nullIfMissing } from '~/utils/notFound'
-import type { OpenedFileStore } from '~/utils/openedFiles'
-import { sameBytes } from '~/utils/sameBytes'
+import { saveDocument } from './documentWriter'
+import { nullIfMissing } from './notFound'
+import type { OpenedFileStore } from './openedFiles'
 
 const encode = (text: string) => new TextEncoder().encode(text)
 
@@ -17,12 +16,16 @@ export function createOpenedFileServices(
   const write = (path: string, bytes: Uint8Array) =>
     operation.runWrite(() => files.writeBytes(path, bytes))
   function markSaved(path: string, saved: Uint8Array) {
-    const current = operation.isCurrent() && sources.getBytes(path)
-    if (current && sameBytes(current, saved)) sources.setDocument(path, saved, false)
+    if (operation.isCurrent()) sources.markSaved(path, saved)
   }
-  function publishBinaryOverlay(path: string, bytes: Uint8Array, dirty: boolean) {
+  const publishBinaryOverlay: FileServices['publishBinaryOverlay'] = (
+    path,
+    bytes,
+    dirty,
+    ownership
+  ) => {
     if (!files.has(path)) throw new Error(`File is not open: ${path}`)
-    sources.setDocument(path, bytes, dirty)
+    sources.setRevision(path, ownership ? bytes : bytes.slice(), dirty)
   }
   return {
     ...withoutProject,
@@ -33,7 +36,7 @@ export function createOpenedFileServices(
     // Nobody reports when such a file changes on disk.
     subscribeBytes: () => () => {},
     publishOverlay: (path, source, dirty) =>
-      publishBinaryOverlay(path, encode(source.toString()), dirty),
+      publishBinaryOverlay(path, encode(source.toString()), dirty, 'shared'),
     publishBinaryOverlay,
     saveText: (document, text) =>
       saveDocument(document, text, {

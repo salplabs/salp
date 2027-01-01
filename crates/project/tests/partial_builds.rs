@@ -313,6 +313,68 @@ async fn a_size_change_does_not_hide_later_same_size_source_edits() {
 }
 
 #[tokio::test]
+async fn immediate_build_after_a_partial_prepare_updates_unloaded_dependents() {
+    let dir = entities();
+    let root = dir.path();
+    write(root, "BP/entities/base.json", r#"{"health":1}"#, 120);
+    write(
+        root,
+        "BP/entities/child.json",
+        "/** @extend(./base.json) */\n{\"name\":\"child\"}",
+        120,
+    );
+    build(root).await;
+    write(root, "BP/entities/other-0.json", r#"{"id":"edited"}"#, 90);
+    let fs = Arc::new(NativeFs::new(root));
+    let config = parse_project_config(CONFIG).unwrap();
+    let mut session = ProjectBuildHost::open(fs.clone(), fs, &config, support::options())
+        .await
+        .unwrap();
+    let pipeline = BuiltinPipeline::new();
+    session.prepare_build(&pipeline).await.unwrap();
+    write(root, "BP/entities/base.json", r#"{"health":5}"#, 60);
+    session
+        .apply_changes(&[salp_project::BuildChange::Upsert(
+            "BP/entities/base.json".into(),
+        )])
+        .await
+        .unwrap();
+    session.build(&pipeline).await.unwrap();
+    assert_eq!(output(root, "BP/entities/child.json")["health"], 5);
+    assert_eq!(output(root, "BP/entities/other-0.json")["id"], "edited");
+}
+
+#[tokio::test]
+async fn discarding_a_partial_prepare_leaves_disk_intact_and_rebuilds_every_source() {
+    let dir = entities();
+    let root = dir.path();
+    build(root).await;
+    let path = "BP/entities/other-0.json";
+    write(root, path, r#"{"id":"edited"}"#, 90);
+    let fs = Arc::new(NativeFs::new(root));
+    let config = parse_project_config(CONFIG).unwrap();
+    let mut session = ProjectBuildHost::open(fs.clone(), fs, &config, support::options())
+        .await
+        .unwrap();
+    let pipeline = BuiltinPipeline::new();
+    let permit = session
+        .prepare_build(&pipeline)
+        .await
+        .unwrap()
+        .into_permit();
+    session.discard_prepared_build();
+    assert!(session.commit_build(permit, &pipeline).await.is_err());
+    assert_eq!(output(root, path)["id"], 0);
+    session.build(&pipeline).await.unwrap();
+    assert_eq!(output(root, path)["id"], "edited");
+    assert_eq!(output(root, "BP/entities/other-7.json")["id"], 7);
+    assert!(session
+        .built_files()
+        .unwrap()
+        .contains_key("BP/entities/other-7.json"));
+}
+
+#[tokio::test]
 async fn service_builds_also_build_partially_and_trust_only_intact_outputs() {
     let dir = entities();
     let root = dir.path();
@@ -334,8 +396,15 @@ async fn service_builds_also_build_partially_and_trust_only_intact_outputs() {
     .await
     .unwrap();
     let pipeline = BuiltinPipeline::new();
-    let (_, permit) = session.prepare_build(&pipeline).await.unwrap();
+    let permit = session
+        .prepare_build(&pipeline)
+        .await
+        .unwrap()
+        .into_permit();
     session.commit_build(permit, &pipeline).await.unwrap();
+    let graph = session.dependency_graph();
+    assert!(graph.built && !graph.current && graph.nodes.is_empty());
+    assert!(session.built_files().is_none());
     let reads = source.reads.lock().unwrap().clone();
     assert_eq!(
         reads

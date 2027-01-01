@@ -3,12 +3,12 @@ import { canRun, run } from '@salplabs/editor-json-form/view'
 import { COMMENT, formIssuesByPointer, type FormIssue } from '@salplabs/editor-json-form'
 import { NONE } from '@salplabs/json-source/tape'
 import { Text } from '@salplabs/pegea/document'
-import { Cell } from '~/utils/cell'
+import { Cell } from '~/shared/cell'
 import { fileRow } from '~/workbench/codeEditor/fileRow'
 import type { CodeEditorInput } from '~/workbench/codeEditor/types'
 import type { EditorPaneHandle, SourcePosition } from '~/workbench/editor/editorRegistry'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
-import { showMessage } from '~/utils/showMessage'
+import { showMessage } from '~/shell/notifications/showMessage'
 import { debugTargets } from './buildSettings'
 import type { FormServer } from './formSchemas'
 import { JsonForm } from './jsonForm'
@@ -29,7 +29,7 @@ export interface JsonPaneOptions {
 }
 
 /** A page of a phone: the group that it shows, and whether there is one around it. */
-export interface JsonPage {
+interface JsonPage {
   readonly title: string
   readonly isAtTop: boolean
 }
@@ -214,10 +214,18 @@ export class JsonPane {
     const { form, schemas } = this.json
     const { transformerIssues } = schemas
     const { now } = this.problems
-    const count = form.problems.length + transformerIssues.length
-    if (!count && !now.length) return
-    const next = [...form.problems, ...transformerIssues]
-    if (count === now.length && next.every((issue, index) => issue === now[index])) return
+    const { problems } = form
+    const count = problems.length + transformerIssues.length
+    if (count === now.length) {
+      let at = 0
+      for (; at < count; at++) {
+        const issue =
+          at < problems.length ? problems[at]!.issue : transformerIssues[at - problems.length]
+        if (issue !== now[at]) break
+      }
+      if (at === count) return
+    }
+    const next = problems.map(({ issue }) => issue).concat(transformerIssues)
     this.problems.set(next)
   }
 
@@ -238,7 +246,13 @@ export class JsonPane {
     if (this.isPaused || !canRun(view, 'goToDefinition')) return
     const { client, uri } = schemas.server
     const file = uri && client?.documents.get(uri)
-    const { document, selectionVersion, active, tape, rows } = form
+    const {
+      document,
+      values: { selectionVersion },
+      active,
+      tape,
+      rows
+    } = form
     if (
       !client ||
       !file ||
@@ -250,7 +264,9 @@ export class JsonPane {
     const { signal } = (this.lookup = new AbortController())
     const version = (this.lookupVersion = document.version)
     const isCurrent = () =>
-      !signal.aborted && version === document.version && selectionVersion === form.selectionVersion
+      !signal.aborted &&
+      version === document.version &&
+      selectionVersion === form.values.selectionVersion
     try {
       client.documents.flush()
       // The first character inside the quotes.
@@ -367,14 +383,14 @@ export class JsonPane {
 
   revealProblem(index: number): void {
     const { form, view } = this.json
-    const issue = form.problems[index]
+    const issue = form.problems[index]?.issue
     if (!issue) {
       // The ones after those of the form are about the comment at the top.
       if (index < this.problems.now.length) this.isBuildOpen.set(true)
       return
     }
     view.field.finish(true)
-    const entry = form.problemEntry(form.problems.indexOf(issue))
+    const entry = form.problemEntry(form.problems.findIndex(problem => problem.issue === issue))
     if (entry !== NONE) view.reveal(entry)
   }
 
@@ -430,11 +446,13 @@ export class JsonPane {
       query,
       showAllOptional: showsAll,
       showKeys: showsKeys,
-      problems: form.problems.slice(0, MOST_PROBLEMS).map(({ message, severity }, index) => ({
-        pointer: tape.pointer(form.problemEntry(index)),
-        message,
-        severity
-      }))
+      problems: form.problems
+        .slice(0, MOST_PROBLEMS)
+        .map(({ entry, issue: { message, severity } }) => ({
+          pointer: tape.pointer(entry),
+          message,
+          severity
+        }))
     }
   }
 

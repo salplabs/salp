@@ -50,6 +50,7 @@ export async function request<K extends Request>(
   req: K,
   signal?: AbortSignal
 ): Promise<ResponseFor<K>> {
+  signal?.throwIfAborted()
   const response = await (signal ? transport.invoke(req, signal) : transport.invoke(req))
   const routes: Record<string, Record<string, readonly string[]>> = SERVICE_ROUTES
   const expected = routes[req.domain]?.[req.request.type] ?? []

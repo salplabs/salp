@@ -1,7 +1,7 @@
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { singleSelection, type Changes } from '@salplabs/pegea/document'
 import { ResourceTransactions, type ResourceTransaction } from '@salplabs/ide-core/workspace'
-import type { DocumentHistory } from '../editor/documentHistory'
+import type { DocumentHistory } from '~/workbench/editor/documentHistory'
 import type { DocumentText } from './documentText'
 import type { DocumentCommitOptions, DocumentResource } from './editorResourceTypes'
 import type { FileSync } from './fileSync'

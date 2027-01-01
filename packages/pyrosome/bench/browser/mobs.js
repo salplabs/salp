@@ -4,8 +4,8 @@ import sword from '../../../../apps/site/content/guides/custom-sword/model.geo.j
 import swordSkin from '../../../../apps/site/content/guides/custom-sword/pack/RP/textures/items/snaggletooth.png'
 import chest from '../../../../apps/site/content/guides/existing-addon/model.geo.json'
 import chestSkin from '../../../../apps/site/content/guides/existing-addon/model.png'
-import { BedrockModelInstance } from '../../../model-viewer/lib/scene/BedrockModelInstance'
-import { createEntityTextureMaterial } from '../../../model-viewer/lib/entityTextureMaterial'
+import { BedrockModelInstance } from '../../../model-viewer/src/scene/bedrockModelInstance'
+import { createEntityTextureMaterial } from '../../../model-viewer/src/entityTextureMaterial'
 
 // Each row of the source list gets its own material. All instances retain
 // their individual world transforms, bone animation and visibility state.

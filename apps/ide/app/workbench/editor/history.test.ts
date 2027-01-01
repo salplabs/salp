@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createSignal, createEffect } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled as settledTick } from '~/shared/settled'
 import { createHistoryController, History, type HistoryTransition } from './history'
 
 describe('HistoryController', () => {

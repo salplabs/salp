@@ -19,7 +19,7 @@ export function movable(flow: FlowDocument): number[] {
 /** Moves a card with everything in it. */
 export function move(flow: FlowDocument, node: number, x: number, y: number): void {
   flow.graph.moveNode(node, x, y)
-  if (flow.graph.hasFlag(node, FRAME)) flow.stack(node)
+  if (flow.graph.hasFlag(node, FRAME)) flow.layout.stack(node)
 }
 
 export function align(flow: FlowDocument, alignment: FlowAlignment): boolean {

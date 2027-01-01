@@ -4,7 +4,7 @@ import { Collapsible } from './collapsible'
 import { SettingRow } from './settings'
 import { classes } from './classes'
 
-export type ValueRowProps = {
+type ValueRowProps = {
   label: string
   /** One muted line under the label, such as where the value comes from. */
   description?: string
@@ -79,7 +79,7 @@ export function ValueRow(props: ValueRowProps) {
   )
 }
 
-export type ValueGroupProps = {
+type ValueGroupProps = {
   /** The section's name, such as `Combat`. */
   title: JSX.Element
   children: JSX.Element

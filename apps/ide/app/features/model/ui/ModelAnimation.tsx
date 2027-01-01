@@ -11,7 +11,7 @@ import {
   Slider,
   Switch
 } from '@salplabs/ui'
-import { sameDocumentPath } from '../../../workbench/editor/documentIdentity'
+import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { ModelController } from './useModelRuntime'
 
 const fileName = (path: string) => path.split('/').pop() ?? path

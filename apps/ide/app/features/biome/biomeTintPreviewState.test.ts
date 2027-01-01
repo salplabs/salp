@@ -1,6 +1,6 @@
 import { trackLifetimes } from '../../../test/lifetimes'
 import { createSignal as createCell } from '@solidjs/signals'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { whenSettled as settledTick } from '~/shared/settled'
 import { describe, expect, it } from 'vitest'
 import { useBiomeTintPreviewState } from './biomeTintPreviewState'
 
@@ -51,4 +51,26 @@ describe('shared biome tint preview state', () => {
     expect(switched.selectedBiomeTintId[0]()).toBeNull()
     expect(switched.layerSelection[0]()).toEqual({ normal: false, colorable: true })
   })
+})
+
+it('keeps preferences alive when the view that first used them closes', async () => {
+  const context = {}
+  const firstOwner = newLifetime()
+  const preferences = () =>
+    useBiomeTintPreviewState(
+      () => context,
+      () => 'stone.png'
+    )
+  const first = firstOwner.run(preferences)
+  const second = newLifetime().run(preferences)
+  first.enabled[1](true)
+  firstOwner.dispose()
+  second.enabled[1](enabled => !enabled)
+  second.categoryOverride[1]('water')
+  await settledTick()
+  expect(second.enabled[0]()).toBe(false)
+  expect(second.categoryOverride[0]()).toBe('water')
+  second.enabled[1](true)
+  await settledTick()
+  expect(second.enabled[0]()).toBe(true)
 })

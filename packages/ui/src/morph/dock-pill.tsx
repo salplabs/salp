@@ -1,6 +1,6 @@
 import { omit } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 import { classes } from '../classes'
 
 const PILL =
@@ -14,7 +14,7 @@ const ICON = {
   danger: 'text-[var(--salp-error)]'
 } as const
 
-export type MorphDockPillProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'title'> & {
+type MorphDockPillProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'title'> & {
   icon: string
   /** `danger` marks a failure; the icon is the accent colour otherwise. */
   tone?: 'accent' | 'danger'

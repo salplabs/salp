@@ -1,19 +1,19 @@
 import { classes } from '../classes'
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { radioTabStop, stepRadio } from '../controls/radio'
-import { ButtonFrame, type ButtonProps } from '../primitives'
+import { ButtonFrame, type ButtonProps } from '../button'
 import { Menu } from '../overlays/menu'
 import { Tooltip } from '../overlays/tooltip'
 import { ToolbarButton } from '../toolbar'
 
-export type SegmentedControlOption<T extends string> = {
+type SegmentedControlOption<T extends string> = {
   value: T
   label: string
   icon?: string
   disabled?: boolean
 }
 
-export type SegmentedControlProps<T extends string> = {
+type SegmentedControlProps<T extends string> = {
   label: string
   value: T
   options: readonly SegmentedControlOption<T>[]

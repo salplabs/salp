@@ -17,9 +17,9 @@ import {
   type ParticlePreviewPanelInput
 } from '../runtime/createParticlePreviewPanel'
 import { createParticleStudio, type ParticleStudioProps } from '../runtime/createParticleStudio'
-import type { DocumentStudioModel } from '../../studio/ui/documentStudio'
-import { StudioOpening } from '../../studio/ui/StudioOpening'
-import { useDocumentStudio } from '../../studio/ui/useDocumentStudio'
+import type { DocumentStudioModel } from '~/workbench/studio/ui/documentStudio'
+import { StudioOpening } from '~/workbench/studio/ui/StudioOpening'
+import { useDocumentStudio } from '~/workbench/studio/ui/useDocumentStudio'
 import { ParticleContext } from './ParticleContext'
 import { ParticleRecipe, ParticleRecipeActions } from './ParticleRecipe'
 import { ParticleScenarioPanel } from './ParticleScenario'
@@ -59,29 +59,46 @@ function ParticleContent(props: { model: DocumentStudioModel<ParticleStudioProps
     ? untrack(() => createParticleStudio(feature.props, feature.callbacks, feature.runtime))
     : null
   const isPanelShown = useContext(ViewShown)
-  const previewInput = new Proxy({} as ParticlePreviewPanelInput, {
-    get(_target, key) {
-      if (key === 'isPanelShown') return isPanelShown
-      if (key === 'liveEdit') return edit
-      if (key === 'initialPlaying') return studio?.transport.playing()
-      if (key === 'previewSettings') return studio?.previewSettings
-      if (key === 'guides') return studio?.guides()
-      if (key === 'onHandle') return studio?.stage.onHandle
-      if (key === 'picked') return studio?.picked()
-      if (key === 'pickedPath') return studio?.traces.life()
-      if (key === 'onPick') return studio?.pickParticle
-      if (key === 'part') return studio?.part()
-      if (key === 'isShown') return studio?.isShown
-      if (key === 'entity') return studio?.entity
-      if (key === 'effectDuration') return studio?.endsAt()
-      // A short pause tells one run of a one-shot effect from the next.
-      if (key === 'replayAt') {
-        const end = studio?.endsAt() ?? null
-        return end === null ? null : end + 0.4
-      }
-      return Reflect.get(feature.props, key)
+  const previewInput: ParticlePreviewPanelInput = {
+    isPanelShown,
+    get path() {
+      return feature.props.path
+    },
+    get context() {
+      return feature.props.context
+    },
+    get previewResource() {
+      return feature.props.previewResource
+    },
+    get initialPlaying() {
+      return studio?.transport.playing()
+    },
+    previewSettings: studio?.previewSettings,
+    get guides() {
+      return studio?.guides()
+    },
+    onHandle: studio?.stage.onHandle,
+    get picked() {
+      return studio?.picked()
+    },
+    get pickedPath() {
+      return studio?.traces.life()
+    },
+    onPick: studio?.pickParticle,
+    get part() {
+      return studio?.part()
+    },
+    isShown: studio?.isShown,
+    entity: studio?.entity,
+    get effectDuration() {
+      return studio?.endsAt()
+    },
+    // A short pause tells one run of a one-shot effect from the next.
+    get replayAt() {
+      const end = studio?.endsAt()
+      return end == null ? null : end + 0.4
     }
-  })
+  }
   const preview = untrack(() => createParticlePreviewPanel(previewInput, feature.runtime))
   if (studio)
     onSettled(() => {

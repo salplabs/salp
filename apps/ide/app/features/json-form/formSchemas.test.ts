@@ -2,7 +2,7 @@ import { FormDocument } from '@salplabs/editor-json-form'
 import type { JsonEditorModel, LanguageServerConnection } from '@salplabs/ide-runtime/browser'
 import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
+import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
 import { FormSchemas } from './formSchemas'
 
 const request = vi.hoisted(() => ({ models: vi.fn(), isBudget: vi.fn(() => false) }))
@@ -143,12 +143,12 @@ describe('FormSchemas', () => {
     request.models.mockResolvedValue([model('', ['name'])])
     const { form } = open('{"a":1}')
     await vi.advanceTimersByTimeAsync(1000)
-    const known = form.shapeAt(0)
+    const known = form.values.shapeAt(0)
     expect(known).not.toBeNull()
     request.models.mockRejectedValue(new Error('gone'))
     form.document.edit({ changes: [{ from: 6, to: 6, insert: Text.of('1') }] })
     await vi.advanceTimersByTimeAsync(5000)
-    expect(form.shapeAt(0)).toBe(known)
+    expect(form.values.shapeAt(0)).toBe(known)
     request.models.mockClear()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(asked()).toHaveLength(0)
@@ -173,7 +173,7 @@ describe('FormSchemas', () => {
     const { form } = open('{"list":[{"speed":"1"}]}', ['', '/list', '/list/0'])
     await vi.advanceTimersByTimeAsync(1000)
     expect(asked().flat()).toContain('/list/1')
-    expect(form.schemaAt(form.tape.find('/list/0'))?.properties[0]?.name).toBe('speed')
+    expect(form.values.schemaAt(form.tape.find('/list/0'))?.properties[0]?.name).toBe('speed')
   })
 
   it('ignores answers that come after it was closed', async () => {
@@ -258,7 +258,7 @@ describe('FormSchemas', () => {
     expect(form.tape.pointer(form.problemEntry(0))).toBe('/a')
     problems = [{ message: 'Odd', range, data: { pointer: '/a', fixes } }]
     publish('file:///known.json')
-    expect(form.problems[0]!.fixes).toHaveLength(1)
+    expect(form.problems[0]!.issue.fixes).toHaveLength(1)
     expect(rows()).toEqual(before)
   })
 

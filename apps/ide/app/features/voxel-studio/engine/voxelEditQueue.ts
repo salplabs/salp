@@ -1,29 +1,34 @@
-import type { StoreSetter } from '@solidjs/signals'
-import type { StudioReadCell } from '../../studio/runtime/types'
+import { createEffect, snapshot, type StoreSetter } from '@solidjs/signals'
 import { PartialVoxelEditError, type VoxelStudioSource } from './studioSource'
 import type { StudioPersistedState } from './studioState'
 import { CellMap } from './cellMap'
-import {
-  blockKey,
-  cloneBlock,
-  isAirBlock,
-  sameBlock,
-  type StudioBlock,
-  type StudioEdit
-} from './studioTypes'
+import { isAirBlock, sameBlock, type StudioBlock, type StudioEdit } from './studioTypes'
 
 /** One ordered mutation queue per view; canonical sources own the actual history. */
 export function createVoxelEditQueue(options: {
-  source: VoxelStudioSource
-  persisted: StudioPersistedState
-  snapshotState(): StudioPersistedState
-  updatePersisted: StoreSetter<StudioPersistedState>
-  editable: StudioReadCell<boolean>
+  source: Pick<
+    VoxelStudioSource,
+    | 'editable'
+    | 'canEdit'
+    | 'kind'
+    | 'blockAt'
+    | 'apply'
+    | 'historyEpoch'
+    | 'historyGeneration'
+    | 'canUndo'
+    | 'canRedo'
+    | 'undo'
+    | 'redo'
+  >
+  persisted: Pick<StudioPersistedState, 'history'>
+  rememberRecent(block: StudioBlock | null): void
+  updatePersisted: StoreSetter<Omit<StudioPersistedState, 'selection'>>
   setBusy(busy: boolean): void
   notify(message: string, tone?: 'info' | 'error'): void
   updateHover(): void
 }) {
-  const { source, persisted, updatePersisted, editable, setBusy, notify, updateHover } = options
+  const { source, persisted, updatePersisted, setBusy, notify, updateHover, rememberRecent } =
+    options
   const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
   let commitTail: Promise<unknown> = Promise.resolve()
   function recordHistory(label: string, count: number) {
@@ -36,14 +41,11 @@ export function createVoxelEditQueue(options: {
     })
   }
 
-  function rememberRecent(block: StudioBlock | null) {
-    if (!block || isAirBlock(block)) return
-    const key = blockKey(block)
-    updatePersisted(draft => {
-      draft.recent = [
-        cloneBlock(block),
-        ...persisted.recent.filter(entry => blockKey(entry) !== key)
-      ].slice(0, 24)
+  if (source.historyGeneration) {
+    createEffect(source.historyGeneration, () => {
+      updatePersisted(draft => {
+        draft.history = { entries: [], index: 0 }
+      })
     })
   }
 
@@ -54,9 +56,13 @@ export function createVoxelEditQueue(options: {
   }
 
   /** Apply edits as one undoable step after dropping no-op writes. */
-  function commit(edits: StudioEdit[], label: string, operation?: 'move'): Promise<number> {
+  function commit(
+    edits: StudioEdit[],
+    label: string,
+    operation?: 'move' | 'place'
+  ): Promise<number> {
     const run = async () => {
-      if (!editable()) {
+      if (!source.editable()) {
         notify('This document is read-only or still loading.', 'error')
         return 0
       }
@@ -122,22 +128,22 @@ export function createVoxelEditQueue(options: {
     })
   }
 
-  function undo() {
+  function replay(direction: 'undo' | 'redo') {
     return enqueueMutation(async () => {
-      if (!source.canUndo()) return
+      const undo = direction === 'undo'
+      if (!(undo ? source.canUndo() : source.canRedo())) return
       const epoch = source.historyEpoch?.() ?? 0
       setBusy(true)
       try {
-        if (await source.undo()) {
-          updatePersisted(draft => {
-            draft.history.index = Math.max(0, draft.history.index - 1)
-          })
-          const entry =
-            options.snapshotState().history.entries[options.snapshotState().history.index]
-          notify(`Undid ${entry?.label ?? 'edit'}`)
-        }
+        if (!(await source[direction]())) return
+        const { entries, index } = snapshot(persisted.history)
+        const entry = entries[undo ? index - 1 : index]
+        updatePersisted(draft => {
+          draft.history.index = undo ? Math.max(0, index - 1) : Math.min(entries.length, index + 1)
+        })
+        notify(`${undo ? 'Undid' : 'Redid'} ${entry?.label ?? 'edit'}`)
       } catch (cause) {
-        replayFailed(cause, 'undo', epoch)
+        replayFailed(cause, direction, epoch)
       } finally {
         setBusy(false)
         updateHover()
@@ -145,41 +151,21 @@ export function createVoxelEditQueue(options: {
     })
   }
 
-  function redo() {
-    return enqueueMutation(async () => {
-      if (!source.canRedo()) return
-      const epoch = source.historyEpoch?.() ?? 0
-      setBusy(true)
-      try {
-        if (await source.redo()) {
-          const entry =
-            options.snapshotState().history.entries[options.snapshotState().history.index]
-          updatePersisted(draft => {
-            draft.history.index = Math.min(draft.history.entries.length, draft.history.index + 1)
-          })
-          notify(`Redid ${entry?.label ?? 'edit'}`)
-        }
-      } catch (cause) {
-        replayFailed(cause, 'redo', epoch)
-      } finally {
-        setBusy(false)
-        updateHover()
-      }
-    })
-  }
+  const undo = () => replay('undo')
+  const redo = () => replay('redo')
 
   /** Step through history until `index` entries are applied. */
   async function jumpHistory(index: number) {
     let guard = 256
-    while (options.snapshotState().history.index > index && source.canUndo() && guard--) {
-      const before = options.snapshotState().history.index
+    while (snapshot(persisted.history).index > index && source.canUndo() && guard--) {
+      const before = snapshot(persisted.history).index
       await undo()
-      if (options.snapshotState().history.index === before) break
+      if (snapshot(persisted.history).index === before) break
     }
-    while (options.snapshotState().history.index < index && source.canRedo() && guard--) {
-      const before = options.snapshotState().history
+    while (snapshot(persisted.history).index < index && source.canRedo() && guard--) {
+      const before = snapshot(persisted.history)
       await redo()
-      const after = options.snapshotState().history
+      const after = snapshot(persisted.history)
       // A partial redo splits the entry. The requested index no longer names the same edit.
       if (after.index === before.index || after.entries.length !== before.entries.length) break
     }
@@ -190,7 +176,6 @@ export function createVoxelEditQueue(options: {
     undo,
     redo,
     jumpHistory,
-    rememberRecent,
     flush: async () => {
       await commitTail
     }

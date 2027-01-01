@@ -4,10 +4,10 @@ import {
   createRuntimeLocalActionGroups,
   markGroupsRequiresEditorFocus
 } from '~/workbench/editor/localActionSources'
-import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
+import { editorPanelsOf } from '~/workbench/editorPanels/editorPanelLayoutCache'
 import type { ModelResource, ModelResourceState } from './modelEditorResource'
 import { createModelEditorActions, type ModelEditActionState } from './modelActions'
-import { restoreViewportSettings } from './runtime/useModelSelectionState'
+import { restoreViewportSettings } from './runtime/modelViewSettings'
 
 export const modelActionAdapter: EditorActionAdapter<ModelEditActionState> = {
   getState: (viewState, session) => {

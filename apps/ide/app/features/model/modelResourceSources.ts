@@ -1,6 +1,6 @@
 import { modelPreviewSeedKindForPath } from './modelKinds'
 import { resolvePreviewAssetsFromCache } from './previewAssets'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 
 export type ResolveConnectedAnimationPathsOptions = {
   context?: ModelPreviewContext | null

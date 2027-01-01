@@ -1,22 +1,21 @@
-import { createTextureHostContext, type TextureHostActions } from './texture/textureContracts'
-import type {
-  ImageEditContext,
-  ModelPreviewContext,
-  ParticlePreviewContext
-} from '~/shared/preview/previewContext'
+import {
+  createTextureHostContext,
+  type TextureHostActions
+} from '~/features/texture/textureContracts'
+import type { PreviewInputs } from '~/files/useIdePreviewServices'
+import { modelContext } from './model/modelContext'
+import { particleContext } from './particle/particleContext'
 import type { EditorContexts } from '~/workbench/resources/editorServices'
 
 /** What the studios read, for the services of a project. It keeps the features out of the session. */
 export const featureContexts = (input: {
-  model: ModelPreviewContext
-  image: ImageEditContext
-  particle: ParticlePreviewContext
+  previews: PreviewInputs
   textureActions: TextureHostActions
   isCurrent(): boolean
 }): Omit<EditorContexts, 'git'> => ({
-  model: input.model,
-  texture: createTextureHostContext(input.image, input.textureActions, input.isCurrent),
-  particle: input.particle
+  model: modelContext(input.previews),
+  texture: createTextureHostContext(input.previews, input.textureActions, input.isCurrent),
+  particle: particleContext(input.previews)
 })
 
 /** Thumbnail drawers the model, block and structure features contribute. */

@@ -10,7 +10,7 @@ import {
 import { Dynamic, type JSX } from '@solidjs/web'
 import { classes } from './classes'
 
-export type LogViewportProps = Omit<JSX.HTMLAttributes<HTMLElement>, 'children'> & {
+type LogViewportProps = Omit<JSX.HTMLAttributes<HTMLElement>, 'children'> & {
   as?: 'div' | 'pre'
   ariaLabel?: string
   /** Inactive retained views preserve their scroll position. */

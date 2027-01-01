@@ -1,7 +1,7 @@
-import { createRoot, createSignal, flush } from '@solidjs/signals'
+import { createRoot, flush } from '@solidjs/signals'
 import { describe, expect, it } from 'vitest'
-import { packRgba, type PackedColor } from '@salplabs/editor-texture/sprite'
-import { createTexturePaletteStore } from '~/shared/assets/texturePalettes'
+import { packRgba } from '@salplabs/editor-texture/sprite'
+import { createTexturePaletteStore } from '~/workbench/creation/texturePalettes'
 import { createStudioPalettes, movedIndex } from './studioPalettes'
 
 function setup() {
@@ -20,17 +20,15 @@ function setup() {
     () => `palette-${++id}`
   )
   const red = packRgba(255, 0, 0)
-  const [textureColors, setTextureColors] = createSignal<readonly PackedColor[]>([red])
-  const palettes = createRoot(() =>
-    createStudioPalettes({ store: () => store, textureColors, setTextureColors })
-  )
+  const palettes = createRoot(() => createStudioPalettes(() => store))
+  palettes.add(red)
   flush()
-  return { store, palettes, red, textureColors }
+  return { store, palettes, red }
 }
 
 describe('studio palettes', () => {
   it('saves the shown colors as a project palette and edits it', async () => {
-    const { store, palettes, red, textureColors } = setup()
+    const { store, palettes, red } = setup()
     const blue = packRgba(0, 0, 255)
     expect(await palettes.create('Reds')).toBe(true)
     flush()
@@ -42,8 +40,6 @@ describe('studio palettes', () => {
     flush()
     expect(store.palettes()[0]?.colors).toEqual(['#ff0000', '#0000ff'])
     expect(palettes.colors()).toEqual([red, blue])
-    // The texture's own colors stay as they were.
-    expect(textureColors()).toEqual([red])
 
     palettes.pick(null)
     flush()
@@ -51,28 +47,28 @@ describe('studio palettes', () => {
   })
 
   it('changes the texture colors when no saved palette is shown', () => {
-    const { palettes, red, textureColors } = setup()
+    const { palettes, red } = setup()
     const green = packRgba(0, 255, 0)
     palettes.add(green)
     flush()
-    expect(textureColors()).toEqual([red, green])
+    expect(palettes.colors()).toEqual([red, green])
     palettes.remove(0)
     flush()
-    expect(textureColors()).toEqual([green])
+    expect(palettes.colors()).toEqual([green])
   })
 
   it('reorders and edits swatches of the texture colors in place', () => {
-    const { palettes, red, textureColors } = setup()
+    const { palettes, red } = setup()
     const green = packRgba(0, 255, 0)
     const blue = packRgba(0, 0, 255)
     palettes.add(green)
     flush()
     palettes.move(0, 1)
     flush()
-    expect(textureColors()).toEqual([green, red])
+    expect(palettes.colors()).toEqual([green, red])
     palettes.update(1, blue)
     flush()
-    expect(textureColors()).toEqual([green, blue])
+    expect(palettes.colors()).toEqual([green, blue])
   })
 
   it('reorders a saved palette and writes an edited swatch once it settles', async () => {

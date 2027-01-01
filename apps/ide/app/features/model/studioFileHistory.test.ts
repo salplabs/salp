@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import type { CreatedFileIo } from '~/workbench/editor/linkedFiles'
 import { linkedFilesFixture } from '~/workbench/editor/linkedFilesTestFixtures'
-import { createStudioFileHistory, type StudioFileAccess } from './studioFileHistory'
+import { createStudioFileHistory } from './studioFileHistory'
 
 beforeAll(() => {
   globalThis.ImageData ??= class {
@@ -15,7 +16,7 @@ beforeAll(() => {
 
 function fixture(
   contents: Record<string, string | Uint8Array>,
-  override: Partial<StudioFileAccess> = {},
+  override: { remove?: CreatedFileIo['remove']; createBytes?(): Promise<void> } = {},
   services: Parameters<typeof linkedFilesFixture>[1] = {}
 ) {
   const project = linkedFilesFixture(contents, services)

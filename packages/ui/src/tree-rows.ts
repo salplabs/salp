@@ -1,7 +1,7 @@
 import { createMemo } from 'solid-js'
 
 /** Where a row stands in the hierarchy, as a screen reader says it. */
-export type TreePlace = {
+type TreePlace = {
   /** From 1 for the outermost rows. */
   readonly level: number
   /** The row that contains this one, or -1. */

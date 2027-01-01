@@ -149,21 +149,20 @@ export type {
 } from './jsonEditor'
 export type { JsonTransformers } from './jsonTransformers'
 
+export type { ExtensionError } from './extensionJson'
 export type {
-  ExtensionError,
-  ExtensionFileStore,
   ExtensionManifest,
   ExtensionLanguageContribution,
-  ExtensionLanguageIndentation,
+  ExtensionLanguageIndentation
+} from './extensionManifest'
+export type { ThemeDocument } from './extensionTheme'
+export type {
+  ExtensionFileStore,
   ExtensionRecord,
   ExtensionScope,
   ExtensionSnapshot,
   ExtensionSource,
-  ExtensionTheme,
-  ExtensionThemeContribution,
-  ThemeColorValue,
-  ThemeDocument,
-  UiThemeRole
+  ExtensionTheme
 } from './extensions'
 
 export type { FileIconAppearance, PackTypeInfo } from './fileTypeIcons'
@@ -180,12 +179,7 @@ export type {
   JigsawPreviewResult
 } from './jigsawPreview'
 
-export type {
-  WorldCreateOptions,
-  WorldGenerator,
-  WorldLevelDatFactory,
-  VoidWorldCreateOptions
-} from './worldCreation'
+export type { WorldCreateOptions, WorldGenerator } from './worldCreation'
 
 export type { PlanWorldSyncOptions } from './worldSync'
 

@@ -1,8 +1,8 @@
 import { Show } from 'solid-js'
 import { ToolbarButton, ToolbarToggleButton } from '../toolbar'
-import { Badge } from '../primitives'
+import { Badge } from '../badge'
 
-export type TransportControlsProps = {
+type TransportControlsProps = {
   playing: boolean
   onTogglePlay(): void
   onStop?(): void

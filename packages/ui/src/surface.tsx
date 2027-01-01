@@ -2,7 +2,7 @@ import { omit } from 'solid-js'
 import { Dynamic, type JSX } from '@solidjs/web'
 import { classes } from './classes'
 
-export interface SurfaceProps extends JSX.HTMLAttributes<HTMLElement> {
+interface SurfaceProps extends JSX.HTMLAttributes<HTMLElement> {
   as?: 'div' | 'section' | 'aside' | 'main'
   variant?: 'plain' | 'floating'
 }

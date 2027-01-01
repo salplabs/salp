@@ -8,31 +8,20 @@ import {
   unavailableToolResult,
   type AgentProjectCapabilities
 } from './capabilities'
-import {
-  createAgentRunner,
-  type ClaudeQuery,
-  type ClaudeSession,
-  type ToolSession
-} from './runners'
+import { createAgentRunner, providers as programs } from './runners'
+import type { ClaudeQuery, ClaudeSession } from './claude'
+import type { ToolSession } from './toolSession'
 import { createWarmSessions } from './warmSessions'
 import type { ToolResultData } from './toolResults'
 import { createSteeringBroker } from './steering'
 import { createPermissionBroker } from './permissions'
 import { createToolBroker, type ToolResult } from './toolBroker'
 import { createQuestionBroker, parseAskUser, QUESTION_TIMEOUT_MS } from './questions'
-import type {
-  AgentEvent,
-  AgentHostLimits,
-  AgentHostStatus,
-  AgentLimits,
-  AgentProviderStatus
-} from './protocol'
-import { errorMessage } from './protocol'
-import { IDE_TOOLS } from './tools'
+import type { AgentEvent, AgentHostLimits, AgentHostStatus, AgentProviderStatus } from './protocol'
+import { AGENT_PROVIDERS, errorMessage } from './protocol'
+import { IDE_TOOLS, type IdeToolSpec } from './tools'
 import { providerBinary, providerBinaryOrNull } from './binaries'
-import { codexLimits, codexStatus, type CodexSession } from './codex'
-import { claudeLimits } from './limits'
-import { claudeEnvironment, spawnProvider, stopProvider } from './process'
+import type { CodexSession } from './codex'
 
 export function createAgentHost() {
   const permissions = createPermissionBroker()
@@ -45,7 +34,7 @@ export function createAgentHost() {
     mcp: McpProtocolState
     record: (callId: string, data: ToolResultData) => void
     capabilities?: AgentProjectCapabilities
-    tools: readonly (typeof IDE_TOOLS)[number][]
+    tools: readonly IdeToolSpec[]
   }
   const toolSessions = new Map<string, LiveToolSession>()
 
@@ -176,51 +165,15 @@ export function createAgentHost() {
   }
 }
 
-async function claudeStatus(binary: string): Promise<AgentProviderStatus> {
-  const child = spawnProvider(binary, ['auth', 'status', '--json'], undefined, claudeEnvironment())
-  try {
-    const result = await new Promise<string>((resolve, reject) => {
-      let output = ''
-      const timer = setTimeout(() => {
-        stopProvider(child)
-        reject(new Error('Claude Code did not answer the sign-in check.'))
-      }, 15_000)
-      child.stderr.resume()
-      child.stdout.on('data', chunk => {
-        if (output.length < 32_000) output += String(chunk)
-      })
-      child.once('error', reject)
-      child.once('close', () => {
-        clearTimeout(timer)
-        resolve(output)
-      })
-    })
-    const authenticated = JSON.parse(result).loggedIn === true
-    return {
-      id: 'claude',
-      label: 'Claude Code',
-      available: authenticated,
-      authenticated,
-      detail: authenticated
-        ? 'Connected to your Claude Code account.'
-        : 'Sign in to Claude Code to start a conversation.'
-    }
-  } finally {
-    stopProvider(child)
-  }
-}
-
 export async function agentHostStatus(): Promise<AgentHostStatus> {
   const providers = await Promise.all(
-    (['claude', 'codex'] as const).map(async (id): Promise<AgentProviderStatus> => {
+    AGENT_PROVIDERS.map(async (id): Promise<AgentProviderStatus> => {
       try {
-        return await (id === 'codex'
-          ? codexStatus(providerBinary(id))
-          : claudeStatus(providerBinary(id)))
+        return await programs[id].status(providerBinary(id))
       } catch (error) {
         return {
           id,
-          label: id === 'codex' ? 'Codex' : 'Claude Code',
+          label: programs[id].label,
           available: false,
           detail: errorMessage(error)
         }
@@ -230,65 +183,14 @@ export async function agentHostStatus(): Promise<AgentHostStatus> {
   return { providers }
 }
 
-const LIMITS_TIMEOUT_MS = 20_000
-
-/**
- * What Claude Code's own `/usage` shows, asked through the SDK. The prompt never sends a message,
- * so no model runs and nothing is used up.
- */
-async function claudeUsageLimits(binary: string): Promise<AgentLimits> {
-  const { query } = await import('@anthropic-ai/claude-agent-sdk')
-  const control = new AbortController()
-  const timer = setTimeout(() => control.abort(), LIMITS_TIMEOUT_MS)
-  const silent: AsyncIterable<never> = {
-    [Symbol.asyncIterator]: () => ({
-      next: () =>
-        new Promise(resolve => {
-          const end = () => resolve({ done: true, value: undefined })
-          if (control.signal.aborted) end()
-          else control.signal.addEventListener('abort', end, { once: true })
-        })
-    })
-  }
-  try {
-    const session = query({
-      prompt: silent,
-      options: {
-        pathToClaudeCodeExecutable: binary,
-        abortController: control,
-        persistSession: false,
-        settingSources: ['user'],
-        settings: { disableAllHooks: true },
-        allowedTools: [],
-        mcpServers: {},
-        strictMcpConfig: true,
-        env: claudeEnvironment({
-          ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
-          CLAUDE_CODE_AUTO_CONNECT_IDE: '0',
-          CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: '1'
-        })
-      }
-    })
-    await session.initializationResult()
-    return claudeLimits(
-      await session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
-        skipBehaviors: true
-      })
-    )
-  } finally {
-    clearTimeout(timer)
-    control.abort()
-  }
-}
-
 /** Plan usage of each signed-in provider. Usage is extra: a provider that fails is left out. */
 export async function agentHostLimits(): Promise<AgentHostLimits> {
   const limits: AgentHostLimits = {}
   await Promise.all(
-    (['claude', 'codex'] as const).map(async id => {
+    AGENT_PROVIDERS.map(async id => {
       try {
         const binary = providerBinary(id)
-        limits[id] = await (id === 'codex' ? codexLimits(binary) : claudeUsageLimits(binary))
+        limits[id] = await programs[id].limits(binary)
       } catch {
         // Not installed, not signed in, or too old to say.
       }

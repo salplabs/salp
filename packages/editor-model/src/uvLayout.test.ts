@@ -1,6 +1,7 @@
+import { FACE_NAMES } from './geometrySchema'
 import { describe, expect, it } from 'vite-plus/test'
 import { faceUvRegion } from '@salplabs/model-viewer/core'
-import { FACE_NAMES, parseGeometryDocument, type EditableGeometry } from './geometryEditor'
+import { parseGeometryDocument, type EditableGeometry } from './geometryEditor'
 import {
   layoutUvTemplate,
   moveUvPixels,

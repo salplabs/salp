@@ -417,6 +417,11 @@ fn only_plan_changes_invalidate_type_acquisition() {
             "import { world } from '@minecraft/server';\nimport 'lodash';",
         )])
         .unwrap();
+    assert_eq!(
+        state.type_inputs_generation, generation,
+        "editing only queues the script"
+    );
+    assert!(state.check_script_imports());
     assert_ne!(state.type_inputs_generation, generation, "a new import");
     assert!(state.capture_type_sources().is_some());
 
@@ -598,7 +603,10 @@ async fn dropped_workers_release_the_session_and_allow_a_retry() {
         .unwrap();
 
     for started in [false, true] {
-        let mut batch = sessions.poll(id.clone(), false).await.unwrap();
+        let mut batch = sessions
+            .messages(&host, id.clone(), MessagePoll::Once { force: false })
+            .await
+            .unwrap();
         sessions
             .schedule_types(&host, &id, &mut batch)
             .await
@@ -633,7 +641,10 @@ async fn dropped_workers_release_the_session_and_allow_a_retry() {
             .unwrap();
         assert_eq!(reservations, (false, false));
     }
-    let mut batch = sessions.poll(id.clone(), false).await.unwrap();
+    let mut batch = sessions
+        .messages(&host, id.clone(), MessagePoll::Once { force: false })
+        .await
+        .unwrap();
     sessions
         .schedule_types(&host, &id, &mut batch)
         .await
@@ -770,6 +781,18 @@ async fn paused_type_acquisition_coalesces_edits_without_blocking_document_sync(
         }).to_string();
         let batch = sessions
             .send_batch_with_types(&host, session_id.clone(), vec![message.into_bytes().into()])
+            .await
+            .unwrap();
+        assert!(
+            host.tasks.lock().unwrap().is_empty(),
+            "the edit only queues the script"
+        );
+        sessions
+            .messages(
+                &host,
+                session_id.clone(),
+                MessagePoll::Once { force: false },
+            )
             .await
             .unwrap();
         assert_eq!(host.tasks.lock().unwrap().len(), scheduled, "{source}");
@@ -1394,19 +1417,19 @@ async fn repeated_dialogue_edits_autosaves_and_highlighting_stay_responsive() {
         record(&batch, &mut terminal_ids);
 
         let batch = sessions
-            .poll(session_id.clone(), true)
+            .messages(&host, session_id.clone(), MessagePoll::Once { force: true })
             .await
             .expect("schedule diagnostics");
         record(&batch, &mut terminal_ids);
         sessions
-            .apply_file_change(
+            .apply_file_changes(
                 &host,
                 session_id.clone(),
-                WorkspaceFileChangeDto {
+                vec![WorkspaceFileChangeDto {
                     revision: None,
                     path: "BP/dialogue/stress.json".into(),
                     source: Some(source),
-                },
+                }],
             )
             .await
             .expect("autosave update");
@@ -1415,7 +1438,7 @@ async fn repeated_dialogue_edits_autosaves_and_highlighting_stay_responsive() {
     let final_id = 10_016;
     for _ in 0..200 {
         let batch = sessions
-            .poll(session_id.clone(), true)
+            .messages(&host, session_id.clone(), MessagePoll::Once { force: true })
             .await
             .expect("drain deferred work");
         record(&batch, &mut terminal_ids);
@@ -1518,7 +1541,9 @@ async fn binary_changes_count_towards_the_limit_before_any_are_applied() {
         .insert_test_session(id.clone(), actor.clone())
         .unwrap();
     let path = "BP/structures/demo/root.mcstructure";
-    assert!(salp_analysis::indexes_binary_contents(path));
+    assert!(
+        salp_analysis::WorkspaceInput::builtin(path.into()) == salp_analysis::WorkspaceInput::Bytes
+    );
     let binary = WorkspaceFileChangeDto {
         path: path.into(),
         source: None,
@@ -1718,7 +1743,7 @@ async fn awaited_messages_deliver_background_diagnostics_without_polling() {
     let mut published = false;
     for _ in 0..10 {
         let batch = sessions
-            .await_messages(&host, session_id.clone())
+            .messages(&host, session_id.clone(), MessagePoll::Wait)
             .await
             .expect("await messages");
         published |= batch.messages.iter().any(|message| {
@@ -2801,14 +2826,14 @@ async fn all_feature_groups_query_observes_native_seed_and_incremental_session_c
         .iter()
         .any(|group| group.seed_identifier.as_deref() == Some("demo:native")));
     sessions
-        .apply_file_change(
+        .apply_file_changes(
             &host,
             session_id.clone(),
-            WorkspaceFileChangeDto {
+            vec![WorkspaceFileChangeDto {
                 path: "BP/entities/demo.json".into(),
                 source: Some(source.replace("demo:native", "demo:updated")),
                 revision: Some(1),
-            },
+            }],
         )
         .await
         .unwrap();
@@ -3197,7 +3222,9 @@ async fn unsaved_loop_output_reaches_the_index_before_save() {
     };
     // Waiting for messages is enough to take the outputs in.
     while pending {
-        let batch = sessions.await_messages(&host, session_id.clone()).await;
+        let batch = sessions
+            .messages(&host, session_id.clone(), MessagePoll::Wait)
+            .await;
         pending = batch.expect("await messages").pending;
     }
     let found = sessions
@@ -3789,14 +3816,14 @@ async fn a_new_loader_brings_in_the_files_it_reads() {
         .await
         .unwrap();
     sessions
-        .apply_file_change(
+        .apply_file_changes(
             &host,
             id.clone(),
-            WorkspaceFileChangeDto {
+            vec![WorkspaceFileChangeDto {
                 path: "config.json".into(),
                 source: Some(config.into()),
                 revision: None,
-            },
+            }],
         )
         .await
         .unwrap();
@@ -3851,21 +3878,24 @@ async fn extension_reload_reports_failed_recapture_and_retries_after_config_repa
         .await
         .unwrap();
     sessions
-        .apply_file_change(
+        .apply_file_changes(
             &host,
             id.clone(),
-            WorkspaceFileChangeDto {
+            vec![WorkspaceFileChangeDto {
                 path: path.into(),
                 source: Some(manifest),
                 revision: None,
-            },
+            }],
         )
         .await
         .unwrap();
 
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let batch = sessions.poll(id.clone(), false).await.unwrap();
+            let batch = sessions
+                .messages(&host, id.clone(), MessagePoll::Once { force: false })
+                .await
+                .unwrap();
             if batch.messages.iter().any(|message| {
                 let message: Value = serde_json::from_slice(message).unwrap();
                 message["method"] == "window/logMessage"
@@ -3895,7 +3925,7 @@ async fn extension_reload_reports_failed_recapture_and_retries_after_config_repa
         revision: None,
     };
     let batch = sessions
-        .apply_file_change(&host, id.clone(), unrelated.clone())
+        .apply_file_changes(&host, id.clone(), vec![unrelated.clone()])
         .await
         .unwrap();
     assert!(!batch.pending, "unrelated file change restarted the reload");
@@ -4324,7 +4354,7 @@ mod startup_snapshots {
             .unwrap();
         tokio::time::timeout(Duration::from_secs(30), async {
             while sessions
-                .await_messages(host, id.to_owned())
+                .messages(host, id.to_owned(), MessagePoll::Wait)
                 .await
                 .unwrap()
                 .pending
@@ -4399,6 +4429,7 @@ fn folded_root_closing_an_alias_invalidates_imports() {
             "jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}
         })])
         .unwrap();
+    assert!(state.check_script_imports());
     assert_ne!(generation, state.type_inputs_generation);
 }
 
@@ -4422,8 +4453,8 @@ fn check_folded_save(watcher: Option<&str>) {
     let uri = "file:///work/Pack/BP/scripts/Main.ts";
     state.send_batch(vec![
         serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen",
-            "params":{"textDocument":{"uri":uri,"languageId":"typescript","version":1,"text":"const saved = true;"}}}),
-        serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":uri}}}),
+            "params":{"textDocument":{"uri":uri,"languageId":"typescript","version":1,"text":"const draft = true;"}}}),
+        serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":"const saved = true;"}}),
         serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}})
     ]).unwrap();
     if let Some(text) = watcher {
@@ -4500,6 +4531,59 @@ fn folded_root_deleting_the_old_spelling_keeps_a_new_save() {
 }
 
 #[test]
+fn rejected_notifications_leave_the_batch_without_edits() {
+    use serde_json::json;
+    let mut state = test_state();
+    let uri = "file:///salp/test/BP/main.ts";
+    state.send_batch(vec![json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"typescript","version":2,"text":"original"}}})]).unwrap();
+    let (_,edited) = state.send_editor_batch(vec![
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":1},"contentChanges":[{"text":"stale"}]}}),
+        json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":3}}),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":"file:///other"}}}),
+    ].into_iter().map(salp_lsp::EditorMessage::Rpc).collect()).unwrap();
+    assert!(!edited);
+    assert_eq!(
+        state
+            .server
+            .analysis()
+            .document_revision(uri)
+            .unwrap()
+            .as_ref(),
+        "original"
+    );
+}
+
+#[test]
+fn rejected_save_does_not_replace_the_seed_or_the_saved_source() {
+    use serde_json::json;
+    let root = "file:///salp/test";
+    let path = "BP/scripts/main.ts";
+    let uri = format!("{root}/{path}");
+    let mut state = LspSessionState::new(Dispatcher::try_new().unwrap(), root.into());
+    let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+    state.bind_sources(Arc::clone(&sources), "editor".into());
+    state.send_batch(vec![
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"typescript","version":1,"text":"export {};"}}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"draft"}]}}),
+        json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":3}}),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+    ]).unwrap();
+    state
+        .install_seed(
+            test_snapshot(root, &[(path, "export {};")]),
+            salp_lsp::Languages::bundled(),
+            Default::default(),
+            1,
+        )
+        .unwrap();
+    assert_eq!(
+        state.server.typescript_sources().unwrap().files[path].as_ref(),
+        "export {};"
+    );
+    assert!(sources.saved_text(path.into()).is_none());
+}
+
+#[test]
 fn raw_unicode_document_uris_propagate_saves_to_the_session() {
     let path = "BP/entities/bär.json";
     let uri = "file:///salp/test/BP/entities/bär.json";
@@ -4555,7 +4639,7 @@ fn editor_frames_are_atomic_and_match_json_even_with_cancelled_waiters() {
         rpc(json!({"id":9,"method":"textDocument/semanticTokens/range",
             "params":{"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":11}}}})),
     ]).unwrap();
-    let mut replies = state.send_editor_batch(batch).unwrap().messages;
+    let mut replies = state.send_editor_batch(batch).unwrap().0.messages;
     assert_eq!(
         state
             .server
@@ -4927,7 +5011,11 @@ async fn an_edit_and_close_wake_a_sleeping_seed_waiter() {
     sessions.insert_test_session(id.clone(), actor).unwrap();
     let waiting = {
         let (sessions, host, id) = (sessions.clone(), host.clone(), id.clone());
-        tokio::spawn(async move { sessions.await_messages(host.as_ref(), id).await })
+        tokio::spawn(async move {
+            sessions
+                .messages(host.as_ref(), id, MessagePoll::Wait)
+                .await
+        })
     };
     let timeout = Duration::from_secs(5);
     assert!(
@@ -4954,4 +5042,131 @@ async fn an_edit_and_close_wake_a_sleeping_seed_waiter() {
         .unwrap()
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::Closed);
+}
+
+#[test]
+fn saving_one_alias_preserves_the_other_edit_and_its_own_disk_text() {
+    use serde_json::json;
+    let first = "file:///Work/Pack/BP/scripts/Main.ts";
+    let second = "file:///Work/Pack/BP/scripts/main.ts";
+    let path = camino::Utf8Path::new("BP/scripts/main.ts");
+    let (mut state, sources) = folded_session(first);
+    state
+        .send_batch(vec![
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{
+            "uri":second,"languageId":"typescript","version":1,"text":"other"}}}),
+            json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":first}}}),
+        ])
+        .unwrap();
+    assert_eq!(
+        sources.saved_text(path).as_deref(),
+        Some("const edited = true;")
+    );
+    assert_eq!(sources.snapshot(Some("editor")).source(path), Some("other"));
+    state
+        .send_batch(vec![
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":second}}}),
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":first}}}),
+        ])
+        .unwrap();
+    assert!(!sources.has_overlays("editor"));
+    assert_eq!(
+        sources.snapshot(Some("editor")).source(path),
+        Some("const edited = true;")
+    );
+}
+
+#[test]
+fn a_transient_import_in_one_batch_never_restarts_acquisition() {
+    use serde_json::json;
+    let mut state = test_state();
+    let uri = "file:///salp/test/BP/scripts/main.ts";
+    state
+        .set_snapshot(test_snapshot(
+            "file:///salp/test",
+            &[("BP/scripts/main.ts", "import 'a';")],
+        ))
+        .unwrap();
+    let (generation, _) = state.capture_type_sources().unwrap();
+    state.send_batch(vec![
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{
+            "uri":uri,"languageId":"typescript","version":1,"text":"import 'b';"}}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},
+            "contentChanges":[{"text":"import 'a'; function f() {}"}]}}),
+    ]).unwrap();
+    assert_eq!(state.type_inputs_generation, generation);
+    assert!(state.capture_type_sources().is_none());
+}
+
+#[test]
+fn alias_order_survives_equal_edits_and_reload() {
+    use serde_json::json;
+    let a = "file:///Work/Pack/BP/scripts/MAIN.ts";
+    let b = "file:///Work/Pack/BP/scripts/Main.ts";
+    let c = "file:///Work/Pack/BP/scripts/main.ts";
+    let (mut state, sources) = folded_session(a);
+    let open = |uri, text| {
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{
+        "uri":uri,"languageId":"typescript","version":1,"text":text}}})
+    };
+    let edit = |uri, version, text| {
+        json!({"method":"textDocument/didChange","params":{
+        "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]}})
+    };
+    let close =
+        |uri| json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}});
+    state
+        .send_batch(vec![
+            open(b, "b"),
+            open(c, "c"),
+            edit(b, 2, "same"),
+            edit(a, 2, "same"),
+            close(b),
+        ])
+        .unwrap();
+    let path = "BP/scripts/main.ts";
+    let check = |text| {
+        assert_eq!(
+            sources
+                .snapshot(Some("editor"))
+                .source(camino::Utf8Path::new(path)),
+            Some(text)
+        )
+    };
+    check("same");
+    state
+        .send_batch(vec![open(b, "newer"), edit(a, 3, "last")])
+        .unwrap();
+    state
+        .set_snapshot(test_snapshot("file:///Work/Pack", &[(path, "disk")]))
+        .unwrap();
+    check("last");
+    state.send_batch(vec![close(a)]).unwrap();
+    check("newer");
+    state.send_batch(vec![close(b)]).unwrap();
+    check("c");
+}
+
+#[test]
+fn alias_order_save_keeps_the_pending_import() {
+    use serde_json::json;
+    let first = "file:///Work/Pack/BP/scripts/Main.ts";
+    let second = "file:///Work/Pack/BP/scripts/main.ts";
+    let (mut state, _) = folded_session(first);
+    state
+        .send_batch(vec![
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{
+        "uri":second,"languageId":"typescript","version":1,"text":"const edited = true;"}}}),
+        ])
+        .unwrap();
+    state.capture_type_sources().unwrap();
+    state
+        .send_batch(vec![
+            json!({"method":"textDocument/didChange","params":{
+        "textDocument":{"uri":second,"version":2},"contentChanges":[{"text":"import 'lodash';"}]}}),
+            json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":first}}}),
+        ])
+        .unwrap();
+    assert!(state.check_script_imports());
+    assert!(state.capture_type_sources().unwrap().1.files["BP/scripts/main.ts"].contains("lodash"));
 }

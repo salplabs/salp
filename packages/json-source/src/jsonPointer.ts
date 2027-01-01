@@ -1,3 +1,5 @@
+import { arrayIndex, isMemberPointer, missingBranch } from './pointerPath'
+
 export function escapePointerSegment(segment: string): string {
   if (segment.indexOf('~') === -1 && segment.indexOf('/') === -1) return segment
   return segment.replace(/~/g, '~0').replace(/\//g, '~1')
@@ -32,40 +34,56 @@ export function isJsonObject(value: unknown): value is Record<string, unknown> {
 
 /** The value `pointer` names in a parsed JSON value, or undefined when the path is missing. */
 export function valueAtPointer(root: unknown, pointer: string): unknown {
+  if (!pointer) return root
+  if (!isMemberPointer(pointer)) return undefined
   let value = root
-  for (const segment of pointer ? pointerSegments(pointer) : []) {
-    if (Array.isArray(value)) value = value[Number(segment)]
-    else if (value && typeof value === 'object')
-      value = Object.hasOwn(value, segment)
-        ? (value as Record<string, unknown>)[segment]
-        : undefined
-    else return undefined
-  }
+  for (const name of pointerSegments(pointer)) value = member(value, name)
   return value
 }
 
-/**
- * Sets the value `pointer` names in a parsed JSON value, with the objects on the way there that
- * are missing, or removes it with `undefined`. Returns false if there is no place for it.
- */
+function member(owner: unknown, name: string): unknown {
+  if (Array.isArray(owner)) return owner[arrayIndex(name)]
+  return isJsonObject(owner) && Object.hasOwn(owner, name) ? owner[name] : undefined
+}
+
+/** Creates missing parents, or removes a value with undefined. A failed write leaves root intact. */
 export function setAtPointer(root: unknown, pointer: string, value: unknown): boolean {
-  if (!pointer) return false
-  const parent = parentPointerOf(pointer)
-  const name = lastPointerSegmentOf(pointer)
-  let owner = valueAtPointer(root, parent)
-  if (owner === undefined) {
-    if (value === undefined) return true
-    owner = {}
-    if (!setAtPointer(root, parent, owner)) return false
+  if (!isMemberPointer(pointer)) return false
+  const path = pointerSegments(pointer)
+  let owner = root
+  let at = 0
+  for (; at < path.length - 1; at++) {
+    const next = member(owner, path[at]!)
+    if (next === undefined) {
+      if (value === undefined) return true
+      value = missingBranch(path, at, value, false)
+      if (value === undefined) return false
+      break
+    }
+    owner = next
   }
+  const name = path[at]!
   if (Array.isArray(owner)) {
-    if (!/^\d+$/.test(name) || Number(name) > owner.length) return false
-    if (value === undefined) owner.splice(Number(name), 1)
-    else owner[Number(name)] = value
+    const index = arrayIndex(name)
+    if (index > owner.length) return false
+    if (value === undefined) owner.splice(index, 1)
+    else owner[index] = value
   } else if (!isJsonObject(owner)) return false
   else if (value === undefined) Reflect.deleteProperty(owner, name)
-  else owner[name] = value
+  else setJsonMember(owner, name, value)
   return true
+}
+
+/** Like JSON.parse, keep __proto__ as an ordinary writable property. */
+export function setJsonMember(owner: Record<string, unknown>, name: string, value: unknown): void {
+  if (name === '__proto__')
+    Object.defineProperty(owner, name, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    })
+  else owner[name] = value
 }
 
 /** Whether `pointer` is `scope` or names a value inside it. */

@@ -1,7 +1,7 @@
 import { NumberScrubHandle } from '@salplabs/ui'
 import { Show } from 'solid-js'
-import { studioLiteralNumber } from '../../../utils/studioInteractions'
-import { EmbeddedCodeField } from '../../../../solid/editor/EmbeddedCodeField'
+import { studioLiteralNumber } from '~/workbench/studio/studioInteractions'
+import { EmbeddedCodeField } from '~/workbench/codeEditor/ui/EmbeddedCodeField'
 import type { ValueProps } from './ParticleObjectValue'
 
 const AXIS_COLORS: Record<string, string> = {

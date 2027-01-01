@@ -1,20 +1,22 @@
+import { editorCatalog } from '../../../test/editors'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { Tape } from '@salplabs/json-source/tape'
 import { Text } from '@salplabs/pegea/document'
-import { createResourceCollection } from '../resources/resourceCollection'
+import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 import { describe, expect, it, vi } from 'vitest'
 import { createEffect, createMemo } from '@solidjs/signals'
-import { whenSettled as settledTick } from '~/runtime/settled'
-import { createLifetime } from '~/runtime/owner'
-import { useIdeWorkspace } from './useIdeWorkspace'
-import { createDocumentResource } from '../resources/editorResources'
-import { EditorResourceRegistry } from '../resources/editorResourceStore'
+import { whenSettled as settledTick } from '~/shared/settled'
+import { createLifetime } from '~/shared/owner'
+import { useIdeWorkspace } from '../../../test/workspace'
+import { createDocumentResource } from '~/workbench/resources/editorResources'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { TabHost } from './tabHost'
 import { createFlowTab } from '~/features/flow/flowContracts'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import { hasRunningWorkNow, trackResourceWork } from '../resources/resourcePendingWork'
-import { createDiffTab, createFileTab, createMediaTab } from './ideTabs'
+import { hasRunningWorkNow, trackResourceWork } from '~/workbench/resources/resourcePendingWork'
+import { createDiffTab, createFileTab, createMediaTab } from '~/workbench/tabs/ideTabs'
 import {
   createFeatureCompositeProbe,
   reuseFeatureCompositeProbe,
@@ -346,7 +348,7 @@ describe('useIdeWorkspace', () => {
   })
   it('uses the injected TabHost resource lifetime instead of creating a document store', () => {
     const resources = new EditorResourceRegistry()
-    const workspace = useIdeWorkspace([], { tabHost: new TabHost({ resources }) })
+    const workspace = useIdeWorkspace([], { tabHost: new TabHost(editorCatalog(), { resources }) })
 
     workspace.openInBackground({ path: 'src/a.ts', content: 'a' })
 
@@ -420,7 +422,7 @@ describe('useIdeWorkspace', () => {
   })
 
   it('does not make a dirty tab temporary again', () => {
-    const host = new TabHost()
+    const host = new TabHost(editorCatalog())
     const workspace = useIdeWorkspace([], { tabHost: host })
     const opened = workspace.open({ path: 'a.ts', content: 'a', preview: true })
     workspace.pinTab(opened.tab.id)
@@ -536,6 +538,7 @@ describe('useIdeWorkspace', () => {
     await handle.resource.commit('1')
 
     expect(workspace.dirtyCount()).toBe(1)
+    workspace.resources.discardOnRelease([handle.resource], new DiscardedEdits([handle.resource]))
     handle.release()
     expect(workspace.unsavedWork.filesNow('everything')).toEqual([])
     await vi.waitFor(() => expect(workspace.dirtyCount()).toBe(0))
@@ -543,7 +546,7 @@ describe('useIdeWorkspace', () => {
 
   describe('what is unsaved', () => {
     async function twoViews() {
-      const host = new TabHost({ registry: createEditorDefinitionRegistry() })
+      const host = new TabHost(createEditorDefinitionRegistry())
       const workspace = useIdeWorkspace([], { tabHost: host })
       const text = workspace.open({ path: 'BP/a.json', content: '{}', preview: false })
       const visual = workspace.openSourceEditor({ path: 'BP/a.json', content: '{}' }, document =>
@@ -600,7 +603,7 @@ describe('useIdeWorkspace', () => {
       await workspace.tabHost.close(text)
       await settledTick()
       expect(state()).toEqual({ files: ['BP/a.json'], count: 1, tabs: [visual] })
-      workspace.closeTab(visual)
+      workspace.closeTab(visual, new DiscardedEdits([resource]))
       await settledTick()
       expect(state()).toEqual({ files: [], count: 0, tabs: [] })
     })
@@ -617,6 +620,7 @@ describe('useIdeWorkspace', () => {
       await handle.resource.commit('1')
       await settledTick()
       expect(state()).toEqual({ files: ['RP/textures/cow.png'], count: 1, tabs: [] })
+      workspace.resources.discardOnRelease([handle.resource], new DiscardedEdits([handle.resource]))
       handle.release()
       await settledTick()
       expect(state().count).toBe(0)
@@ -691,7 +695,7 @@ describe('useIdeWorkspace', () => {
     }
     const openText = (path: string) => {
       const registry = createEditorDefinitionRegistry()
-      const workspace = useIdeWorkspace([], { tabHost: new TabHost({ registry }) })
+      const workspace = useIdeWorkspace([], { tabHost: new TabHost(registry) })
       const show = (path: string, content: string) =>
         workspace.open({ path, content, preview: false }).tab
       const tab = show(path, 'some long text')
@@ -985,7 +989,7 @@ describe('useIdeWorkspace', () => {
   })
 
   it('installs a usable fresh activation even when tab-host cleanup fails', async () => {
-    const host = new TabHost()
+    const host = new TabHost(editorCatalog())
     const workspace = useIdeWorkspace([], { tabHost: host })
     const first = workspace.controller
     const failure = new Error('resource cleanup failed')
@@ -1098,4 +1102,51 @@ describe('resource-owned Save All', () => {
     })
     expect(workspace.dirtyCount()).toBe(1)
   })
+})
+
+it('releases documents and installs fresh services even when clearing groups fails', async () => {
+  const workspace = useIdeWorkspace()
+  workspace.provideServices(() => editorServices({}))
+  const previous = workspace.controller
+  const services = workspace.resources.services
+  workspace.openInBackground({ path: 'old.ts', content: 'old' })
+  const groups = workspace.groupStore
+  const clear = groups.clear.bind(groups)
+  const failure = new Error('group listener failed')
+  vi.spyOn(groups, 'clear').mockImplementationOnce(() => {
+    clear()
+    throw failure
+  })
+  await expect(workspace.disposeActivation()).rejects.toBe(failure)
+  expect(workspace.controller).not.toBe(previous)
+  expect(workspace.resources.services).not.toBe(services)
+  expect(workspace.resources.list()).toEqual([])
+  await workspace.disposeActivation()
+})
+
+it('drains a project once when disposal overlaps a close', async () => {
+  const workspace = useIdeWorkspace()
+  const gate = Promise.withResolvers<void>()
+  const drain = vi.spyOn(workspace.controller, 'flush').mockReturnValue(gate.promise)
+  const clear = vi.spyOn(workspace.tabHost, 'clear')
+  const first = workspace.disposeActivation()
+  const second = workspace.disposeActivation()
+  gate.resolve()
+  await Promise.all([first, second])
+  expect(drain).toHaveBeenCalledOnce()
+  expect(clear).toHaveBeenCalledOnce()
+})
+
+it('pins a preview on the first edit without scanning tabs on every later key', async () => {
+  const workspace = useIdeWorkspace()
+  const { tab, active } = workspace.open({ path: 'notes.ts', content: '', preview: true })
+  const file = active.document
+  const type = () => file.edit({ changes: [{ from: 0, to: 0, insert: file.text.create('a') }] })
+  type()
+  expect(tab.preview).toBe(false)
+  await vi.waitFor(() => expect(workspace.resources.unsaved().has(active)).toBe(true))
+  const list = vi.spyOn(workspace.groupStore, 'listTabs')
+  type()
+  expect(list).not.toHaveBeenCalled()
+  await workspace.disposeActivation()
 })

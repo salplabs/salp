@@ -1,19 +1,19 @@
-import { createProjectLifetime, type ProjectSelection } from '~/utils/projectOperation'
+import { createProjectLifetime, type ProjectSelection } from '~/project/projectOperation'
 import { trackLifetimes } from './lifetimes'
 import { createClosing, type ClosingOptions } from '~/files/closing'
 import { useProjectOverlays, type ProjectOverlaysOptions } from '~/files/useProjectOverlays'
 import { useProjectSaves, type ProjectSavesOptions } from '~/files/useProjectSaves'
-import { useToast } from '~/shell/useToast'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import { useToast } from '~/shell/notifications/useToast'
+import type { EditorFiles } from '~/files/editorFiles'
 
 type HostCallbacks = Omit<ProjectSavesOptions, 'lifetime'>
-type Editor = NonNullable<ReturnType<ClosingOptions['editor']>>
-export type DocumentServicesOptions = Omit<
+type Editor = ClosingOptions['editor']
+type DocumentServicesOptions = Omit<
   ClosingOptions & ProjectOverlaysOptions,
   'editor' | 'flushOverlays' | 'recovery' | 'toast' | 'workspace' | keyof HostCallbacks
 > &
   Partial<HostCallbacks> & {
-    editor: () => Partial<EditorCommands> | null
+    editor: () => Partial<EditorFiles> | null
     recovery?: Partial<ClosingOptions['recovery']>
   }
 
@@ -32,8 +32,8 @@ export function createDocumentServices(options: DocumentServicesOptions) {
   const closing = createClosing({
     lifetime: options.lifetime,
     documents: options.documents,
-    workspace: { projectNow: () => null, onFolderMissing() {}, onReplace() {} },
-    editor: () => editorWith(options.editor()),
+    workspace: { setClosing() {} },
+    editor: editorWith(options.editor(), options.documents),
     recovery: {
       checkpoint: async () => {},
       discard: async () => {},
@@ -47,17 +47,19 @@ export function createDocumentServices(options: DocumentServicesOptions) {
   return { overlays, saves, closing }
 }
 
-const editorWith = (commands: Partial<EditorCommands> | null): Editor | null =>
-  commands && {
-    flushTab: async () => {},
-    formatForSave: async () => false,
-    closeFile: async () => {},
-    saveAll: async () => {},
-    hasUnfinishedEditsNow: () => false,
-    inputsNow: () => new Map(),
-    captureRevert: () => null,
-    ...commands
-  }
+const editorWith = (
+  commands: Partial<EditorFiles> | null,
+  documents: ClosingOptions['documents']
+): Editor => ({
+  flushTab: async () => {},
+  formatForSave: async () => false,
+  closeFile: async id => void documents.closeTab(id),
+  saveAll: async () => {},
+  hasUnfinishedEditsNow: () => false,
+  inputsNow: () => new Map(),
+  captureRevert: () => null,
+  ...commands
+})
 
 const newLifetime = trackLifetimes()
 
@@ -68,7 +70,7 @@ export function createProbedServices({
   ...options
 }: Omit<DocumentServicesOptions, 'lifetime' | 'editor'> & {
   workspace: ProjectSelection
-  editor?: Partial<EditorCommands> | null
+  editor?: Partial<EditorFiles> | null
 }) {
   const owner = newLifetime()
   const docs = options.documents

@@ -3,9 +3,9 @@ import type { IdeFlowTab } from '../flowContracts'
 import { flowDocumentsOf } from '../flowEditorResource'
 import { FlowPane } from '../flowPane'
 import type { PaneContent, SessionPane } from '~/workbench/editor/paneInput'
-import { waitForText } from '../../../../solid/runtime/editor/waitForText'
-import { codeOptionsOf } from '../../json-form/ui/codeOptions'
-import { jsonRowCommandForKey } from '../../json-form/ui/rowCommands'
+import { waitForText } from '~/workbench/codeEditor/waitForText'
+import { codeOptionsOf } from '~/features/json-form/ui/codeOptions'
+import { jsonRowCommandForKey } from '~/features/json-form/ui/rowCommands'
 import type { FlowPaneModel } from './contracts'
 
 /** The pane for entity flows. It works on the documents of the session, and owns nothing of them. */

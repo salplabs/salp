@@ -2,20 +2,20 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createMemo } from '@solidjs/signals'
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { openingEditor, replaceEditors } from '../../test/editors'
-import { jsonFormFileOpeners } from './json-form/jsonFormFileOpeners'
+import { jsonFormFileOpeners } from '~/features/json-form/jsonFormFileOpeners'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   bedrockFileType: () => 'probe',
   knownBedrockFileType: () => 'probe',
   resolveBedrockFileType: async () => 'probe'
 }))
 // Leave the choice to the contributed rule; the Settings default for plain
 // JSON would otherwise open the text editor before any contributed opener.
-vi.mock('~/utils/editorDefaults', async importOriginal => ({
-  ...(await importOriginal<typeof import('~/utils/editorDefaults')>()),
+vi.mock('~/files/editorDefaults', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/files/editorDefaults')>()),
   defaultEditorFor: () => undefined
 }))
 
@@ -53,7 +53,6 @@ function groupWithContext(documents: ReturnType<typeof createIdeDocuments>, tabI
 it.each(['target', 'independent'] as const)(
   'preserves %s pane placement through a default contributed source opener',
   async placement => {
-    const f = routingFixture()
     const openerId = `source-placement-${placement}`
     const path = 'group/source.json'
     const restoreEditors = replaceEditors([
@@ -68,6 +67,7 @@ it.each(['target', 'independent'] as const)(
         async () => {}
       )
     ])
+    const f = routingFixture()
     try {
       await f.openers.openWith(openerId, path)
       const original = f.documents.activeTab()!

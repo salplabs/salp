@@ -1,5 +1,6 @@
 import { cloneJson } from '@salplabs/json-source'
-import { editClip, type AnimationClip, type TransformChannelName } from './animationEditor'
+import { type AnimationClip, type TransformChannelName } from './animationDocument'
+import { editClip } from './animationClip'
 import { defaultBezierHandles, numericAnimationVector, type BezierHandles } from './animationBezier'
 
 type GraphVec3 = [number, number, number]

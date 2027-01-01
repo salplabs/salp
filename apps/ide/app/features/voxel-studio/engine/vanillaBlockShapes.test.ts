@@ -313,8 +313,7 @@ describe('vanilla stairs, slabs and walls', () => {
   it('textures placed top and double slabs by their variant state', () => {
     const store = createBlockTextureStore({
       context: () => null,
-      library: () => library,
-      libraryReady: () => null
+      library: () => library
     })
     const faces: Face[] = ['up', 'down', 'north']
     const top = block('stone_slab', { stone_slab_type: 'quartz', top_slot_bit: true })

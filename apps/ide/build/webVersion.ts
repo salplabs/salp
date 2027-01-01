@@ -5,7 +5,7 @@ import type { Plugin } from 'vite'
 import { walkFiles } from './files.mjs'
 
 /** Paths of the app that a version consists of, with their integrity. */
-export function versionFiles(dir: string): Record<string, string> {
+function versionFiles(dir: string): Record<string, string> {
   const files: Record<string, string> = {}
   for (const file of walkFiles(dir)) {
     const path = `/${relative(dir, file).split(sep).join('/')}`
@@ -19,10 +19,10 @@ export function versionFiles(dir: string): Record<string, string> {
 
 /**
  * Write the service worker of this version, `sw.js`, and let the page hold a lock with the name of
- * its version. See `solid/host/web/serviceWorker.js`.
+ * its version. See `app/boot/host/web/serviceWorker.js`.
  */
 export function webVersion({ root }: { root: string }): Plugin {
-  const source = join(root, 'solid/host/web/serviceWorker.js')
+  const source = join(root, 'app/boot/host/web/serviceWorker.js')
   return {
     name: 'salp-web-version',
     apply: 'build',
@@ -34,10 +34,11 @@ export function webVersion({ root }: { root: string }): Plugin {
         const files = versionFiles(dir)
         const index = join(dir, 'index.html')
         const html = readFileSync(index, 'utf8')
+        const worker = readFileSync(source)
         const version = createHash('sha256')
           .update(JSON.stringify(files))
           .update(html)
-          .update(readFileSync(source))
+          .update(worker)
           .digest('hex')
           .slice(0, 12)
         const lock = `navigator.locks?.request('salp-version:${version}',{mode:'shared'},()=>new Promise(()=>{}))`
@@ -46,7 +47,7 @@ export function webVersion({ root }: { root: string }): Plugin {
         writeFileSync(index, versioned)
         writeFileSync(
           join(dir, 'sw.js'),
-          `const VERSION = '${version}'\nconst FILES = ${JSON.stringify(files)}\n${readFileSync(source, 'utf8')}`
+          `const VERSION = '${version}'\nconst FILES = ${JSON.stringify(files)}\n${worker.toString('utf8')}`
         )
       }
     }

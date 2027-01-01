@@ -4,64 +4,28 @@ import type {
   OpenedProject,
   OutsideChanges
 } from '@salplabs/ide-runtime/browser'
-import { assertPhase, createGenerationGate, phaseAllows } from '@salplabs/task-queue'
-import { createFileChanges, type ReadyConnection } from '~/language/fileChanges'
-import { createLanguageIndex } from '~/language/languageIndex'
-import { createLanguageLog } from '~/language/languageLog'
-import { createLanguageProblems } from '~/language/languageProblems'
+import { untilAborted } from '@salplabs/task-queue'
+import { createFileChanges, type ReadyConnection } from './fileChanges'
+import { createLanguageIndex } from './languageIndex'
+import { createLanguageLog } from './languageLog'
+import { createLanguageProblems } from './languageProblems'
 import {
   clientRequests,
   type LanguageOperationOwner,
   type LanguageRequests
-} from '~/language/languageRequests'
-import { createServerHandle } from '~/language/serverHandle'
-import type { ProjectSelection } from '~/utils/projectOperation'
-import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
-import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
-import { isLspScratchUri } from '~/workbench/lsp/lspScratch'
+} from './languageRequests'
+import { createServerHandle } from './serverHandle'
+import type { ProjectSelection } from '~/project/projectOperation'
+import { STARTUP_MARKS, markStartup } from '~/shared/startupMarks'
+import { Cell } from '~/shared/cell'
+import { isLspScratchUri } from './client/lspScratch'
 
-/**
- * Explicit LSP connection lifecycle. Index readiness nests under `ready`.
- * Async connect/recover work is scoped by {@link createGenerationGate}.
- */
-type LanguageConnectionPhase = 'idle' | 'connecting' | 'ready' | 'error' | 'recovering'
-
-/** Public status for UI; recovering surfaces as its own phase. */
-export type LanguageServiceStatus = LanguageConnectionPhase
-
-function transitionConnection(
-  current: LanguageConnectionPhase,
-  next: LanguageConnectionPhase,
-  event: string
-): LanguageConnectionPhase {
-  switch (next) {
-    case 'connecting':
-      assertPhase(current, ['idle', 'connecting', 'ready', 'error', 'recovering'] as const, event)
-      break
-    case 'recovering':
-      assertPhase(current, ['ready', 'connecting', 'recovering', 'error'] as const, event)
-      break
-    case 'ready':
-      assertPhase(current, ['connecting', 'recovering'] as const, event)
-      break
-    case 'error':
-      assertPhase(current, ['connecting', 'recovering', 'ready', 'idle', 'error'] as const, event)
-      break
-    case 'idle':
-      assertPhase(current, ['idle', 'connecting', 'ready', 'error', 'recovering'] as const, event)
-      break
-  }
-  return next
-}
+export type LanguageServiceStatus = 'idle' | 'connecting' | 'ready' | 'error' | 'recovering'
 
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
-function connectionIsBusy(phase: LanguageConnectionPhase): boolean {
-  return phaseAllows(phase, ['connecting', 'recovering'] as const)
-}
-
 /** Automatic reconnects before the service stops and waits for a manual restart. */
-export const LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS = 5
+const LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS = 5
 /** A connection that stays up this long starts a fresh recovery budget. */
 const RECOVERY_HEALTHY_RESET_MS = 30_000
 
@@ -76,8 +40,9 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
   const [error, setError] = createSignal<string | null>(null)
   /** A connected server that computes and answers nothing meanwhile. */
   const [busy, setBusy] = createSignal(false)
-  const [connection, setConnection] = createSignal<LanguageServerConnection | null>(null)
-  const [client, setClient] = createSignal<IdeLanguageClient | null>(null)
+  const ready = new Cell<(ReadyConnection & { signal: AbortSignal }) | null>(null)
+  const connection = () => ready.value?.connection ?? null
+  const client = () => ready.value?.client ?? null
   const log = createLanguageLog()
   const index = createLanguageIndex(log)
   const problems = createLanguageProblems()
@@ -90,20 +55,20 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
     if (status() === 'error') return error() ?? 'Language service is unavailable.'
     // A reconnect has detached the failed transport. Local editors remain
     // usable, but linked seeds must stop waiting until recovery succeeds.
-    return connectionIsBusy(status()) ? error() : null
+    return status() === 'recovering' || status() === 'connecting' ? error() : null
   })
   let connectedAt: number | null = null
-  /** Generation gate so stale async connects are discarded. */
-  const connectGate = createGenerationGate()
+  let lifetime = new AbortController()
+
+  function replaceConnection() {
+    lifetime.abort(new Error('Workspace operation is stale'))
+    lifetime = new AbortController()
+    return lifetime.signal
+  }
+
   let recoveryTimer: ReturnType<typeof setTimeout> | null = null
   let recoveryAttempt = 0
-  let currentReady: ReadyConnection | null = null
   let pendingReady: ReturnType<typeof Promise.withResolvers<ReadyConnection>> | null = null
-
-  function setPhase(next: LanguageConnectionPhase, event: string) {
-    const phase = transitionConnection(status(), next, event)
-    setStatus(() => phase)
-  }
 
   function clearRecovery(resetAttempts = true) {
     if (recoveryTimer !== null) {
@@ -115,21 +80,15 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
 
   /** Forgets what the server said and ends it. Fails only if that failed. */
   function closeServer(): Promise<void> {
-    currentReady = null
+    ready.set(null)
     setBusy(false)
     problems.clear()
     index.reset()
-    setClient(() => null)
-    setConnection(() => null)
     return server.close()
   }
 
-  function scheduleRecovery(project: OpenedProject, generation: number, cause: unknown) {
-    if (
-      !connectGate.isCurrent(generation) ||
-      projectNow()?.id !== project.id ||
-      recoveryTimer !== null
-    ) {
+  function scheduleRecovery(project: OpenedProject, signal: AbortSignal, cause: unknown) {
+    if (signal.aborted || projectNow()?.id !== project.id || recoveryTimer !== null) {
       return
     }
     const detail = messageOf(cause)
@@ -143,9 +102,9 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
       recoveryAttempt = 0
     }
     connectedAt = null
-    const recoveryGeneration = connectGate.bump()
+    const recovery = replaceConnection()
     if (recoveryAttempt >= LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS) {
-      setPhase('error', 'recovery-exhausted')
+      setStatus('error')
       const problem = `Language server stopped after ${recoveryAttempt} reconnect attempts (${detail}).`
       setError(problem)
       log.add('error', `${problem} Restart it from the status bar.`)
@@ -154,16 +113,16 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
       })
       return
     }
-    setPhase('recovering', 'begin-recover')
+    setStatus('recovering')
     setError(() => `Language server stopped responding (${detail}). Reconnecting…`)
     // Detach the failed client immediately. Leaving it attached during the
     // reconnect backoff lets viewport features keep issuing requests to an
     // already-evicted native session and produces a cascade of failures.
     void closeServer().catch(cause => {
-      if (!connectGate.isCurrent(recoveryGeneration)) return
+      if (recovery.aborted) return
       clearRecovery(false)
-      connectGate.bump()
-      setPhase('error', 'recovery-dispose-failed')
+      replaceConnection()
+      setStatus('error')
       setError(() => messageOf(cause))
     })
     const delay = Math.min(250 * 2 ** recoveryAttempt, 4_000)
@@ -174,8 +133,8 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
     )
     recoveryTimer = setTimeout(() => {
       recoveryTimer = null
-      if (!connectGate.isCurrent(recoveryGeneration) || projectNow()?.id !== project.id) return
-      void reconnect(project)
+      if (recovery.aborted || projectNow()?.id !== project.id) return
+      void openConnection(project, 'recover')
     }, delay)
   }
 
@@ -185,22 +144,21 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
     setIndexDisconnected(() => true)
     clearRecovery()
     connectedAt = null
-    const generation = connectGate.bump()
-    setPhase('idle', 'disconnect')
+    const signal = replaceConnection()
+    setStatus('idle')
     setError(() => null)
     try {
       await closeServer()
     } catch (cause) {
-      if (connectGate.isCurrent(generation)) {
-        setPhase('error', 'disconnect-failed')
+      if (!signal.aborted) {
+        setStatus('error')
         setError(() => messageOf(cause))
       }
       throw cause
     }
   }
 
-  /** Internal connect path; bindProject and reconnect choose the mode. */
-  async function openConnection(project: OpenedProject, mode: 'connect' | 'recover') {
+  async function openConnection(project: OpenedProject, mode: 'connect' | 'recover' = 'connect') {
     const recovering = mode === 'recover'
     pendingReady?.reject(new Error('Workspace operation is stale'))
     const readyGate = Promise.withResolvers<ReadyConnection>()
@@ -208,8 +166,8 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
     pendingReady = readyGate
     setIndexDisconnected(() => false)
     if (!recovering) clearRecovery()
-    const generation = connectGate.bump()
-    setPhase(recovering ? 'recovering' : 'connecting', recovering ? 'recover-connect' : 'connect')
+    const signal = replaceConnection()
+    setStatus(recovering ? 'recovering' : 'connecting')
     setError(() => null)
     connectedAt = null
     const started = Date.now()
@@ -219,30 +177,31 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
     )
     try {
       // Load the client module in parallel with the handshake.
-      const clientModule = import('~/workbench/lsp/ideLanguageClient')
+      const clientModule = import('./client/ideLanguageClient')
       void clientModule.catch(() => undefined)
       await closeServer()
-      if (!connectGate.isCurrent(generation)) return
+      if (signal.aborted) return
       const lsp = await server.open(
         {
+          signal,
           projectId: project.id,
           projectPath: project.origin === 'native' ? project.locationKey : undefined,
           directoryHandle: project.directoryHandle,
-          onConnectionError: cause => scheduleRecovery(project, generation, cause),
+          onConnectionError: cause => scheduleRecovery(project, signal, cause),
           onOutsideChanges: changes => {
-            if (!connectGate.isCurrent(generation)) return
+            if (signal.aborted) return
             server.clientNow()?.storedOutside(changes)
             index.changed()
             for (const listener of outsideListeners) listener(changes)
           },
           onBusy: isBusy => {
-            if (connectGate.isCurrent(generation)) setBusy(isBusy)
+            if (!signal.aborted) setBusy(isBusy)
           }
         },
         clientModule
       )
       const { IdeLanguageClient } = await clientModule
-      if (!connectGate.isCurrent(generation)) return
+      if (signal.aborted) return
       const answers = requests
       if (!answers) throw new Error('Nothing answers the requests of the language server.')
 
@@ -252,53 +211,50 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
       // once the background seed lands (the server tolerates an empty index).
       const owner: LanguageOperationOwner = {
         project,
-        isCurrent: () =>
-          projectNow() === project && connectGate.isCurrent(generation) && server.isOpen(lsp)
+        isCurrent: () => projectNow() === project && !signal.aborted && server.isOpen(lsp)
       }
       const created = new IdeLanguageClient({
         ...clientRequests(lsp, answers, owner),
         onServerLog: log.add,
         onDiagnostics: (uri, diagnostics) => {
           // The user has no such file: visual editors ask questions with it.
-          if (connectGate.isCurrent(generation) && !isLspScratchUri(uri))
+          if (!signal.aborted && !isLspScratchUri(uri))
             problems.record(lsp.toProjectPath(uri) ?? uri, diagnostics)
         },
         knownProblems: uri =>
-          connectGate.isCurrent(generation)
+          !signal.aborted
             ? problems.table.languageProblems(lsp.toProjectPath(uri) ?? uri)
             : undefined,
         onProgress: (token, value) => {
-          if (connectGate.isCurrent(generation)) index.recordProgress(token, value)
+          if (!signal.aborted) index.recordProgress(token, value)
         },
         onBuilt: () => {
-          if (connectGate.isCurrent(generation)) index.built()
+          if (!signal.aborted) index.built()
         }
       })
       server.attach(created)
 
       await created.connect(lsp)
-      if (!connectGate.isCurrent(generation)) {
-        return
-      }
+      if (signal.aborted) return
 
-      currentReady = { connection: lsp, client: created }
-      readyGate.resolve(currentReady)
-      setConnection(() => lsp)
-      setClient(() => created)
-      setPhase('ready', 'handshake-complete')
+      const connected = { connection: lsp, client: created, signal }
+      ready.set(connected)
+      readyGate.resolve(connected)
+      pendingReady = null
+      setStatus('ready')
       markStartup(STARTUP_MARKS.lspReady)
       setError(() => null)
       connectedAt = Date.now()
       log.add('info', `Connected in ${connectedAt - started} ms.`)
       void lsp.ready.then(
         () => {
-          if (!connectGate.isCurrent(generation)) return
+          if (signal.aborted) return
           index.complete()
           log.add('info', `Project indexed in ${Date.now() - started} ms.`)
           void lsp
             .waitForDiagnostics()
             .then(() => {
-              if (!connectGate.isCurrent(generation)) return
+              if (signal.aborted) return
               problems.flush()
               index.settleDiagnostics()
               markStartup(STARTUP_MARKS.diagnosticsSettled)
@@ -306,7 +262,7 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
             .catch(() => undefined)
         },
         cause => {
-          if (connectGate.isCurrent(generation)) {
+          if (!signal.aborted) {
             const message = `Project indexing failed: ${messageOf(cause)}`
             index.fail(message)
             log.add('error', message)
@@ -314,9 +270,7 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
         }
       )
     } catch (err) {
-      if (!connectGate.isCurrent(generation)) {
-        return
-      }
+      if (signal.aborted) return
       readyGate.reject(err)
       // Editing remains available without LSP.
       let failure = err
@@ -329,30 +283,20 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
           { cause: err }
         )
       }
-      if (!connectGate.isCurrent(generation)) return
+      if (signal.aborted) return
       if (recovering) {
-        scheduleRecovery(project, generation, failure)
+        scheduleRecovery(project, signal, failure)
       } else {
         const message = messageOf(failure)
         setError(message)
-        setPhase('error', 'connect-failed')
+        setStatus('error')
         log.add('error', `Connection failed: ${message}`)
       }
     }
   }
 
-  async function bindProject(project: OpenedProject) {
-    await openConnection(project, 'connect')
-  }
-
-  async function reconnect(project?: OpenedProject) {
-    const target = project ?? projectNow()
-    if (!target) return
-    await openConnection(target, 'recover')
-  }
-
   const applyProject = (next: OpenedProject | null) => {
-    if (next) void bindProject(next)
+    if (next) void openConnection(next)
     else void disconnect().catch(() => undefined)
   }
   onCleanup(subscribeProjectChange((_previous, next) => applyProject(next)))
@@ -365,8 +309,7 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
     const project = projectNow()
     if (!project) return
     log.add('info', 'Restart requested.')
-    clearRecovery()
-    await bindProject(project)
+    await openConnection(project)
   }
 
   /** Plain-text summary for bug reports. */
@@ -399,19 +342,12 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
    */
   async function waitForIndex(): Promise<LanguageServerConnection> {
     const project = projectNow(),
-      generation = connectGate.generation
+      { signal } = lifetime
     if (!project) throw new Error('No project is open.')
-    const connected =
-      currentReady ??
-      (await (pendingReady?.promise ??
-        Promise.reject(new Error('Language service is unavailable.'))))
+    const connected = ready.now ?? (await pendingReady?.promise)
     if (!connected) throw new Error('Language service is unavailable.')
-    await connected.connection.ready
-    if (
-      projectNow() !== project ||
-      !connectGate.isCurrent(generation) ||
-      currentReady !== connected
-    )
+    await untilAborted(connected.connection.ready, signal)
+    if (projectNow() !== project || signal.aborted || ready.now !== connected)
       throw new Error('Workspace operation is stale')
     return connected.connection
   }
@@ -419,35 +355,17 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
   /** Find what names `from` by path, before it moves. Returns what makes that name `to`. */
   async function updateFileReferences(from: string, to: string) {
     const lsp = await waitForIndex()
-    const owned = currentReady
-    if (!owned || owned.connection !== lsp || currentReady !== owned)
-      throw new Error('Workspace operation is stale')
+    const owned = ready.now
+    if (!owned || owned.connection !== lsp) throw new Error('Workspace operation is stale')
     return owned.client.edits.updateFileReferences(lsp.toFileUri(from), lsp.toFileUri(to))
   }
 
   const captureWorkspaceFileChanges = createFileChanges({
     projectNow,
-    connections: connectGate,
-    readyNow: () => currentReady,
+    signal: () => lifetime.signal,
+    readyNow: () => ready.now,
     index
   })
-
-  function captureIndex() {
-    const ready = currentReady,
-      project = projectNow(),
-      revision = index.revisionNow()
-    return ready && project && index.isReadyNow()
-      ? {
-          connection: ready.connection,
-          revision,
-          isCurrent: () =>
-            currentReady === ready &&
-            projectNow() === project &&
-            index.isReadyNow() &&
-            index.revisionNow() === revision
-        }
-      : null
-  }
 
   return {
     /** Sets what answers requests. Call this before a project opens. */
@@ -459,7 +377,11 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
       outsideListeners.add(listener)
       return () => void outsideListeners.delete(listener)
     },
-    captureIndex,
+    builtRevisionNow: index.builtRevisionNow,
+    connectionNow: () => ready.now,
+    indexedConnectionNow: () => (index.isReadyNow() ? ready.now : null),
+    indexOwner: () => (index.ready() ? (ready.value?.signal ?? null) : null),
+    indexRevisionNow: index.revisionNow,
     status,
     error,
     busy,
@@ -481,7 +403,7 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
     captureWorkspaceFileChanges,
     waitForIndex,
     updateFileReferences,
-    bindProject,
+    bindProject: (project: OpenedProject) => openConnection(project),
     disconnect
   }
 }

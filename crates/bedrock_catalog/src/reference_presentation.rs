@@ -17,12 +17,12 @@ pub fn humanize_cache_key(key: &str) -> String {
 }
 
 /// One-line completion detail for a uniquely defined reference.
-pub fn format_identity_detail(label: &str, path: &str) -> String {
+pub(crate) fn format_identity_detail(label: &str, path: &str) -> String {
     format!("{label} · {path}")
 }
 
 /// One-line completion detail for a shared membership value.
-pub fn format_membership_detail(key_label: &str, count: usize, unit: &str) -> String {
+pub(crate) fn format_membership_detail(key_label: &str, count: usize, unit: &str) -> String {
     format!("{key_label} · {count} {unit}")
 }
 
@@ -33,7 +33,7 @@ fn code_span(text: &str) -> String {
 
 /// A resolved target shown in a membership hover list.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReferenceMembershipTarget {
+struct ReferenceMembershipTarget {
     /// Prefer the lightning identifier; fall back to the path basename.
     pub display: String,
     pub path: String,
@@ -71,7 +71,7 @@ fn push_actions(markdown: &mut String, links: Vec<String>) {
 /// Hover card for a unique definition: kicker, value, location, actions.
 /// `target_uri` is the link target (with a position fragment for
 /// [`ReferenceOpenKind::Definition`]); empty means there is nothing to open.
-pub fn format_identity_hover(
+fn format_identity_hover(
     label: &str,
     value: &str,
     path: &str,
@@ -97,7 +97,7 @@ pub fn format_identity_hover(
 
 /// Hover card for a shared membership value (family, tag, …): kicker, value,
 /// usage count, then one linked entry per defining file.
-pub fn format_membership_hover(
+fn format_membership_hover(
     key_label: &str,
     value: &str,
     unit: &str,

@@ -1,8 +1,8 @@
 import { children, createMemo, omit } from 'solid-js'
 import { Slider, type SliderProps } from './controls/slider'
 
-export type HueSliderProps = Omit<SliderProps, 'track' | 'formatValue'>
-export type OpacitySliderProps = HueSliderProps & { color: string }
+type HueSliderProps = Omit<SliderProps, 'track' | 'formatValue'>
+type OpacitySliderProps = HueSliderProps & { color: string }
 
 const finite = (value: number | undefined, fallback: number) =>
   Number.isFinite(value) ? value! : fallback

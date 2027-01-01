@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vite-plus/test'
 import type { CiReport } from '@salplabs/ide-runtime/browser'
-import { createLocalCi, localCiResult } from './localCi'
+import { createLocalCi } from './localCi'
 
 const report = (overrides: Partial<CiReport> = {}): CiReport => ({
   version: 1,
@@ -65,17 +65,22 @@ function setup(answer: () => Promise<CiReport>, dirty = 0) {
   return { run, add, request, openFile, retire: () => (current = false) }
 }
 
-it('says what CI would do', () => {
-  expect(localCiResult(report())).toMatchObject({
+it('says what CI would do', async () => {
+  async function notice(result: CiReport) {
+    const f = setup(async () => result)
+    await f.run()
+    return f.add.mock.calls[0]![0]
+  }
+  expect(await notice(report())).toMatchObject({
     title: 'CI would pass',
     description: 'demo-v1_0_0.mcaddon',
     color: 'success'
   })
-  expect(localCiResult(failed)).toMatchObject({
+  expect(await notice(failed)).toMatchObject({
     title: 'CI would fail with 1 error',
     description: 'BP/a.json:5: Broken'
   })
-  expect(localCiResult(report({ error: 'No space', exports: [] }))).toMatchObject({
+  expect(await notice(report({ error: 'No space', exports: [] }))).toMatchObject({
     title: 'CI would fail',
     description: 'No space'
   })

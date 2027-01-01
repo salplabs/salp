@@ -36,7 +36,7 @@ import type {
   FeatureSettingScope,
   FeatureSettingType,
   FeatureSettingValue
-} from '~/shared/featurePlanning'
+} from '~/project/featurePlanning'
 
 const kinds = (settingsData as unknown as { kinds: Record<string, FeatureKindSettings> }).kinds
 
@@ -227,7 +227,7 @@ export function mergeFeatureSettings(lists: readonly FeatureSetting[][]): Featur
 }
 
 /** Why `value` cannot be the setting's value, or null when it can. */
-export function featureSettingProblem(
+function featureSettingProblem(
   definition: FeatureSettingDefinition,
   value: unknown
 ): string | null {

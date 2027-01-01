@@ -1,10 +1,3 @@
-import {
-  beginOwnershipClose,
-  finishOwnershipClose,
-  initialOwnership,
-  ownershipAcceptsWork,
-  type OwnershipState
-} from '@salplabs/task-queue'
 import type { WorldPreviewSession } from './worldPreview'
 import { HostFailure } from './protocol'
 
@@ -12,11 +5,10 @@ import { HostFailure } from './protocol'
 export function ownWorldSession(host: WorldPreviewSession): WorldPreviewSession {
   const active = new Set<Promise<unknown>>()
   let closing: Promise<void> | undefined
-  let ownership: OwnershipState = initialOwnership()
   let cancellationFailure: unknown
 
   function accept<T>(operation: () => Promise<T>): Promise<T> {
-    if (!ownershipAcceptsWork(ownership))
+    if (closing)
       return Promise.reject(
         new HostFailure({
           code: 'closed',
@@ -26,17 +18,10 @@ export function ownWorldSession(host: WorldPreviewSession): WorldPreviewSession 
         })
       )
     if (cancellationFailure) return Promise.reject(cancellationFailure)
-    let resolve!: (value: T | PromiseLike<T>) => void
-    let reject!: (reason: unknown) => void
-    const result = new Promise<T>((fulfilled, rejected) => {
-      resolve = fulfilled
-      reject = rejected
-    })
+    const { promise: result, resolve, reject } = Promise.withResolvers<T>()
     active.add(result)
-    void result.then(
-      () => active.delete(result),
-      () => active.delete(result)
-    )
+    const settled = () => active.delete(result)
+    void result.then(settled, settled)
     try {
       Promise.resolve(operation()).then(resolve, reject)
     } catch (cause) {
@@ -57,7 +42,7 @@ export function ownWorldSession(host: WorldPreviewSession): WorldPreviewSession 
     save: () => accept(() => host.save()),
     revert: () => accept(() => host.revert()),
     cancelLoadsBefore(generation) {
-      if (!ownershipAcceptsWork(ownership)) return
+      if (closing) return
       // Hosts may return an acknowledgement even though cancellation is a
       // fire-and-forget facade action. Own it and keep failures observable.
       void accept(() => Promise.resolve(host.cancelLoadsBefore(generation))).catch(cause => {
@@ -66,21 +51,16 @@ export function ownWorldSession(host: WorldPreviewSession): WorldPreviewSession 
     },
     close() {
       if (!closing) {
-        ownership = beginOwnershipClose(ownership)
         closing = (async () => {
+          await Promise.allSettled(active)
+          const failures: unknown[] = cancellationFailure ? [cancellationFailure] : []
           try {
-            await Promise.allSettled([...active])
-            const failures: unknown[] = cancellationFailure ? [cancellationFailure] : []
-            try {
-              await host.close()
-            } catch (cause) {
-              if (!failures.includes(cause)) failures.push(cause)
-            }
-            if (failures.length === 1) throw failures[0]
-            if (failures.length) throw new AggregateError(failures, 'World session cleanup failed')
-          } finally {
-            ownership = finishOwnershipClose(ownership)
+            await host.close()
+          } catch (cause) {
+            if (!failures.includes(cause)) failures.push(cause)
           }
+          if (failures.length === 1) throw failures[0]
+          if (failures.length) throw new AggregateError(failures, 'World session cleanup failed')
         })()
         void closing.catch(() => undefined)
       }

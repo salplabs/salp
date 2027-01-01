@@ -197,7 +197,7 @@ export function inferLabels({
     labels.add('lang: rust')
   if (
     paths.some(path =>
-      /(?:\.[cm]?[jt]sx?$|\.vue$|(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml)$)/.test(path)
+      /(?:\.[cm]?[jt]sx?$|(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml)$)/.test(path)
     )
   )
     labels.add('lang: javascript')

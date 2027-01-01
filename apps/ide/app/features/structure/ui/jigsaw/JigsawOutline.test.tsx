@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import type { JigsawGraph } from '@salplabs/ide-runtime/protocol'
 import type { StructureResource } from '../../structureResource'
 import { createJigsawEditor } from '../../jigsaw/createJigsawEditor'
-import { linkedFilesFixture } from '../../../../workbench/editor/linkedFilesTestFixtures'
+import { linkedFilesFixture } from '~/workbench/editor/linkedFilesTestFixtures'
 import { JigsawOutline } from './JigsawOutline'
 import { JigsawStart } from './JigsawStart'
 

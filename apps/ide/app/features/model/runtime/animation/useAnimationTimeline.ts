@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signal
 import {
   timelinePopoverKey,
   timelineTimesEqual,
+  type AnimationEventRow,
   type AnimationChannelLane,
   type AnimationTransformChannel
 } from '@salplabs/editor-model'
@@ -12,12 +13,9 @@ import type {
   TimelineSurfaceGroup,
   TimelineSurfaceMarker,
   TimelineSurfaceTrack
-} from '../../../timeline/timelineContracts'
+} from '~/features/timeline/timelineContracts'
 
-type TimelineEventRow = {
-  name: string
-  times: number[]
-}
+import { eventTracks } from './eventTracks'
 
 export type TimelinePoseDetail = {
   bone: string
@@ -40,7 +38,7 @@ export type AnimationTimelineInput = {
   keyframeTimes: number[]
   channelLanes?: AnimationChannelLane[]
   eventTimes?: number[]
-  eventRows?: TimelineEventRow[]
+  eventRows?: AnimationEventRow[]
   poseDetails?: TimelinePoseDetail[]
   selectedMarker?: TimelineTransformMarker | null
   selectedPose?: { bone: string; time: number; channel?: AnimationTransformChannel } | null
@@ -322,19 +320,9 @@ export function useAnimationTimeline(
       })),
       ...(props.eventRows ?? []).map(row => ({
         id: `event:${row.name}`,
-        label:
-          row.name === 'particle_effects'
-            ? 'Particles'
-            : row.name === 'sound_effects'
-              ? 'Sounds'
-              : 'Timeline',
+        label: eventTracks[row.name].label,
         group: 'events',
-        icon:
-          row.name === 'sound_effects'
-            ? 'i-lucide-volume-2'
-            : row.name === 'particle_effects'
-              ? 'i-lucide-sparkles'
-              : 'i-lucide-flag',
+        icon: `i-lucide-${eventTracks[row.name].icon}`,
         markers: row.times.map(time =>
           marker(
             eventKey(row.name, time),
@@ -342,12 +330,7 @@ export function useAnimationTimeline(
             {
               kind: 'event',
               selected: isSelectedEvent(row.name, time),
-              color:
-                row.name === 'sound_effects'
-                  ? 'info'
-                  : row.name === 'particle_effects'
-                    ? 'success'
-                    : 'secondary',
+              color: eventTracks[row.name].color,
               label: `${row.name} · ${time.toFixed(2)}s`
             }
           )

@@ -2,7 +2,7 @@ import { editorServices } from '../../../test/editorServices'
 import { savesText, savesWith } from '../../../test/savedFiles'
 import { describe, expect, it, vi } from 'vitest'
 import { createEffect, flush, onSettled, onCleanup } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { createDocumentResource, createReadonlyResource } from './editorResources'
 import { EditorResourceRegistry } from './editorResourceStore'
 

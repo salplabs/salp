@@ -9,7 +9,7 @@ import { classes } from './classes'
 
 const { Root, Card } = createParts(cardGrid, { root: 'div', card: 'button' })
 
-export type CardGridLayout = 'grid' | 'list'
+type CardGridLayout = 'grid' | 'list'
 
 /**
  * Where a collection's scrolling ancestor was: its offset, and the grid's own
@@ -19,7 +19,7 @@ export type CardGridLayout = 'grid' | 'list'
 export type CardGridScroll = { scrollTop: number; gridTop: number }
 
 /** A toggle on each card for pointer users, such as Pin. */
-export type CardGridAction = {
+type CardGridAction = {
   icon: string
   /** The full accessible name, such as `Pin Pig`. */
   label: string
@@ -29,7 +29,7 @@ export type CardGridAction = {
   onPress(): void
 }
 
-export type CardGridProps<T> = {
+type CardGridProps<T> = {
   items: readonly T[]
   /** A stable key per item. */
   itemKey(item: T): string

@@ -1,8 +1,8 @@
 import type { NativeUpdate, NativeUpdateProgress, UpdateChannel } from '@salplabs/protocol'
 import { createSignal } from '@solidjs/signals'
 import { formatFileSize } from '@salplabs/ui'
-import type { createTaskProgress } from '~/shared/taskProgress'
-import type { createToastQueue } from './useToast'
+import type { createTaskProgress } from './taskProgress'
+import type { createToastQueue } from './notifications/useToast'
 
 const TOAST_ID = 'native-update'
 
@@ -12,8 +12,8 @@ export type NativeUpdaterOptions = {
   checkVersion(version: string): Promise<NativeUpdate>
   download(onProgress: (progress: NativeUpdateProgress) => void): Promise<void>
   install(): Promise<void>
-  /** Saves or discards editor state; `false` keeps the app running. */
-  prepareRestart(): Promise<boolean>
+  /** A failed or skipped installation lets the editor resume recovery. */
+  prepareRestart(install: () => Promise<boolean>): Promise<boolean>
   toast: Pick<ReturnType<typeof createToastQueue>, 'add' | 'update' | 'remove'>
   tasks: Pick<ReturnType<typeof createTaskProgress>, 'start'>
 }
@@ -174,15 +174,20 @@ export function createNativeUpdater(options: NativeUpdaterOptions) {
     if (current.checking || current.phase !== 'ready' || preparingRestart) return
     preparingRestart = true
     try {
-      if (!(await options.prepareRestart())) return
+      await options.prepareRestart(() => install(version))
     } finally {
       preparingRestart = false
     }
-    if (current.checking || current.phase !== 'ready' || current.update?.version !== version) return
+  }
+
+  async function install(version: string | undefined) {
+    if (current.checking || current.phase !== 'ready' || current.update?.version !== version)
+      return false
     set({ phase: 'installing', error: null })
     options.toast.update(TOAST_ID, { actions: [{ label: 'Restart', loading: true }] })
     try {
       await options.install()
+      return true
     } catch (cause) {
       set({ phase: 'ready', error: String(cause) })
       options.toast.update(TOAST_ID, {
@@ -191,6 +196,7 @@ export function createNativeUpdater(options: NativeUpdaterOptions) {
         color: 'error',
         actions: [{ label: 'Retry', onClick: restartFromToast }]
       })
+      return false
     }
   }
 

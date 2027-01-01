@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
+import { createEditorFiles } from '~/files/editorFiles'
 import { workspaceActions, workspaceDefaults } from '../../../test/editorWorkspace'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
-import { useIdeWorkspace } from './useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { useSalpEditorWorkspace } from './useSalpEditorWorkspace'
 
 it('does not republish a pending canonical document after activation clear', async () => {
@@ -96,7 +97,7 @@ it.each([
     const props = { documents, ...workspaceDefaults(), formatOnSaveJson }
     const owner = createLifetime()
     try {
-      const workspace = owner.run(() => useSalpEditorWorkspace(props, workspaceActions()))
+      const commands = createEditorFiles(props)
       documents.open({ path: 'a.json', content: '{}', preview: false })
       const resource = documents.getResource('a.json')!
       await resource.flush()
@@ -104,7 +105,7 @@ it.each([
       if (rewritten) transaction.rewrites.add(resource)
       await resource.commit('{"a":1}', { allowInvalid: true, transaction })
       flush()
-      await workspace.commands[command]()
+      await commands[command]()
       expect(saveText).toHaveBeenCalledExactlyOnceWith(
         'a.json',
         formatOnSaveJson || rewritten ? '{\n\t"a": 1\n}\n' : '{"a":1}'
@@ -117,3 +118,24 @@ it.each([
     }
   }
 )
+
+it('keeps unsaved documents when the workspace view is replaced', async () => {
+  const documents = useIdeWorkspace()
+  const saveText = vi.fn()
+  documents.provideServices(() => editorServices({ saveText: savesText(saveText) }))
+  const props = { documents, ...workspaceDefaults() }
+  const owner = createLifetime()
+  owner.run(() => useSalpEditorWorkspace(props, workspaceActions()))
+  const { tab, active } = documents.open({ path: 'kept.txt', content: 'disk' })
+  const session = documents.tabHost.acquire(tab)
+  await active.commit('draft')
+  owner.dispose()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  try {
+    expect(documents.tabHost.get(tab.id)).toBe(session)
+    await createEditorFiles(props).saveAll()
+    expect(saveText).toHaveBeenCalledExactlyOnceWith('kept.txt', 'draft')
+  } finally {
+    await documents.disposeActivation()
+  }
+})

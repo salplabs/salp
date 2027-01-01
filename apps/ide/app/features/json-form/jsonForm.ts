@@ -9,12 +9,12 @@ import { NONE } from '@salplabs/json-source/tape'
 import type { Hover } from '@salplabs/pegea-lsp'
 import type { EditorDocument } from '@salplabs/pegea/document'
 import { writeClipboardText, type MenuItem } from '@salplabs/ui'
-import { displayKeybindParts, resolveKeybind } from '~/utils/actions'
-import { Cell } from '~/utils/cell'
+import { displayKeybindParts, resolveKeybind } from '~/shell/actions/keybinds'
+import { Cell } from '~/shared/cell'
 import type { CodeEditorInput } from '~/workbench/codeEditor/types'
 import { openCodeField, paintCode } from './formCode'
 import { FormSchemas } from './formSchemas'
-import { createJsonFormRowActionGroup } from './jsonFormCommands'
+import { rowCommands } from './jsonFormCommands'
 
 export interface JsonFormOptions extends FormOptions {
   readonly filePath?: string
@@ -25,7 +25,7 @@ export interface JsonFormOptions extends FormOptions {
 }
 
 /** What there is to say about the active row. */
-export interface FormAbout {
+interface FormAbout {
   readonly name: string
   readonly text: string
   readonly tone: FormIssueSeverity | 'help'
@@ -34,9 +34,9 @@ export interface FormAbout {
 /** The keys of row commands, as the user has set them. */
 const shortcutsOf = () =>
   new Map(
-    createJsonFormRowActionGroup({}).actions.flatMap(action => {
+    rowCommands.flatMap(action => {
       const keys = resolveKeybind(action)
-      return keys ? [[action.id.slice('jsonForm.'.length), displayKeybindParts(keys)] as const] : []
+      return keys ? [[action.command, displayKeybindParts(keys)] as const] : []
     })
   )
 
@@ -183,16 +183,18 @@ export class JsonForm implements FormHost {
 
   private aboutRow(row: number): FormAbout {
     const { form } = this
-    if (form.selectedCount > 1)
+    if (form.values.selectedCount > 1)
       return {
-        name: `${form.selectedCount} selected`,
+        name: `${form.values.selectedCount} selected`,
         text: 'What you type goes into all of them.',
         tone: 'help'
       }
     const severity = form.severityOf(row)
     if (severity) {
-      const problem = form.problemsOf(row).find(at => form.problems[at]!.severity === severity)!
-      const { help } = form.problems[problem]!
+      const problem = form
+        .problemsOf(row)
+        .find(at => form.problems[at]!.issue.severity === severity)!
+      const { help } = form.problems[problem]!.issue
       const message = form.messageOf(row, problem)
       return { name: '', text: help ? `${message} ${help}` : message, tone: severity }
     }

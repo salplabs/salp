@@ -9,7 +9,9 @@ import {
   untrack
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Badge, Icon, IconButton } from './primitives'
+import { Badge } from './badge'
+import { Icon } from './icon'
+import { IconButton } from './button'
 import { HOVER_SCOPE_CLASS, HoverActions, HoverScope, useInHoverScope } from './hover-actions'
 import { IconToggleButton } from './toggle-button'
 import { Menu, Tooltip, type MenuItem, type OverlayPlacement } from './overlays'
@@ -20,7 +22,7 @@ function actionTone(color?: SidebarActionColor) {
   return color === 'error' ? 'danger' : color === 'neutral' ? 'default' : color
 }
 
-export type SectionMenuProps = {
+type SectionMenuProps = {
   actions: readonly SidebarAction[]
   ariaLabel?: string
   size?: 'xs' | 'sm'
@@ -109,7 +111,7 @@ export function SectionMenu(props: SectionMenuProps) {
   )
 }
 
-export type SectionActionsProps = {
+type SectionActionsProps = {
   actions: readonly SidebarAction[]
   size?: 'xs' | 'sm'
   class?: JSX.ClassValue
@@ -188,7 +190,7 @@ export function SectionActions(props: SectionActionsProps) {
   )
 }
 
-export type SectionHeaderProps = {
+type SectionHeaderProps = {
   title: JSX.Element
   icon?: string
   /** Replaces the icon. Keep this slot noninteractive; use headerActions for controls. */
@@ -305,7 +307,7 @@ export function SectionHeader(props: SectionHeaderProps) {
   )
 }
 
-export type PanelSectionProps = {
+type PanelSectionProps = {
   title: string
   icon?: string
   tone?: SidebarActionColor

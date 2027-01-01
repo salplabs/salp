@@ -1,7 +1,7 @@
 import { Session } from 'node:inspector'
 import { writeFileSync } from 'node:fs'
 import { it } from 'vite-plus/test'
-import { Model } from '../lib/Model'
+import { Model } from '../src/model'
 
 class PreviewModel extends Model {
   async loadTexture() {

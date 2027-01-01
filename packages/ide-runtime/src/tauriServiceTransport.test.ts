@@ -30,3 +30,13 @@ it('uses raw desktop frames for vanilla imports and zero-copy views for file res
     throw new Error('Expected vanilla file')
   expect(response.response.bytes.buffer).toBe(reply.buffer)
 })
+
+it('drops a cancelled query before dispatch through the negotiated desktop client', async () => {
+  const { tauriServiceRequest } = await import('./tauriServiceTransport')
+  const signal = AbortSignal.abort()
+  invoke.mockClear()
+  await expect(
+    tauriServiceRequest({ domain: 'project', request: { type: 'version' } }, signal)
+  ).rejects.toBe(signal.reason)
+  expect(invoke).not.toHaveBeenCalled()
+})

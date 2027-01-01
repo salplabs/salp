@@ -1,8 +1,8 @@
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { WorkspaceController } from '@salplabs/ide-core/workspace'
-import { whenSettled } from '~/runtime/settled'
-import { createModelEditTab } from '~/features/model/modelContracts'
+import { whenSettled } from '~/shared/settled'
+import { createModelEditTab } from './modelContracts'
 import { describe, expect, it } from 'vitest'
 import {
   graphKeyframes,
@@ -12,7 +12,7 @@ import {
   serializeAnimationDocument,
   parseGeometryDocument
 } from '@salplabs/editor-model'
-import { animationEditorDataPath } from '~/utils/studioFiles'
+import { animationEditorDataPath } from '~/workbench/editor/studioFiles'
 import { readAnimationEditorData } from './animationEditorData'
 import { createModelEditSetup } from './modelSessions'
 import type { ModelResource } from './modelEditorResource'

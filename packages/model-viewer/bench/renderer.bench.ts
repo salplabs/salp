@@ -17,9 +17,9 @@
  * Run with `pnpm -C packages/model-viewer bench`.
  */
 import { describe, test } from 'vite-plus/test'
-import { Box3, Raycaster, Vector3 } from '../lib/scene/math'
-import { compileBedrockGeometry } from '../lib/core'
-import { Model } from '../lib/Model'
+import { Box3, Raycaster, Vector3 } from '@salplabs/scene'
+import { compileBedrockGeometry } from '../src/core'
+import { Model } from '../src/model'
 import { clipFixtures, RIG_SIZES, rigFixture, type RigFixture } from './fixtures'
 
 /** A model whose texture is in memory, so no loader or DOM is involved. */

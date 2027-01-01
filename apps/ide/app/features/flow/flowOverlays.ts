@@ -1,7 +1,7 @@
 import type { GraphView } from '@salplabs/catena'
 import { leftPin, NONE, ROW } from '@salplabs/catena/graph'
 import type { FlowDocument, RowValue } from '@salplabs/editor-flow'
-import { Cell } from '~/utils/cell'
+import { Cell } from '~/shared/cell'
 import { markRow, rowOf, type RowMark } from './flowMarks'
 import type { PaletteSection } from './flowPalette'
 

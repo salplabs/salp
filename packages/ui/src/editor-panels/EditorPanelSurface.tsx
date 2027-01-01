@@ -1,5 +1,5 @@
 import { children, Show, untrack } from 'solid-js'
-import { Badge } from '../primitives'
+import { Badge } from '../badge'
 import { ToolbarButton } from '../toolbar'
 import { SectionHeader } from '../section'
 import { HOVER_SCOPE_CLASS, HoverActions, HoverScope } from '../hover-actions'

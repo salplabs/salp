@@ -1,10 +1,10 @@
-import type { CodeEditorInput } from '../../../workbench/codeEditor/types'
+import type { CodeEditorInput } from '~/workbench/codeEditor/types'
 import type { ModelPreviewSelection } from '../types'
 import type { ModelEditPanelProps, ModelEditPanelCallbacks } from '../runtime/useModelEditPanel'
 import type { ModelResource } from '../modelEditorResource'
-import type { EditorPaneHandle } from '../../../workbench/editor/editorRegistry'
-import type { EditorPanelLayoutModel } from '../../../workbench/panels/createEditorPanelLayout'
-import type { EditorPanelMemory } from '../../../workbench/panels/editorPanelLayoutCache'
+import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import type { EditorPanelLayoutModel } from '~/workbench/editorPanels/createEditorPanelLayout'
+import type { EditorPanelMemory } from '~/workbench/editorPanels/editorPanelLayoutCache'
 
 export type ModelPaneCallbacks = ModelEditPanelCallbacks & {
   onSelectionChange?(selection: ModelPreviewSelection | null): void

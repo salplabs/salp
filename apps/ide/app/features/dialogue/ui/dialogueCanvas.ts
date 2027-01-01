@@ -1,8 +1,8 @@
 import { GraphView, neighbour } from '@salplabs/catena'
 import { NONE, SELECTED } from '@salplabs/catena/graph'
 import { readGraphTheme, watchGraphTheme } from '@salplabs/ui/graph-theme'
-import { prepareGraphs } from '~/utils/graphPreparation'
-import { watchGpuPreference } from '~/utils/idePreferences'
+import { prepareGraphs } from '~/features/shared/graphPreparation'
+import { watchGpuPreference } from '~/settings/idePreferences'
 import type { DialogueSource, SceneChange } from '../runtime/dialogueSource'
 import { DialogueGraph } from './dialogueGraph'
 

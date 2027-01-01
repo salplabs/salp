@@ -1,6 +1,6 @@
 import { readStructuredToolOutput, readableToolText, readToolImages } from './toolResults'
 
-import { availableTools, type AgentProjectCapabilities } from './capabilities'
+import { availableTools } from './capabilities'
 import { AppServerRpc, object, string, type Json } from './rpc'
 import { providerEnvironment, spawnProvider } from './process'
 import { resolveAgentCwd } from './sandbox'
@@ -23,21 +23,16 @@ import type {
   AgentProviderStatus,
   AgentTurnRequest
 } from './protocol'
-import type { PermissionBroker } from './permissions'
-import { withToolResults, type ToolSession } from './runners'
+import { withToolResults, type ToolSession, type ProviderRuntime } from './toolSession'
 import { sessionKey, type createWarmSessions } from './warmSessions'
 
-export type CodexRuntime = {
+export type CodexRuntime = ProviderRuntime & {
   binary: string
-  permissions: PermissionBroker
-  steering?: import('./steering').SteeringBroker
   requestInput?: (
     questions: import('./protocol').AgentQuestion[],
     emit: (event: AgentEvent) => void,
     signal: AbortSignal
   ) => Promise<Record<string, { answers: string[] }>>
-  mcpOrigin?: string | null
-  openToolSession?: (capabilities?: AgentProjectCapabilities, desk?: boolean) => ToolSession
   /** App-servers kept between turns; without it each turn has its own. */
   warm?: { codex: WarmCodex }
 }
@@ -54,7 +49,7 @@ export type CodexSession = {
   refusesPatches: boolean
   close: () => void
 }
-export type WarmCodex = ReturnType<typeof createWarmSessions<CodexSession>>
+type WarmCodex = ReturnType<typeof createWarmSessions<CodexSession>>
 
 async function connectCodex(
   binary: string,

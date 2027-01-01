@@ -1,7 +1,6 @@
 import { createMemo, For } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import {
-  createTriggerMenuController,
   textFieldAdapter,
   TriggerMenu,
   TriggerMenuContent,
@@ -15,11 +14,8 @@ import {
 import { usePopupContainer } from './overlays/placement'
 import { controlStyles as c } from './controls.styles'
 
-export type TextTriggerItem = { value: string; label: string }
-export type TextTriggerMenuController = TriggerMenuController
-/** Opens the suggestions at the caret, or reads the current match, from anywhere. */
-export const createTextTriggerMenuController = createTriggerMenuController
-export type TextTriggerMenuProps = {
+type TextTriggerItem = { value: string; label: string }
+type TextTriggerMenuProps = {
   /** The textarea or input the suggestions belong to; keys stay in it while they show. */
   field: HTMLTextAreaElement | HTMLInputElement | undefined
   /** The text that opens the suggestions, like `@`. */
@@ -41,7 +37,7 @@ export type TextTriggerMenuProps = {
   emptyLabel?: string
   /** Show nothing instead of `emptyLabel`, for a trigger that is also ordinary text. */
   hideEmpty?: boolean
-  controller?: TextTriggerMenuController
+  controller?: TriggerMenuController
 }
 
 /**

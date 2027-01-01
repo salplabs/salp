@@ -3,8 +3,8 @@ import {
   createRuntimeLocalActionGroups,
   markGroupsRequiresEditorFocus
 } from '~/workbench/editor/localActionSources'
-import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
-import type { PreviewCameraView } from '~/shared/preview/previewContracts'
+import { editorPanelsOf } from '~/workbench/editorPanels/editorPanelLayoutCache'
+import type { PreviewCameraView } from '~/workbench/preview/previewContracts'
 import { createParticleEditorActions, type ParticleEditorActionState } from './particleActions'
 import { isParticleView } from './particleViews'
 

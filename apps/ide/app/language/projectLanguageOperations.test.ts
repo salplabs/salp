@@ -6,14 +6,13 @@ import { expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { TextEdit } from 'vscode-languageserver-protocol'
-import type { WorkspaceFiles } from '~/workbench/lsp/workspaceEdits'
+import type { WorkspaceFiles } from './client/workspaceEdits'
 import { closeEditors, connectProject, uriOf } from '../../test/codeEditor'
-import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import { createDocumentServices } from '../../test/documentServices'
 import { trackLifetimes } from '../../test/lifetimes'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createProjectLifetime } from '~/utils/projectOperation'
-import { createIdeDocuments } from '../files/useIdeDocuments'
+import { createProjectLifetime } from '~/project/projectOperation'
+import { createIdeDocuments } from '../../test/workspace'
 import { createProjectLanguageOperations } from './projectLanguageOperations'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
@@ -61,7 +60,6 @@ async function afterRename() {
   const saveText = vi.fn(async (_path: string, _source: string) => true)
   try {
     const host = documents.tabHost
-    host.configureRegistry(createEditorDefinitionRegistry())
     documents.resources.bindServices(editorServices({ saveText: savesText(saveText) }))
     const paths = ['en_US.lang', 'de_DE.lang'] as const
     for (const path of paths) {
@@ -162,7 +160,7 @@ it('asks before quitting with a closed draft, then releases it on project switch
         editor: () => null
       })
     )
-    const quitting = closing.confirmLeave('Quit Salp IDE', 'Save?')
+    const quitting = closing.confirmLeave('Quit Salp IDE', 'Save?', async () => true)
     expect(closing.questionNow()?.title).toBe('Quit Salp IDE')
     void closing.answer('cancel')
     expect(await quitting).toBe(false)

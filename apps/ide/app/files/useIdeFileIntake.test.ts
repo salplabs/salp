@@ -1,8 +1,9 @@
+import { editorCatalog } from '../../test/editors'
 import { editorServices } from '../../test/editorServices'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { savesText } from '../../test/savedFiles'
 // @vitest-environment jsdom
-import { createProjectLifetime } from '~/utils/projectOperation'
+import { createProjectLifetime } from '~/project/projectOperation'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { flushPromises, mountOwner } from '../../test/owner'
@@ -10,25 +11,21 @@ import { flushPromises, mountOwner } from '../../test/owner'
 import { flush } from 'solid-js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { classifyBedrockFile } from '@salplabs/ide-runtime/browser'
-import { createOpenedFileStore, type OpenedFile } from '~/utils/openedFiles'
-import { filesFromDrop } from '~/utils/browserOpenedFiles'
-import { listenFileLaunch, pickOpenedFiles } from '~/utils/fileLaunch'
-import { createIdeDocuments } from './useIdeDocuments'
-import {
-  createEditorDefinitionRegistry,
-  workbenchSessionDefinitions
-} from '../../test/editorRegistry'
+import { createOpenedFileStore, type OpenedFile } from './openedFiles'
+import { filesFromDrop } from './browserOpenedFiles'
+import { listenFileLaunch, pickOpenedFiles } from './fileLaunch'
+import { createIdeDocuments } from '../../test/workspace'
 import { useIdeFileIntake } from './useIdeFileIntake'
 
 vi.mock('@salplabs/ide-runtime/browser', async original => ({
   ...(await original<typeof import('@salplabs/ide-runtime/browser')>()),
   classifyBedrockFile: vi.fn()
 }))
-vi.mock('~/utils/fileLaunch', () => ({
+vi.mock('./fileLaunch', () => ({
   listenFileLaunch: vi.fn(async () => vi.fn()),
   pickOpenedFiles: vi.fn(async () => [])
 }))
-vi.mock('~/utils/browserOpenedFiles', () => ({ filesFromDrop: vi.fn(async () => []) }))
+vi.mock('./browserOpenedFiles', () => ({ filesFromDrop: vi.fn(async () => []) }))
 
 const cleanup: (() => Promise<void>)[] = []
 beforeEach(() => {
@@ -63,21 +60,24 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
   } as unknown as OpenedProject
   const project = createTestProjectWorkspace(hasProject ? opened : null)
   if (hasProject) documents.startProject(opened)
-  const files = createOpenedFileStore()
+  const files = createOpenedFileStore(editorCatalog().tabs)
+  const imported = vi.fn()
   const workspace = {
     ...project,
-    importArchive: vi.fn<(name: string, bytes: Uint8Array) => Promise<typeof opened | null>>(
-      async () => null
-    )
+    importArchive: vi.fn<
+      (name: string, read: () => Promise<Uint8Array | null>) => Promise<typeof opened | null>
+    >(async (name, read) => {
+      const bytes = await read()
+      if (bytes) imported(name, bytes)
+      return null
+    })
   }
-  const open = vi.fn(async (_path: string) => {})
+  const open = vi.fn(async (path: string) => {
+    if (files.isLoose(path)) documents.open({ path, content: 'text', preview: false })
+  })
   const changed = vi.fn(async () => {})
   const refresh = vi.fn(async () => {})
   const add = vi.fn()
-  const withDirtyGuard = vi.fn(async (action: () => Promise<void>) => {
-    await action()
-    return true
-  })
   const packRoots = vi.fn(() => ({ behaviorPack: 'packs/behavior', resourcePack: 'RP' }))
   let intake!: ReturnType<typeof useIdeFileIntake>
   const wrapper = mountOwner(() => {
@@ -91,7 +91,6 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
       open,
       captureFileChangeNotifications: () => changed,
       refresh,
-      withDirtyGuard,
       toast: { add }
     })
   })
@@ -111,7 +110,7 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
     fs,
     storage,
     add,
-    withDirtyGuard,
+    imported,
     opened,
     wrapper
   }
@@ -144,6 +143,14 @@ it('releases native grants after intake unless a tab still needs them', async ()
   f.files.retainShown(new Set([path]))
   f.files.retainShown(new Set())
   expect(original.release).toHaveBeenCalledOnce()
+})
+
+it('forgets a picked browser file that could not be opened', async () => {
+  const f = setup()
+  f.open.mockImplementation(async () => {})
+  vi.mocked(pickOpenedFiles).mockResolvedValueOnce([file('failed.txt')])
+  await f.intake.pick()
+  expect(f.files.list()).toEqual([])
 })
 
 it('releases picks abandoned while waiting for the workspace', async () => {
@@ -278,22 +285,19 @@ it.each(['brproject', 'mcpack', 'mcaddon', 'mctemplate', 'mcworld', 'zip'])(
     const f = setup()
     const input = file(`example.${extension}`, 'archive')
     await f.intake.accept([input], 'RP/textures')
-    expect(f.withDirtyGuard).toHaveBeenCalledOnce()
-    expect(f.workspace.importArchive).toHaveBeenCalledWith(
-      input.name,
-      new TextEncoder().encode('archive')
-    )
+    expect(f.workspace.importArchive).toHaveBeenCalledOnce()
+    expect(f.imported).toHaveBeenCalledWith(input.name, new TextEncoder().encode('archive'))
     expect(f.fs.writeBytes).not.toHaveBeenCalled()
   }
 )
 
 it('honors a cancelled unsaved-changes decision', async () => {
   const f = setup()
-  f.withDirtyGuard.mockImplementationOnce(async () => false)
+  f.workspace.importArchive.mockResolvedValueOnce(null)
   const input = file('example.mcaddon')
   await f.intake.accept([input])
   expect(input.read).not.toHaveBeenCalled()
-  expect(f.workspace.importArchive).not.toHaveBeenCalled()
+  expect(f.imported).not.toHaveBeenCalled()
 })
 
 it('does not write into a later project or after unmount while a file read is pending', async () => {
@@ -362,6 +366,7 @@ it('opens an external file standalone while a project is active', async () => {
 
 it('opens the imported copy when no tab is left to adopt', async () => {
   const f = setup()
+  f.open.mockImplementation(async () => {})
   const input = file('external.json')
   await f.intake.accept([input])
   const opened = f.open.mock.calls[0]![0]
@@ -391,7 +396,6 @@ it('keeps the adopted tab session and its unsaved edits, then saves into the pro
       })
     })
   )
-  f.documents.tabHost.configureRegistry(createEditorDefinitionRegistry(workbenchSessionDefinitions))
   const { tab } = f.documents.open({ path: opened, content: '{"value":1}', preview: false })
   const session = f.documents.tabHost.acquire(tab)
   const resource = f.documents.getResource(opened)!
@@ -485,10 +489,7 @@ it.each(['brproject', 'mcpack', 'mcaddon', 'mctemplate', 'mcworld', 'zip'])(
     await flushPromises()
     picker.resolve([input])
     await picking
-    expect(f.workspace.importArchive).toHaveBeenCalledWith(
-      input.name,
-      new TextEncoder().encode('archive')
-    )
+    expect(f.imported).toHaveBeenCalledWith(input.name, new TextEncoder().encode('archive'))
     expect(f.open).not.toHaveBeenCalled()
   }
 )
@@ -508,10 +509,7 @@ it.each(['pick', 'pickImport'] as const)(
     ready.resolve(undefined)
     picker.resolve([input])
     await picking
-    expect(f.workspace.importArchive).toHaveBeenCalledWith(
-      input.name,
-      new TextEncoder().encode('archive')
-    )
+    expect(f.imported).toHaveBeenCalledWith(input.name, new TextEncoder().encode('archive'))
   }
 )
 

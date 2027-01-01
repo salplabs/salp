@@ -18,6 +18,7 @@ import {
   type Vec3
 } from '@salplabs/editor-model'
 import type { GeometryChange } from '@salplabs/model-viewer/editor'
+import type { Gestures } from './session/gestures'
 import type { SelectedCube } from './useModelSelectionState'
 
 export type ModelElementCommandContext = {
@@ -26,19 +27,21 @@ export type ModelElementCommandContext = {
   currentLocator: Accessor<EditableLocator | null>
   /** Every selected cube (primary first); multi-cube edits apply to all of them. */
   selectedCubes: Accessor<SelectedCube[]>
-  setSelectedBoneName: Setter<string | null>
   selectedLocatorName: Accessor<string | null>
-  setSelectedLocatorName: Setter<string | null>
+  applyOutlinerSelection: (ref: { kind: 'locator'; bone: string; name: string }) => void
   /** Whether resizing a cube resizes the face mappings that fitted it. */
   keepUvFitted?: () => boolean
   lockedElements: Accessor<Record<string, boolean>>
   setLockedElements: Setter<Record<string, boolean>>
   animationDocument: Accessor<AnimationDocument | null>
   setAnimateStatus: Setter<string | null>
-  mutate: (action: () => void, label?: string, patch?: () => GeometryChange | null) => void
+  mutate: Gestures['mutate']
   isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
   emitState: () => void
-  applyAnimationDocument: (next: AnimationDocument) => void
+  applyAnimationDocument: (
+    next: AnimationDocument,
+    commit: (next: AnimationDocument) => void
+  ) => void
   renameOutlinerKeys: (from: string, to: string) => void
   locatorPatch: () => GeometryChange | null
   cubePatch: () => GeometryChange | null
@@ -63,9 +66,8 @@ export function useModelElementCommands(context: ModelElementCommandContext) {
     currentBone,
     currentLocator,
     selectedCubes,
-    setSelectedBoneName,
     selectedLocatorName,
-    setSelectedLocatorName,
+    applyOutlinerSelection,
     lockedElements,
     setLockedElements,
     animationDocument,
@@ -80,9 +82,7 @@ export function useModelElementCommands(context: ModelElementCommandContext) {
     bonePatch
   } = context
 
-  function renameLocator(value: string) {
-    const bone = currentBone()
-    const current = selectedLocatorName()
+  function renameLocator(value: string, bone = currentBone(), current = selectedLocatorName()) {
     if (!bone || !current || !value || value === current || bone.locators?.[value]) return
     if (isElementLocked(bone.name, null, current)) return
     mutate(() => {
@@ -91,19 +91,23 @@ export function useModelElementCommands(context: ModelElementCommandContext) {
       promoteBoneField(bone, 'locators')
       locators[value] = locators[current]
       Reflect.deleteProperty(locators, current)
-      setSelectedLocatorName(value)
+      applyOutlinerSelection({ kind: 'locator', bone: bone.name, name: value })
     })
   }
 
+  function locatorLocked() {
+    const name = selectedLocatorName()
+    const bone = currentBone()
+    return bone && name && isElementLocked(bone.name, null, name)
+  }
+
+  function boneLocked() {
+    const bone = currentBone()
+    return bone && isElementLocked(bone.name)
+  }
+
   function updateLocatorVector(field: 'offset' | 'rotation', axis: number, value: string) {
-    const selectedLocatorNameValue1 = selectedLocatorName()
-    const currentBoneValue1 = currentBone()
-    if (
-      currentBoneValue1 &&
-      selectedLocatorNameValue1 &&
-      isElementLocked(currentBoneValue1.name, null, selectedLocatorNameValue1)
-    )
-      return
+    if (locatorLocked()) return
     mutate(
       () => {
         const locator = currentLocator()
@@ -120,14 +124,7 @@ export function useModelElementCommands(context: ModelElementCommandContext) {
   }
 
   function updateLocatorFlag(value: boolean) {
-    const selectedLocatorNameValue2 = selectedLocatorName()
-    const currentBoneValue2 = currentBone()
-    if (
-      currentBoneValue2 &&
-      selectedLocatorNameValue2 &&
-      isElementLocked(currentBoneValue2.name, null, selectedLocatorNameValue2)
-    )
-      return
+    if (locatorLocked()) return
     mutate(
       () => {
         const locator = currentLocator()
@@ -221,8 +218,7 @@ export function useModelElementCommands(context: ModelElementCommandContext) {
   }
 
   function updateBoneVector(field: 'pivot' | 'rotation', axis: number, value: string) {
-    const currentBoneValue3 = currentBone()
-    if (currentBoneValue3 && isElementLocked(currentBoneValue3.name)) return
+    if (boneLocked()) return
     mutate(
       () => {
         const bone = currentBone()
@@ -236,8 +232,7 @@ export function useModelElementCommands(context: ModelElementCommandContext) {
   }
 
   function updateBoneInflate(value: string) {
-    const currentBoneValue4 = currentBone()
-    if (currentBoneValue4 && isElementLocked(currentBoneValue4.name)) return
+    if (boneLocked()) return
     mutate(() => {
       const bone = currentBone()
       if (!bone) return
@@ -247,8 +242,7 @@ export function useModelElementCommands(context: ModelElementCommandContext) {
   }
 
   function updateBoneMirror(value: boolean) {
-    const currentBoneValue5 = currentBone()
-    if (currentBoneValue5 && isElementLocked(currentBoneValue5.name)) return
+    if (boneLocked()) return
     mutate(() => {
       const bone = currentBone()
       if (!bone) return
@@ -270,8 +264,7 @@ export function useModelElementCommands(context: ModelElementCommandContext) {
     }, 'Edit bone binding')
   }
 
-  function renameBone(value: string) {
-    const bone = currentBone()
+  function renameBone(value: string, bone = currentBone()) {
     const geometry = activeGeometry()
     if (
       !bone ||
@@ -283,40 +276,36 @@ export function useModelElementCommands(context: ModelElementCommandContext) {
       return
     const previous = bone.name
     if (isElementLocked(previous)) return
-    const animationDocumentValue6 = animationDocument()
-    if (
-      animationDocumentValue6 &&
-      animationBoneRenameCollides(animationDocumentValue6, previous, value)
-    ) {
+    const animation = animationDocument()
+    if (animation && animationBoneRenameCollides(animation, previous, value)) {
       setAnimateStatus(
         `Cannot rename "${previous}" to "${value}": an animation channel with the destination name already exists.`
       )
       emitState()
       return
     }
-    mutate(
-      () => {
-        promoteBoneField(bone, 'name')
-        const animationDocumentValue7 = animationDocument()
-        if (animationDocumentValue7) {
-          applyAnimationDocument(
-            renameBoneInAnimationDocument(animationDocumentValue7, previous, value)
-          )
-        }
-        bone.name = value
-        for (const entry of geometry.bones) {
-          if (entry.parent === previous) {
-            promoteBoneField(entry, 'parent')
-            entry.parent = value
+    const rename = (next?: AnimationDocument) => {
+      mutate(
+        () => {
+          promoteBoneField(bone, 'name')
+          bone.name = value
+          for (const entry of geometry.bones) {
+            if (entry.parent === previous) {
+              promoteBoneField(entry, 'parent')
+              entry.parent = value
+            }
           }
-        }
-        setLockedElements(renameElementLockKeys(lockedElements(), previous, value))
-        setSelectedBoneName(value)
-        renameOutlinerKeys(previous, value)
-      },
-      'Rename bone',
-      () => ({ kind: 'bone-hierarchy', bone: value })
-    )
+          setLockedElements(renameElementLockKeys(lockedElements(), previous, value))
+          renameOutlinerKeys(previous, value)
+        },
+        'Rename bone',
+        () => ({ kind: 'bone-hierarchy', bone: value }),
+        next
+      )
+    }
+    if (animation)
+      applyAnimationDocument(renameBoneInAnimationDocument(animation, previous, value), rename)
+    else rename()
   }
 
   function updateVisibleBounds(

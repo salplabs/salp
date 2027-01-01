@@ -3,43 +3,32 @@ import { CODE, COLOR, GROUP, LIST, TOGGLE } from '../control'
 import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import type { FormView } from './formView'
 
-export type FormCommand =
-  | 'nextRow'
-  | 'previousRow'
-  | 'firstRow'
-  | 'lastRow'
-  | 'expand'
-  | 'collapse'
-  | 'edit'
-  | 'add'
-  | 'goToDefinition'
-  | 'rename'
-  | 'selectAlike'
-  | 'moveDown'
-  | 'moveUp'
-  | 'duplicate'
-  | 'toggleComment'
-  | 'delete'
-  | 'deleteBackward'
+export const FORM_COMMANDS = [
+  ['nextRow', { key: 'ArrowDown' }],
+  ['previousRow', { key: 'ArrowUp' }],
+  ['firstRow', { key: 'Home' }],
+  ['lastRow', { key: 'End' }],
+  ['expand', { key: 'ArrowRight' }],
+  ['collapse', { key: 'ArrowLeft' }],
+  ['edit', { key: 'Enter' }],
+  ['add', { key: 'Enter', primary: true }],
+  ['goToDefinition', { key: 'F12' }],
+  ['rename', { key: 'F2' }],
+  ['selectAlike', { key: 'l', primary: true }],
+  ['moveDown', { key: 'ArrowDown', alt: true }],
+  ['moveUp', { key: 'ArrowUp', alt: true }],
+  ['toggleComment', { key: '/', primary: true }],
+  ['duplicate', { key: 'd', primary: true }],
+  ['delete', { key: 'Delete' }],
+  ['deleteBackward', { key: 'Backspace' }]
+] as const
 
-const KEYS: Readonly<Record<string, FormCommand>> = {
-  ArrowDown: 'nextRow',
-  ArrowUp: 'previousRow',
-  Home: 'firstRow',
-  End: 'lastRow',
-  ArrowRight: 'expand',
-  ArrowLeft: 'collapse',
-  Enter: 'edit',
-  F12: 'goToDefinition',
-  F2: 'rename',
-  Delete: 'delete',
-  Backspace: 'deleteBackward',
-  'Alt+ArrowDown': 'moveDown',
-  'Alt+ArrowUp': 'moveUp',
-  'Mod+Enter': 'add',
-  'Mod+/': 'toggleComment',
-  'Mod+d': 'duplicate',
-  'Mod+l': 'selectAlike'
+export type FormCommand = (typeof FORM_COMMANDS)[number][0]
+
+const KEYS: Record<string, FormCommand> = {}
+for (const [command, bind] of FORM_COMMANDS) {
+  const modifier = 'primary' in bind ? 'Mod+' : 'alt' in bind ? 'Alt+' : ''
+  KEYS[modifier + bind.key] = command
 }
 
 /** The usual keys, for forms that nobody has given others. */
@@ -84,7 +73,7 @@ export function canRun({ form, host }: FormView, command: FormCommand): boolean 
 }
 
 /** The group that something new goes to: the row itself if it is open, or what it is in. */
-export function addOwner(row: number, form: FormView['form']): number {
+function addOwner(row: number, form: FormView['form']): number {
   if (row === NONE) return form.root
   return form.hasMembers(row) && !form.isPaged ? form.rows.entry[row]! : form.ownerOf(row)
 }
@@ -170,7 +159,7 @@ export function use(view: FormView, row: number, part = 0, isSwatch = false): vo
   if (rows.kind[row] === PROBLEM) {
     const problem = rows.detail[row]!
     const [fix] = form.fixesOf(problem)
-    if (fix) form.fix(problem, fix)
+    if (fix) form.fix(form.problems[problem]!, fix)
     return
   }
   const control = form.control(row)
@@ -194,7 +183,7 @@ export function toggle({ form }: FormView, row: number): void {
   form.commit(row, now !== true)
 }
 
-export interface FormMenuItem {
+interface FormMenuItem {
   readonly id: string
   readonly label: string
   readonly icon: string
@@ -230,7 +219,7 @@ export function menuOf(view: FormView): FormMenuItem[][] {
       : []
   // The menu can stay open while somebody else edits the file.
   const place = form.placeAt(active)
-  const here = () => form.entryOf(place.handle)
+  const here = () => form.values.entryOf(place.handle)
   const comment = form.commentIndex(active)
   const editComment =
     comment === NONE || !form.isEditable(active)
@@ -246,11 +235,12 @@ export function menuOf(view: FormView): FormMenuItem[][] {
   const entry = rows.entry[active]!
   const fixes = form.problemsOf(active).flatMap(problem => {
     const part = form.partOf(active, problem)
+    const offered = form.problems[problem]!
     return form
       .fixesOf(problem)
-      .map(({ title }, index) =>
-        item(`fix-${problem}-${index}`, part + title.replaceAll('`', ''), 'wand-sparkles', () =>
-          form.fixPart(form.rowAt(place), part, title)
+      .map((fix, index) =>
+        item(`fix-${problem}-${index}`, part + fix.title.replaceAll('`', ''), 'wand-sparkles', () =>
+          form.fix(offered, fix)
         )
       )
   })

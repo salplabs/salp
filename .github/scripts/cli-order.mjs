@@ -26,8 +26,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isMain, run } from './commands.mjs'
 
-export const LINKER = fileURLToPath(import.meta.url)
-export const ORDER = join(dirname(LINKER), 'cli-order.txt')
+const LINKER = fileURLToPath(import.meta.url)
+const ORDER = join(dirname(LINKER), 'cli-order.txt')
 const PROBE = join(dirname(LINKER), 'cli-order-probe.c')
 /** Set while recording: the linker looks for the order instead of reading it. */
 const RECORD = 'SALP_CLI_ORDER_RECORD'
@@ -210,7 +210,7 @@ async function record(output, linked, relink) {
 const FILES = 60
 
 /** A small project; a broken one also takes the paths that report errors. */
-export function writeProject(root, broken) {
+function writeProject(root, broken) {
   const write = (path, value) => {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     writeFileSync(
@@ -265,7 +265,7 @@ export function writeProject(root, broken) {
 }
 
 /** An editor's session with `salp lsp`: open, type, complete, look around. */
-export async function exercise(binary, root, env = {}) {
+async function exercise(binary, root, env = {}) {
   const child = spawn(binary, ['lsp'], {
     cwd: root,
     // Its own home, so a session leaves nothing in the user's.

@@ -103,7 +103,7 @@ impl UnbuiltFiles {
             if keys.is_none() && kind == "ui" {
                 return true;
             }
-            crate::project_index::compiled_lightning(&catalog, kind).is_some_and(|rules| {
+            crate::file_facts::compiled_lightning(&catalog, kind).is_some_and(|rules| {
                 keys.is_none_or(|keys| keys.iter().any(|key| rules.collects(key)))
             })
         })

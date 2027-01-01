@@ -24,7 +24,7 @@ describe('editorLanguage path helpers', () => {
 
 it('discovers and colors an offline language without changing server routing', async () => {
   const { editorLanguages, setEditorLanguages, followEditorLanguages } =
-    await import('../../extensions/languages')
+    await import('~/extensions/languages')
   const { codeLanguage } = await import('./languages')
   const shader = {
     id: 'shader',

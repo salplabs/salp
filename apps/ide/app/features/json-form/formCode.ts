@@ -9,7 +9,7 @@ import type { EditorLanguage } from '~/workbench/codeEditor/editorLanguage'
 import { coloredCode } from '~/workbench/codeEditor/languages'
 
 /** What a text is written in. An empty one is taken for what its setting is usually written in. */
-export function codeLanguageOf(schema: FormSchema | null, text: string): EditorLanguage {
+function codeLanguageOf(schema: FormSchema | null, text: string): EditorLanguage {
   const rules = schema?.embeddedLanguages ?? []
   const rule = matchingEmbeddedLanguage(rules, text) ?? (text.trim() ? undefined : rules[0])
   return rule?.language === 'molang' || rule?.language === 'mcfunction'
@@ -20,7 +20,7 @@ export function codeLanguageOf(schema: FormSchema | null, text: string): EditorL
 export const paintCode = (text: string, schema: FormSchema): Node =>
   coloredCode(text, codeLanguageOf(schema, text))
 
-export interface CodeFieldOptions {
+interface CodeFieldOptions {
   readonly form: FormDocument
   readonly row: number
   readonly filePath: string

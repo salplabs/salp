@@ -4,7 +4,7 @@ import { vi } from 'vitest'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
 import type { CodeEditorInput, CodeEditorOptions } from '~/workbench/codeEditor/types'
-import { IdeLanguageClient, type LanguageClientOptions } from '~/workbench/lsp/ideLanguageClient'
+import { IdeLanguageClient, type LanguageClientOptions } from '~/language/client/ideLanguageClient'
 
 const cleanups: (() => void)[] = []
 

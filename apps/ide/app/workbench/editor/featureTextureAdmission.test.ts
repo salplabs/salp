@@ -1,17 +1,18 @@
+import { editorCatalog } from '../../../test/editors'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { createEffect, createMemo, createRoot, setContext } from '@solidjs/signals'
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '../../../test/workspace'
 import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { textureFileOpeners } from '~/features/texture/textureFileOpener'
 import { openingEditor, replaceEditors } from '../../../test/editors'
-import { FeatureTabProjectKey, useFeatureTabProject } from './featureTabProject'
-import { TabGroupsKey } from './tabGroups'
-import { useFeatureTabNavigation } from './useFeatureTabNavigation'
+import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/tabs/featureTabProject'
+import { TabGroupsKey } from '~/workbench/tabs/tabGroups'
+import { useFeatureTabNavigation } from '~/workbench/tabs/useFeatureTabNavigation'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   bedrockFileType: () => null,
   resolveBedrockFileType: async () => null
 }))
@@ -110,6 +111,7 @@ it.each([
         createMemo(() => documents.tabGroups)
       )
       navigation = useFeatureTabNavigation({
+        descriptions: editorCatalog().tabs,
         tabs: () => documents.tabs(),
         tabsNow: () => documents.groupStore.listTabs(),
         groupId: () => paneId,

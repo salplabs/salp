@@ -1,14 +1,13 @@
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
-import { extractPalette, flipbookIntervalMs } from '@salplabs/editor-texture'
+import { flipbookIntervalMs } from '@salplabs/editor-texture'
 import {
   DEFAULT_TOOL_SETTINGS,
   changeBounds,
-  getCel,
-  packHex,
   packRgba,
   Selection,
   SpriteViews,
   ToolSession,
+  textureTools,
   type PackedColor,
   type Sprite,
   type SpriteChange,
@@ -22,15 +21,14 @@ import {
   type ToolSettings
 } from '@salplabs/editor-texture/sprite'
 import type { PixelRect, TgaViewMode } from '@salplabs/editor-texture'
-import type { ImageEditContext } from '~/shared/preview/previewContext'
-import type { FlipbookEntry } from '@salplabs/editor-texture/flipbook-file'
+import type { ImageEditContext } from '~/workbench/preview/previewContext'
 import type { TextureResource, TextureSetResource } from '../textureEditorResource'
 import { createStudioDocument } from './studioDocument'
 import { createStudioBiomeTint } from './studioBiomeTint'
 import { createStudioPalettes } from './studioPalettes'
 import { createStudioUvOverlay } from './studioUvOverlay'
 import { createStudioTgaView } from './studioTgaView'
-import { createRecentColors } from './studioRecentColors'
+import { recentColors } from './studioRecentColors'
 import { createStudioImageCommands, type ResizeAnchorPoint } from './studioImageCommands'
 import { textureSetMapPadding } from '../textureResourceValues'
 
@@ -47,77 +45,6 @@ type TextureStudioOptions = {
   isShown: Accessor<boolean>
 }
 
-/** Studio shortcuts, Aseprite-compatible where Aseprite has one. */
-export const STUDIO_TOOL_KEYS: Readonly<Record<string, ToolId>> = {
-  b: 'pencil',
-  e: 'eraser',
-  g: 'bucket',
-  i: 'pick',
-  l: 'line',
-  u: 'rectangle',
-  o: 'ellipse',
-  m: 'marquee',
-  q: 'lasso',
-  w: 'wand',
-  v: 'move'
-}
-
-/** Tools whose strokes paint with the pressed button's color, so it becomes a recent color. */
-const COLOR_TOOLS: ReadonlySet<ToolId> = new Set([
-  'pencil',
-  'bucket',
-  'line',
-  'rectangle',
-  'ellipse',
-  'gradient'
-])
-
-/** Ramps of earth, foliage, stone, water, ore and skin tones for blank textures. */
-const STARTER_PALETTE = [
-  '#14100e',
-  '#2b211c',
-  '#4a3628',
-  '#6e4f35',
-  '#94704a',
-  '#bf9a66',
-  '#1c2a14',
-  '#2f4a1f',
-  '#46702b',
-  '#62963a',
-  '#86bd4f',
-  '#b5de7a',
-  '#18181c',
-  '#2e2e35',
-  '#4a4a55',
-  '#6b6b78',
-  '#9393a0',
-  '#c4c4cc',
-  '#0f1b33',
-  '#1d3561',
-  '#2c5797',
-  '#3f80c9',
-  '#6cb0e8',
-  '#b4e0fa',
-  '#2b0f4a',
-  '#4e1d86',
-  '#7b3fd1',
-  '#a874f0',
-  '#d3b5ff',
-  '#f3e6ff',
-  '#3d1410',
-  '#7a241a',
-  '#b83a26',
-  '#e0633a',
-  '#f29a5c',
-  '#fbd09a',
-  '#5c3d00',
-  '#9a6c00',
-  '#d9a400',
-  '#f5d33d',
-  '#fff08f',
-  '#ffffff'
-]
-
 type StudioView = {
   grid: boolean
   tileMode: boolean
@@ -127,12 +54,6 @@ type StudioView = {
 /** What the renderer must redraw, published after every change. */
 type StudioRedraw = { dirty: PixelRect | null | undefined }
 
-/**
- * Composition root of the redesigned Texture Studio: the document (load,
- * history, resource commits), the tool session, colors and palette, layers
- * and frames, and playback. Presentation reads its signals and calls its
- * commands; it never touches the document directly.
- */
 export function createTextureStudio(options: TextureStudioOptions) {
   const tgaView = createStudioTgaView({
     path: options.path,
@@ -144,7 +65,6 @@ export function createTextureStudio(options: TextureStudioOptions) {
   // A restored layer starts the paint colors on it, as switching to it would.
   const [primary, setPrimary] = createSignal<PackedColor>(tgaView.fit(packRgba(0, 0, 0)))
   const [secondary, setSecondary] = createSignal<PackedColor>(tgaView.fit(packRgba(255, 255, 255)))
-  const [textureColors, setTextureColors] = createSignal<readonly PackedColor[]>([])
   const [layerId, setLayerId] = createSignal('l1')
   const [frameId, setFrameId] = createSignal('f1')
   const [selection, setSelection] = createSignal<Selection | null>(null, { equals: false })
@@ -163,13 +83,9 @@ export function createTextureStudio(options: TextureStudioOptions) {
   /** A color filter preview is open, for the dialog to close when something else ends it. */
   const [filtering, setFiltering] = createSignal(false)
 
-  const palettes = createStudioPalettes({
-    store: () => options.context()?.paletteStore ?? null,
-    textureColors,
-    setTextureColors
-  })
+  const palettes = createStudioPalettes(() => options.context()?.paletteStore ?? null)
   const palette = palettes.colors
-  const recent = createRecentColors()
+  const recent = recentColors()
 
   const biome = createStudioBiomeTint({
     path: options.path,
@@ -211,12 +127,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
     context: options.context,
     resource: options.resource,
     replaced: next => {
-      const image = next.cels.values().next().value?.image
-      const colors = image ? extractPalette(image, 64, 65_536) : []
-      // A new or near-empty texture starts from a general-purpose ramp palette.
-      setTextureColors(
-        (colors.length > 1 ? colors : STARTER_PALETTE).flatMap(hex => packHex(hex) ?? [])
-      )
+      palettes.reset(next)
       setLayerId(next.layers.at(-1)!.id)
       setFrameId(next.frames[0]!.id)
       setSelection(null)
@@ -279,17 +190,20 @@ export function createTextureStudio(options: TextureStudioOptions) {
   /** The document's sprite right now; the `sprite` signal publishes after settling. */
   const spriteNow = () => untrack(studioDocument.document)?.sprite ?? null
 
+  function commit(change: SpriteChange | null): boolean {
+    if (!change) return false
+    afterChange(change)
+    studioDocument.commit(change)
+    return true
+  }
+
   const image = createStudioImageCommands({
     document: () => untrack(studioDocument.document),
-    layerId: () => untrack(layerId),
-    frameId: () => untrack(frameId),
-    selection: () => untrack(selection),
-    setSelection: next => host.setSelection(next),
-    committed: change => {
-      if (!change) return
-      afterChange(change)
-      studioDocument.commit(change)
-    },
+    layerId: host.layerId,
+    frameId: host.frameId,
+    selection: host.selection,
+    setSelection: host.setSelection,
+    committed: commit,
     preview: dirty => {
       const current = spriteNow()
       if (current) publish(current, dirty)
@@ -350,11 +264,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
       publish(untrack(studioDocument.document)!.sprite, undefined)
       return false
     }
-    const change = gesture.commit()
-    if (!change) return false
-    afterChange(change)
-    studioDocument.commit(change)
-    return true
+    return commit(gesture.commit())
   }
 
   function cancelLayerPreview() {
@@ -370,152 +280,38 @@ export function createTextureStudio(options: TextureStudioOptions) {
   function edit(change: SpriteEdit, label: string = change.kind): boolean {
     const document = untrack(studioDocument.document)
     if (!document || !idle()) return false
-    const result = document.apply(change, label)
-    if (!result) return false
-    afterChange(result)
-    studioDocument.commit(result)
-    return true
+    return commit(document.apply(change, label))
   }
 
-  /** Clear or fill the selected pixels of the active cel. */
   function paintSelection(color: PackedColor, label: string) {
-    const document = untrack(studioDocument.document)
-    const selected = untrack(selection)
-    if (!document || !selected || !idle()) return
-    const gesture = document.begin(label)
-    const pixels = gesture.pixels(untrack(layerId), untrack(frameId))
-    if (!pixels) return gesture.cancel()
-    const { bounds } = selected
-    for (let y = bounds.y; y < bounds.y + bounds.height; y++)
-      for (let x = bounds.x; x < bounds.x + bounds.width; x++)
-        if (selected.contains(x, y)) pixels.set(x, y, color)
-    const change = gesture.commit()
-    if (change) {
-      afterChange(change)
-      studioDocument.commit(change)
-    }
+    if (untrack(studioDocument.document) && untrack(selection) && idle())
+      image.paintSelection(color, label)
   }
 
-  function flip(axis: 'x' | 'y') {
-    const document = untrack(studioDocument.document)
-    if (!document || !idle()) return
-    const current = document.sprite
-    const selected = untrack(selection)
-    const label = axis === 'x' ? 'Flip horizontally' : 'Flip vertically'
-    if (selected)
-      return transformSelection(label, selected, (x, y, area) => ({
-        x: area.x + (axis === 'x' ? area.width - 1 - x : x),
-        y: area.y + (axis === 'y' ? area.height - 1 - y : y)
-      }))
-    const area = { x: 0, y: 0, width: current.width, height: current.height }
-    const gesture = document.begin(label)
-    const pixels = gesture.pixels(untrack(layerId), untrack(frameId))
-    if (!pixels) return gesture.cancel()
-    const source = getCel(document.sprite, untrack(layerId), untrack(frameId))!.image.readPixels(
-      area
-    )
-    const flipped = new Uint32Array(source.length)
-    for (let y = 0; y < area.height; y++)
-      for (let x = 0; x < area.width; x++) {
-        const tx = axis === 'x' ? area.width - 1 - x : x
-        const ty = axis === 'y' ? area.height - 1 - y : y
-        flipped[ty * area.width + tx] = source[y * area.width + x]!
-      }
-    pixels.writePixels(area, flipped)
-    const change = gesture.commit()
-    if (change) {
-      afterChange(change)
-      studioDocument.commit(change)
-    }
-  }
-
-  /** Rotate the selected pixels around their centre, or the whole sprite without a selection. */
-  function rotate(turns: 1 | 2 | 3) {
-    const selected = untrack(selection)
-    if (!selected) return edit({ kind: 'rotate', turns }, 'Rotate')
-    if (!untrack(studioDocument.document) || !idle()) return false
-    const { bounds } = selected
-    // A quarter turn swaps the box's sides; keep it centred on the same spot.
-    const swap = turns % 2 === 1
-    const left = bounds.x + (swap ? Math.floor((bounds.width - bounds.height) / 2) : 0)
-    const top = bounds.y + (swap ? Math.floor((bounds.height - bounds.width) / 2) : 0)
-    transformSelection('Rotate', selected, (x, y, area) =>
-      turns === 1
-        ? { x: left + area.height - 1 - y, y: top + x }
-        : turns === 2
-          ? { x: left + area.width - 1 - x, y: top + area.height - 1 - y }
-          : { x: left + y, y: top + area.width - 1 - x }
-    )
-    return true
-  }
-
-  /**
-   * Move only the selected pixels of the active cel to where `map` puts them
-   * (relative to the selection's bounds), and move the selection with them.
-   * Unselected pixels stay; pixels landing outside the canvas drop out.
-   */
-  function transformSelection(
-    label: string,
-    selected: Selection,
-    map: (x: number, y: number, area: PixelRect) => { x: number; y: number }
-  ) {
-    const document = untrack(studioDocument.document)
-    if (!document) return
-    const { width, height } = document.sprite
-    const area = selected.bounds
-    const gesture = document.begin(label)
-    const pixels = gesture.pixels(untrack(layerId), untrack(frameId))
-    if (!pixels) return gesture.cancel()
-    const source = getCel(document.sprite, untrack(layerId), untrack(frameId))!.image.readPixels(
-      area
-    )
-    const mask = new Uint8Array(width * height)
-    for (let y = 0; y < area.height; y++)
-      for (let x = 0; x < area.width; x++)
-        if (selected.contains(area.x + x, area.y + y)) pixels.set(area.x + x, area.y + y, 0)
-    for (let y = 0; y < area.height; y++)
-      for (let x = 0; x < area.width; x++) {
-        if (!selected.contains(area.x + x, area.y + y)) continue
-        const target = map(x, y, area)
-        if (target.x < 0 || target.y < 0 || target.x >= width || target.y >= height) continue
-        pixels.set(target.x, target.y, source[y * area.width + x]!)
-        mask[target.y * width + target.x] = 1
-      }
-    const change = gesture.commit()
-    host.setSelection(Selection.fromMask(width, height, mask))
-    if (change) {
-      afterChange(change)
-      studioDocument.commit(change)
-    }
-  }
-
-  /** Record a finished tool gesture and write it to the file. */
-  function commit(change: SpriteChange | null): boolean {
-    // A selection tool's release changes no pixels but its outline still redraws.
-    const dirty = tools.takeDirty()
-    if (!change) {
-      const current = spriteNow()
-      if (dirty && current) publish(current, dirty, true)
-      return false
-    }
-    afterChange(change)
-    studioDocument.commit(change)
-    return true
-  }
-
-  /** Commit a pointer gesture the tool session finished, pressed with `button`. */
-  function committed(change: SpriteChange | null, button?: ToolButton) {
-    if (!commit(change)) return
-    if (button && COLOR_TOOLS.has(untrack(tool)))
-      recent.remember(untrack(button === 'primary' ? primary : secondary))
-  }
-
-  /** End any open gesture: a drag in progress or a color filter preview. */
-  function settle() {
-    tools.cancel()
+  function live() {
     const dirty = tools.takeDirty()
     const current = spriteNow()
     if (dirty && current) publish(current, dirty, true)
+  }
+
+  function finishGesture() {
+    const button = tools.button
+    if (!button) return
+    const change = tools.up()
+    if (!change) return live()
+    tools.takeDirty()
+    commit(change)
+    if (textureTools[untrack(tool)].recentColor)
+      recent.remember(untrack(button === 'primary' ? primary : secondary))
+  }
+
+  function cancelGesture() {
+    tools.cancel()
+    live()
+  }
+
+  function settle() {
+    cancelGesture()
     cancelLayerPreview()
     if (image.adjusting) {
       image.cancelAdjust()
@@ -617,17 +413,11 @@ export function createTextureStudio(options: TextureStudioOptions) {
     commands: {
       setTool(next: ToolId) {
         // A shortcut pressed mid-drag keeps what the drag drew, as a release would.
-        const button = tools.button
-        if (button) committed(tools.up(), button)
+        finishGesture()
         setToolSignal(next)
       },
       /** Discard the press in progress (Escape) and redraw what it had painted. */
-      cancelGesture() {
-        tools.cancel()
-        const dirty = tools.takeDirty()
-        const current = spriteNow()
-        if (dirty && current) publish(current, dirty, true)
-      },
+      cancelGesture,
       setting<K extends keyof ToolSettings>(key: K, value: ToolSettings[K]) {
         setSettings(current => ({ ...current, [key]: value }))
       },
@@ -694,13 +484,8 @@ export function createTextureStudio(options: TextureStudioOptions) {
           setRedraw({ dirty: undefined })
         }
       },
-      committed,
-      /** Show live pixels of a gesture in progress. */
-      live() {
-        const dirty = tools.takeDirty()
-        const current = untrack(studioDocument.document)
-        if (dirty && current) publish(current.sprite, dirty, true)
-      },
+      finishGesture,
+      live,
       selectAll() {
         const current = spriteNow()
         if (current) host.setSelection(Selection.all(current.width, current.height))
@@ -715,8 +500,15 @@ export function createTextureStudio(options: TextureStudioOptions) {
       deleteSelection: () => paintSelection(0, 'Delete'),
       // Fitted like a stroke, so a fill lands on the shown TGA layer.
       fillSelection: () => paintSelection(host.color('primary'), 'Fill selection'),
-      flip,
-      rotate,
+      flip(axis: 'x' | 'y') {
+        if (untrack(studioDocument.document) && idle()) image.flip(axis)
+      },
+      rotate(turns: 1 | 2 | 3) {
+        const selected = untrack(selection)
+        if (!selected) return edit({ kind: 'rotate', turns }, 'Rotate')
+        if (!untrack(studioDocument.document) || !idle()) return false
+        return image.rotateSelection(selected, turns)
+      },
       resizeCanvas(width: number, height: number, anchor: ResizeAnchorPoint) {
         host.setSelection(null)
         // Texture-set maps must keep one size, so they resize together.
@@ -744,8 +536,8 @@ export function createTextureStudio(options: TextureStudioOptions) {
         }
         return edit({ kind: 'resizeCanvas', width, height, anchor }, 'Resize canvas')
       },
-      editFlipbook: (patch: Partial<FlipbookEntry>) => studioDocument.editFlipbook(patch),
-      registerFlipbook: () => studioDocument.registerFlipbook(),
+      editFlipbook: studioDocument.editFlipbook,
+      registerFlipbook: studioDocument.registerFlipbook,
       copy: image.copy,
       cut: () => {
         if (idle()) image.cut()
@@ -791,6 +583,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
         const set = options.textureSet?.()
         return set ? set.redo() : studioDocument.redo()
       },
+      hasPendingEdits: studioDocument.hasPendingEdits,
       flush: studioDocument.flush
     },
     /** Whether a color filter preview is open; undo, redo and outside changes end it. */
@@ -798,7 +591,6 @@ export function createTextureStudio(options: TextureStudioOptions) {
     dispose() {
       // A retained document must not keep an open gesture, or the next mount cannot begin one.
       settle()
-      recent.dispose()
       uv.dispose()
       void palettes.flush()
       studioDocument.dispose()

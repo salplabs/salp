@@ -1,5 +1,5 @@
 import type { FlowAlignment } from '@salplabs/editor-flow'
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 export interface IdeFlowTab extends IdeTabBase {
   kind: 'flow'
@@ -64,7 +64,7 @@ export interface FlowEditorCapabilities {
   hasSelection(): boolean
 }
 
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     flow: IdeFlowTab
   }

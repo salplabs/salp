@@ -1,16 +1,16 @@
 import { getContext } from '@solidjs/signals'
-import { useIdePrefs } from '../../../shell/useIdePrefs'
+import { useIdePrefs } from '~/settings/useIdePrefs'
 import type { IdeStructureTab } from '../structureContracts'
 import type {
   CreateSpatialSource,
   SpatialResource
-} from '../../voxel-studio/adapters/spatialSource'
-import type { IdeWorldTab } from '../../world/worldContracts'
-import { VoxelClipboardKey } from '../../../shared/voxelClipboardModel'
+} from '~/features/voxel-studio/adapters/spatialSource'
+import type { IdeWorldTab } from '~/features/world/worldContracts'
+import { VoxelClipboardKey } from '~/workbench/editor/voxelClipboardModel'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import { linkedFilesOf } from '~/workbench/editor/linkedFiles'
 import type { PaneContent, SessionPane } from '~/workbench/editor/paneInput'
-import { studioPane } from '../../studio/ui/studioPane'
+import { studioPane } from '~/workbench/studio/ui/studioPane'
 import type { SpatialPaneModel, SpatialProps } from './contracts'
 
 /** The pane for structures or worlds. Both use the same studio. */

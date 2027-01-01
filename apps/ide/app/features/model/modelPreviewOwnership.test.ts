@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
 import { createModelEditTab, createModelPreviewTab } from './modelContracts'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   bedrockFileType: () => 'geometry',
   resolveBedrockFileType: async () => 'geometry'
 }))
@@ -22,8 +22,7 @@ describe('renamed Model preview ownership', () => {
   it.each([createModelEditTab, createModelPreviewTab])(
     'keeps the retained viewer separate from a recreated source at its old path',
     async createTab => {
-      const host = new TabHost({
-        registry: createEditorDefinitionRegistry(),
+      const host = new TabHost(createEditorDefinitionRegistry(), {
         resources: new EditorResourceRegistry(
           editorServices({
             readExternalText: async () => '{}',

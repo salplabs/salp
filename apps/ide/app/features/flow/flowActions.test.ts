@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createFlowActionGroups } from '~/features/flow/flowActions'
+import { createFlowActionGroups } from './flowActions'
 import { flattenActionGroups, resolveActionValue } from '~/workbench/editor/editorActions'
 import type { FlowEditorCapabilities } from './flowContracts'
 

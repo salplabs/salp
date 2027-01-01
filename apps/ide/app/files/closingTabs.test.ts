@@ -1,3 +1,4 @@
+import { createFeatureStudioTab } from '~/features/featureStudio/featureStudioTab'
 import { editorServices } from '../../test/editorServices'
 import { createSignal, untrack } from '@solidjs/signals'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -6,7 +7,7 @@ import {
   createProbedServices,
   documentProbe
 } from '../../test/documentServices'
-import { mountedGroup, workspaceActions, workspaceDefaults } from '../../test/editorWorkspace'
+import { workspaceDefaults } from '../../test/editorWorkspace'
 import { trackLifetimes } from '../../test/lifetimes'
 import { savesText } from '../../test/savedFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
@@ -14,12 +15,13 @@ import {
   createProjectDocumentResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
-import { createProjectLifetime } from '~/utils/projectOperation'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
-import { useSalpEditorWorkspace } from '~/workbench/editor/useSalpEditorWorkspace'
+import { createProjectLifetime } from '~/project/projectOperation'
+import { useIdeWorkspace } from '../../test/workspace'
+import { createEditorFiles } from './editorFiles'
+import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 
 const toastAdd = vi.hoisted(() => vi.fn())
-vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
+vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
 beforeEach(() => void toastAdd.mockClear())
 const newLifetime = trackLifetimes()
 
@@ -459,20 +461,18 @@ it('closes a discarded binary structure without reading it as UTF-8 text', async
 })
 
 /** A file and Create Feature in the tabs of a real workspace. `pane` is what the shown tab has. */
-function openWorkspace(pane: Parameters<typeof mountedGroup>[0]) {
+function openWorkspace(pane: EditorPaneHandle) {
   const documents = useIdeWorkspace()
   const file = documents.open({ path: 'a.txt', content: 'saved', preview: false }).tab
-  const { tab: studio } = documents.openFeatureStudio()
-  const { view, closing } = newLifetime().run(() => {
-    const view = useSalpEditorWorkspace({ documents, ...workspaceDefaults() }, workspaceActions())
-    const { closing } = createDocumentServices({
+  const { tab: studio } = documents.openEditorTab(createFeatureStudioTab())
+  const { closing } = newLifetime().run(() =>
+    createDocumentServices({
       lifetime: createProjectLifetime(createTestProjectWorkspace(null), documents as never),
       documents: documents as never,
-      editor: () => view.commands
+      editor: () => createEditorFiles({ documents, ...workspaceDefaults() })
     })
-    return { view, closing }
-  })
-  view.bindGroup(documents.groupStore.getFocusedGroupId(), mountedGroup(pane))
+  )
+  documents.tabHost.connectPane(studio.id, () => pane)
   return { documents, file, studio, closing }
 }
 

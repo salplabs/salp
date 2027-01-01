@@ -3,9 +3,9 @@ import { savesText } from '../../test/savedFiles'
 import { flush } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
-import { createLifetime } from '~/runtime/owner'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import { createIdeDocuments } from '../../test/workspace'
+import { createLifetime } from '~/shared/owner'
+import type { EditorFiles } from './editorFiles'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import { createClosing } from './closing'
@@ -39,25 +39,38 @@ function fixture() {
     closeFile: vi.fn(async (tabId: string) => void documents.closeTab(tabId)),
     formatForSave: vi.fn(async (_path: string) => true),
     saveAll: vi.fn(),
-    captureRevert: (): ReturnType<EditorCommands['captureRevert']> => null
+    captureRevert: (): ReturnType<EditorFiles['captureRevert']> => null
   }
-  const onFolderMissing = vi.fn<Workspace['onFolderMissing']>()
-  const onReplace = vi.fn<Workspace['onReplace']>()
+  const setClosing = vi.fn<Workspace['setClosing']>()
+  const toast = { add: vi.fn() }
   const closing = scope.run(() =>
     createClosing({
       lifetime: { onEnd: documents.subscribeActivation },
-      workspace: { projectNow: () => opened, onFolderMissing, onReplace },
+      workspace: { setClosing },
       documents,
-      editor: () => editor,
+      editor,
       recovery,
       flushOverlays: async () => {},
-      toast: { add: vi.fn() }
+      toast
     })
   )
-  /** Another project has loaded and would replace the open one. */
-  const replaceWith = (next: Partial<OpenedProject>) =>
-    onReplace.mock.calls[0]![0]({ ...opened, ...next })
-  return { documents, recovery, editor, closing, onFolderMissing, replaceWith }
+  const createDecision = setClosing.mock.calls[0]![0]
+  const replaceWith = (next: Partial<OpenedProject>, decision = createDecision()) =>
+    decision.confirm({ ...opened, ...next }, async () => true)
+  async function switchProject(
+    load: (decision: ReturnType<typeof createDecision>) => Promise<void>
+  ) {
+    const decision = createDecision()
+    try {
+      const allowed = decision.before()
+      if (allowed !== true && !(await allowed)) return false
+      await load(decision)
+      return true
+    } finally {
+      await decision.release()
+    }
+  }
+  return { documents, recovery, editor, toast, closing, createDecision, replaceWith, switchProject }
 }
 
 /** A file in a tab. */
@@ -91,12 +104,12 @@ it('opens a clean picker within the user gesture and blocks it if typing fails t
 })
 
 it('offers no save when the project folder is gone', async () => {
-  const { closing, documents, onFolderMissing } = fixture()
+  const { closing, documents, createDecision } = fixture()
   documents.openInBackground({ path: 'example.ts', content: 'saved' })
   await documents.getResource('example.ts')!.commit('unsaved')
   flush()
-  const close = vi.fn(async () => {})
-  const asked = onFolderMissing.mock.calls[0]![0](close)
+  const close = vi.fn(async () => true)
+  const asked = createDecision().confirm('missing', close)
   flush()
   expect(closing.question()).toMatchObject({ title: 'Project folder missing', allowSave: false })
   closing.answer('cancel')
@@ -286,9 +299,9 @@ it.each(['typed while loading', 'nothing'])(
     const f = await unsavedFiles()
     const [a, b] = ['BP/a.ts', 'b.ts'].map(path => f.documents.getResource(path)!)
     let isReplaced: boolean | undefined
-    const leave = f.closing.withDirtyGuard(async () => {
+    const leave = f.switchProject(async decision => {
       if (typed !== 'nothing') await b!.commit(typed)
-      const asked = f.replaceWith({ id: 'two' })
+      const asked = f.replaceWith({ id: 'two' }, decision)
       f.closing.answer('save')
       isReplaced = await asked
       // The app also saves when it loses focus.
@@ -316,17 +329,17 @@ it.each([
 ] as const)(
   'asks about edits made while another project loads (%s before, answer: %s)',
   async (before, answer, leaves) => {
-    const { closing, documents, recovery, editor, replaceWith } = fixture()
+    const { closing, documents, recovery, editor, replaceWith, switchProject } = fixture()
     documents.openInBackground({ path: 'example.ts', content: 'saved' })
     const resource = documents.getResource('example.ts')!
     await resource.flush()
     editor.saveAll.mockImplementation(() => resource.markClean())
     if (before === 'discarded') await resource.commit('discarded')
     let replaced: boolean | undefined
-    const leave = closing.withDirtyGuard(async () => {
-      expect(await replaceWith({ id: 'two' })).toBe(true)
+    const leave = switchProject(async decision => {
+      expect(await replaceWith({ id: 'two' }, decision)).toBe(true)
       await resource.commit('typed while loading')
-      const asked = replaceWith({ id: 'two' })
+      const asked = replaceWith({ id: 'two' }, decision)
       closing.answer(answer)
       replaced = await asked
     })
@@ -350,6 +363,21 @@ it('stores that nothing is unsaved any more before it leaves', async () => {
   closing.answer('save')
   expect(await leave).toBe(true)
   expect.assertions(2)
+})
+
+it('leaves although the recovery copy fails, and says so', async () => {
+  const { closing, documents, recovery, editor, toast, replaceWith } = fixture()
+  documents.openInBackground({ path: 'example.ts', content: 'saved' })
+  const resource = documents.getResource('example.ts')!
+  await resource.commit('edited')
+  editor.saveAll.mockImplementation(() => resource.markClean())
+  recovery.storeNow.mockRejectedValue(new Error('disk full'))
+  const quitting = closing.confirmLeave('Quit', 'Save?', async () => true)
+  closing.answer('save')
+  expect(await quitting).toBe(true)
+  expect(await replaceWith({ id: 'two' })).toBe(true)
+  expect(toast.add).toHaveBeenCalledTimes(2)
+  expect(toast.add).toHaveBeenCalledWith(expect.objectContaining({ description: 'disk full' }))
 })
 
 it('finishes typing before it decides whether another project can replace this one', async () => {
@@ -401,7 +429,9 @@ it.each(['the app quits', 'another project opens'])(
     editor.flushTab.mockImplementation(async () => void (isResizing && (await resize.promise)))
     recovery.storeNow.mockImplementationOnce(async () => void (isResizing = true))
     const asked =
-      event === 'the app quits' ? closing.confirmLeave('Quit', 'Save?') : replaceWith({ id: 'two' })
+      event === 'the app quits'
+        ? closing.confirmLeave('Quit', 'Save?', async () => true)
+        : replaceWith({ id: 'two' })
     await vi.waitFor(() => expect(isResizing).toBe(true))
     await new Promise(resolve => setTimeout(resolve))
     await edit('resized')
@@ -414,14 +444,14 @@ it.each(['the app quits', 'another project opens'])(
 )
 
 it('asks again about a draft that changed after it was discarded', async () => {
-  const { closing, editor, replaceWith } = fixture()
+  const { closing, editor, replaceWith, switchProject } = fixture()
   let name = 'first'
   editor.hasUnfinishedEditsNow = () => true
   editor.inputsNow = () => new Map([['create-feature', name]])
   let isReplaced: boolean | undefined
-  const leave = closing.withDirtyGuard(async () => {
+  const leave = switchProject(async decision => {
     name = 'second'
-    isReplaced = await replaceWith({ id: 'two' })
+    isReplaced = await replaceWith({ id: 'two' }, decision)
   })
   await vi.waitFor(() => expect(closing.questionNow()).not.toBeNull())
   closing.answer('discard')
@@ -433,13 +463,13 @@ it('asks again about a draft that changed after it was discarded', async () => {
 })
 
 it('asks once about input that no file has before another project opens', async () => {
-  const { closing, editor, replaceWith } = fixture()
+  const { closing, editor, replaceWith, switchProject } = fixture()
   // A draft in Create Feature stays in its pane, whatever the pane finishes.
   editor.hasUnfinishedEditsNow = () => true
   editor.inputsNow = () => new Map([['create-feature', 'name']])
   let isReplaced: boolean | undefined
-  const leave = closing.withDirtyGuard(async () => {
-    isReplaced = await replaceWith({ id: 'two' })
+  const leave = switchProject(async decision => {
+    isReplaced = await replaceWith({ id: 'two' }, decision)
   })
   await vi.waitFor(() => expect(closing.questionNow()).not.toBeNull())
   closing.answer('discard')
@@ -475,7 +505,7 @@ it('remembers what was discarded for a second project while the first one still 
 
 it('asks nothing when everything is saved', async () => {
   const { closing } = await openFile()
-  await expect(closing.confirmLeave('Quit', 'Save?')).resolves.toBe(true)
+  await expect(closing.confirmLeave('Quit', 'Save?', async () => true)).resolves.toBe(true)
   expect(closing.questionNow()).toBeNull()
 })
 
@@ -489,11 +519,11 @@ it('keeps its question and refuses other commands until the answer is carried ou
   })
   const other = vi.fn()
   const isRefused = async () => {
-    await expect(closing.confirmLeave('Quit', 'Save?')).resolves.toBe(false)
+    await expect(closing.confirmLeave('Quit', 'Save?', async () => true)).resolves.toBe(false)
     await expect(closing.withDirtyGuard(other)).resolves.toBe(false)
     await expect(closing.withFileGuard(['a.ts'], other, 'Delete', 'Save?')).resolves.toBe(false)
   }
-  const first = closing.confirmLeave('Switch project', 'Save first?')
+  const first = closing.confirmLeave('Switch project', 'Save first?', async () => true)
   await isRefused()
   expect(closing.questionNow()).toMatchObject({ title: 'Switch project', isBusy: false })
   void closing.answer('save')
@@ -507,7 +537,7 @@ it('keeps its question and refuses other commands until the answer is carried ou
   saved.resolve()
   await expect(first).resolves.toBe(true)
   expect(other).not.toHaveBeenCalled()
-  await expect(closing.confirmLeave('Quit', 'Save?')).resolves.toBe(true)
+  await expect(closing.confirmLeave('Quit', 'Save?', async () => true)).resolves.toBe(true)
 })
 
 it.each(['fails', 'leaves a newer edit'])('stays if the save %s, and can ask again', async how => {
@@ -518,13 +548,13 @@ it.each(['fails', 'leaves a newer edit'])('stays if the save %s, and can ask aga
     resource.markClean()
     await edit('newer')
   })
-  const leaving = closing.confirmLeave('Quit', 'Save?')
+  const leaving = closing.confirmLeave('Quit', 'Save?', async () => true)
   void closing.answer('save')
   await expect(leaving).resolves.toBe(false)
   expect(editor.saveAll).toHaveBeenCalledOnce()
   expect(resource.snapshot().dirty).toBe(true)
   for (const choice of ['cancel', 'discard'] as const) {
-    const again = closing.confirmLeave('Quit', 'Save?')
+    const again = closing.confirmLeave('Quit', 'Save?', async () => true)
     void closing.answer(choice)
     await expect(again).resolves.toBe(choice === 'discard')
   }
@@ -566,7 +596,9 @@ it.each([false, true])(
     await resource.commit('edited')
     editor.saveAll.mockImplementation(() => documents.saveAll())
     let hasLeft: boolean | undefined
-    const leaving = closing.confirmLeave('Switch', 'Save?').then(left => (hasLeft = left))
+    const leaving = closing
+      .confirmLeave('Switch', 'Save?', async () => true)
+      .then(left => (hasLeft = left))
     void closing.answer('save')
     await vi.waitFor(() => expect(write).toHaveBeenCalledOnce())
     const editing = isEdited ? resource.commit('newer') : undefined
@@ -622,3 +654,64 @@ it.each(['discard', 'cancel'] as const)(
     expect(revert).toHaveBeenCalledTimes(answer === 'discard' ? 2 : 1)
   }
 )
+
+it('waits for the last tab edit before saving and closing the batch', async () => {
+  const { closing, editor, documents, tab, resource, edit } = await openFile()
+  await edit('first')
+  closing.request([tab.id])
+  await vi.waitFor(() => expect(closing.questionNow()?.files).toEqual(['a.ts']))
+  const gate = Promise.withResolvers<void>()
+  editor.flushTab.mockImplementationOnce(async () => {
+    await gate.promise
+    await edit('last')
+  })
+  const saving = closing.answer('save')
+  expect(documents.groupStore.getTab(tab.id)).toBe(tab)
+  gate.resolve()
+  await saving
+  expect(resource.diskBaseline()).toBe('last')
+  expect(documents.groupStore.getTab(tab.id)).toBeUndefined()
+})
+
+it('resumes recovery when a later open fails while the discarded project is still loading', async () => {
+  const { documents, closing, edit, recovery, createDecision } = await openFile()
+  const selection = documents.activeProject
+  selection.setClosing(createDecision)
+  await edit('unsaved')
+  const ready = Promise.withResolvers<OpenedProject>()
+  const prepare = vi.fn(() => ready.promise)
+  const opening = selection.change({ prepare })
+  void closing.answer('discard')
+  await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce())
+  const failed = selection.change({
+    prepare: async () => {
+      throw new Error('offline')
+    }
+  })
+  void closing.answer('discard')
+  await expect(failed).rejects.toThrow('offline')
+  expect(recovery.resumeDiscarded).toHaveBeenCalledOnce()
+  const dispose = vi.fn(async () => {})
+  ready.resolve({ id: 'late', fs: {}, session: { dispose } } as unknown as OpenedProject)
+  expect(await opening).toBe(false)
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(recovery.resumeDiscarded).toHaveBeenCalledOnce()
+})
+
+it('dismisses the question when its catalog entry is removed during confirmation', async () => {
+  const { documents, closing, edit, createDecision, recovery } = await openFile()
+  const selection = documents.activeProject
+  selection.setClosing(createDecision)
+  const dispose = vi.fn(async () => {})
+  const ready = Promise.withResolvers<OpenedProject>()
+  const opening = selection.change({ catalogId: 'other', prepare: () => ready.promise })
+  await edit('keep')
+  ready.resolve({ id: 'other', fs: {}, session: { dispose } } as unknown as OpenedProject)
+  await vi.waitFor(() => expect(closing.questionNow()).not.toBeNull())
+  await selection.remove('other', async () => {})
+  expect(closing.questionNow()).toBeNull()
+  expect(await opening).toBe(false)
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(recovery.discard).not.toHaveBeenCalled()
+  expect(selection.projectNow()?.id).toBe('one')
+})

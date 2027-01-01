@@ -10,7 +10,7 @@ import {
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { bindDrag } from '@ui-sdk/core'
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 import { ToolbarButton } from '../toolbar'
 import {
   adjacentTimelineTime,
@@ -32,7 +32,7 @@ export type TimelineSurfaceHandle = {
   markerElement(id: string): HTMLElement | null
   scrollTimeIntoView(time: number): void
 }
-export type TimelineSurfaceProps = {
+type TimelineSurfaceProps = {
   duration: number
   currentTime: number
   tracks: TimelineTrack[]
@@ -88,8 +88,7 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
   let root: HTMLDivElement | undefined, ruler: HTMLDivElement | undefined
   const markers = new Map<string, HTMLElement>()
   const [preview, setPreview] = createSignal<Preview | null>(null)
-  let dragging: Drag | null = null
-  let scrubbing: number | null = null
+  const [dragging, setDragging] = createSignal<Drag | null>(null)
   // ui-sdk follows the pointer (capture, a move per frame, Escape cancels); this ends it early.
   let stopGesture: (() => void) | undefined
   const duration = () => Math.max(props.duration, 0.05)
@@ -123,23 +122,19 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
         .filter(section => section.tracks.length)
     ]
   })
-  const visibleTracks = createMemo(() =>
-    sections().flatMap(section => (!section.group || section.group.expanded ? section.tracks : []))
-  )
   const release = () => {
-    stopGesture?.()
     stopGesture = undefined
-    dragging = null
+    setDragging(null)
     setPreview(null)
   }
   const cancel = () => {
-    const active = !!dragging || scrubbing !== null
+    if (!stopGesture) return
+    stopGesture()
     release()
-    scrubbing = null
-    if (active) props.onScrubEnd()
+    props.onScrubEnd()
   }
   const startMarker = (event: PointerEvent, trackId: string, marker: TimelineMarker) => {
-    if (event.button !== 0 || marker.disabled || dragging || scrubbing !== null) return
+    if (event.button !== 0 || marker.disabled || stopGesture) return
     event.preventDefault()
     event.stopPropagation()
     const element = event.currentTarget as HTMLElement
@@ -153,7 +148,7 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
       next: marker.time,
       group: marker.previewGroup
     }
-    dragging = drag
+    setDragging(drag)
     stopGesture = bindDrag(element, event, {
       threshold: 4,
       cancelOnEscape: true,
@@ -162,11 +157,8 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
         setPreview({ id: drag.id, time: drag.next, from: drag.from, group: drag.group })
       },
       onEnd: (_end, canceled) => {
-        stopGesture = undefined
-        if (dragging !== drag) return
-        if (canceled) return cancel()
         release()
-        if (drag.next !== drag.from)
+        if (!canceled && drag.next !== drag.from)
           props.onMoveMarker({
             trackId: drag.track,
             markerId: drag.id,
@@ -178,10 +170,9 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
     })
   }
   const startScrub = (event: PointerEvent) => {
-    if (event.button !== 0 || dragging || scrubbing !== null || !root) return
+    if (event.button !== 0 || stopGesture || !root) return
     event.preventDefault()
     root.focus({ preventScroll: true })
-    scrubbing = event.pointerId
     props.onScrubStart()
     props.onSeek(at(event))
     stopGesture = bindDrag(root, event, {
@@ -189,44 +180,27 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
       onMove: ({ event: move }) => props.onSeek(at(move)),
       onEnd: () => {
         stopGesture = undefined
-        if (scrubbing === null) return
-        scrubbing = null
         props.onScrubEnd()
       }
     })
   }
-  // A marker that disappears, moves or becomes disabled mid-drag cancels the gesture without writing.
+  // Observe the source only during a drag. A hidden or changed marker cannot accept the drop.
   createEffect(
-    () =>
-      visibleTracks()
-        .map(track => ({
-          id: track.id,
-          markers: track.markers.map(marker => ({
-            id: marker.id,
-            time: marker.time,
-            disabled: marker.disabled
-          }))
-        }))
-        .concat(
-          props.overviewMarkers
-            ? [
-                {
-                  id: 'overview',
-                  markers: props.overviewMarkers.map(marker => ({
-                    id: marker.id,
-                    time: marker.time,
-                    disabled: marker.disabled
-                  }))
-                }
-              ]
-            : []
-        ),
-    current => {
-      if (!dragging) return
-      const marker = current
-        .find(track => track.id === dragging!.track)
-        ?.markers.find(marker => marker.id === dragging!.id)
-      if (!marker || marker.disabled || marker.time !== dragging.from) untrack(cancel)
+    () => {
+      const drag = dragging()
+      if (!drag) return false
+      let source: TimelineMarker[] | undefined
+      for (const section of sections()) {
+        if (section.group && !section.group.expanded) continue
+        source = section.tracks.find(track => track.id === drag.track)?.markers
+        if (source) break
+      }
+      if (!source && drag.track === 'overview') source = props.overviewMarkers
+      const marker = source?.find(item => item.id === drag.id)
+      return !marker || marker.disabled || marker.time !== drag.from
+    },
+    invalid => {
+      if (invalid) untrack(cancel)
     }
   )
   const scrollTimeIntoView = (value: number) => {
@@ -429,7 +403,7 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
         data-timeline-scroll
         class="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--salp-accent)]"
         onKeyDown={event => {
-          if (event.key === 'Escape' && (dragging || scrubbing !== null)) {
+          if (event.key === 'Escape' && stopGesture) {
             event.preventDefault()
             cancel()
             return

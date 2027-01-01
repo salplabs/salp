@@ -5,7 +5,7 @@ import {
   boxSize,
   type Cell,
   type StudioBlock
-} from '../../voxel-studio/engine/studioTypes'
+} from '~/features/voxel-studio/engine/studioTypes'
 import type { SpatialRuntime } from './useSpatialRuntime'
 import { readableName } from '@salplabs/json-source'
 
@@ -30,7 +30,7 @@ export function SelectionPanel(props: { runtime: SpatialRuntime }) {
   const [replaceFrom, setReplaceFrom] = createSignal<StudioBlock | null>(null),
     [direction, setDirection] = createSignal('x+'),
     [copies, setCopies] = createSignal(1)
-  const selection = () => s.persisted.selection
+  const selection = () => s.selectedRegion()
   const used = () => {
     void props.runtime.source.revision()
     return props.runtime.source.usedBlocks()

@@ -1,29 +1,31 @@
+import { editorCatalog } from '../../../test/editors'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
-import { EditorGroupStore } from '~/workbench/editor/ideGroups'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { createDocumentResource } from '~/workbench/resources/editorResources'
 import {
   createServerEntityPreviewTab,
   createServerBlockPreviewTab
-} from '../serverPreview/serverPreviewContracts'
+} from '~/features/serverPreview/serverPreviewContracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
-import type { FileOpenerHost } from '~/shared/fileOpeners'
+import { createIdeDocuments } from '../../../test/workspace'
+import type { FileOpenerHost } from '~/files/fileOpeners'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import { createFileTab } from '~/workbench/editor/ideTabs'
+import { createFileTab } from '~/workbench/tabs/ideTabs'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
-import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
+import { resolveBedrockFileType } from '~/files/bedrockFileTypes'
 import { createParticleEditTab, createParticlePreviewTab } from './particleContracts'
 import { particleEditFileOpener } from './particleFileOpeners'
 import {
   serverBlockFileOpener,
   serverEntityFileOpener
-} from '../serverPreview/serverPreviewFileOpeners'
+} from '~/features/serverPreview/serverPreviewFileOpeners'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   resolveBedrockFileType: vi.fn(),
   bedrockFileType: () => null
 }))
@@ -32,8 +34,7 @@ afterEach(() => vi.clearAllMocks())
 describe('Particle source ownership', () => {
   it('shares source history and preview runtime, retaining the source across rename and old-path recreation', async () => {
     const writes: Array<[string, string]> = []
-    const host = new TabHost({
-      registry: createEditorDefinitionRegistry(),
+    const host = new TabHost(createEditorDefinitionRegistry(), {
       resources: new EditorResourceRegistry(
         editorServices({
           parseJsonc: JSON.parse,
@@ -47,7 +48,8 @@ describe('Particle source ownership', () => {
     const editorTab = createParticleEditTab({ id: 'editor', path: 'RP/particles/a.json' })
     const previewTab = createParticlePreviewTab({ id: 'preview', path: editorTab.path })
     const textTab = createFileTab({ path: editorTab.path })
-    host.configureTabs(() => [editorTab, previewTab, textTab])
+    const workspace = useIdeWorkspace(undefined, { tabHost: host })
+    for (const tab of [editorTab, previewTab, textTab]) workspace.groupStore.openTab(tab)
     const editor = host.acquire(editorTab)
     const preview = host.acquire(previewTab)
     const source = editor.resources[0] as DocumentResource
@@ -61,10 +63,7 @@ describe('Particle source ownership', () => {
     // The preview shows the edit but can't save it.
     expect(host.unsavedWork.lostPathsNow([editorTab.id, textTab.id])).toEqual([editorTab.path])
 
-    host.remapPaths('RP/particles/a.json', 'RP/particles/renamed.json', () => {
-      editorTab.path = 'RP/particles/renamed.json'
-      previewTab.path = 'RP/particles/renamed.json'
-    })
+    workspace.remapPath('RP/particles/a.json', 'RP/particles/renamed.json')
     const renamed = host.acquire(editorTab)
     expect(renamed.resources[0]).toBe(source)
     expect(source.sourcePaths).toEqual(['RP/particles/renamed.json'])
@@ -150,13 +149,9 @@ it.each(asyncOpeners)(
 
 describe('Particle and coordinate preview lifecycle', () => {
   it('reuses persistent Particle Studio tabs in the focused group', () => {
-    const groups = new EditorGroupStore()
-    const first = groups.openEditorInFocused(
-      createParticleEditTab({ path: 'RP/particles/flame.json' })
-    ).tab
-    const second = groups.openEditorInFocused(
-      createParticleEditTab({ path: 'RP/particles/flame.json' })
-    ).tab
+    const groups = new EditorGroupStore(editorCatalog().tabs)
+    const first = groups.openTab(createParticleEditTab({ path: 'RP/particles/flame.json' })).tab
+    const second = groups.openTab(createParticleEditTab({ path: 'RP/particles/flame.json' })).tab
 
     expect(second.id).toBe(first.id)
     expect(second.preview).toBe(false)
@@ -168,8 +163,8 @@ describe('Particle and coordinate preview lifecycle', () => {
   })
 
   it('opens particle preview tabs and remaps their paths', () => {
-    const groups = new EditorGroupStore()
-    const opened = groups.openEditorInFocused(
+    const groups = new EditorGroupStore(editorCatalog().tabs)
+    const opened = groups.openTab(
       createParticlePreviewTab({ path: 'RP/particles/flame.json', preview: false })
     )
     expect(opened.tab.kind).toBe('particle-preview')
@@ -182,11 +177,11 @@ describe('Particle and coordinate preview lifecycle', () => {
   })
 
   it('replaces preview tabs when opening a server entity preview', () => {
-    const groups = new EditorGroupStore()
-    const particle = groups.openEditorInFocused(
+    const groups = new EditorGroupStore(editorCatalog().tabs)
+    const particle = groups.openTab(
       createParticlePreviewTab({ path: 'RP/particles/flame.json', preview: true })
     ).tab
-    const opened = groups.openEditorInFocused(
+    const opened = groups.openTab(
       createServerEntityPreviewTab({ path: 'BP/entities/cow.json', preview: true })
     )
 
@@ -198,8 +193,8 @@ describe('Particle and coordinate preview lifecycle', () => {
   })
 
   it('opens and remaps server block preview tabs', () => {
-    const groups = new EditorGroupStore()
-    const opened = groups.openEditorInFocused(
+    const groups = new EditorGroupStore(editorCatalog().tabs)
+    const opened = groups.openTab(
       createServerBlockPreviewTab({ path: 'BP/blocks/custom_block.json', preview: true })
     )
 
@@ -217,14 +212,14 @@ describe('Particle and coordinate preview lifecycle', () => {
         preview: false
       })
     )
-    workspace.openInBackground({
+    const draft = workspace.openInBackground({
       path: 'RP/particles/spark.json',
       content: '{"particle_effect":{}}',
       dirty: true,
       preview: false
     })
 
-    workspace.closeTab(particle.tab.id)
+    workspace.closeTab(particle.tab.id, new DiscardedEdits([draft]))
     expect(workspace.getResource('RP/particles/spark.json')).toBeUndefined()
   })
 
@@ -250,7 +245,7 @@ describe('Particle and coordinate preview lifecycle', () => {
         ]
       })
     })
-    const host = new TabHost({ registry })
+    const host = new TabHost(registry)
     const session = host.acquire(createParticlePreviewTab({ path: 'RP/particles/demo.json' }))
     const document = session.resources[0] as DocumentResource
     await document.commit('{"edited":true}')

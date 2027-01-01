@@ -1,7 +1,7 @@
 import { For, Show, untrack } from 'solid-js'
 import { Button, Icon, SegmentedControl, Select, ToggleButton } from '@salplabs/ui'
-import { createCurveGraph, type CurveGraphInput } from '../../shared/curveGraph/createCurveGraph'
-import { CurveGraphView } from '../../studio/ui/CurveGraphView'
+import { createCurveGraph, type CurveGraphInput } from '~/features/shared/createCurveGraph'
+import { CurveGraphView } from '~/features/shared/ui/CurveGraphView'
 import type { ModelController } from './useModelRuntime'
 
 const AXES = [

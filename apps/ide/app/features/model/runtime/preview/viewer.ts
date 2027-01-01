@@ -14,8 +14,8 @@ import {
   resolvePreviewColorMode,
   watchPreviewColorMode,
   type PreviewColorMode
-} from '~/shared/preview/previewColorMode'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+} from '~/workbench/preview/previewColorMode'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { loadModelViewer } from '../../loadModelViewer'
 import type { EditorControls } from './editorControls'
 import { EMPTY_GEOMETRY, type PreviewSubject } from './subject'
@@ -129,7 +129,7 @@ export function createPreviewViewer(
       return null
     }
     const { width, height } = canvasSize()
-    const instance = new ModelEditorViewport(canvas, geo as never, textureUrl, {
+    const instance = new ModelEditorViewport(canvas, geo, textureUrl, {
       // Outlines and wireframes alias badly on 1x displays; high-DPI screens
       // are already supersampled by the pixel ratio.
       antialias: window.devicePixelRatio < 2,
@@ -145,7 +145,7 @@ export function createPreviewViewer(
         if (viewerSession.snapshot() === instance || viewerSession.isCurrent(generation))
           setError('The graphics card stopped responding. Close and reopen this file to see it.')
       }
-    }) as unknown as ViewerHandle
+    })
     await instance.loadedModel
     if (!viewerSession.isCurrent(generation)) {
       instance.dispose()

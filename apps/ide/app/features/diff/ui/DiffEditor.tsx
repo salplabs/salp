@@ -19,14 +19,11 @@ import {
   TooltipArea
 } from '@salplabs/ui'
 import type { GitConflictResolution, GitDiff, GitTextureDiff } from '@salplabs/ide-runtime/protocol'
-import {
-  selectablePatchHunks,
-  type GitEditorContext
-} from '../../../workbench/editor/gitDiffSelection'
-import { useDocumentStudio } from '../../studio/ui/useDocumentStudio'
-import type { DocumentStudioModel } from '../../studio/ui/documentStudio'
-import { TextDiff } from './TextDiff'
-import { TextureComparison } from './TextureComparison'
+import { selectablePatchHunks, type GitEditorContext } from '~/workbench/editor/gitDiffSelection'
+import { useDocumentStudio } from '~/workbench/studio/ui/useDocumentStudio'
+import type { DocumentStudioModel } from '~/workbench/studio/ui/documentStudio'
+import { TextDiff } from '~/workbench/codeEditor/ui/TextDiff'
+import { TextureComparison } from '~/workbench/preview/ui/TextureComparison'
 import { PatchSelection } from './PatchSelection'
 import { ConflictResolution } from './ConflictResolution'
 
@@ -70,7 +67,7 @@ function DiffContent(props: { model: DocumentStudioModel<DiffProps> }) {
     | {
         path: string
         context: GitEditorContext
-        resource: import('../../../workbench/resources/editorResources').DocumentResource
+        resource: import('~/workbench/resources/editorResources').DocumentResource
       }
     | undefined
   >(undefined)

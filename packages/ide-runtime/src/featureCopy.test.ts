@@ -3,10 +3,12 @@ import type { FeatureDuplicateRule, FeatureGroup, FeatureGroupMember } from '@sa
 import {
   classifyFeatureMembers,
   copyFeature,
-  projectFeatureSource,
-  type FeatureCopy,
-  type FeatureCopyOptions
+  featureCopyTargets,
+  projectFeatureSource
 } from './featureCopy'
+
+type FeatureCopy = Awaited<ReturnType<typeof copyFeature>>
+type FeatureCopyOptions = Parameters<typeof copyFeature>[2]
 
 type Files = {
   featureGroup(path: string): Promise<FeatureGroup>
@@ -376,6 +378,21 @@ describe('member classification', () => {
     files: { 'RP/models/entity/mud_pig.geo.json': 'copy' as const },
     copyLinkedFiles: false
   }
+
+  it('keeps a copied file at the project root when its target has no directory', () => {
+    const { members, baseIdentifier } = classifyFeatureMembers(
+      group(),
+      source,
+      'BP/entities/mud_pig.json'
+    )
+    const targets = featureCopyTargets(
+      members,
+      { target: path => path.split('/').at(-1)! },
+      baseIdentifier,
+      'piglet'
+    )
+    expect(targets.get('BP/entities/mud_pig.json')).toBe('piglet.json')
+  })
 
   it('agrees with the files a copy writes', async () => {
     const classified = classifyFeatureMembers(group(), source, 'BP/entities/mud_pig.json', choices)

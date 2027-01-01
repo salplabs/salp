@@ -1,6 +1,6 @@
 import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorActions'
 import type { PaneCommands } from '~/workbench/editor/editorRegistry'
-import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
+import type { EditorPanelActionState } from '~/workbench/editorPanels/editorPanels'
 import { DIALOGUE_PANELS } from './dialoguePanels'
 
 export type DialogueEditorActionState = {

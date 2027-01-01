@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import type { Size, Tone } from '../primitives'
+import type { Size, Tone } from '../appearance'
 import type { OverlayPlacement, OverlayTrigger } from './types'
 
 export type MenuDensity = 'default' | 'compact'
@@ -50,8 +50,6 @@ export type MenuProps = {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onSelect?: (id: string) => void
-  /** Closing selections run after dismissal. Disable only to capture a ticket dispatched by onAfterClose. Connected MenuGroup commands always defer. */
-  deferSelection?: boolean
   /** Runs after dismissal restores the trigger focus owner. */
   onAfterClose?: () => void
   placement?: OverlayPlacement

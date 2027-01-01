@@ -1,6 +1,6 @@
 import { editorServices } from '../../../../test/editorServices'
 import { savesText } from '../../../../test/savedFiles'
-import { createRoot, flush as flushSignals } from '@solidjs/signals'
+import { createRoot, createSignal, flush as flushSignals } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { encodeImageBytes } from '~/shared/image/imageCodec'
@@ -38,18 +38,20 @@ async function openStudio(...entries: object[]) {
   const { resource, release } = acquireTextureResource(TEXTURE, store)
   const flipbooks = resource.setFlipbookDocument(FLIPBOOKS)!
   await flipbooks.flush()
+  const [active, setActive] = createSignal(resource)
+  const fallbackRead = vi.fn(async () => bytes)
   const studio = createRoot(dispose => {
     cleanups.push(release, dispose)
     return createStudioDocument({
-      path: () => TEXTURE,
+      path: () => active().sourcePaths![0]!,
       context: () =>
         ({
-          readBytes: async () => bytes,
+          readBytes: fallbackRead,
           readText,
           parseJsonc,
           requestLightningFind: async () => [FLIPBOOKS]
         }) as never,
-      resource: () => resource,
+      resource: active,
       replaced() {},
       changed() {},
       settle() {}
@@ -60,7 +62,22 @@ async function openStudio(...entries: object[]) {
     flushSignals()
     expect(studio.loading()).toBe(false)
   })
-  return { studio, flipbooks }
+  return {
+    studio,
+    flipbooks,
+    fallbackRead,
+    switchBack() {
+      setActive(resource)
+      flushSignals()
+    },
+    switchMap(pending?: Promise<boolean>) {
+      const next = acquireTextureResource('RP/textures/blocks/lava.tga', store)
+      cleanups.unshift(next.release)
+      if (pending) vi.spyOn(next.resource, 'ensureLoaded').mockReturnValueOnce(pending)
+      setActive(next.resource)
+      flushSignals()
+    }
+  }
 }
 
 type Flipbooks = Awaited<ReturnType<typeof openStudio>>['flipbooks']
@@ -79,6 +96,18 @@ function typeBeforeNextWrite(flipbooks: Flipbooks) {
     return written
   })
 }
+
+it('reports queued flipbook registration and edits until they reach the file', async () => {
+  const { studio, flipbooks } = await openStudio()
+  studio.registerFlipbook()
+  expect(studio.hasPendingEdits()).toBe(true)
+  await studio.flush()
+  studio.editFlipbook({ ticks_per_frame: 7 })
+  expect(studio.hasPendingEdits()).toBe(true)
+  await studio.flush()
+  expect(studio.hasPendingEdits()).toBe(false)
+  expect(entriesOf(flipbooks)).toEqual([{ ...STONE, ticks_per_frame: 7 }])
+})
 
 it('leaves the first entry alone when its own could not be added', async () => {
   const { studio, flipbooks } = await openStudio(LAVA)
@@ -160,4 +189,64 @@ it('keeps text unsaved that somebody typed while a write was being made', async 
   await studio.flush()
   expect(flipbooks.snapshot().source).toMatch(/^\[ /)
   expect(flipbooks.snapshot().dirty).toBe(true)
+})
+
+it('keeps a pending registration on its own map when switching maps', async () => {
+  const { studio, flipbooks, switchMap } = await openStudio(LAVA)
+  const gate = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  vi.spyOn(flipbooks, 'flushEdits').mockImplementationOnce(async () => {
+    started.resolve()
+    await gate.promise
+  })
+  studio.registerFlipbook()
+  await started.promise
+  switchMap()
+  await vi.waitFor(() => {
+    flushSignals()
+    expect(studio.flipbook()?.entry.atlas_tile).toBe('lava')
+  })
+  gate.resolve()
+  await studio.flush()
+  flushSignals()
+  expect(entriesOf(flipbooks)).toEqual([LAVA, { ...STONE, ticks_per_frame: 10 }])
+  expect(studio.flipbook()?.entry).toEqual(LAVA)
+})
+
+it('registers a texture once when the map changes before both registrations ran', async () => {
+  const { studio, flipbooks, switchMap } = await openStudio(LAVA)
+  const gate = Promise.withResolvers<void>()
+  vi.spyOn(flipbooks, 'flushEdits').mockImplementationOnce(() => gate.promise)
+  studio.registerFlipbook()
+  studio.registerFlipbook()
+  switchMap()
+  gate.resolve()
+  await studio.flush()
+  expect(entriesOf(flipbooks)).toEqual([LAVA, { ...STONE, ticks_per_frame: 10 }])
+})
+
+it('shows all fields changed before the next render', async () => {
+  const { studio, flipbooks } = await openStudio(STONE)
+  await vi.waitFor(() => {
+    flushSignals()
+    expect(studio.flipbook()?.heuristic).toBe(false)
+  })
+  studio.editFlipbook({ ticks_per_frame: 3 })
+  studio.editFlipbook({ blend_frames: true })
+  await studio.flush()
+  flushSignals()
+  const expected = { ...STONE, ticks_per_frame: 3, blend_frames: true }
+  expect(entriesOf(flipbooks)).toEqual([expected])
+  expect(studio.flipbook()?.entry).toEqual(expected)
+})
+
+it('never loads the active map into a previous map after a delayed failure', async () => {
+  const { switchMap, switchBack, fallbackRead } = await openStudio(STONE)
+  const pending = Promise.withResolvers<boolean>()
+  switchMap(pending.promise)
+  fallbackRead.mockClear()
+  switchBack()
+  pending.resolve(false)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(fallbackRead).not.toHaveBeenCalled()
 })

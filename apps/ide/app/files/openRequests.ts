@@ -1,14 +1,15 @@
-import { whenSettled } from '~/runtime/settled'
-import type { FileOpenRequest } from '~/shared/fileOpeners'
-import type { OpenedFileStore } from '~/utils/openedFiles'
+import { whenSettled } from '~/shared/settled'
+import type { FileOpenRequest } from './fileOpeners'
+import type { OpenedFileStore } from './openedFiles'
 import { claimFocus } from '~/workbench/editor/openingFocus'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { IdeDocuments } from './useIdeDocuments'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 
 export type BesideOptions = NonNullable<FileOpenRequest['beside']>
 
 export type ExplorerOpenOptions = {
   preview?: boolean
+  readonly?: boolean
   /** Background additions retain the current tab and editor focus. */
   activate?: boolean
   /** Activate the tab but leave keyboard focus where it is. */
@@ -27,6 +28,21 @@ export type ExplorerOpenOptions = {
   /** Additional ownership boundary for a retained feature-tab selection. */
   isCurrent?: () => boolean
 }
+
+/** An open that has started. */
+export type StartedOpen = ExplorerOpenOptions & {
+  opened: NonNullable<ReturnType<OpenRequests['ownerOf']>>
+  request: number
+  preview: boolean
+  readText: () => Promise<string>
+  isCurrent: () => boolean
+}
+
+export const reuseAcrossGroups = (options: ExplorerOpenOptions) =>
+  options.reuseExisting !== false && !options.beside && !options.targetGroupId
+
+export const canActivateExisting = (options: ExplorerOpenOptions) =>
+  !options.editorType && options.activate !== false && reuseAcrossGroups(options)
 
 /**
  * Which open counts. Files are read and editors loaded meanwhile, so that a click on another file, a
@@ -52,14 +68,9 @@ export function createOpenRequests(
   /** Returns whether the file is still there, and its project still open. */
   function captureOwner(path: string): () => boolean {
     const opened = ownerOf(path)
-    const sources = documents.controller.sources
-    const isThere = documents.captureLocation(path)
-    return () =>
-      !!opened &&
-      isThere() &&
-      ownerOf(path) === opened &&
-      sources.active &&
-      documents.controller.sources === sources
+    const { signal } = documents.controller
+    const isThere = documents.resources.captureLocation(path)
+    return () => !!opened && isThere() && ownerOf(path) === opened && !signal.aborted
   }
 
   /** Returns whether `options` still apply, such as the group to open in. */

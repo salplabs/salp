@@ -1,11 +1,11 @@
 import type { EditorPanelDescriptor } from '@salplabs/ui/editor-panel-model'
 import type { BiomeTintPreviewState } from '~/features/biome/model/biomeTintStore'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import type {
   EditorPanelLayoutModel,
   PanelLayoutOptions
-} from '~/workbench/panels/createEditorPanelLayout'
-import type { FooterHintApi, FooterHintProvider } from '~/workbench/panels/footerHints'
+} from '~/workbench/editorPanels/createEditorPanelLayout'
+import type { FooterHintApi, FooterHintProvider } from '~/workbench/editorPanels/footerHints'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
 import type { Accessor, Signal } from '@solidjs/signals'
 import type { ModelResource } from '../modelEditorResource'

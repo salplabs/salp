@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { trackLifetimes } from '../../../test/lifetimes'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { createBiomeTintPreview } from './biomeTintPreview'
 import { useBiomeTintPreviewState } from './biomeTintPreviewState'
 import { builtInVanillaBiomeTints } from './model/vanillaBiomePalette'

@@ -7,8 +7,8 @@ import {
 } from '@salplabs/task-queue'
 
 import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
-import { nullIfMissing } from '~/utils/notFound'
-import type { OpenedFileStore } from '~/utils/openedFiles'
+import { nullIfMissing } from './notFound'
+import type { OpenedFileStore } from './openedFiles'
 import type {
   AnyEditorResource,
   BinaryResource,

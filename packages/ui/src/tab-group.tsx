@@ -11,7 +11,7 @@ type HeaderIdentity =
   | 'count'
   | 'dirty'
   | 'actions'
-export type TabGroupProps = JSX.HTMLAttributes<HTMLDivElement> & {
+type TabGroupProps = JSX.HTMLAttributes<HTMLDivElement> & {
   label: string
   expanded: boolean
   onExpandedChange: (expanded: boolean) => void

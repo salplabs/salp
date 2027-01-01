@@ -1,20 +1,50 @@
 import {
   AnimationEditingSession,
-  toViewerAnimationClips,
+  toViewerAnimationClip,
   type AnimationClip,
   type AnimationDocument
 } from '@salplabs/editor-model'
 import { jsonEquals } from '@salplabs/json-source/jsonEquals'
-import { collectSoundEffectNames } from '../../animationSounds'
+import { documentEffects } from '../../animationEffects'
 import type { ModelAnimationBindingOptions } from '../../modelAnimationBindingTypes'
 import type { AnimationClock } from './clock'
 import type { AnimationTransport } from './useAnimationTransport'
 import type { TimelineViewer } from './viewer'
 import type { ViewerClips } from './viewerClips'
 
+function effectsChanged(previous: AnimationDocument, next: AnimationDocument) {
+  // Bone edits share their extras. Only rescan aliases when an event track changed.
+  for (const id in previous.animations)
+    if (previous.animations[id]?.extras !== next.animations[id]?.extras) return compareNames()
+  for (const id in next.animations)
+    if (next.animations[id]?.extras && !Object.hasOwn(previous.animations, id))
+      return compareNames()
+  return false
+
+  function compareNames() {
+    const before = documentEffects(previous)
+    const after = documentEffects(next)
+    return (
+      !jsonEquals(before.sounds.sort(), after.sounds.sort()) ||
+      !jsonEquals(before.particles.sort(), after.particles.sort())
+    )
+  }
+}
+
 /** Changes the clips of the open file, and shows each change in the viewer. */
 export function createAnimationDocument(
-  options: ModelAnimationBindingOptions,
+  options: Pick<
+    ModelAnimationBindingOptions,
+    | 'props'
+    | 'animationDocument'
+    | 'selectedAnimation'
+    | 'activeAnimationPath'
+    | 'modelResource'
+    | 'applyAnimationEdit'
+    | 'emitState'
+    | 'undo'
+    | 'redo'
+  >,
   {
     viewer: timelineViewer,
     clock,
@@ -34,21 +64,23 @@ export function createAnimationDocument(
   function patchViewer(previous: AnimationDocument | null, next: AnimationDocument) {
     const viewer = timelineViewer.current()
     if (!previous || !viewer?.upsertAnimation || !viewer.removeAnimation) return false
-    if (!jsonEquals(collectSoundEffectNames(previous).sort(), collectSoundEffectNames(next).sort()))
-      return false
-    const clips = toViewerAnimationClips(next)
     for (const id of Object.keys(previous.animations))
       if (!Object.hasOwn(next.animations, id)) viewer.removeAnimation(id)
-    for (const [id, clip] of Object.entries(next.animations))
-      if (previous.animations[id] !== clip) viewer.upsertAnimation(id, clips[id])
+    for (const id in next.animations) {
+      if (!Object.hasOwn(next.animations, id)) continue
+      const clip = next.animations[id]!
+      if (previous.animations[id] !== clip) viewer.upsertAnimation(id, toViewerAnimationClip(clip))
+    }
     viewer.setAnimationPlaybackSpeed?.(clock.playbackSpeed())
     viewer.selectAnimation?.(selectedAnimation())
+    if (effectsChanged(previous, next)) void viewerClips.refreshEffects(viewer, next)
     return true
   }
 
-  function apply(next: AnimationDocument) {
+  // A rename commits the animation with its geometry in the same undo step.
+  function apply(next: AnimationDocument, commit = options.applyAnimationEdit) {
     const isPatched = patchViewer(animationDocument(), next)
-    options.applyAnimationEdit(next)
+    commit(next)
     if (!isPatched) void viewerClips.reload({ play: transport.animatePlaying(), document: next })
     options.emitState()
   }

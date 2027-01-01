@@ -2,7 +2,7 @@ import { createSignal, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { PanelSection } from '../section'
 import { classes } from '../classes'
-export type InspectorSectionProps = {
+type InspectorSectionProps = {
   label: string
   icon?: string
   description?: string

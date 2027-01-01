@@ -568,7 +568,8 @@ mod tests {
         };
         refresh().await.unwrap();
         let actor = project.sessions.lookup(&project.id).unwrap().actor.clone();
-        let lose_events = actor.call(|entry| Box::pin(async move { entry.reread = true }));
+        let lose_events =
+            actor.call(|entry| Box::pin(async move { entry.refresh.request_reread() }));
         lose_events.await.unwrap();
         project.sessions.build_session(&project.id).await.unwrap();
         assert_eq!(project.output("BP/notes.txt").await.unwrap(), "more notes");

@@ -31,7 +31,7 @@ function wiresLike(flow: FlowDocument, { node, target, style }: Omit<WireMark, '
     const isFrom = graph.nodeOfRow(graph.wireFrom(wire) >> 1) === node
     if (isFrom && flow.label(graph.wireTo(wire) >> 1) === target) wires.push(wire)
   }
-  return wires.sort((a, b) => flow.entryOfWire(a) - flow.entryOfWire(b))
+  return wires.sort((a, b) => flow.links.entryOfWire(a) - flow.links.entryOfWire(b))
 }
 
 export function markWire(flow: FlowDocument, wire: number): WireMark | null {

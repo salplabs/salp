@@ -1,10 +1,10 @@
 import { editorServices } from '../../test/editorServices'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { createProbedServices } from '../../test/documentServices'
-import { isNotFound } from '~/utils/notFound'
+import { isNotFound } from './notFound'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createBinaryResource } from '~/workbench/resources/binaryResource'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../test/workspace'
 import { createFlowSession } from '~/features/flow/flowSessionDefinition'
 import { createFlowTab } from '~/features/flow/flowContracts'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
@@ -12,7 +12,7 @@ import type { FlowResource } from '~/features/flow/flowEditorResource'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 
 const toastAdd = vi.hoisted(() => vi.fn())
-vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
+vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
 beforeEach(() => void toastAdd.mockClear())
 
 it.each([false, true])(
@@ -374,7 +374,9 @@ it.each([
       isExpected: (disk: string | null) => disk === (observed ?? null),
       snapshot: () => ({ source: 'new' })
     }
-    const saved = await services.saves.saveText(document, 'new').catch((cause: unknown) => cause)
+    const saved = await services.saves
+      .saveText(document, 'new')
+      .published.catch((cause: unknown) => cause)
     if (allowed) expect(saved).toMatchObject({ kind: 'written' })
     else if (isNotFound(error)) expect(saved).toEqual({ kind: 'conflict', disk: null })
     else expect(saved).toBe(error)

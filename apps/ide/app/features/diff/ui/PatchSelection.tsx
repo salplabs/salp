@@ -1,9 +1,6 @@
 import { For, Show } from 'solid-js'
 import { Button, Checkbox, classes } from '@salplabs/ui'
-import {
-  toggleHunkSelection,
-  type selectablePatchHunks
-} from '../../../workbench/editor/gitDiffSelection'
+import { toggleHunkSelection, type selectablePatchHunks } from '~/workbench/editor/gitDiffSelection'
 
 type Props = {
   hunks: ReturnType<typeof selectablePatchHunks>

@@ -72,7 +72,7 @@ it('edits the selected stop color and keeps untouched stops verbatim', () => {
   const view = fixture({ range: [0, 4], gradient: { 0: '#ffffff', 4: '#000000' } })
   fireEvent.focus(view.getAllByRole('slider', { name: /Gradient stop at/ })[1]!)
   flush()
-  fireEvent.input(view.getByRole('textbox', { name: 'Stop color', exact: true }), {
+  fireEvent.input(view.getByRole('textbox', { name: 'Stop color' }), {
     target: { value: '#ff0000' }
   })
   flush()

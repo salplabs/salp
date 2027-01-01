@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSignal } from '@solidjs/signals'
-import { useToast } from '~/shell/useToast'
-import { whenSettled } from '~/runtime/settled'
+import { useToast } from '~/shell/notifications/useToast'
+import { whenSettled } from '~/shared/settled'
 import { flushPromises, mountOwner } from '../../../../test/owner'
 import type { StudioEdit } from './studioTypes'
 import { PartialVoxelEditError, type VoxelStudioSource } from './studioSource'
-import {
-  createVoxelClipboardBinding,
-  createVoxelClipboardStore
-} from '~/shared/voxelClipboardModel'
+import { createVoxelClipboardStore } from '~/workbench/editor/voxelClipboardModel'
 import { createVoxelStudio, type VoxelStudio } from './createVoxelStudio'
 
 vi.mock('~/features/shared/vanillaModelCatalog', () => ({
@@ -82,6 +79,7 @@ function mountStudio(
     attach: () => () => {},
     usedBlocks: () => []
   } satisfies VoxelStudioSource
+  const clipboard = createVoxelClipboardStore()
   let studio!: VoxelStudio
   app = mountOwner(() => {
     studio = createVoxelStudio({
@@ -89,16 +87,41 @@ function mountStudio(
       viewState,
       textureContext: () => null,
       library: () => null,
-      libraryReady: () => null,
-      world: true,
-      clipboard: createVoxelClipboardBinding(createVoxelClipboardStore())
+      clipboard
     })
   })
   studio.setSelection({ min: { x: 1, y: 1, z: 1 }, max: { x: 1, y: 1, z: 1 } })
-  return { source, studio, resetHistory }
+  return { source, studio, resetHistory, clipboard }
 }
 
 describe('world studio commits', () => {
+  it('updates paste availability when another pane copies or the project closes', async () => {
+    const { studio, clipboard } = mountStudio()
+    expect(studio.hasClipboard()).toBe(false)
+    clipboard.set({
+      size: { x: 1, y: 1, z: 1 },
+      blocks: [{ dx: 0, dy: 0, dz: 0, block: { name: 'stone', states: {}, version: 1 } }]
+    })
+    await whenSettled()
+    expect(studio.hasClipboard()).toBe(true)
+    clipboard.clear()
+    await whenSettled()
+    expect(studio.hasClipboard()).toBe(false)
+  })
+
+  it('cuts only the box copied before the selection changed', async () => {
+    const { studio, source } = mountStudio()
+    source.readBox = async () => [
+      { x: 1, y: 1, z: 1, block: { name: 'stone', states: {}, version: 1 } }
+    ]
+    const cutting = studio.cutSelection()
+    const next = { x: 4, y: 5, z: 6 }
+    studio.setSelection({ min: next, max: next })
+    expect(await cutting).toBe(true)
+    expect(source.apply).toHaveBeenCalledWith([{ x: 1, y: 1, z: 1, block: null, voxelData: {} }])
+    expect(studio.persistTransientState().selection).toEqual({ min: next, max: next })
+  })
+
   it('keeps the selected fill boundary when leaving Select until Escape', async () => {
     const { studio } = mountStudio()
     studio.setTool('select')
@@ -128,7 +151,7 @@ describe('world studio commits', () => {
       return studio
     }
     const first = await open()
-    first.frameBox({ min: { x: 3, y: 4, z: 5 }, max: { x: 9, y: 9, z: 9 } })
+    first.camera.frameBox({ min: { x: 3, y: 4, z: 5 }, max: { x: 9, y: 9, z: 9 } })
     const left = first.persistTransientState()
     app!.unmount()
     const second = await open({ studio: left })

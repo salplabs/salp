@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { settled } from '../test/settled'
 import { Combobox } from './controls'
 import { ContextMenu, Dialog, Menu, Popover, Tooltip } from './overlays'
-import { Button, Card, IconButton } from './primitives'
+import { Button, IconButton } from './button'
+import { Card } from './card'
 import { ToolbarButton } from './toolbar'
 
 const viewport = { width: 1024, height: 768 }

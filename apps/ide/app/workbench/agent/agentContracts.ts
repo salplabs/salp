@@ -1,4 +1,4 @@
-import { createTabId, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import { createTabId, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 /** One provider thread; the empty path distinguishes it from project source tabs. */
 export interface IdeAgentTab extends IdeTabBase {
@@ -49,7 +49,7 @@ export function createAgentReviewTab(input: { threadId: string; file: string }):
   }
 }
 
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     agent: IdeAgentTab
     'agent-review': IdeAgentReviewTab

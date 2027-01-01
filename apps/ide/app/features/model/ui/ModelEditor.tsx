@@ -23,16 +23,16 @@ import {
   TransportControls
 } from '@salplabs/ui'
 import type { ModelPaneModel } from './contracts'
-import { StudioOpening } from '../../studio/ui/StudioOpening'
+import { StudioOpening } from '~/workbench/studio/ui/StudioOpening'
 import { useModelRuntime } from './useModelRuntime'
-import { MissingAssetsNotice } from '../../../../solid/vanillaPacks/MissingAssetsNotice'
+import { MissingAssetsNotice } from '~/vanillaPacks/ui/MissingAssetsNotice'
 import { ModelViewport } from './ModelViewport'
 import { ModelAnimationDialogs } from './ModelAnimationDialogs'
 import { ModelCodeContext } from './ModelCodeContext'
 import { ModelTimeline } from './ModelTimeline'
 import { ModelLogic } from './ModelLogic'
 import { ModelPlay } from './ModelPlay'
-import { showMessage } from '../../../utils/showMessage'
+import { showMessage } from '~/shell/notifications/showMessage'
 import { ModelParts } from './ModelParts'
 import { ModelPartsAdd } from './ModelPartsAdd'
 import { ModelPartsOpen, ModelPartsTitle } from './ModelPartsTitle'
@@ -41,9 +41,9 @@ import { createSetupCardState, ModelGeometrySetupCard } from './ModelSetup'
 import {
   createInspectorHeading,
   InspectorHeadingActions,
-  InspectorHeadingTitle,
-  ModelStudioInspector
-} from './ModelStudioInspector'
+  InspectorHeadingTitle
+} from './ModelInspectorHeading'
+import { ModelStudioInspector } from './ModelStudioInspector'
 
 /** The inspector names what it is showing. */
 const FOCUS_TITLES = {

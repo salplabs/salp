@@ -1,13 +1,13 @@
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { TabHost } from '~/workbench/editor/tabHost'
 import {
   createEditorDefinitionRegistry,
   workbenchSessionDefinitions
 } from '../../../test/editorRegistry'
-import { openTabGroupView } from '~/workbench/editor/savedTabViews'
+import { openTabGroupView } from '~/workbench/tabs/savedTabViews'
 import { textureSessionDefinition } from './textureSessionDefinition'
 import { createTextureTab } from './textureContracts'
 
@@ -18,12 +18,9 @@ afterEach(async () => {
 })
 function setup(exists = async (_path: string) => true) {
   const documents = useIdeWorkspace([], {
-    tabHost: new TabHost({
-      registry: createEditorDefinitionRegistry([
-        ...workbenchSessionDefinitions,
-        textureSessionDefinition
-      ])
-    })
+    tabHost: new TabHost(
+      createEditorDefinitionRegistry([...workbenchSessionDefinitions, textureSessionDefinition])
+    )
   })
   const project = {
     locationKey: '/project',

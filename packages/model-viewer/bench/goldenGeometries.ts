@@ -3,7 +3,7 @@
  * reads, so a rewrite can prove it emits the same vertices, faces and
  * elements as the reference implementation did.
  */
-import type { IGeoSchema } from '../lib/Schema/Model'
+import type { IGeoSchema } from '../src/schema/model'
 import { rigFixture } from './fixtures'
 
 const perFace = {

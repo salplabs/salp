@@ -58,3 +58,23 @@ it('posts synchronously where there is no OPFS', () => {
   expect(posted).toHaveLength(1)
   expect(posted[0]!.root).toBe(project)
 })
+
+it('skips an aborted call waiting behind a root and posts the next call in order', async () => {
+  const directory = Promise.withResolvers<string[]>()
+  vi.stubGlobal('navigator', {
+    storage: { getDirectory: async () => ({ resolve: () => directory.promise }) }
+  })
+  const { rpc, posted } = fakeRpc()
+  const client = createWorkerServiceClient(rpc, {} as FileSystemDirectoryHandle)
+  const controller = new AbortController()
+  void client.transport.invoke(rooted)
+  const skipped = client.transport.invoke(rootless, controller.signal)
+  void client.transport.invoke(rooted)
+  controller.abort()
+  const rejected = skipped.catch(error => error)
+  directory.resolve(['projects', 'demo'])
+  await vi.waitFor(() => expect(posted.map(call => call.type)).toEqual(['search', 'search']), {
+    timeout: 500
+  })
+  expect(await rejected).toBe(controller.signal.reason)
+})

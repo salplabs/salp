@@ -1,6 +1,6 @@
 /**
  * Files that broke a lint rule when it came. Each list may only get shorter: fix a file, then take it
- * out. `apps/ide/build/solidLint.test.mjs` fails when a file no longer needs its entry.
+ * out. `apps/ide/build/lint.test.mjs` fails when a file no longer needs its entry.
  */
 export default {
   'salp/no-signal-tuple': [
@@ -14,16 +14,12 @@ export default {
     'apps/ide/app/features/model/useModelUvEdit.test.ts',
     'apps/ide/app/features/particle/runtime/particleTransport.ts',
     'apps/ide/app/features/world/worldResource.ts',
-    'apps/ide/app/utils/bedrockFileTypes.ts',
-    'apps/ide/app/workbench/agent/modelBatchIntegration.test.ts',
+    'apps/ide/app/files/bedrockFileTypes.ts',
+    'apps/ide/app/workbench/agent/tools/modelBatchIntegration.test.ts',
     'apps/ide/app/workbench/editor/editorSessionContext.test.ts',
     'apps/ide/app/workbench/editor/history.test.ts',
-    'apps/ide/app/workbench/editor/ideGroups.ts',
-    'apps/ide/app/workbench/editor/tabGroups.ts',
-    'apps/ide/app/workbench/editor/tabHost.ts',
-    'apps/ide/app/workbench/editor/tabState.ts',
     'apps/ide/app/workbench/resources/editorResourceStore.ts',
-    'apps/ide/solid/nativeMenu.ownership.test.ts',
-    'apps/ide/solid/runtime/session/state.test.ts'
+    'apps/ide/app/shell/menus/nativeMenu.ownership.test.ts',
+    'apps/ide/app/session/workbench/state.test.ts'
   ]
 }

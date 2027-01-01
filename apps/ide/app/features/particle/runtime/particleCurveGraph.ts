@@ -25,7 +25,7 @@ import {
   selectedCurveKeyIndex,
   type CurveGraphInput,
   type CurveGraphSamples
-} from '~/features/shared/curveGraph/createCurveGraph'
+} from '~/features/shared/createCurveGraph'
 import type { ParticleDocument } from './particleDocument'
 import type { ParticleTraces } from './particleTraces'
 import type { ParticleTransport } from './particleTransport'

@@ -4,11 +4,11 @@ import type {
   OpenedProject,
   ProjectFileSystem
 } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '../app/files/useIdeDocuments'
-import { createLateFeaturePlanner } from '../app/features/featureStudio/lateFeaturePlanner'
-import type { FeatureGenerator } from '../app/shared/featurePlanning'
-import { createAgentFeatureHost } from '../app/workbench/agent/featureAgentHost'
-import { captureProjectOperation } from '../app/utils/projectOperation'
+import { createIdeDocuments } from './workspace'
+import { createLateFeaturePlanner } from '~/features/featureStudio/lateFeaturePlanner'
+import type { FeatureGenerator } from '~/project/featurePlanning'
+import { createAgentFeatureHost } from '~/workbench/agent/tools/featureAgentHost'
+import { captureProjectOperation } from '~/project/projectOperation'
 
 type FeatureFixtures = {
   files: Record<string, Uint8Array>

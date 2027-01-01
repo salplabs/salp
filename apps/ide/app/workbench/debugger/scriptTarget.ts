@@ -103,7 +103,7 @@ export function createScriptTarget(
     /** Reads the maps from the scripts that Minecraft runs to the files of the project. */
     async loadSources() {
       const project = projectNow()
-      const { sessionId } = session.values.now
+      const sessionId = session.sessionIdNow()
       if (!project || !sessionId || !now.target) return
       const epoch = session.epoch()
       const { maps, warnings } = (await session.send({

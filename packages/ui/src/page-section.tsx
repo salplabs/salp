@@ -2,7 +2,7 @@ import { createUniqueId, omit, Show } from 'solid-js'
 import { Dynamic, type JSX } from '@solidjs/web'
 import { classes } from './classes'
 
-export interface PageSectionProps extends Omit<JSX.HTMLAttributes<HTMLElement>, 'title'> {
+interface PageSectionProps extends Omit<JSX.HTMLAttributes<HTMLElement>, 'title'> {
   title: JSX.Element
   count?: number | null
   /** Trailing controls on the title row, such as an add action. */

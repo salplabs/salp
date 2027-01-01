@@ -6,7 +6,21 @@ vi.mock('./languageOps', () => ({
   languageService: () => ({ request, isClosed: () => false })
 }))
 import { createProjectSearch } from './projectSearch'
-import { emptySearchMatchColumns, searchMatchColumnsFromMatches } from './searchMatchColumns'
+import type { SearchMatchColumns } from '@salplabs/protocol'
+
+function emptySearchMatchColumns(): SearchMatchColumns {
+  return {
+    paths: [],
+    pathIndex: [],
+    line: [],
+    column: [],
+    endColumn: [],
+    preview: [],
+    previewStartColumn: [],
+    previewTruncatedEnd: []
+  }
+}
+
 beforeEach(() => {
   runtime.mockReturnValue('tauri')
 })
@@ -164,9 +178,16 @@ it('starts session open and every overlay read before any resolves, keeping over
       expect(req.overlays.map((doc: { path: string }) => doc.path)).toEqual(paths)
       expect(req.overlays.map((doc: { source: string }) => doc.source)).toEqual(['c', 'a', 'b'])
       return {
-        matches: searchMatchColumnsFromMatches([
-          { path: 'BP/a.json', line: 1, column: 1, endColumn: 2, preview: 'a' }
-        ])
+        matches: {
+          paths: ['BP/a.json'],
+          pathIndex: [0],
+          line: [1],
+          column: [1],
+          endColumn: [2],
+          preview: ['a'],
+          previewStartColumn: [0],
+          previewTruncatedEnd: [false]
+        } satisfies SearchMatchColumns
       }
     }
     throw new Error(req.type)

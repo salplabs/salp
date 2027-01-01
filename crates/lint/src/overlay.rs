@@ -9,13 +9,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_analysis::{Analysis, SweepInputs, WorkspaceChanges};
+use salp_analysis::{Analysis, SweepInputs, WorkspaceChanges, WorkspaceInput};
 use salp_fs::ProjectFs;
 use salp_project_config::{parse_project_config, ProjectConfig, RuleSet};
 use salp_protocol::{LintDiagnostic, LintRunRequest};
-use salp_workspace::{
-    classify_workspace_path_in, ExtensionFiles, ProjectLoaders, SourceExclusions, WorkspacePathKind,
-};
+use salp_workspace::{ExtensionFiles, ProjectLoaders, SourceContent, SourceExclusions};
 
 use crate::{language, normalize_path, read_all, LintEnvironment, LintError, PathFilter, Sources};
 
@@ -36,14 +34,14 @@ pub struct OverlayLint {
     environment: LintEnvironment,
     extension_files: ExtensionFiles,
     loaders: ProjectLoaders,
-    /// Text of every indexed project file; assets are empty.
-    base: BTreeMap<String, salp_revision::Revision>,
+    /// Saved contents to restore when a draft is discarded.
+    base: BTreeMap<String, SourceContent>,
     /// What the project's directories hold at each path that can configure
     /// the compiler, also where the index does not look.
     compiler_configs: BTreeMap<String, Option<Vec<u8>>>,
     stamps: HashMap<String, Stamp>,
     /// Differences from `base` the analysis currently holds.
-    applied: BTreeMap<String, Option<salp_revision::Revision>>,
+    applied: BTreeMap<String, Option<SourceContent>>,
     /// Findings of project files without any changes, filled as needed.
     baseline: HashMap<String, Vec<LintDiagnostic>>,
     base_inputs: Option<SweepInputs>,
@@ -85,27 +83,24 @@ impl OverlayLint {
             .ok_or_else(|| LintError::Config("config.json is missing or not UTF-8".into()))?;
         let config = parse_project_config(&config_source)
             .map_err(|error| LintError::Config(error.to_string()))?;
-        let extension_files = ExtensionFiles::load(fs).await;
+        let manifests = salp_workspace::ExtensionManifests::load(fs).await;
         let discovered = salp_workspace::discover_source_files(fs, &config)
             .await
             .map_err(|error| LintError::Discover(error.to_string()))?;
-        let mut texts = BTreeMap::new();
-        let mut assets = Vec::new();
-        let loaders = ProjectLoaders::new(&config, &extension_files);
-        for path in &discovered {
-            let key = normalize_path(path.as_str());
-            match classify(path, &extension_files, &loaders) {
-                WorkspacePathKind::Text => {
-                    texts.insert(key, None);
-                }
-                WorkspacePathKind::Asset => assets.push(key),
-                WorkspacePathKind::Skip => {}
-            }
-        }
+        let mut files =
+            crate::PackFiles::select(&config, &manifests.files, &discovered, true, &|_| false);
         // Stamps first: a file changing during the read is read again later.
-        let stamps = stamps(fs, texts.keys().map(String::as_str)).await;
-        read_all(fs, &sources, &mut texts).await;
-        texts.insert(
+        let mut stamps = stamps(
+            fs,
+            files
+                .texts
+                .keys()
+                .chain(&files.binaries)
+                .map(String::as_str),
+        )
+        .await;
+        read_all(fs, &sources, &mut files.texts).await;
+        files.texts.insert(
             crate::project::CONFIG_PATH.into(),
             Some(config_source.as_str().into()),
         );
@@ -115,11 +110,13 @@ impl OverlayLint {
             &sources,
             &environment,
             &config_source,
-            &texts,
-            &assets,
+            &files,
             (&rules, &PathFilter::new(&[])),
         )
         .await?;
+        let loaders = files.loaders;
+        let languages = salp_analysis::Languages::from_manifests(fs, &manifests).await;
+        let extension_files = manifests.files;
         let mut exclusions = None;
         let mut configs = BTreeMap::new();
         for (path, source) in compiler_configs.disk {
@@ -132,10 +129,28 @@ impl OverlayLint {
         let mut base = snapshot
             .files
             .iter()
-            .map(|file| (file.path.clone(), file.source.clone()))
+            .map(|file| {
+                let content = match &file.bytes {
+                    Some(bytes) => SourceContent::Binary(Arc::clone(bytes)),
+                    None if file.source.is_empty()
+                        && WorkspaceInput::in_project(
+                            file.path.as_str().into(),
+                            &extension_files,
+                            &loaders,
+                        ) == WorkspaceInput::Bytes =>
+                    {
+                        // It couldn't be read. The next refresh tries again.
+                        if let Some(stamp) = stamps.get_mut(&file.path) {
+                            stamp.1 = None;
+                        }
+                        SourceContent::Binary(Arc::default())
+                    }
+                    None => SourceContent::Text(file.source.clone()),
+                };
+                (file.path.clone(), content)
+            })
             .collect::<BTreeMap<_, _>>();
         base.insert(crate::project::CONFIG_PATH.into(), config_source.into());
-        let languages = salp_analysis::Languages::load(fs).await;
         let failed = |error: salp_analysis::AnalysisError| LintError::Language(error.to_string());
         let mut analysis = Analysis::try_new().map_err(failed)?;
         analysis.install_project(snapshot).map_err(failed)?;
@@ -160,6 +175,7 @@ impl OverlayLint {
         let config = self
             .base
             .get(crate::project::CONFIG_PATH)
+            .and_then(SourceContent::text)
             .and_then(|source| parse_project_config(source).ok());
         let config_now = fs
             .read(Utf8Path::new(crate::project::CONFIG_PATH))
@@ -170,7 +186,7 @@ impl OverlayLint {
             != self
                 .base
                 .get(crate::project::CONFIG_PATH)
-                .map(|text| &**text);
+                .and_then(SourceContent::text);
         // The compiler configuration chain can live outside the pack scan.
         // Changes can also select different declarations and dependencies.
         let mut reopen = config_changed;
@@ -189,62 +205,76 @@ impl OverlayLint {
         let discovered = salp_workspace::discover_source_files(fs, &config)
             .await
             .map_err(|error| LintError::Discover(error.to_string()))?;
-        let mut live = BTreeSet::new();
+        let mut live = BTreeMap::new();
         let mut changed = Vec::new();
         for path in &discovered {
-            let key = normalize_path(path.as_str());
-            match self.classify(path) {
-                WorkspacePathKind::Text => {}
-                WorkspacePathKind::Asset if !self.base.contains_key(&key) => {
-                    changed.push((key.clone(), Some("".into())));
-                }
-                WorkspacePathKind::Asset | WorkspacePathKind::Skip => {
-                    live.insert(key);
-                    continue;
-                }
+            let kind = self.classify(path);
+            if kind == WorkspaceInput::Skip {
+                continue;
             }
-            live.insert(key);
+            let key = normalize_path(path.as_str());
+            if kind == WorkspaceInput::Path && !self.base.contains_key(&key) {
+                changed.push((key.clone(), Some(SourceContent::from(""))));
+            }
+            live.insert(key, kind);
         }
-        let found = stamps(fs, live.iter().map(String::as_str)).await;
-        let mut stale = found
+        let tracked = live
             .iter()
-            .filter(|(path, stamp)| {
-                self.is_text(path) && (stamp.1.is_none() || self.stamps.get(*path) != Some(stamp))
-            })
-            .map(|(path, _)| (path.clone(), None))
-            .collect::<BTreeMap<_, _>>();
+            .filter(|(_, kind)| **kind != WorkspaceInput::Path)
+            .map(|(path, _)| path.as_str());
+        let mut found = stamps(fs, tracked).await;
+        let mut stale = BTreeMap::new();
+        for (path, stamp) in &mut found {
+            if stamp.1.is_some() && self.stamps.get(path) == Some(stamp) {
+                continue;
+            }
+            if live[path] == WorkspaceInput::Bytes {
+                let bytes = fs.read(path.as_str().into()).await.ok();
+                if bytes.is_none() {
+                    // Retry a failed read even when the file version stays the same.
+                    stamp.1 = None;
+                    if self.base.contains_key(path) {
+                        continue;
+                    }
+                }
+                // Without its content, a new file is still one that others can refer to.
+                let content = SourceContent::Binary(bytes.unwrap_or_default().into());
+                if self.base.get(path) != Some(&content) {
+                    changed.push((path.clone(), Some(content)));
+                }
+            } else {
+                stale.insert(path.clone(), None);
+            }
+        }
         read_all(fs, &Sources::new(&LintRunRequest::new("")), &mut stale).await;
         for (path, mut text) in stale {
             if text.is_none() && self.loaders.reads(Utf8Path::new(&path)) {
                 // Binary, but a loader still reads it.
                 text = Some("".into());
             }
+            let text = text.map(SourceContent::Text);
             if self.base.get(&path) != text.as_ref() {
                 changed.push((path, text));
             }
         }
         // Only previously discovered pack files can disappear from this scan.
-        for path in self.stamps.keys().filter(|path| !live.contains(*path)) {
+        for path in self.stamps.keys().filter(|path| !live.contains_key(*path)) {
             changed.push((path.clone(), None));
         }
-        for path in self.base.keys().filter(|path| !live.contains(*path)) {
+        for path in self.base.keys().filter(|path| !live.contains_key(*path)) {
             let kind = self.classify(Utf8Path::new(path));
-            if kind == WorkspacePathKind::Asset {
+            if kind == WorkspaceInput::Path {
                 changed.push((path.clone(), None));
             }
         }
-        self.stamps = found
-            .into_iter()
-            .filter(|(path, _)| self.is_text(path))
-            .collect();
+        self.stamps = found;
         if changed.is_empty() {
             return Ok(());
         }
         self.apply(BTreeMap::new());
         let mut batch = WorkspaceChanges::default();
         for (path, text) in changed {
-            self.analysis
-                .write_workspace_file(&mut batch, &path, text.clone(), None);
+            write(&mut self.analysis, &mut batch, &path, text.as_ref());
             match text {
                 Some(text) => self.base.insert(path, text),
                 None => self.base.remove(&path),
@@ -306,23 +336,24 @@ impl OverlayLint {
     fn overlay(
         &self,
         changes: impl IntoIterator<Item = (String, Option<Arc<[u8]>>)>,
-    ) -> BTreeMap<String, Option<salp_revision::Revision>> {
+    ) -> BTreeMap<String, Option<SourceContent>> {
         changes
             .into_iter()
             .filter_map(|(path, bytes)| {
                 let text = match bytes {
                     None => None,
                     Some(bytes) => match self.classify(Utf8Path::new(&path)) {
-                        WorkspacePathKind::Text => match std::str::from_utf8(&bytes) {
+                        WorkspaceInput::Text => match std::str::from_utf8(&bytes) {
                             Ok(text) => Some(text.into()),
                             Err(_) if self.loaders.reads(Utf8Path::new(&path)) => Some("".into()),
                             Err(_) => return None,
                         },
-                        WorkspacePathKind::Asset => Some("".into()),
-                        WorkspacePathKind::Skip if path == crate::project::CONFIG_PATH => {
+                        WorkspaceInput::Path => Some("".into()),
+                        WorkspaceInput::Bytes => Some(SourceContent::Binary(bytes)),
+                        WorkspaceInput::Skip if path == crate::project::CONFIG_PATH => {
                             Some(std::str::from_utf8(&bytes).ok()?.into())
                         }
-                        WorkspacePathKind::Skip => return None,
+                        WorkspaceInput::Skip => return None,
                     },
                 };
                 (self.base.get(&path) != text.as_ref()).then_some((path, text))
@@ -333,7 +364,7 @@ impl OverlayLint {
     /// The findings of `files`, or of every file, with `overlay` laid over the project.
     fn findings_with(
         &mut self,
-        overlay: BTreeMap<String, Option<salp_revision::Revision>>,
+        overlay: BTreeMap<String, Option<SourceContent>>,
         files: Option<&[String]>,
     ) -> (Vec<String>, Vec<LintDiagnostic>) {
         self.apply(overlay);
@@ -345,12 +376,8 @@ impl OverlayLint {
         (paths, found)
     }
 
-    fn classify(&self, path: &Utf8Path) -> WorkspacePathKind {
-        classify(path, &self.extension_files, &self.loaders)
-    }
-
-    fn is_text(&self, path: &str) -> bool {
-        self.classify(Utf8Path::new(path)) == WorkspacePathKind::Text
+    fn classify(&self, path: &Utf8Path) -> WorkspaceInput {
+        WorkspaceInput::in_project(path, &self.extension_files, &self.loaders)
     }
 
     fn files(&mut self) -> Vec<String> {
@@ -399,11 +426,11 @@ impl OverlayLint {
         let config = self
             .applied
             .get(crate::project::CONFIG_PATH)
-            .cloned()
-            .flatten()
-            .or_else(|| self.base.get(crate::project::CONFIG_PATH).cloned());
+            .and_then(Option::as_ref)
+            .or_else(|| self.base.get(crate::project::CONFIG_PATH))
+            .and_then(SourceContent::text);
         let rules = config
-            .and_then(|source| parse_project_config(&source).ok())
+            .and_then(|source| parse_project_config(source).ok())
             .map(|config| RuleSet::from_config(config.salp.check.rules.as_ref()))
             .unwrap_or_default();
         self.analysis
@@ -417,22 +444,38 @@ impl OverlayLint {
     }
 
     /// Turn the changes the analysis holds into `overlay`.
-    fn apply(&mut self, overlay: BTreeMap<String, Option<salp_revision::Revision>>) {
+    fn apply(&mut self, overlay: BTreeMap<String, Option<SourceContent>>) {
         let previous = std::mem::take(&mut self.applied);
         let mut batch = WorkspaceChanges::default();
         for path in previous.keys().filter(|path| !overlay.contains_key(*path)) {
-            let text = self.base.get(path).cloned();
-            self.analysis
-                .write_workspace_file(&mut batch, path, text, None);
+            write(&mut self.analysis, &mut batch, path, self.base.get(path));
         }
         for (path, text) in &overlay {
             if previous.get(path) != Some(text) {
-                self.analysis
-                    .write_workspace_file(&mut batch, path, text.clone(), None);
+                write(&mut self.analysis, &mut batch, path, text.as_ref());
             }
         }
         self.analysis.commit_workspace_changes(batch);
         self.applied = overlay;
+    }
+}
+
+fn write(
+    analysis: &mut Analysis,
+    batch: &mut WorkspaceChanges,
+    path: &str,
+    content: Option<&SourceContent>,
+) {
+    match content {
+        Some(SourceContent::Binary(bytes)) => {
+            analysis.write_workspace_binary(batch, path, Some(Arc::clone(bytes)), None)
+        }
+        _ => analysis.write_workspace_file(
+            batch,
+            path,
+            content.and_then(SourceContent::revision).cloned(),
+            None,
+        ),
     }
 }
 
@@ -444,18 +487,6 @@ fn selected_paths(files: &[String]) -> Vec<String> {
         .map(|path| normalize_path(path))
         .filter(|path| seen.insert(path.clone()))
         .collect()
-}
-
-/// The kind of `path`; what the project's own loaders read is text.
-fn classify(
-    path: &Utf8Path,
-    extension_files: &ExtensionFiles,
-    loaders: &ProjectLoaders,
-) -> WorkspacePathKind {
-    match classify_workspace_path_in(path, extension_files) {
-        WorkspacePathKind::Skip if loaders.reads(path) => WorkspacePathKind::Text,
-        kind => kind,
-    }
 }
 
 /// `after` without the findings `before` has too. Lines are not compared, so
@@ -508,6 +539,10 @@ async fn stamps<'a>(
 }
 
 #[cfg(test)]
+#[path = "../../analysis/tests/support/pack.rs"]
+mod pack;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use salp_fs::MemFs;
@@ -545,6 +580,69 @@ mod tests {
 
     fn change(path: &str, bytes: Vec<u8>) -> (String, Option<Arc<[u8]>>) {
         (path.to_owned(), Some(Arc::from(bytes)))
+    }
+
+    #[tokio::test]
+    async fn structure_connectors_match_a_cold_capture() {
+        use super::pack::{project as mixed_pack, HOUSE, ROAD, TOWN};
+        let fs = MemFs::with_files(mixed_pack());
+        let house = fs.read(HOUSE.into()).await.unwrap();
+        let cold = salp_analysis::capture(
+            &Default::default(),
+            &fs,
+            "file:///test",
+            salp_analysis::CapturePolicy::packs("config.json".into(), false),
+            &|_, _| {},
+        )
+        .await
+        .unwrap();
+        let mut analysis = Analysis::try_new().unwrap();
+        let mut lint = lint(&fs).await;
+        for file in &cold.files {
+            let held = &lint.base[&file.path];
+            assert_eq!(
+                held.bytes(),
+                file.bytes
+                    .as_deref()
+                    .unwrap_or_else(|| file.source.as_bytes()),
+                "{}",
+                file.path
+            );
+        }
+        assert_eq!(lint.base.len(), cold.files.len());
+        analysis.install_project(cold).unwrap();
+        let members = |analysis: &Analysis| {
+            analysis
+                .pack_feature_group(TOWN)
+                .unwrap()
+                .members
+                .into_iter()
+                .map(|m| m.path)
+                .collect::<BTreeSet<_>>()
+        };
+        let expected = members(&analysis);
+        assert!(expected.contains(ROAD), "{expected:?}");
+        assert_eq!(members(&lint.analysis), expected);
+        let empty = change(HOUSE, vec![255]);
+        lint.check([empty], Some(&[]));
+        assert!(!members(&lint.analysis).contains(ROAD));
+        lint.check([], Some(&[]));
+        assert_eq!(members(&lint.analysis), expected);
+        fs.write(HOUSE.into(), &[255]).await.unwrap();
+        lint.refresh(&fs).await.unwrap();
+        assert!(!members(&lint.analysis).contains(ROAD));
+        fs.write(HOUSE.into(), &house).await.unwrap();
+        lint.refresh(&fs).await.unwrap();
+        assert_eq!(members(&lint.analysis), expected);
+        lint.check([(HOUSE.to_owned(), None)], Some(&[]));
+        assert!(lint.analysis.saved_project_source(HOUSE).is_none());
+        assert!(
+            !members(&lint.analysis).contains(ROAD),
+            "{:?}",
+            members(&lint.analysis)
+        );
+        lint.check([], Some(&[]));
+        assert_eq!(members(&lint.analysis), expected);
     }
 
     #[tokio::test]
@@ -611,6 +709,47 @@ mod tests {
         // The problem is the project's own, so no change brings it.
         broken.push(b'\n');
         assert_eq!(lint.check([change(path, broken)], None).introduced, []);
+    }
+
+    /// A file that can't be read keeps its size and time when it can be again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refresh_reads_structures_again_that_could_not_be_read() {
+        use super::pack::{project as mixed_pack, HOUSE, ROAD, TOWN};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let fs = salp_fs::NativeFs::new(dir.path());
+        for (path, bytes) in mixed_pack() {
+            fs.write(path.into(), &bytes).await.unwrap();
+        }
+        let allow = |mode| {
+            let permissions = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(dir.path().join(HOUSE), permissions).unwrap();
+        };
+        let open = || OverlayLint::open(&fs, LintEnvironment::default());
+        let finds_road = |lint: &OverlayLint| {
+            let town = lint.analysis.pack_feature_group(TOWN).unwrap();
+            town.members.iter().any(|member| member.path == ROAD)
+        };
+        allow(0o000);
+        let mut lint = open().await.unwrap();
+        assert!(!finds_road(&lint));
+        allow(0o644);
+        lint.refresh(&fs).await.unwrap();
+        assert!(finds_road(&lint));
+
+        // A new file counts as a file of the project before it can be read.
+        let house = std::fs::read(dir.path().join(HOUSE)).unwrap();
+        std::fs::remove_file(dir.path().join(HOUSE)).unwrap();
+        let mut lint = open().await.unwrap();
+        assert!(!lint.base.contains_key(HOUSE));
+        std::fs::write(dir.path().join(HOUSE), house).unwrap();
+        allow(0o000);
+        lint.refresh(&fs).await.unwrap();
+        assert!(lint.base.contains_key(HOUSE));
+        allow(0o644);
+        lint.refresh(&fs).await.unwrap();
+        assert!(finds_road(&lint));
     }
 
     #[tokio::test]

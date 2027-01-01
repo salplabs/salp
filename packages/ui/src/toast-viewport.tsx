@@ -1,6 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Button, Icon, type Tone } from './primitives'
+import { Button } from './button'
+import { Icon } from './icon'
+import { type Tone } from './appearance'
 import { ToolbarButton } from './toolbar'
 import { announce } from './announce'
 import { bindPersistentLayer } from './layer'
@@ -28,7 +30,7 @@ export type ToastView<TId extends ToastId = ToastId> = {
   progress?: number
   actions?: readonly ToastAction[]
 }
-export type ToastViewportProps<TId extends ToastId = ToastId> = {
+type ToastViewportProps<TId extends ToastId = ToastId> = {
   items: readonly ToastView<TId>[]
   onDismiss(id: TId): void
   onAction?(id: TId, actionId: string): void

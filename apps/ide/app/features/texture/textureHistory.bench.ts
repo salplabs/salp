@@ -1,15 +1,4 @@
-/**
- * Undo history: today's `PixelPatchHistory` against the redesign's
- * `SpriteDocument`, on the same texture and
- * the same 3×3 brush stroke, at shallow and deep history.
- *
- * `PixelPatchHistory` diffs whole images on push and rebuilds states by
- * replaying every entry from its base on undo and redo. `SpriteDocument`
- * swaps the tiles a gesture replaced. Only history work is timed: no canvas
- * upload, preview encoding or resource commit, which add to both.
- *
- * Run with `pnpm -C apps/ide exec vp test bench --project node app/features/texture/textureHistory.bench.ts --run`.
- */
+/** Compare resource history on flat images and sprite gestures at two undo depths. */
 import { describe, test } from 'vite-plus/test'
 import { cloneImageData, makeImageData } from '@salplabs/asset-source/imageData'
 import { createSprite, packRgba, SpriteDocument, TiledImage } from '@salplabs/editor-texture/sprite'
@@ -53,8 +42,8 @@ function painted(base: ImageData, offset: number): ImageData {
   return next
 }
 
-/** Old history with `depth` strokes pushed, plus the states a further stroke moves between. */
-function oldHistory(size: number, depth: number) {
+/** Pixel history with `depth` strokes pushed, plus the states a further stroke moves between. */
+function pixelHistory(size: number, depth: number) {
   const history: PixelPatchHistory = createPixelPatchHistory()
   let current = makeImageData(size, size, noise(size))
   for (let step = 0; step < depth; step++) {
@@ -65,7 +54,7 @@ function oldHistory(size: number, depth: number) {
   return { history, current, next: painted(current, depth) }
 }
 
-function newDocument(size: number, depth: number) {
+function spriteDocument(size: number, depth: number) {
   const document = new SpriteDocument(
     createSprite(size, size, [TiledImage.fromRgba(size, size, noise(size))])
   )
@@ -84,28 +73,28 @@ for (const size of [256, 1024, 2048]) {
   for (const depth of [1, 50]) {
     describe(`${size}² texture, ${depth} strokes in history`, () => {
       test('undo then redo', async ({ bench }) => {
-        const old = oldHistory(size, depth)
-        await bench(`today: undo + redo`, () => {
-          old.history.undo()
-          old.history.redo()
+        const pixels = pixelHistory(size, depth)
+        await bench(`pixels: undo + redo`, () => {
+          pixels.history.undo()
+          pixels.history.redo()
         }).run({ time: 400, warmupTime: 100 })
-        const document = newDocument(size, depth)
-        await bench(`redesign: undo + redo`, () => {
+        const document = spriteDocument(size, depth)
+        await bench(`sprite: undo + redo`, () => {
           document.undo()
           document.redo()
         }).run({ time: 400, warmupTime: 100 })
       })
 
       test('commit a stroke then undo it', async ({ bench }) => {
-        const old = oldHistory(size, depth)
-        const before = state(old.current)
-        const after = state(old.next)
-        await bench(`today: push + undo`, () => {
-          old.history.push({ before, after, label: 'Brush' })
-          old.history.undo()
+        const pixels = pixelHistory(size, depth)
+        const before = state(pixels.current)
+        const after = state(pixels.next)
+        await bench(`pixels: push + undo`, () => {
+          pixels.history.push({ before, after, label: 'Brush' })
+          pixels.history.undo()
         }).run({ time: 400, warmupTime: 100 })
-        const document = newDocument(size, depth)
-        await bench(`redesign: paint + commit + undo`, () => {
+        const document = spriteDocument(size, depth)
+        await bench(`sprite: paint + commit + undo`, () => {
           stroke(document, size, depth)
           document.undo()
         }).run({ time: 400, warmupTime: 100 })

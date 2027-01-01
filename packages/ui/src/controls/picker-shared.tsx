@@ -1,4 +1,4 @@
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 import { controlStyles as c } from '../controls.styles'
 import type { SelectProps } from './picker-types'
 

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import { createQuietRevision } from './quietRevision'
-import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
-import { findParticleUsers, type ParticleUser } from '../../shared/effectFirings'
+import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
+import { findParticleUsers, type ParticleUser } from '~/features/shared/effectFirings'
 
 /** The entities whose definitions name this effect; null while the index looks. */
 export function createParticleUsers(options: {

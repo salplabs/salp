@@ -18,7 +18,7 @@ export function defineColor(name: string): number {
   return PALETTE.push(name) - 1
 }
 
-export const BACKGROUND = defineColor('background')
+defineColor('background')
 export const GUTTER_TEXT = defineColor('gutter')
 export const CARET = defineColor('caret')
 export const SELECTION = defineColor('selection')
@@ -45,7 +45,7 @@ export const shapeName = (paint: number): string => SHAPES[paintShape(paint)]!
 export const colorVariable = (color: number): string => `--pegea-${PALETTE[color]!}`
 
 /** What the marks of a layer look like. */
-export interface MarkStyle {
+interface MarkStyle {
   readonly paint: number
   /**
    * - `text` fills the place of the marked text, below it.

@@ -1,3 +1,4 @@
+import { DEFAULT_BLOCK_VERSION } from '~/workbench/creation/blockVersion'
 import type { McStructureBlock, VoxelCellData } from '@salplabs/ide-runtime/protocol'
 
 /** One integer block position. */
@@ -8,6 +9,8 @@ export type Box = { min: Cell; max: Cell }
 
 export type StudioBlock = McStructureBlock
 
+export type ReadCell = Cell & { block: StudioBlock; voxelData?: VoxelCellData }
+
 /** One block write. `block: null` clears the cell to air. */
 export type StudioEdit = Cell & { block: StudioBlock | null; voxelData?: VoxelCellData }
 
@@ -16,16 +19,6 @@ export type Face = 'west' | 'east' | 'down' | 'up' | 'north' | 'south'
 export type Axis = 'x' | 'y' | 'z'
 
 export type CameraView = 'perspective' | 'top' | 'front' | 'side'
-
-export type StudioToolId =
-  | 'select'
-  | 'pencil'
-  | 'brush'
-  | 'line'
-  | 'shape'
-  | 'fill'
-  | 'extrude'
-  | 'pick'
 
 export const FACE_NORMALS: Record<Face, Cell> = {
   west: { x: -1, y: 0, z: 0 },
@@ -36,7 +29,11 @@ export const FACE_NORMALS: Record<Face, Cell> = {
   south: { x: 0, y: 0, z: 1 }
 }
 
-export const AIR: StudioBlock = { name: 'minecraft:air', states: {}, version: 18_168_865 }
+export const AIR: StudioBlock = {
+  name: 'minecraft:air',
+  states: {},
+  version: DEFAULT_BLOCK_VERSION
+}
 
 export function cellKey(cell: Cell): string {
   return `${cell.x},${cell.y},${cell.z}`

@@ -1,6 +1,6 @@
 /** Pure URI helpers shared by web and Tauri LSP hosts. */
 
-export function normalizeRootUri(rootUri: string): string {
+function normalizeRootUri(rootUri: string): string {
   // Only strip a trailing slash; keep `?` in path segments (valid in file names).
   return rootUri.replace(/\/+$/, '') || rootUri
 }

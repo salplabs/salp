@@ -5,15 +5,15 @@ import { sameAuthoredBytes } from './authoredPreconditions'
 const CONCURRENT_FILES = 8
 
 export type FilePlanWrite = { path: string; bytes: Uint8Array; text?: string }
-export type FilePlanChange = FilePlanWrite & { before: Uint8Array | null }
-export type FilePlanRecovery = { path: string; message: string }
-export type FilePlanOutcome = {
+type FilePlanChange = FilePlanWrite & { before: Uint8Array | null }
+type FilePlanRecovery = { path: string; message: string }
+type FilePlanOutcome = {
   committed: boolean
   restored: string[]
   recovery: FilePlanRecovery[]
 }
 
-export class FilePlanFailure extends Error {
+class FilePlanFailure extends Error {
   constructor(
     message: string,
     readonly outcome: FilePlanOutcome,

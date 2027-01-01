@@ -1,9 +1,9 @@
+import { documentEffects } from './animationEffects'
 import { readFileSync } from 'node:fs'
-import { makeFsb } from '~/workbench/audio/fsbTestFixtures'
+import { makeFsb } from '~/features/audio/fsbTestFixtures'
 import { describe, expect, it, vi } from 'vitest'
 import type { AnimationDocument } from '@salplabs/editor-model'
 import {
-  collectSoundEffectNames,
   createAnimationSoundPlayer,
   resolveSoundEffects,
   type AnimationSoundSample
@@ -15,7 +15,7 @@ const resolveAnimationSounds = (
   document: AnimationDocument,
   ownerPaths: string[],
   seedPath?: string
-) => resolveSoundEffects(context, collectSoundEffectNames(document), ownerPaths, seedPath)
+) => resolveSoundEffects(context, documentEffects(document).sounds, ownerPaths, seedPath)
 
 const animation = (effects: unknown): AnimationDocument =>
   ({
@@ -80,9 +80,9 @@ function audioHarness(
 describe('animation sound asset resolution', () => {
   it('collects unique valid sound event aliases including event arrays', () => {
     expect(
-      collectSoundEffectNames(
+      documentEffects(
         animation({ 0: [{ effect: 'step' }, null, { effect: 'step' }], 1: { effect: 'land' } })
-      )
+      ).sounds
     ).toEqual(['step', 'land'])
   })
 
@@ -563,10 +563,10 @@ describe('animation audio voice lifetime', () => {
 
   it('resolves an FSB animation event and decodes its reference FADPCM sample before playback', async () => {
     const source = new Uint8Array(
-      readFileSync(new URL('../../workbench/audio/fixtures/fadpcm-stereo.fsb', import.meta.url))
+      readFileSync(new URL('../audio/fixtures/fadpcm-stereo.fsb', import.meta.url))
     )
     const expected = new Uint8Array(
-      readFileSync(new URL('../../workbench/audio/fixtures/fadpcm-stereo.pcm', import.meta.url))
+      readFileSync(new URL('../audio/fixtures/fadpcm-stereo.pcm', import.meta.url))
     )
     const context = project(
       {

@@ -2,16 +2,16 @@ import { onCleanup, onSettled } from '@solidjs/signals'
 
 import { classifyBedrockFile } from '@salplabs/ide-runtime/browser'
 import { fileImportDirectory } from '@salplabs/ide-runtime/browser/shell'
-import type { CaptureFileChangeNotifications, ProjectLifetime } from '~/utils/projectOperation'
-import { fileEvents, writeEntries } from '~/utils/projectFiles'
-import { nextAvailableCopyPath } from '~/utils/explorerClipboard'
-import { PROJECT_ARCHIVE, type OpenedFile, type OpenedFileStore } from '~/utils/openedFiles'
+import type { CaptureFileChangeNotifications, ProjectLifetime } from '~/project/projectOperation'
+import { fileEvents, writeEntries } from './projectFiles'
+import { nextAvailableCopyPath } from '~/workbench/explorer/explorerClipboard'
+import { PROJECT_ARCHIVE, type OpenedFile, type OpenedFileStore } from './openedFiles'
 import { takeDropHover, type SalpDropHover } from '~/workbench/editor/dnd'
-import { filesFromDrop } from '~/utils/browserOpenedFiles'
-import { listenFileLaunch, pickOpenedFiles } from '~/utils/fileLaunch'
+import { filesFromDrop } from './browserOpenedFiles'
+import { listenFileLaunch, pickOpenedFiles } from './fileLaunch'
 import type { IdeDocuments } from './useIdeDocuments'
-import type { useProjectWorkspace } from '../project/useProjectWorkspace'
-import type { NotificationSink } from '~/utils/notifications'
+import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
+import type { NotificationSink } from '~/shell/notifications/notifications'
 
 /**
  * External files (OS launches, drops, Open Files) default to `open`: they stay standalone and
@@ -40,7 +40,6 @@ export function useIdeFileIntake(options: {
   initialWorkspaceReady?: Promise<void>
   packRoots(): Record<string, string>
   open(path: string, placement?: Placement): Promise<void>
-  withDirtyGuard(action: () => Promise<void>): Promise<boolean>
   captureFileChangeNotifications: CaptureFileChangeNotifications
   refresh(): Promise<void>
 }) {
@@ -93,16 +92,14 @@ export function useIdeFileIntake(options: {
       )
     }
     if (PROJECT_ARCHIVE.test(file.name)) {
-      let handoff: IntakeContext | undefined
-      await options.withDirtyGuard(async () => {
-        if (!context.isCurrent()) return
+      const activated = await workspace.importArchive(file.name, async () => {
+        if (!context.isCurrent()) return null
         const bytes = await file.read()
-        if (!context.isCurrent()) return
-        const activated = await workspace.importArchive(file.name, bytes)
-        if (active && activated && workspace.projectNow() === activated)
-          handoff = captureContext(intent, destination)
+        return context.isCurrent() ? bytes : null
       })
-      return handoff
+      if (active && activated && workspace.projectNow() === activated)
+        return captureContext(intent, destination)
+      return
     }
     const operation = lifetime.capture(() => active)
     if (!workspace.projectNow()) {

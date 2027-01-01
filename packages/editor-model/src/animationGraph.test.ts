@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { editGraphKeyframe, graphKeyframes, setGraphKeyframeAxis } from './animationGraph'
-import type { AnimationClip } from './animationEditor'
+import { type AnimationClip } from './animationDocument'
 
 const clip = (): AnimationClip => ({
   bones: {

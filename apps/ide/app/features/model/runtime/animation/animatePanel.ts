@@ -9,7 +9,18 @@ import type { TimelineViewer } from './viewer'
 
 /** Shows the clips in the viewport while the Animate panel is open, and the model at rest after. */
 export function createAnimatePanel(
-  options: ModelAnimationBindingOptions,
+  options: Pick<
+    ModelAnimationBindingOptions,
+    | 'props'
+    | 'loading'
+    | 'sidePanel'
+    | 'setSidePanel'
+    | 'writeTool'
+    | 'selectedAnimation'
+    | 'setActiveAnimationPath'
+    | 'persistModelEditLayout'
+    | 'emitState'
+  >,
   {
     viewer,
     clock,
@@ -103,4 +114,3 @@ export function createAnimatePanel(
     resetInitialTool: () => void (isInitialToolApplied = false)
   }
 }
-export type AnimatePanel = ReturnType<typeof createAnimatePanel>

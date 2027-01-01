@@ -9,9 +9,9 @@ import type {
 } from '@salplabs/agent-host/protocol'
 import { errorMessage } from '@salplabs/agent-host/protocol'
 import { detectRuntimeKind } from '@salplabs/ide-runtime/browser/hub'
-import { Cell } from '~/utils/cell'
-import { browserStorage } from '~/utils/persistentStorage'
-import type { AgentStartRequest } from './agentThreadTools'
+import { Cell } from '~/shared/cell'
+import { browserStorage } from '~/shared/persistentStorage'
+import type { AgentStartRequest } from './tools/agentThreadTools'
 import {
   fetchAgentLimits,
   fetchAgentStatus,
@@ -20,7 +20,7 @@ import {
   submitSignInCode
 } from './client'
 import { defaultEffort, defaultModel, effortsFor, modelsFor } from './models'
-import { loadUiPrefs, saveUiPrefs, type AgentThread } from './threads'
+import { loadUiPrefs, saveUiPrefs, type AgentThread } from './threads/threads'
 
 /** Plan usage changes slowly; a turn's own events report it as well. */
 export const LIMITS_AGE_MS = 5 * 60_000

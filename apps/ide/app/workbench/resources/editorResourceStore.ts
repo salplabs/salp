@@ -1,6 +1,7 @@
+import type { PathMove } from '~/workbench/editor/studioFiles'
 import { createMemo, createSignal, onCleanup, runWithOwner, type Accessor } from '@solidjs/signals'
 import { createKeySet, type KeySet } from '@salplabs/ui/key-set'
-import { createLifetime, type Lifetime } from '~/runtime/owner'
+import { createLifetime, type Lifetime } from '~/shared/owner'
 import {
   hasUnsavedResourceChangesNow,
   WorkspaceResourceRegistry,
@@ -9,8 +10,9 @@ import {
 import { createProjectDocumentResource } from './documentResource'
 import type { AnyEditorResource, DocumentResource, DocumentStart } from './editorResourceTypes'
 import { noServices, type EditorServices } from './editorServices'
+import { isUnsavedFile } from '~/workbench/recovery/unsavedWork'
 import { OpenFiles, type OpenFile } from './openFiles'
-import { documentPathSuffix, normalizeDocumentPath } from '../editor/documentIdentity'
+import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 
 export type EditorResourceFactory<T extends AnyEditorResource> = () => T
 export type EditorResourceHandle<T extends AnyEditorResource> = ResourceHandle<T>
@@ -30,6 +32,7 @@ function hasConflict(resource: AnyEditorResource): boolean {
 
 /** Solid collection observation over the framework-independent resource owner. */
 export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorResource> {
+  protected override hasDraft = isUnsavedFile
   private readonly lifetime: Lifetime
   readonly read: Accessor<readonly AnyEditorResource[]>
   /**
@@ -44,9 +47,10 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   readonly savingPaths: KeySet
   /** Runs when a document accepts an edit, before anything shows it. */
   onEdit: (document: DocumentResource) => void = () => {}
-  /** The files of tabs without a session. The tab host knows them. */
-  openPaths: () => Iterable<string> = () => []
-  private readonly files = new OpenFiles()
+  onFileClosed?: (path: string) => void
+  private readonly files = new OpenFiles(path => this.onFileClosed?.(path))
+  private readonly waiting = new WeakMap<OpenFile, Set<(document: DocumentResource) => void>>()
+  private readonly background = new Map<DocumentResource, EditorResourceHandle<DocumentResource>>()
   private readonly changed: () => void
   private openedDocuments = 0
   private openedAgain = 0
@@ -64,8 +68,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     }
     super({
       normalizePath: normalizeDocumentPath,
-      inventoryChanged: changed,
-      openPaths: () => this.openPaths()
+      inventoryChanged: changed
     })
     inventory = () => super.list()
     this.project = { services }
@@ -147,21 +150,73 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   acquireDocument(path: string, start?: DocumentStart): EditorResourceHandle<DocumentResource> {
     const identity = this.documentAt(path)?.identity ?? `document:${++this.openedDocuments}`
     const { project } = this
-    return this.acquire(identity, () =>
-      createProjectDocumentResource({
+    return this.acquire(identity, () => {
+      const { isReadonly, ...initial } = start ?? {}
+      return createProjectDocumentResource({
         identity,
-        file: this.file(path),
+        file: this.file(path, isReadonly),
         get services() {
           return project.services
         },
-        ...start
+        ...initial
       })
-    )
+    })
   }
 
-  /** The file at `path`, for the resource that is being created. It is released with the resource. */
-  file(path: string): OpenFile {
+  /** A tab can arrive before another editor opens its document. Never start a read for it. */
+  leaseFile(path: string, editable: boolean) {
     const { file, release } = this.files.use(path)
+    let handle: EditorResourceHandle<DocumentResource> | undefined
+    const attach = (document: DocumentResource) => {
+      handle = super.acquire(document.identity, () => document)
+    }
+    const document = this.documentAt(path)
+    if (document) attach(document)
+    const waiting = this.waiting.get(file) ?? new Set()
+    this.waiting.set(file, waiting)
+    waiting.add(attach)
+    return {
+      release: () => {
+        if (!waiting.delete(attach)) return
+        if (editable && handle) this.releaseBackground(handle.resource)
+        release()
+        handle?.release()
+      }
+    }
+  }
+
+  /** Keep one background handle until an editor takes over or the file is deleted. */
+  openInBackground(handle: EditorResourceHandle<DocumentResource>): DocumentResource {
+    const { resource } = handle
+    if (this.background.has(resource)) handle.release()
+    else this.background.set(resource, handle)
+    return resource
+  }
+
+  releaseBackground(resource: AnyEditorResource): void {
+    if (!this.background.size) return
+    if (!isDocument(resource)) {
+      for (const member of resource.members?.() ?? []) this.releaseBackground(member)
+      return
+    }
+    const handle = this.background.get(resource)
+    if (!handle) return
+    this.background.delete(resource)
+    handle.release()
+  }
+
+  override clear(): void {
+    this.background.clear()
+    super.clear()
+  }
+
+  readonly captureLocation = this.files.captureLocation
+  readonly removed = this.files.removed
+  readonly isReadonly = (path: string) => this.files.isReadonly(path)
+
+  /** The file at `path`, for the resource that is being created. It is released with the resource. */
+  file(path: string, readonly = false): OpenFile {
+    const { file, release } = this.files.use(path, readonly)
     onCleanup(release)
     return file
   }
@@ -187,10 +242,18 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   }
 
   /** A file or folder was renamed. Fails if that would give a file two documents. */
-  moveFiles(from: string, to: string): void {
-    this.assertCanMove(from, to)
-    this.files.move(from, to)
-    for (const resource of this.list()) resource.filesMoved?.(from, to)
+  moveFiles(
+    from: string,
+    to: string,
+    adoptReadonly = false,
+    companions: readonly PathMove[] = []
+  ): void {
+    const pairs: PathMove[] = [[from, to], ...companions]
+    for (const [source, target] of pairs) this.assertCanMove(source, target)
+    for (const [source, target] of pairs)
+      this.files.move(source, target, adoptReadonly && source === from)
+    for (const resource of this.list())
+      for (const [source, target] of pairs) resource.filesMoved?.(source, target)
     this.changed()
   }
 
@@ -248,7 +311,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     identity: string,
     factory: EditorResourceFactory<T>
   ): EditorResourceHandle<T> {
-    return super.acquire(identity, () => {
+    const handle = super.acquire(identity, () => {
       const owner = this.lifetime.run(() => createLifetime())
       if (!owner) throw new Error('Editor resource registry has been disposed.')
       try {
@@ -273,5 +336,11 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
         throw error
       }
     })
+    const { resource } = handle
+    if (isDocument(resource) && handle.references() === 1) {
+      const file = this.files.at(resource.path)
+      if (file) for (const attach of this.waiting.get(file) ?? []) attach(resource)
+    }
+    return handle
   }
 }

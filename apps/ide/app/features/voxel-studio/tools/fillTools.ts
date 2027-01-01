@@ -63,7 +63,6 @@ export function createFillTool(host: ToolHost): StudioTool {
   }
 
   return {
-    id: 'fill',
     pointerMove(pointer, dragging) {
       if (dragging) return
       const key = pointer.hit ? `${cellKey(pointer.hit.cell)}:${pointer.hit.face}` : ''
@@ -109,7 +108,8 @@ export function createFillTool(host: ToolHost): StudioTool {
       host.setPreview(null)
       await host.commit(
         found.cells.map(cell => ({ ...cell, block })),
-        'Fill'
+        'Fill',
+        found.air ? 'place' : undefined
       )
     },
     cursor(pointer) {
@@ -203,7 +203,6 @@ export function createExtrudeTool(host: ToolHost): StudioTool {
   }
 
   return {
-    id: 'extrude',
     pointerDown(pointer) {
       if (pointer.shift) {
         void intrude(pointer)
@@ -249,7 +248,8 @@ export function createExtrudeTool(host: ToolHost): StudioTool {
       if (cells.length && block)
         await host.commit(
           cells.map(cell => ({ ...cell, block })),
-          'Extrude'
+          'Extrude',
+          'place'
         )
     },
     secondaryClick(pointer) {
@@ -284,7 +284,6 @@ export function createExtrudeTool(host: ToolHost): StudioTool {
 /** Sample the block under the pointer into the active hotbar slot. */
 export function createPickTool(host: ToolHost): StudioTool {
   return {
-    id: 'pick',
     pointerDown(pointer) {
       if (!pointer.hit) return
       const block = host.blockAt(pointer.hit.cell)

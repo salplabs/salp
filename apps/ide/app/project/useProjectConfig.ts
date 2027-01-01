@@ -1,9 +1,9 @@
 import { createSignal, onCleanup, untrack } from '@solidjs/signals'
 import { parseIdeProjectConfig } from '@salplabs/ide-runtime/browser'
-import { BUILT_IN_PROFILES, type ProfileSummary } from '~/shared/buildProfiles'
-import { bedrockFileType } from '~/utils/bedrockFileTypes'
-import { resolveFileIcon } from '~/utils/packAppearance'
-import type { ProjectLifetime, ProjectSelection } from '~/utils/projectOperation'
+import { BUILT_IN_PROFILES, type ProfileSummary } from '~/builds/buildProfiles'
+import { bedrockFileType } from '~/files/bedrockFileTypes'
+import { resolveFileIcon } from './packAppearance'
+import type { ProjectLifetime, ProjectSelection } from './projectOperation'
 
 export type ProjectConfig = ReturnType<typeof useProjectConfig>
 

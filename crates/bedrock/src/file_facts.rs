@@ -9,13 +9,13 @@ use crate::index_queries::{
     json_parse, json_read, lang_analysis, last_valid_json, mcfunction_read,
     shared_embedded_commands, EmbeddedCommands, IndexDatabase, SourceFile,
 };
+use crate::lightning_cache::load_compiled_lightning_instructions_or_report;
 use crate::pack_spider::SharedLightningEntry;
-use crate::project_index::{edited_lightning_entry, lightning_entry_for_file};
-use crate::PackRoots;
+use crate::{BedrockCatalog, LightningFileEntry, PackRoots};
 use salp_json::JsonDocument;
 use salp_revision::Revision;
 use std::cell::OnceCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// The text names are read from: the last valid version of a file that typing
@@ -89,38 +89,33 @@ pub(crate) fn extract_edit(
             ))
         })
     };
-    if let (Some((held, old)), None) = (held, bytes) {
-        let edited = (indexes_json(path, text) && held.file_type == kind).then(|| {
-            let catalog = indexing_catalog()?;
-            edited_lightning_entry(path, held, old, json(), catalog, roots, paths, &commands).ok()
-        });
-        #[cfg(test)]
-        EDITS.with_borrow_mut(|edits| {
-            edits[match edited.as_ref().and_then(Option::as_ref) {
-                Some(None) => 0,
-                Some(Some(_)) => 1,
-                None => 2,
-            }] += 1;
-        });
-        match edited.flatten() {
-            Some(Some(entry)) => return Some(SharedLightningEntry::new(entry)),
-            Some(None) => return Some(held.clone()),
-            None => {}
-        }
-    }
-    lightning_entry_for_file(
+    let input = FileInput {
         path,
-        text,
-        indexing_catalog()?,
+        catalog: indexing_catalog()?,
         kind,
         roots,
-        paths,
+        known_files: paths,
+        commands: &commands,
+    };
+    let previous = held.filter(|_| bytes.is_none());
+    let edit = previous.and_then(|(entry, old)| {
+        let new = parsed?;
+        (entry.file_type == kind).then_some((entry.value(), old, new.as_ref()))
+    });
+    let entry = input.read(
+        text,
         parsed.and_then(|doc| doc.root()),
-        is_lang_path(path).then(|| lang_analysis(db, file).as_ref()),
-        &commands,
+        (parsed.is_none() && is_lang_path(path)).then(|| lang_analysis(db, file).as_ref()),
         bytes,
-    )
-    .map(SharedLightningEntry::new)
+        edit,
+    );
+    #[cfg(test)]
+    if previous.is_some() && edit.is_none() {
+        EDITS.with_borrow_mut(|edits| edits[2] += 1);
+    }
+    entry
+        .map(SharedLightningEntry::new)
+        .or_else(|| previous.map(|(entry, _)| entry.clone()))
 }
 
 /// The definition of the file at `path`, whose content is read only when its
@@ -134,4 +129,129 @@ pub(crate) fn kind_with<'d>(
     catalog.classify_with_content(catalog.classify_pack_path(path, roots), || {
         Some(json().as_ref())
     })
+}
+
+pub(crate) fn compiled_lightning(
+    catalog: &BedrockCatalog,
+    file_type: &str,
+) -> Option<Arc<crate::lightning_cache::CompiledLightningInstructions>> {
+    match catalog.lightning_cache_file(file_type) {
+        Some(name) => load_compiled_lightning_instructions_or_report(name),
+        None => load_compiled_lightning_instructions_or_report(&format!("{file_type}.json")),
+    }
+}
+
+pub(crate) struct FileInput<'a> {
+    pub path: &'a str,
+    pub catalog: &'a BedrockCatalog,
+    pub kind: &'static str,
+    pub roots: &'a PackRoots,
+    pub known_files: &'a BTreeSet<String>,
+    pub commands:
+        &'a dyn Fn(Option<salp_json::NodeId>, &str) -> Arc<salp_language_analysis::CommandDocument>,
+}
+
+impl FileInput<'_> {
+    /// Read a nonempty file. An unchanged edit keeps its previous entry.
+    pub(crate) fn read(
+        &self,
+        source: &Revision,
+        parsed: Option<salp_json::JsonNode<'_>>,
+        lang: Option<&crate::LangDocument>,
+        bytes: Option<&[u8]>,
+        edit: Option<(&LightningFileEntry, &JsonDocument, &JsonDocument)>,
+    ) -> Option<LightningFileEntry> {
+        let instructions = compiled_lightning(self.catalog, self.kind);
+        let embedded = instructions
+            .as_ref()
+            .and_then(|_| parsed.and_then(|_| self.catalog.embedded_languages(self.kind).ok()));
+        let rules = instructions
+            .as_deref()
+            .map(|instructions| crate::lightning_cache::Rules {
+                instructions,
+                embedded: embedded.as_ref(),
+                file_path: self.path,
+                commands: self.commands,
+                roots: self.roots,
+                known_files: self.known_files,
+            });
+        if let Some((held, old, new)) = edit {
+            let edited = rules
+                .as_ref()
+                .ok_or(())
+                .and_then(|rules| edited_lightning_entry(rules, held, old, new, self.catalog));
+            #[cfg(test)]
+            EDITS.with_borrow_mut(|edits| {
+                edits[match edited {
+                    Ok(None) => 0,
+                    Ok(Some(_)) => 1,
+                    Err(()) => 2,
+                }] += 1;
+            });
+            if let Ok(entry) = edited {
+                return entry;
+            }
+        }
+        let mut entry = crate::lightning_entry::EntryBuilder::default();
+        entry.with_source(source);
+        let mut schemas = BTreeMap::new();
+        if let Some(rules) = rules {
+            schemas = rules.extract(parsed, lang, source, bytes, &mut entry);
+        }
+        if let Some(value) = parsed {
+            entry.extend_distinct(&self.catalog.schema_index_values(self.kind, value));
+            let transformed = match self.kind {
+                "ui" => salp_bedrock_catalog::is_transformed_ui(source),
+                _ => salp_bedrock_catalog::is_transformed(source),
+            };
+            if transformed {
+                entry.mark(salp_bedrock_catalog::TRANSFORMED_KEY);
+            }
+        }
+        Some(entry.finish(self.kind, schemas))
+    }
+}
+
+/// How many values an edit may change before the whole file is read.
+const MOST_PLACES: usize = 16;
+
+/// The rows of a JSON file after an edit of `old` made it `new`; see
+/// [`Rules::change`](crate::lightning_cache::Rules::change). `held` are those
+/// of `old`.
+fn edited_lightning_entry(
+    rules: &crate::lightning_cache::Rules<'_>,
+    held: &LightningFileEntry,
+    old: &JsonDocument,
+    new: &JsonDocument,
+    catalog: &BedrockCatalog,
+) -> Result<Option<LightningFileEntry>, ()> {
+    if !old.is_tolerant() || !new.is_tolerant() {
+        return Err(());
+    }
+    let change = salp_json::DocumentChange::between(old, new);
+    let values = change.values(MOST_PLACES).ok_or(())?;
+    let kind = &*held.file_type;
+    let transformed = match kind {
+        "ui" => salp_bedrock_catalog::is_transformed_ui(new.source()),
+        _ => salp_bedrock_catalog::is_transformed_revision(new.revision()),
+    };
+    let marked = held.data(salp_bedrock_catalog::TRANSFORMED_KEY).is_some();
+    if transformed != marked {
+        return Err(());
+    }
+    let edited = rules.change(held, &change, &values)?;
+    // They come after the rows of rules, unless those have them already.
+    let (before, declared) = catalog.edited_schema_index_values(kind, &values);
+    if declared != before || edited.is_some() {
+        let entry = edited.as_ref().unwrap_or(held);
+        // One that is gone may have had a row of its own.
+        if !declared.iter().all(|row| entry.has_row(row))
+            || before
+                .iter()
+                .any(|row| !declared.contains(row) && entry.has_row(row))
+        {
+            return Err(());
+        }
+    }
+    Ok(edited)
 }

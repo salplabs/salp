@@ -331,7 +331,7 @@ describe('the keyboard', () => {
     view.go(row('tags/0'))
     press('ArrowDown', { shiftKey: true })
     press('ArrowDown', { shiftKey: true })
-    expect(view.form.selectedCount).toBe(3)
+    expect(view.form.values.selectedCount).toBe(3)
     press('x')
     type('x')
     press('Enter')
@@ -354,9 +354,9 @@ describe('the keyboard', () => {
     open()
     view.go(row('loot/table'))
     press('a', { metaKey: true })
-    expect(view.form.selectedCount).toBe(2)
+    expect(view.form.values.selectedCount).toBe(2)
     press('a', { metaKey: true })
-    expect(view.form.selectedCount).toBe(6)
+    expect(view.form.values.selectedCount).toBe(6)
   })
 })
 
@@ -682,6 +682,25 @@ describe('edits while something else happens', () => {
     view.refresh()
     fix()!.run()
     expect(value()).toEqual({})
+  })
+
+  it('applies the chosen edit and ignores a withdrawn edit with the same title', () => {
+    open({ a: 1 })
+    const offer = (second: number) => {
+      const fixes = [2, second].map(value => ({
+        title: 'Replace',
+        edit: { kind: 'set' as const, pointer: '/a', value }
+      }))
+      view.form.setIssues(new Map([['/a', [{ message: 'Bad', severity: 'error', fixes }]]]))
+    }
+    offer(3)
+    view.go(0)
+    const stale = menuOf(view)[0]![1]!
+    offer(4)
+    stale.run()
+    expect(value()).toEqual({ a: 1 })
+    menuOf(view)[0]![1]!.run()
+    expect(value()).toEqual({ a: 4 })
   })
 
   it('fixes the number that was chosen, although others have the same fix', () => {
@@ -1026,7 +1045,7 @@ it('uses the row schema for hover and only describes the settled row', () => {
   vi.useFakeTimers()
   try {
     open(ENTITY, { shape: { loot: { description: 'Drops' } } })
-    const schema = vi.spyOn(view.form, 'schemaAt')
+    const schema = vi.spyOn(view.form.values, 'schemaAt')
     const first = line('name').firstElementChild!
     const second = line('loot').firstElementChild!
     pointer(first, 'pointerover', 0, 0)

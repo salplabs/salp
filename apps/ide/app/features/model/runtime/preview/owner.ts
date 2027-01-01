@@ -1,6 +1,6 @@
 import { createSignal } from '@solidjs/signals'
 import type { EntityState } from '@salplabs/model-viewer/core'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { blockStates } from '../../blockPreview'
 import { loadEntityState } from '../../entityStateSources'
 import { modelPreviewSeedKindForPath } from '../../modelKinds'

@@ -1,7 +1,7 @@
 import { createModelLocks } from './runtime/edit/locks'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { createSignal as createCell, createSignal as createShallowCell } from '@solidjs/signals'
-import { createLifetime as createOwnerScope } from '~/runtime/owner'
+import { createLifetime as createOwnerScope } from '~/shared/owner'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { geometryIndexOf } from './runtime/session/geometrySource'
 import type { ModelEditSessionOptions } from './runtime/session/types'
@@ -9,7 +9,7 @@ import { useModelEditSession } from './runtime/session/useModelEditSession'
 import type { GeometryDocument } from '@salplabs/editor-model'
 import { resolvePreviewAssetsFromCache, resolveGroupedPreviewAssets } from './previewAssets'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   resolveBedrockFileType: async () => 'geometry',
   bedrockFileType: (path: string) =>
     path.includes('/attachables/')
@@ -45,7 +45,7 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
   const [texturePath, setTexturePath] = createCell<string | null>(null)
   const [texturePaths, setTexturePaths] = createCell<string[]>([])
   const syncPreviewGeometry = vi.fn()
-  const seedSelectionFromGeometry = vi.fn()
+  const restoreSelection = vi.fn()
   const preloadAnimationData = vi.fn(async () => {})
   const [lockedElements, setLockedElements] = createCell<Record<string, boolean>>({})
   const scope = createOwnerScope()
@@ -54,7 +54,6 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
   const [selectedAnimation, setSelectedAnimation] = createCell(null)
   const [animationDocument, setAnimationDocument] = createCell(null)
   const [activeAnimationPath, setActiveAnimationPath] = createCell(null)
-  const [, setAnimationIds] = createCell([])
   const [, setAnimateStatus] = createCell(null)
   const session = scope.run(() =>
     useModelEditSession({
@@ -81,7 +80,6 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
       setAnimationDocument,
       activeAnimationPath,
       setActiveAnimationPath,
-      setAnimationIds,
       setAnimateStatus,
       texturePath,
       setTexturePath,
@@ -97,8 +95,7 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
         locator: null,
         face: 'north'
       }),
-      restoreSelection: vi.fn(),
-      seedSelectionFromGeometry,
+      restoreSelection,
       applyPreviewChange: vi.fn(),
       persistViewState: vi.fn(),
       preloadAnimationData,
@@ -126,7 +123,7 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
     texturePaths,
     setTexturePaths,
     syncPreviewGeometry,
-    seedSelectionFromGeometry,
+    restoreSelection,
     preloadAnimationData,
     scope
   }
@@ -393,7 +390,10 @@ it('edits the geometry that the entity draws if its file has several', async () 
     readText: async () => twoGeometries
   })
   await f.session.loadDocument()
-  expect(f.seedSelectionFromGeometry).toHaveBeenCalledExactlyOnceWith(1, 2)
+  expect(f.restoreSelection).toHaveBeenCalledExactlyOnceWith(
+    { geometry: 1, bone: null, cube: null, locator: null, face: 'north' },
+    2
+  )
   f.scope.dispose()
 })
 

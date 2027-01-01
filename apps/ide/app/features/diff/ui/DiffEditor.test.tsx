@@ -2,12 +2,12 @@ import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { DiffEditor } from './DiffEditor'
-import type { DocumentStudioModel } from '../../studio/ui/documentStudio'
+import type { DocumentStudioModel } from '~/workbench/studio/ui/documentStudio'
 import type { ComponentProps } from 'solid-js'
 
 type Props =
   ComponentProps<typeof DiffEditor>['model'] extends DocumentStudioModel<infer P> ? P : never
-vi.mock('./TextDiff', () => ({
+vi.mock('~/workbench/codeEditor/ui/TextDiff', () => ({
   TextDiff: (props: { original: string; modified: string }) => (
     <pre aria-label="Text comparison">
       {props.original} → {props.modified}

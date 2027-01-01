@@ -9,7 +9,7 @@ import type {
 import { hostErrorFromUnknown, isCancellation } from '@salplabs/ide-runtime/protocol'
 import { SerialQueue } from '@salplabs/task-queue'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import type { NotificationSink } from '~/utils/notifications'
+import type { NotificationSink } from '~/shell/notifications/notifications'
 
 /** This computer's setting for one edition. */
 export type MinecraftSyncChoice = MachineTarget['kind']
@@ -103,6 +103,7 @@ const INSTALL_REFRESH_MS = 5_000
  */
 export function useMinecraftSync(options: {
   project: Accessor<OpenedProject | null>
+  projectNow(): OpenedProject | null
   native: Accessor<boolean>
   toast: NotificationSink
   /** The open session's profile, kept when its targets are resolved again. */
@@ -175,7 +176,7 @@ export function useMinecraftSync(options: {
 
   // Another project starts from its own profile's edition and says again what's missing.
   createEffect(
-    () => options.project()?.locationKey ?? null,
+    options.project,
     () => {
       setBuilt(null)
       noticedMissing.clear()
@@ -186,11 +187,11 @@ export function useMinecraftSync(options: {
   )
 
   /** Resolve the session's targets again and build, so packs land where chosen. */
-  async function republish(project: string | undefined) {
-    if (!project || untrack(options.project)?.locationKey !== project) return
+  async function republish(project: OpenedProject | null) {
+    if (!project || options.projectNow() !== project) return
     try {
       await options.configureSession({ profile: untrack(options.profile) })
-      if (untrack(options.project)?.locationKey === project) await options.runBuild()
+      if (options.projectNow() === project) await options.runBuild()
     } catch (cause) {
       options.toast.add({
         title: 'Could not build there',
@@ -208,7 +209,7 @@ export function useMinecraftSync(options: {
     next: MinecraftSyncChoice,
     folder?: string,
     forEdition: MinecraftEdition = untrack(edition),
-    project = untrack(options.project)
+    project = options.projectNow()
   ) {
     if (next === 'folder' && !folder?.trim()) {
       // Choosing Custom Folder again keeps the folder; without one, ask for it.
@@ -263,12 +264,12 @@ export function useMinecraftSync(options: {
         color: 'info'
       })
     }
-    await republish(project?.locationKey)
+    await republish(project)
   }
 
   async function chooseFolder(
     forEdition: MinecraftEdition = untrack(edition),
-    project = untrack(options.project)
+    project = options.projectNow()
   ) {
     try {
       const folder = await (await native()).pickNativeMinecraftDirectory()
@@ -328,7 +329,7 @@ export function useMinecraftSync(options: {
     chooseFolder,
     /** Builds into the Minecraft Salp found, or asks for a folder. */
     async enable() {
-      const project = untrack(options.project)
+      const project = options.projectNow()
       const forEdition = untrack(edition)
       const found = await loadInstalls(true).catch(() => [] as MinecraftInstall[])
       return minecraftInstall(forEdition, found)
@@ -366,7 +367,7 @@ export function useMinecraftSync(options: {
       const prompt = { rule }
       shownPrompt = prompt
       pendingProfile = profile
-      const project = untrack(options.project)?.locationKey
+      const project = options.projectNow()
       const approvals = new Map(pendingRules)
       for (const [item, where] of approvals) {
         // `project` names no folder any more once there are several.
@@ -375,6 +376,11 @@ export function useMinecraftSync(options: {
       }
       approvals.set(rule, overwriteTarget(rule).where)
       const rules = [...approvals.keys()]
+      const current = () =>
+        project !== null &&
+        options.projectNow() === project &&
+        untrack(options.profile) === profile &&
+        rules.every(item => overwriteTarget(item).where === approvals.get(item))
       options.toast.add({
         title: 'A pack is in the way',
         description: rules
@@ -387,11 +393,7 @@ export function useMinecraftSync(options: {
             onClick: () => {
               if (shownPrompt !== prompt) return
               shownPrompt = null
-              if (
-                untrack(options.profile) !== profile ||
-                untrack(options.project)?.locationKey !== project ||
-                rules.some(item => overwriteTarget(item).where !== approvals.get(item))
-              ) {
+              if (!current()) {
                 options.toast.add({
                   title: 'Nothing was replaced',
                   description:
@@ -404,8 +406,11 @@ export function useMinecraftSync(options: {
               for (const [item, where] of approvals) pendingRules.set(item, where)
               void options
                 .configureSession({ profile, overwrite: rules })
-                .then(() => options.runBuild())
+                .then(() => {
+                  if (current()) return options.runBuild()
+                })
                 .catch(cause => {
+                  if (!current()) return
                   pendingRules.clear()
                   options.toast.add({
                     title: 'Could not replace the pack',

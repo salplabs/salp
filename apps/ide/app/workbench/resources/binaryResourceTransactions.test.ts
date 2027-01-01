@@ -1,5 +1,6 @@
 import { editorServices } from '../../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
+import { DiscardedEdits } from './discardedEdits'
 import { createBinaryResource, createProjectBinaryResource } from './binaryResource'
 
 describe('canonical binary persistence', () => {
@@ -351,6 +352,30 @@ it('keeps the successful image baseline when a sidecar save fails, so retry does
     expect(resource.conflict.value).toBe(false)
     expect(resource.dirty.value).toBe(false)
     expect(disk).toEqual(new Uint8Array([2]))
+  } finally {
+    resource.dispose()
+  }
+})
+
+it('protects a queued binary edit after the user approved an older revision', async () => {
+  const resource = createBinaryResource<number>({
+    identity: 'texture:queued.bin',
+    decode: bytes => bytes[0]!,
+    encode: value => new Uint8Array([value]),
+    clone: value => value
+  })
+  try {
+    await resource.load(new Uint8Array([1]))
+    await resource.commit(2)
+    const approved = new DiscardedEdits([resource])
+    expect(approved.includes(resource)).toBe(true)
+    const gate = resource.reserveTransaction()
+    await gate.ready
+    const edit = resource.commit(3)
+    const covered = approved.includes(resource)
+    gate.release()
+    expect(await edit).toBe(true)
+    expect(covered).toBe(false)
   } finally {
     resource.dispose()
   }

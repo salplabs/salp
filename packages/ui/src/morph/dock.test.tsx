@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vite-plus/test'
 import { advance, settle, mockMorphLayout } from '../../test/morph'
 import { MorphDock } from './dock'
 import { MorphDockPill } from './dock-pill'
-import { Button } from '../primitives'
+import { Button } from '../button'
 import { Menu } from '../overlays'
 
 const { animate } = vi.hoisted(() => ({

@@ -1,5 +1,5 @@
 import { createEffect, untrack } from '@solidjs/signals'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { modelEditorFooterHints } from '../../modelFooterHints'
 import type { ModelAnimationBinding } from '../animation/useModelAnimationBinding'
 import type { ModelEditPanelCallbacks, ModelEditPanelProps } from '../controllerTypes'
@@ -58,7 +58,7 @@ export function createStateReport(
       animate:
         panel === 'animate'
           ? {
-              animationIds: openAnimation.animationIds(),
+              animationIds: animation.clips.animationIds,
               selectedAnimation: openAnimation.selectedAnimation(),
               playingIds: [...clock.playingAnimationIds()],
               playing: transport.animatePlaying(),

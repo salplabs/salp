@@ -56,7 +56,7 @@ export type ParticleAssetResolver = AssetSource & {
 }
 
 /** Query inputs are borrowed for the synchronous call. Copy any coordinates you retain. */
-export type ParticleWorldQuery = {
+type ParticleWorldQuery = {
   isSolid?: (position: Vec3) => boolean
   /** Optional block identifier lookup for the block-expiration components. */
   getBlock?: (position: Vec3) => string | undefined
@@ -206,7 +206,7 @@ export type ParticleEffectEvent = {
   seed?: number
 }
 
-export type ParticleEffectEventHandler = (event: ParticleEffectEvent) => void
+type ParticleEffectEventHandler = (event: ParticleEffectEvent) => void
 
 export type ParticleSoundEvent = {
   name: string
@@ -218,7 +218,7 @@ export type ParticleSoundEvent = {
   sourceInstance?: object
 }
 
-export type ParticleSoundEventHandler = (event: ParticleSoundEvent) => void
+type ParticleSoundEventHandler = (event: ParticleSoundEvent) => void
 
 export type ParticleSourceUpdate = AssetChange & { kind: 'particle' }
 export type TextureSourceUpdate = AssetChange & { kind: 'texture'; content?: TextureSource }

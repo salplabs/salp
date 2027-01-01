@@ -1,7 +1,7 @@
 import { servicePayload } from './serviceClient'
 /**
  * Desktop host facades that are not plain `Request` envelopes:
- * project/terminal/git/fs objects, structure sessions,
+ * project/terminal/git/fs objects,
  * pickers/reveal, and extension application-data FS. One-shot domain calls
  * use `tauriServiceRequest` directly.
  */
@@ -10,16 +10,14 @@ import { Channel } from '@tauri-apps/api/core'
 import { captureSessionChanges, isDraftChange, wholeChange } from './sessionChanges'
 import { assertSalpCapabilities, HostFailure } from './protocol'
 import type {
-  FileToClassify,
   TerminalWriteRequest,
   RecentProject,
   NativeProjectLibrary,
   SessionIdRequest
 } from '@salplabs/protocol'
 export type { NativeProjectLibrary } from '@salplabs/protocol'
-import { toStructureCreateRequest } from './structureRequests'
 import { toScaffoldRequest } from './scaffold'
-import type { GitRequest, ProjectRootRequest } from '@salplabs/protocol'
+import type { ProjectRootRequest } from '@salplabs/protocol'
 import { ensureNativeProtocol } from './nativeProtocol'
 import { ownProjectSession } from './sessionLifecycle'
 import { nativeInvoke } from './nativeInvoke'
@@ -29,14 +27,10 @@ import type {
   BuildOptions,
   BuildStats,
   FsEntry,
-  GitOperationResult,
-  McStructureEdit,
-  McStructurePreview,
   NativeTerminalEvent,
   NativeTerminalOpened,
   NativeTerminalSession,
   ProjectFileSystem,
-  ProjectGit,
   ProjectSession,
   SalpCapabilities,
   ScaffoldOptions,
@@ -44,12 +38,8 @@ import type {
   ScaffoldResult,
   ScaffoldLibraryResult
 } from './contracts'
-import type { McStructureCreateOptions } from './mcstructure'
-import type { McStructureSession } from './mcstructure'
-import type { WorldGenerator } from './worldCreation'
 import type { ExtensionFileStore } from './extensions'
 import { tauriServiceRequest } from './tauriServiceTransport'
-import { normalizeStructurePreview, openServiceStructureSession } from './structureService'
 
 async function invoke<T>(...args: Parameters<typeof nativeInvoke>): Promise<T> {
   await ensureNativeProtocol([])
@@ -70,186 +60,6 @@ export async function discoverNativeProjectFiles(rootPath: string): Promise<stri
     request: { type: 'discoverFiles', rootPath }
   })
   return result.paths
-}
-
-/** Invoke the Rust BedrockCatalog classifier in the native host. */
-export async function classifyNativeBedrockFiles(
-  files: FileToClassify[]
-): Promise<(string | null)[]> {
-  const result = await tauriServiceRequest({
-    domain: 'language',
-    request: { type: 'classifyFiles', files }
-  })
-  return result.kinds
-}
-
-/** The shapes of vanilla blocks from the native host's bundled Bedrock data. */
-export async function nativeVanillaBlockModels() {
-  const result = await tauriServiceRequest({
-    domain: 'language',
-    request: { type: 'vanillaBlockModels' }
-  })
-  return result.models
-}
-
-export async function parseNativeMcstructure(bytes: Uint8Array): Promise<McStructurePreview> {
-  const result = await tauriServiceRequest({
-    domain: 'world',
-    request: { type: 'parseStructure', contents: bytes }
-  })
-  return normalizeStructurePreview(result)
-}
-
-export async function createNativeMcstructure(
-  options: McStructureCreateOptions
-): Promise<Uint8Array> {
-  const result = await tauriServiceRequest({
-    domain: 'world',
-    request: { type: 'createStructure', ...toStructureCreateRequest(options) }
-  })
-  return result.contents
-}
-
-export async function createNativeWorldLevelDat(
-  levelName: string,
-  generator: WorldGenerator
-): Promise<Uint8Array> {
-  const result = await tauriServiceRequest({
-    domain: 'world',
-    request: {
-      type: 'createLevelDat',
-      levelName,
-      generator
-    }
-  })
-  return result.contents
-}
-
-export async function applyNativeMcstructureEdits(
-  bytes: Uint8Array,
-  edits: McStructureEdit[]
-): Promise<Uint8Array> {
-  const result = await tauriServiceRequest({
-    domain: 'world',
-    request: { type: 'applyStructureEdits', contents: bytes, edits }
-  })
-  return result.contents
-}
-
-export function openNativeMcstructureSession(bytes: Uint8Array): Promise<McStructureSession> {
-  return openServiceStructureSession({ request: tauriServiceRequest }, bytes)
-}
-
-/** Native system-Git facade used by the desktop Source Control pane. */
-async function gitOperation(
-  request: Extract<
-    GitRequest,
-    {
-      type:
-        | 'init'
-        | 'stage'
-        | 'unstage'
-        | 'applySelection'
-        | 'resolveConflict'
-        | 'merge'
-        | 'rebase'
-        | 'discard'
-        | 'commit'
-        | 'checkoutBranch'
-        | 'createBranch'
-        | 'deleteBranch'
-        | 'fetch'
-        | 'pull'
-        | 'push'
-    }
-  >
-): Promise<GitOperationResult> {
-  return servicePayload(await tauriServiceRequest({ domain: 'git', request }))
-}
-
-export function createNativeGit(rootPath: string): ProjectGit {
-  return {
-    status: async () => {
-      const result = await tauriServiceRequest({
-        domain: 'git',
-        request: { type: 'status', rootPath }
-      })
-      return servicePayload(result)
-    },
-    init: () => gitOperation({ type: 'init', rootPath }),
-    diff: async (path, staged = false, originalPath = null) => {
-      const result = await tauriServiceRequest({
-        domain: 'git',
-        request: { type: 'diff', rootPath, path: path ?? null, staged, originalPath }
-      })
-      return servicePayload(result)
-    },
-    indexText: async path => {
-      const result = await tauriServiceRequest({
-        domain: 'git',
-        request: { type: 'indexText', rootPath, path }
-      })
-      return result.text
-    },
-    stage: paths => gitOperation({ type: 'stage', rootPath, paths }),
-    unstage: paths => gitOperation({ type: 'unstage', rootPath, paths }),
-    applySelection: (path, expectedPatch, selectedLines, staged) =>
-      gitOperation({
-        type: 'applySelection',
-        rootPath,
-        path,
-        expectedPatch,
-        selectedLines,
-        staged
-      }),
-    resolveConflict: (path, resolution) =>
-      gitOperation({ type: 'resolveConflict', rootPath, path, resolution }),
-    merge: action => gitOperation({ type: 'merge', rootPath, action }),
-    rebase: action => gitOperation({ type: 'rebase', rootPath, action }),
-    discard: paths => gitOperation({ type: 'discard', rootPath, paths }),
-    commit: message => gitOperation({ type: 'commit', rootPath, message }),
-    branches: async () => {
-      const result = await tauriServiceRequest({
-        domain: 'git',
-        request: { type: 'branches', rootPath }
-      })
-      return result.branches
-    },
-    checkout: name => gitOperation({ type: 'checkoutBranch', rootPath, name }),
-    createBranch: name => gitOperation({ type: 'createBranch', rootPath, name }),
-    deleteBranch: name => gitOperation({ type: 'deleteBranch', rootPath, name }),
-    history: async (path, limit = 50) => {
-      const result = await tauriServiceRequest({
-        domain: 'git',
-        request: { type: 'history', rootPath, path: path ?? null, limit }
-      })
-      return result.entries
-    },
-    remotes: async () => {
-      const result = await tauriServiceRequest({
-        domain: 'git',
-        request: { type: 'remotes', rootPath }
-      })
-      return result.remotes
-    },
-    fetch: () => gitOperation({ type: 'fetch', rootPath }),
-    pull: () => gitOperation({ type: 'pull', rootPath }),
-    push: () => gitOperation({ type: 'push', rootPath }),
-    publishPlan: async (newRemote = null) => {
-      const result = await tauriServiceRequest({
-        domain: 'git',
-        request: { type: 'publishPlan', rootPath, newRemote }
-      })
-      return servicePayload(result)
-    },
-    publish: async request => {
-      const result = await tauriServiceRequest({
-        domain: 'git',
-        request: { type: 'publish', rootPath, ...request }
-      })
-      return result.outcome
-    }
-  }
 }
 
 export async function pickNativeProjectDirectory(): Promise<string> {

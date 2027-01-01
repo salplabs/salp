@@ -16,10 +16,12 @@ vi.mock('./tauriServiceTransport', () => ({
   }
 }))
 vi.mock('./languageOps', () => ({
-  languageVanilla: async (request: Request) => {
-    runtime.requests.push(request)
-    return runtime.answer(request)
-  }
+  statelessLanguageService: () => ({
+    request: async (request: Request) => {
+      runtime.requests.push(request)
+      return runtime.answer(request)
+    }
+  })
 }))
 
 const {

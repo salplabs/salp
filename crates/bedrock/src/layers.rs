@@ -1071,12 +1071,18 @@ impl GroupSource for Layers<'_> {
 
     fn find_files(
         &self,
-        kinds: &[String],
-        key: &str,
+        rule: &crate::pack_spider::PackSpiderConnect,
         matches: crate::pack_spider::LightningValues<'_>,
-        all: bool,
     ) -> Vec<String> {
-        self.find_multiple(kinds, key, &matches.to_vec(), all)
+        if let (Some(project), None) = (self.project, self.vanilla) {
+            return project.store.find_files(rule, matches);
+        }
+        self.find_multiple(
+            rule.find.as_slice(),
+            &rule.where_key,
+            &matches.to_vec(),
+            !rule.same_as(),
+        )
     }
 
     fn files_of_type(&self, kind: &str) -> Vec<(Cow<'_, str>, &LightningFileEntry)> {
@@ -1123,11 +1129,9 @@ impl GroupSource for Layers<'_> {
 
 /// Whether a JSON pointer is one of `records` or inside one.
 fn inside_any(pointer: &str, records: &[String]) -> bool {
-    records.iter().any(|record| {
-        pointer
-            .strip_prefix(record.as_str())
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    })
+    records
+        .iter()
+        .any(|record| crate::pack_spider::in_record(pointer, record))
 }
 
 /// A merged file's cache data outside the records the project redeclares.

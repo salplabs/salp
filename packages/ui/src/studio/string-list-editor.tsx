@@ -1,11 +1,12 @@
 import { createEffect, createSignal, Show, untrack, onCleanup } from 'solid-js'
 import { Input as UiInput } from '@ui-sdk/solid/input'
-import { Button, Icon } from '../primitives'
+import { Button } from '../button'
+import { Icon } from '../icon'
 import { ToolbarButton } from '../toolbar'
 import { ReorderHandle, ReorderItem, ReorderList } from '../reorder-list'
 import { classes } from '../classes'
 
-export type StringListEditorProps<Context = unknown> = {
+type StringListEditorProps<Context = unknown> = {
   value: readonly string[]
   rowIds?: readonly object[]
   draftOwner?: object

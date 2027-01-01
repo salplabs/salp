@@ -1,12 +1,12 @@
 import { createSignal } from 'solid-js'
 import { Input } from './text-fields'
 import type { ControlChrome } from './shared'
-export type ColorFieldProps = ControlChrome & {
+type ColorFieldProps = ControlChrome & {
   value: string
   onValueChange(value: string): void
   alpha?: boolean
 }
-export function normalizeHexColor(value: string, alpha = false): string | null {
+function normalizeHexColor(value: string, alpha = false): string | null {
   const input = value.trim().replace(/^#/, '')
   if (/^[\da-f]{3}$/i.test(input))
     return `#${[...input]

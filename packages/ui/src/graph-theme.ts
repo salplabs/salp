@@ -12,7 +12,7 @@ const COLORS = {
   grid: '--salp-graph-grid'
 } as const
 
-export type GraphColors = Readonly<Record<keyof typeof COLORS, string>>
+type GraphColors = Readonly<Record<keyof typeof COLORS, string>>
 
 /**
  * Reads the colors of the application for a graph of Catena, which can also be drawn by a GPU.

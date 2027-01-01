@@ -3,7 +3,6 @@ import type { ModelAnimationBinding } from '../animation/useModelAnimationBindin
 import type { ModelEditPanelProps } from '../controllerTypes'
 import type { useModelEditSession } from '../session/useModelEditSession'
 import type { OpenAnimation } from './openAnimation'
-import type { PreviewGeometry } from './previewGeometry'
 import type { ModelEditState } from './state'
 
 /** Loads the model, and again when the tab shows another file or the project changes. */
@@ -13,13 +12,11 @@ export function bindModelLoading(
     state: { selection, document, texturePaths },
     openAnimation,
     animation,
-    preview,
     session
   }: {
     state: ModelEditState
     openAnimation: OpenAnimation
     animation: ModelAnimationBinding
-    preview: PreviewGeometry
     session: ReturnType<typeof useModelEditSession>
   }
 ) {
@@ -58,14 +55,7 @@ export function bindModelLoading(
   )
   createEffect(
     selection.selectedGeometryIndex,
-    index =>
-      untrack(() => {
-        if (!selection.restoringSelection()) {
-          selection.seedSelectionFromGeometry(index)
-          preview.reset()
-        }
-        void session.resolveTexturesForActiveGeometry()
-      }),
+    () => void untrack(session.resolveTexturesForActiveGeometry),
     { defer: true }
   )
 }

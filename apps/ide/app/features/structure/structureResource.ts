@@ -1,3 +1,5 @@
+import { cloneState, equalState, type StructureResourceState } from './structurePreviewState'
+import { createJigsawPreview } from './jigsaw/jigsawPreview'
 import {
   beginOwnershipClose,
   createGenerationGate,
@@ -6,55 +8,21 @@ import {
   ownershipAcceptsWork
 } from '@salplabs/task-queue'
 import { HostFailure } from '@salplabs/ide-runtime/protocol'
-import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import type {
   JigsawGraph,
   JigsawPlacedConnector,
   JigsawPlacedPiece,
-  JigsawPreviewDiagnostic,
   McStructureEdit,
-  McStructurePreview,
   McStructureSize,
   McStructureSession
 } from '@salplabs/ide-runtime/protocol'
-import { valueOf } from '@salplabs/json-source/tape'
-import { sameBytes } from '~/utils/sameBytes'
 import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
 import type { BinaryResource } from '~/workbench/resources/editorResources'
-import { noServices, type EditorServices } from '~/workbench/resources/editorServices'
 import type {
   EditorResourceRegistry,
   EditorResourceHandle
 } from '~/workbench/resources/editorResourceStore'
-import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { hasRunningWorkNow } from '~/workbench/resources/resourcePendingWork'
-import type { PreviewAssetStore } from '~/shared/preview/assetStore'
-
-export type StructurePreviewContext = {
-  /** Project index revision: changes when the layered index becomes ready or reindexes. */
-  revision?: () => number
-  vanillaVersion?: import('@salplabs/protocol').VanillaVersion
-  readBytes: (path: string) => Promise<Uint8Array>
-  assetStore?: PreviewAssetStore
-  /** The namespace new identifiers of this project take. */
-  projectNamespace?: () => string | null
-  /** The layered index's world block library. */
-  requestWorldBlocks?: () => Promise<import('@salplabs/ide-runtime/browser').WorldBlocks>
-  /** Block texture tiles for a batch of references, decoded by the service. */
-  requestBlockTextures?: import('@salplabs/ide-runtime/browser').RequestBlockTextures
-}
-
-type StructureResourceState = {
-  bytes: Uint8Array
-  preview: McStructurePreview
-  /** Changes while a retained Rust session is dirty; bytes update on save. */
-  contentRevision: number
-  /** Pack-index and approximation diagnostics for generated jigsaw previews. */
-  diagnostics?: JigsawPreviewDiagnostic[]
-  /** Number of assembled pieces, only present for a jigsaw preview. */
-  jigsawPieceCount?: number
-  jigsaw?: JigsawAssembly
-}
+import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 
 /** Jigsaw-only assembly data that editors draw and edit against. */
 export type JigsawAssembly = {
@@ -70,83 +38,10 @@ export type JigsawAssembly = {
   error: string | null
 }
 
-type JigsawPreviewOptions = { seed: number; maxDepth: number | null }
-
-function clonePreview(preview: McStructurePreview): McStructurePreview {
-  const cloneIndices = (indices: number[] | Int32Array | undefined) =>
-    indices instanceof Int32Array ? indices : indices ? [...indices] : undefined
-  return {
-    sceneGeneration: preview.sceneGeneration,
-    // Region payloads are immutable. Shallow-copy the directory for history,
-    // while preserving unchanged region identity across local patches.
-    regions: preview.regions ? [...preview.regions] : undefined,
-    size: { ...preview.size },
-    palette: preview.palette.map(block => ({
-      name: block.name,
-      version: block.version,
-      states: { ...block.states }
-    })),
-    faces: preview.faces?.map(face => ({ ...face })),
-    pickBlocks: preview.pickBlocks?.map(block => ({ ...block })),
-    secondaryPickBlocks: preview.secondaryPickBlocks?.map(block => ({ ...block })),
-    quads: preview.quads?.map(quad => ({ ...quad })),
-    secondaryQuads: preview.secondaryQuads?.map(quad => ({ ...quad })),
-    blockIndices: cloneIndices(preview.blockIndices),
-    primaryBlockIndices: cloneIndices(preview.primaryBlockIndices),
-    secondaryBlockIndices: cloneIndices(preview.secondaryBlockIndices),
-    entities: preview.entities?.map(entity => ({
-      identifier: entity.identifier,
-      position: [...entity.position] as [number, number, number],
-      rotation: entity.rotation ? ([...entity.rotation] as [number, number]) : undefined
-    }))
-  }
-}
-
-function cloneState(state: StructureResourceState): StructureResourceState {
-  return {
-    // The retained session owns edits. A save replaces this buffer in the current state.
-    bytes: state.bytes,
-    preview: clonePreview(state.preview),
-    contentRevision: state.contentRevision,
-    diagnostics: state.diagnostics?.map(diagnostic => ({ ...diagnostic })),
-    jigsawPieceCount: state.jigsawPieceCount,
-    // Assembly data is replaced wholesale on every reload, never mutated.
-    jigsaw: state.jigsaw
-  }
-}
+export type JigsawPreviewOptions = { seed: number; maxDepth: number | null }
 
 /** Coalesce a paint stroke into one overlay publication. */
 const OVERLAY_DELAY_MS = 250
-
-function equalState(left: StructureResourceState, right: StructureResourceState): boolean {
-  return left.contentRevision === right.contentRevision && sameBytes(left.bytes, right.bytes)
-}
-
-function packRootForJigsawPath(path: string): string | null {
-  const segments = path.split('/')
-  const markerIndex = segments.findIndex(
-    segment =>
-      segment === 'worldgen' ||
-      segment === 'blocks' ||
-      segment === 'features' ||
-      segment === 'structures'
-  )
-  return markerIndex < 0 ? null : segments.slice(0, markerIndex).join('/')
-}
-
-function isJigsawPreviewDependency(path: string, sourcePath: string): boolean {
-  const normalized = normalizeDocumentPath(path)
-  const sourceRoot = packRootForJigsawPath(normalizeDocumentPath(sourcePath))
-  const changedRoot = packRootForJigsawPath(normalized)
-  if (sourceRoot !== null && changedRoot !== null && sourceRoot !== changedRoot) return false
-  return (
-    normalized === 'config.json' ||
-    /(?:^|\/)(?:worldgen\/(?:structures|template_pools|processors|structure_sets)\/.*|blocks(?:\/.*)?|features(?:\/.*)?)\.jsonc?$/i.test(
-      normalized
-    ) ||
-    /(?:^|\/)structures\/.*\.mcstructure$/i.test(normalized)
-  )
-}
 
 export type StructureResource = BinaryResource<StructureResourceState> & {
   applyEdits: (edits: McStructureEdit[]) => Promise<boolean>
@@ -227,7 +122,6 @@ export function acquireStructureResource(
     let renameCompletion: Promise<void> | null = null
     let closeTail: Promise<void> | null = null
     let pending = 0
-    let renameReservations = 0
     const failures = new Set<unknown>()
     const closedFailure = () =>
       new HostFailure({
@@ -354,7 +248,7 @@ export function acquireStructureResource(
     }
     const scheduleOverlay = () => {
       if (isClosing()) return
-      if (renameReservations) {
+      if (renameCompletion) {
         cancelOverlay()
         deferredOverlay = true
         return
@@ -416,7 +310,7 @@ export function acquireStructureResource(
     const revert = resource.revert
     resource.revert = () => {
       if (isClosing()) return Promise.reject(closedFailure())
-      if (renameReservations)
+      if (renameCompletion)
         return Promise.reject(
           new Error('Wait for the file rename to finish before reverting the Structure.')
         )
@@ -437,13 +331,19 @@ export function acquireStructureResource(
         if (resolved) await installSession(editGate.generation)
         return resolved
       })
-    resource.applyEdits = edits => {
+    function edit(change: McStructureEdit[] | McStructureSize) {
       const epoch = editGate.generation
       return enqueue(async () => {
-        if (isReadonlyResourcePath(currentPath())) return false
-        if (!resource.snapshot().value && sessionFailure) throw sessionFailure
-        if (!editGate.isCurrent(epoch) || !resource.snapshot().value) return false
-        const preview = await requireSession().applyEdits(edits)
+        if (file.readonly) return false
+        if (!resource.snapshot().value) {
+          if (Array.isArray(change) && sessionFailure) throw sessionFailure
+          return false
+        }
+        if (!editGate.isCurrent(epoch)) return false
+        const retained = requireSession()
+        const preview = await (Array.isArray(change)
+          ? retained.applyEdits(change)
+          : retained.resize(change))
         if (!editGate.isCurrent(epoch)) return false
         const current = resource.snapshot().value!
         const committed = await commit({
@@ -455,60 +355,34 @@ export function acquireStructureResource(
         return committed
       })
     }
+    resource.applyEdits = edit
+    resource.resize = edit
     resource.readBlocks = (min, max, layer) =>
       enqueue(async () => {
         const read = requireSession().readBlocks
         if (!read) throw new Error('Structure attachment reads are not available.')
         return read(min, max, layer)
       })
-    resource.resize = size => {
-      const epoch = editGate.generation
+    const history = { undo: resource.undo, redo: resource.redo }
+    function replay(direction: 'undo' | 'redo') {
       return enqueue(async () => {
-        if (isReadonlyResourcePath(currentPath())) return false
-        if (!editGate.isCurrent(epoch) || !resource.snapshot().value) return false
-        const preview = await requireSession().resize(size)
-        if (!editGate.isCurrent(epoch)) return false
-        const current = resource.snapshot().value!
-        const committed = await commit({
-          bytes: current.bytes,
-          preview,
-          contentRevision: current.contentRevision + 1
-        })
+        if (file.readonly) return false
+        const retained = requireSession()
+        const preview = await retained[direction]()
+        if (!preview) return false
+        const accepted = await history[direction]()
+        if (!accepted) await retained[direction === 'undo' ? 'redo' : 'undo']()
+        else if (resource.snapshot().value)
+          resource.updateDerivedValue(current => ({ ...current, preview }))
         scheduleOverlay()
-        return committed
+        return accepted
       })
     }
-    const undo = resource.undo
-    resource.undo = () =>
-      enqueue(async () => {
-        if (isReadonlyResourcePath(currentPath())) return false
-        const retained = requireSession()
-        const preview = await retained.undo()
-        if (!preview) return false
-        const undone = await undo()
-        if (!undone) await retained.redo()
-        else if (resource.snapshot().value)
-          resource.updateDerivedValue(current => ({ ...current, preview }))
-        scheduleOverlay()
-        return undone
-      })
-    const redo = resource.redo
-    resource.redo = () =>
-      enqueue(async () => {
-        if (isReadonlyResourcePath(currentPath())) return false
-        const retained = requireSession()
-        const preview = await retained.redo()
-        if (!preview) return false
-        const redone = await redo()
-        if (!redone) await retained.undo()
-        else if (resource.snapshot().value)
-          resource.updateDerivedValue(current => ({ ...current, preview }))
-        scheduleOverlay()
-        return redone
-      })
+    resource.undo = () => replay('undo')
+    resource.redo = () => replay('redo')
     const save = resource.save
     resource.save = () => {
-      if (renameReservations)
+      if (renameCompletion)
         return Promise.reject(
           new Error('Wait for the file rename to finish before saving the Structure.')
         )
@@ -535,25 +409,19 @@ export function acquireStructureResource(
         throw new Error(
           'Wait for the Structure editor to finish its operation before renaming its file.'
         )
-      if (renameReservations)
+      if (renameCompletion)
         throw new Error('Wait for the file rename to finish before renaming the Structure again.')
-      renameReservations++
-      let finishRename!: () => void
-      renameCompletion = new Promise<void>(resolve => {
-        finishRename = resolve
-      })
+      const { promise, resolve } = Promise.withResolvers<void>()
+      renameCompletion = promise
       if (overlayTimer) {
         cancelOverlay()
         deferredOverlay = true
       }
-      let released = false
       return () => {
-        if (released) return
-        released = true
-        renameReservations--
+        if (renameCompletion !== promise) return
         renameCompletion = null
-        finishRename()
-        if (!renameReservations && deferredOverlay) {
+        resolve()
+        if (deferredOverlay) {
           deferredOverlay = false
           scheduleOverlay()
         }
@@ -657,73 +525,6 @@ export function acquireStructureResource(
   }) as EditorResourceHandle<StructureResource>
 }
 
-/**
- * Open a short-lived session over the assembled structure so the jigsaw
- * renders through the same region meshes as `.mcstructure` files.
- */
-async function renderableJigsawPreview(
-  result: { preview: McStructurePreview; structure?: Uint8Array },
-  services: EditorServices,
-  signal?: AbortSignal
-): Promise<McStructurePreview> {
-  signal?.throwIfAborted()
-  if (!result.structure?.byteLength) return result.preview
-  const session = await services.openMcstructureSession(result.structure)
-  try {
-    signal?.throwIfAborted()
-    const initial = await session.preview()
-    const regionCount =
-      Math.ceil(initial.size.x / 32) *
-      Math.ceil(initial.size.y / 32) *
-      Math.ceil(initial.size.z / 32)
-    if (!session.subscribePreview || !initial.regions || initial.regions.length >= regionCount)
-      return initial
-    // This session is short-lived, so keep it alive until every bounded
-    // geometry batch arrives. Returning the initial header would close the
-    // session before assembled jigsaws have any renderable regions.
-    return await new Promise<McStructurePreview>((resolve, reject) => {
-      let stop: (() => void) | undefined
-      let settled = false
-      const finish = (preview?: McStructurePreview, error?: unknown) => {
-        if (settled) return
-        settled = true
-        try {
-          stop?.()
-        } catch (cleanup) {
-          error = error
-            ? new AggregateError([error, cleanup], 'Jigsaw hydration and cleanup failed', {
-                cause: error
-              })
-            : cleanup
-          preview = undefined
-        }
-        signal?.removeEventListener('abort', aborted)
-        if (preview) resolve(preview)
-        else reject(error)
-      }
-      const aborted = () => finish(undefined, signal?.reason)
-      signal?.addEventListener('abort', aborted, { once: true })
-      if (signal?.aborted) {
-        aborted()
-        return
-      }
-      try {
-        stop = session.subscribePreview!(
-          (preview, complete) => {
-            if (complete || (preview.regions?.length ?? 0) >= regionCount) finish(preview)
-          },
-          error => finish(undefined, error)
-        )
-        if (settled) stop()
-      } catch (error) {
-        finish(undefined, error)
-      }
-    })
-  } finally {
-    await session.close()
-  }
-}
-
 /** Build a read-only structure-shaped resource from a jigsaw definition.
  * Geometry still comes from Rust's normal structure preview contract, so the
  * existing renderer, texture resolver, camera, and picking code are reused.
@@ -732,186 +533,7 @@ export function acquireJigsawPreviewResource(
   path: string,
   resources: EditorResourceRegistry
 ): EditorResourceHandle<StructureResource> {
-  return resources.acquireAt('jigsaw-preview', path, (identity, file) => {
-    const { services } = resources
-    let previewRevision = 0
-    const options: JigsawPreviewOptions = { seed: 0, maxDepth: null }
-    let pathGeneration = 0
-    let renderAbort: AbortController | undefined
-    const pathRemaps: Array<{ from: string; to: string }> = []
-    const resolvePath = (sourcePath: string) => {
-      for (const { from, to } of pathRemaps) {
-        const suffix = documentPathSuffix(sourcePath, from)
-        if (suffix !== null) sourcePath = `${to}${suffix}`
-      }
-      return sourcePath
-    }
-    const resource = createProjectBinaryResource<StructureResourceState>({
-      identity,
-      file,
-      // Nothing is stored in a preview.
-      services: noServices,
-      publishBinaryOverlay: false,
-      encodeOnCommit: false,
-      decode: async () => {
-        const signal = renderAbort?.signal
-        // The language session assembles from its index: its jigsaw files,
-        // unsaved buffers included, and the structure bytes it holds.
-        const result = await services.assembleJigsawPreview({
-          sourcePath: file.path,
-          seed: options.seed,
-          maxDepth: options.maxDepth
-        })
-        return {
-          bytes: new Uint8Array(),
-          preview: await renderableJigsawPreview(result, services, signal),
-          contentRevision: ++previewRevision,
-          diagnostics: result.diagnostics,
-          jigsawPieceCount: result.pieceCount,
-          jigsaw: {
-            seed: options.seed,
-            structurePath: result.structurePath ?? null,
-            maxDepth: options.maxDepth,
-            graph: result.graph ?? null,
-            pieces: result.pieces ?? [],
-            connectors: result.connectors ?? [],
-            relatedPaths: result.relatedPaths ?? [],
-            error: result.error ?? null
-          }
-        }
-      },
-      encode: async state => state.bytes,
-      clone: cloneState,
-      equals: equalState
-    }) as StructureResource
-    let navigation:
-      | {
-          assembly: JigsawAssembly | undefined
-          generation: number
-          paths: readonly string[]
-        }
-      | undefined
-    resource.navigationPaths = () => {
-      const assembly = resource.value.value?.jigsaw
-      if (
-        !navigation ||
-        navigation.assembly !== assembly ||
-        navigation.generation !== pathGeneration
-      ) {
-        navigation = {
-          assembly,
-          generation: pathGeneration,
-          paths: [
-            ...new Set(
-              [file.path, ...(assembly?.relatedPaths ?? [])].map(entry =>
-                resolvePath(normalizeDocumentPath(entry))
-              )
-            )
-          ]
-        }
-      }
-      return navigation.paths
-    }
-    const load = resource.load
-    resource.load = async bytes => {
-      if (!active) return false
-      renderAbort?.abort()
-      renderAbort = new AbortController()
-      const generation = pathGeneration
-      const loaded = await load(bytes)
-      // A current graph names current files. Old path aliases must not capture
-      // a newly-created document at a previously renamed location.
-      if (loaded && generation === pathGeneration) pathRemaps.length = 0
-      return loaded
-    }
-    // Coalesce bursts (an editor write touches several files) into one load.
-    let reloadTimer: ReturnType<typeof setTimeout> | null = null
-    const scheduleReload = () => {
-      if (reloadTimer) clearTimeout(reloadTimer)
-      reloadTimer = setTimeout(() => {
-        reloadTimer = null
-        void resource.load(new Uint8Array()).catch(() => undefined)
-      }, 60)
-    }
-    const unsubscribeProjectChanges = services.subscribeProjectChanges(changedPath => {
-      if (!isJigsawPreviewDependency(changedPath, file.path)) return
-      scheduleReload()
-    })
-    let renameReservations = 0
-    let active = true
-    resource.prepareRename = () => {
-      if (hasRunningWorkNow(resource))
-        throw new Error('Wait for the Structure editor to finish its edit before renaming files.')
-      if (renameReservations)
-        throw new Error('Wait for the file rename to finish before renaming more files.')
-      renameReservations++
-      let released = false
-      return () => {
-        if (released) return
-        released = true
-        renameReservations--
-      }
-    }
-    resource.assertCanEditFiles = () => {
-      if (!active) throw new Error('Structure editor is closed.')
-      if (renameReservations)
-        throw new Error('Wait for the file rename to finish before editing the Structure.')
-    }
-    const pathRemapListeners = new Set<(from: string, to: string) => void>()
-    resource.subscribePathRemap = listener => {
-      pathRemapListeners.add(listener)
-      return () => {
-        pathRemapListeners.delete(listener)
-      }
-    }
-    const dispose = resource.dispose
-    const close = resource.close
-    const stopRendering = () => {
-      if (!active) return
-      active = false
-      renderAbort?.abort()
-      pathRemapListeners.clear()
-      if (reloadTimer) clearTimeout(reloadTimer)
-      unsubscribeProjectChanges()
-    }
-    resource.close = async () => {
-      stopRendering()
-      await close?.()
-    }
-    resource.dispose = () => {
-      stopRendering()
-      dispose()
-    }
-    resource.configureJigsaw = async next => {
-      if (next.seed !== undefined) options.seed = Math.max(0, Math.trunc(next.seed)) >>> 0
-      if (next.maxDepth !== undefined)
-        options.maxDepth =
-          next.maxDepth === null ? null : Math.max(0, Math.min(20, Math.trunc(next.maxDepth)))
-      return resource.load(new Uint8Array())
-    }
-    // The assembly names files that aren't open, and Rust knows their new names only later.
-    resource.filesMoved = (from, to) => {
-      pathGeneration++
-      pathRemaps.push({ from, to })
-      for (const listener of pathRemapListeners) listener(from, to)
-      scheduleReload()
-    }
-    resource.jigsawOptions = () => ({ ...options })
-    resource.jigsawFiles = {
-      resolvePath,
-      readText: target => services.readText(resolvePath(target)),
-      parseJsonc: async source => services.parseJsonc(source),
-      readOpenJson: async target => {
-        const doc = resources.documentAt(resolvePath(target))
-        if (!doc) return undefined
-        await doc.flush?.()
-        return doc.document.text.length ? valueOf(doc.document, doc.document) : {}
-      }
-    }
-    resource.applyEdits = async () => false
-    resource.resize = async () => false
-    resource.revert = async () => resource.load(new Uint8Array())
-    void resource.load(new Uint8Array()).catch(() => undefined)
-    return resource
-  }) as EditorResourceHandle<StructureResource>
+  return resources.acquireAt('jigsaw-preview', path, (identity, file) =>
+    createJigsawPreview(identity, file, resources)
+  )
 }

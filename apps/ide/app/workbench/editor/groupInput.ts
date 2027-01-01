@@ -1,12 +1,13 @@
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
-import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
-import type { FooterHint } from '../panels/footerHints'
+import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { FooterHint } from '~/workbench/editorPanels/footerHints'
 import type { EditorActionGroup } from './editorActions'
 import type { EditorPaneEvent, EditorPaneHandle, SourcePosition } from './editorRegistry'
 import type { HistoryController } from './history'
-import type { EditorGroup, EditorGroupStore } from './ideGroups'
-import type { IdeTab } from './ideTabs'
+import type { EditorGroup, EditorGroupStore } from '~/workbench/tabs/ideGroups'
+import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { EditorTabCommand } from './tabCommands'
+import type { EditorCatalog } from './editorCatalog'
 import type { TabHost } from './tabHost'
 
 /** What an editor group gets from the workspace. */
@@ -14,6 +15,7 @@ export type EditorGroupInput = {
   /** The group as published. Commands ask the store, which changes first. */
   readonly group: EditorGroup
   readonly tabs: readonly IdeTab[]
+  editors: EditorCatalog
   store: EditorGroupStore
   readonly focused: boolean
   /** Whether the tab that activates now was opened without taking the keyboard focus. */
@@ -67,8 +69,6 @@ export type MountedGroup = {
   handle(): EditorPaneHandle | null
   /** The same for running one. Null as soon as the tab is gone. */
   handleNow(): EditorPaneHandle | null
-  /** The editors that stay built while another tab shows, by their tab. */
-  hiddenNow(): ReadonlyMap<string, EditorPaneHandle>
   /** Whether the tab that shows must not change its file. */
   isReadonly(): boolean
   /** Waits for the editor if it hasn't connected, as long as its tab shows. */

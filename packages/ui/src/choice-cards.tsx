@@ -2,10 +2,12 @@ import { classes } from './classes'
 import { createUniqueId, For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { radioTabStop, stepRadio } from './controls/radio'
-import { Badge, Icon, type Tone } from './primitives'
+import { Badge } from './badge'
+import { Icon } from './icon'
+import { type Tone } from './appearance'
 import { TONE } from './primitives.styles'
 
-export type ChoiceCardOption = {
+type ChoiceCardOption = {
   value: string
   label: string
   description?: string
@@ -23,7 +25,7 @@ type Common = {
   columns?: 2 | 3 | 4
   class?: JSX.ClassValue
 }
-export type ChoiceCardsProps = Common &
+type ChoiceCardsProps = Common &
   (
     | { multiple: true; value: readonly string[]; onValueChange(value: string[]): void }
     | { multiple?: false; value: string | null; onValueChange(value: string): void }

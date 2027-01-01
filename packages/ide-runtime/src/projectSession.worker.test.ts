@@ -351,3 +351,73 @@ it('answers dependency graph reads from the retained build session without prepa
     { domain: 'build', request: { type: 'dependencyGraph', sessionId: 's1' } }
   ])
 })
+
+it('ignores a stale close without cancelling the active session', async () => {
+  const { send, replies, requests } = await setup()
+  send({ type: 'close', session: 'old', requestId: 2 })
+  await vi.waitFor(() =>
+    expect(replies).toContainEqual({ type: 'closed', session: 'old', requestId: 2 })
+  )
+  send({ type: 'apply', session: 's1', requestId: 3, changes: ['BP/a.json'] })
+  await vi.waitFor(() =>
+    expect(replies.find(reply => reply.requestId === 3 && reply.type !== 'progress')).toMatchObject(
+      { type: 'applied' }
+    )
+  )
+  expect(requests.map(call => call.request.type)).toEqual(['applyChanges'])
+})
+
+it('forgets a disposed project even when the replacement fails to open', async () => {
+  const { send, replies, requests, handlers } = await setup()
+  handlers['build:openSession'] = () => {
+    throw new Error('open failed')
+  }
+  send({ type: 'open', projectId: 'next', root: {}, requestId: 2 })
+  send({ type: 'apply', session: 's1', requestId: 3, changes: ['BP/a.json'] })
+  await vi.waitFor(() =>
+    expect(replies.find(reply => reply.requestId === 3 && reply.type !== 'progress')).toMatchObject(
+      { type: 'error', error: { code: 'closed' } }
+    )
+  )
+  expect(requests.map(call => call.request.type)).toEqual(['disposeSession', 'openSession'])
+})
+
+it('reports cancellation errors and still releases the session during close', async () => {
+  const { send, replies, handlers, requests } = await setup()
+  handlers['build:cancelSession'] = () => {
+    throw new Error('cancel failed')
+  }
+  send({ type: 'cancel', session: 's1', requestId: 2 })
+  await vi.waitFor(() =>
+    expect(replies.find(reply => reply.requestId === 2)).toMatchObject({
+      type: 'error',
+      error: { message: 'cancel failed' }
+    })
+  )
+  send({ type: 'close', session: 's1', requestId: 3 })
+  await vi.waitFor(() =>
+    expect(replies.find(reply => reply.requestId === 3)).toMatchObject({ type: 'error' })
+  )
+  expect(requests.map(call => call.request.type)).toEqual([
+    'cancelSession',
+    'cancelSession',
+    'flushSession',
+    'disposeSession'
+  ])
+})
+
+it('rejects edits for another session without revoking a valid publication', async () => {
+  const { send, replies, commitBuild } = await setup()
+  send({ type: 'build', requestId: 2, session: 's1', revision: 0 })
+  await vi.waitFor(() => expect(replies.some(reply => reply.type === 'prepared')).toBe(true))
+  send({ type: 'apply', requestId: 3, session: 'other', changes: ['BP/a.json'] })
+  send({ type: 'authorize', requestId: 2, session: 's1', revision: 4, granted: true })
+  await vi.waitFor(() =>
+    expect(replies.find(reply => reply.requestId === 3)).toMatchObject({
+      type: 'error',
+      error: { code: 'stale-revision' }
+    })
+  )
+  expect(commitBuild).toHaveBeenCalledOnce()
+  expect(replies.some(reply => reply.type === 'built')).toBe(true)
+})

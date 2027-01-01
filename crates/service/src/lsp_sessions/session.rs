@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use super::open_documents::OpenDocuments;
 use super::{closed_lsp_session, LspMessageBatch, LSP_DEFERRED_POLL_BUDGET};
+use salp_analysis::{DocumentChanges, OpenDocuments};
 
 /// Files read by the initial seed scan, written by the seed worker and read
 /// by the session to report work-done progress.
@@ -200,10 +200,45 @@ pub(super) struct ReloadStart {
     pub wake: salp_lsp::BackgroundWake,
 }
 
-/// The files that type acquisition depends on, with the digest of what it uses
-/// from each. Configs also have their text. Missing configs that another one
-/// extends are included without text or digest.
-type TypeInputKeys = BTreeMap<String, (Option<salp_revision::Revision>, Option<u64>)>;
+/// Keep the import digest across captures without retaining script buffers.
+/// A missing inherited configuration has neither text nor digest.
+#[derive(Default)]
+struct TypeInput {
+    config: Option<salp_revision::Revision>,
+    stamp: Option<u64>,
+    digest: Option<u64>,
+}
+
+impl TypeInput {
+    fn read(
+        analysis: &salp_analysis::Analysis,
+        path: &str,
+        text: &salp_revision::Revision,
+        previous: Option<&Self>,
+    ) -> Self {
+        let script = salp_typescript::is_script(path);
+        let stamp = if script {
+            analysis.source_stamp(path, text)
+        } else {
+            None
+        };
+        let digest = match previous {
+            Some(old)
+                if (stamp.is_some() && old.stamp == stamp) || old.config.as_ref() == Some(text) =>
+            {
+                old.digest
+            }
+            _ => salp_typescript::acquisition_input(path, text),
+        };
+        Self {
+            config: (!script).then(|| text.clone()),
+            stamp,
+            digest,
+        }
+    }
+}
+
+type TypeInputKeys = BTreeMap<String, TypeInput>;
 
 /// The state of type acquisition. If an input changes during a fetch, the state
 /// returns to `Reserved` and the same worker starts over. The keys are kept to
@@ -256,6 +291,8 @@ pub(crate) struct LspSessionState {
     /// captured for an older generation are rejected and re-planned.
     pub(crate) type_inputs_generation: u64,
     types: TypeAcquisition,
+    /// Only the last editor revision of each script matters to the next poll.
+    pending_scripts: BTreeMap<String, Option<salp_revision::Revision>>,
 }
 
 impl LspSessionState {
@@ -280,6 +317,7 @@ impl LspSessionState {
             partial_save: None,
             type_inputs_generation: 0,
             types: TypeAcquisition::Needed(BTreeMap::new()),
+            pending_scripts: BTreeMap::new(),
         }
     }
 
@@ -303,39 +341,41 @@ impl LspSessionState {
         self.sources = Some((sources, owner));
     }
 
-    /// Share the unsaved text of these documents with builds. Call this for
-    /// documents that were opened, edited or closed, or that may show another
-    /// file now.
-    fn share_documents(&mut self, mut uris: Vec<String>) {
-        let Some((sources, owner)) = self.sources.as_ref().filter(|_| !uris.is_empty()) else {
-            return;
-        };
-        let analysis = self.server.analysis();
-        // If the host ignores case, a change to one document can also change
-        // which file is shown by documents whose paths differ only in case.
-        let mut others = Vec::new();
-        for uri in &uris {
-            if let Some(path) = document_path(analysis, &self.root_uri, uri) {
-                others.extend(self.open.spelled_like(&path).filter(|other| other != uri));
+    fn publish_documents(&mut self, changes: DocumentChanges) {
+        for save in changes.saves {
+            if self.seed.is_collecting() || self.reloading() {
+                if self.server.analysis().case_insensitive_paths() {
+                    self.update_journals(|journal| journal.save(&save.spelling, &save.text));
+                } else {
+                    self.journal_file_change(
+                        save.spelling,
+                        Some(salp_workspace::SourceContent::Text(save.text.clone())),
+                    );
+                }
+            }
+            if let Some((sources, _)) = &self.sources {
+                sources.set_saved(
+                    save.path.into(),
+                    Some(salp_workspace::SourceContent::Text(save.text)),
+                );
             }
         }
-        uris.append(&mut others);
-        uris.sort_unstable();
-        uris.dedup();
-        let mut files = Vec::with_capacity(uris.len());
-        for uri in &uris {
-            let open = analysis.is_open(uri);
-            let path = open.then(|| document_path(analysis, &self.root_uri, uri));
-            let path = path.flatten().map(salp_fs::PathKey::from);
-            files.extend(self.open.bind(uri, path.as_ref()));
-            files.extend(path);
+        if changes.files.is_empty() {
+            return;
         }
-        let edits = files.into_iter().map(|path| {
-            let text = self.open.text(analysis, &path);
-            (path, text.map(salp_workspace::SourceContent::Text))
-        });
-        sources.update_overlays(owner, edits);
-        self.server.share_edits();
+        for (path, text) in &changes.files {
+            self.note_type_input(path.as_str(), text.as_ref());
+        }
+        if let Some((sources, owner)) = &self.sources {
+            sources.update_overlays(
+                owner,
+                changes
+                    .files
+                    .into_iter()
+                    .map(|(path, text)| (path, text.map(salp_workspace::SourceContent::Text))),
+            );
+            self.server.share_edits();
+        }
     }
 
     /// Report the seed scan as work-done progress while it runs.
@@ -448,6 +488,7 @@ impl LspSessionState {
                         }
                     )
                     || self.reloading()
+                    || !self.pending_scripts.is_empty()
                     || self.type_acquisition_running()),
         }
     }
@@ -537,7 +578,7 @@ impl LspSessionState {
             let Some(doc) = analysis.document_info(uri) else {
                 return false;
             };
-            let Some(rel) = document_path(analysis, &self.root_uri, uri) else {
+            let Some(rel) = analysis.document_path(&self.root_uri, uri) else {
                 return false;
             };
             analysis
@@ -567,7 +608,7 @@ impl LspSessionState {
             .server
             .analysis()
             .open_documents()
-            .filter_map(|(uri, _)| document_path(self.server.analysis(), &self.root_uri, uri))
+            .filter_map(|(uri, _)| self.server.analysis().document_path(&self.root_uri, uri))
             .filter(|path| {
                 snapshot
                     .files
@@ -588,6 +629,7 @@ impl LspSessionState {
         self.outbox.clear();
         self.raw_outbox.clear();
         self.invalidate_startup_snapshot();
+        self.pending_scripts.clear();
         self.types = TypeAcquisition::Needed(BTreeMap::new());
     }
 
@@ -604,100 +646,61 @@ impl LspSessionState {
                 .map(salp_lsp::EditorMessage::Rpc)
                 .collect(),
         )
+        .map(|(batch, _)| batch)
     }
 
-    pub(crate) fn send_editor_batch(
+    pub(super) fn send_editor_batch(
         &mut self,
         messages: Vec<salp_lsp::EditorMessage>,
-    ) -> Result<LspMessageBatch, HostError> {
+    ) -> Result<(LspMessageBatch, bool), HostError> {
         self.ensure_open()?;
         let mut responses = Vec::new();
-        let mut shown: Vec<String> = Vec::new();
         let mut reschedule = false;
-        for value in messages {
-            let method = value.method();
-            // The common completion/resolve pair changes no deadlines.
-            reschedule |= !matches!(
-                method,
-                Some("textDocument/completion" | "completionItem/resolve" | "textDocument/hover")
-            );
-            let type_input = method
-                .filter(|method| type_inputs_changed(method))
-                .and_then(|_| value.uri())
-                .map(|uri| salp_lsp::escape_non_ascii_uri(uri).into_owned());
-            if let Some(uri) = type_input.as_ref().filter(|uri| shown.last() != Some(*uri)) {
-                shown.push(uri.clone());
-            }
-            let closing_path = type_input
-                .as_deref()
-                .filter(|_| method == Some("textDocument/didClose"))
-                .and_then(|uri| self.server.analysis().project_document_revision(uri))
-                .map(|(path, _)| path.to_owned());
-            // Keep didOpen/didChange lightweight — diagnostics are drained by
-            // the client poll loop.
-            let saved = method == Some("textDocument/didSave");
-            let initializing = method == Some("initialize");
-            if saved {
-                self.invalidate_startup_snapshot();
-            }
-            responses.extend(
-                self.server
-                    .handle_editor(value)
-                    .into_iter()
-                    .map(|message| Blob::from(message.into_editor_bytes())),
-            );
-            if initializing && self.server.workspace_diagnostics_declined() {
-                self.invalidate_startup_snapshot();
-            } else if initializing {
-                if !self.pending_cached_diagnostics.is_empty() {
-                    let entries = std::mem::take(&mut self.pending_cached_diagnostics);
-                    let emitted = self.server.seed_cached_workspace_diagnostics(entries);
-                    responses.extend(
-                        emitted
-                            .into_iter()
-                            .map(|msg| Blob::from(msg.into_json().into_bytes())),
-                    );
-                }
-                self.finish_verified_startup();
-            }
-            if let Some(uri) = type_input.as_deref() {
-                self.note_type_input(uri, closing_path);
-            }
-            if let Some(uri) = type_input.filter(|_| saved) {
-                if let (Some(path), Some(document)) = (
-                    self.server
-                        .analysis()
-                        .workspace_relative_path(&self.root_uri, &uri),
-                    self.server.analysis().document_info(&uri),
-                ) {
-                    if self.seed.is_collecting() || self.reloading() {
-                        if self.server.analysis().case_insensitive_paths() {
-                            self.update_journals(|journal| journal.save(&path, &document.text));
-                        } else {
-                            self.journal_file_change(
-                                path.clone(),
-                                Some(salp_workspace::SourceContent::Text(document.text.clone())),
-                            );
-                        }
-                    }
-                    if let Some((sources, _)) = &self.sources {
-                        let path = document_path(self.server.analysis(), &self.root_uri, &uri)
-                            .unwrap_or(path);
-                        sources.set_saved(
-                            path.into(),
-                            Some(salp_workspace::SourceContent::Text(document.text.clone())),
+        let events: Vec<_> = messages
+            .into_iter()
+            .filter_map(|value| {
+                let dispatch = self.server.handle_editor(value);
+                reschedule |= dispatch.reschedule;
+                responses.extend(
+                    dispatch
+                        .replies
+                        .into_iter()
+                        .map(|message| Blob::from(message.into_editor_bytes())),
+                );
+                if dispatch.initialized && self.server.workspace_diagnostics_declined() {
+                    self.invalidate_startup_snapshot();
+                } else if dispatch.initialized {
+                    if !self.pending_cached_diagnostics.is_empty() {
+                        let entries = std::mem::take(&mut self.pending_cached_diagnostics);
+                        let emitted = self.server.seed_cached_workspace_diagnostics(entries);
+                        responses.extend(
+                            emitted
+                                .into_iter()
+                                .map(|msg| Blob::from(msg.into_json().into_bytes())),
                         );
                     }
+                    self.finish_verified_startup();
                 }
-            }
+                if matches!(
+                    dispatch.document,
+                    Some(salp_lsp::DocumentEvent::Saved { .. })
+                ) {
+                    self.invalidate_startup_snapshot();
+                }
+                dispatch.document
+            })
+            .collect();
+        let edited = !events.is_empty();
+        if edited {
+            let changes = self
+                .open
+                .apply(self.server.analysis(), &self.root_uri, events);
+            self.publish_documents(changes);
         }
-        // Share all documents of the batch at once, so that builds see one
-        // change.
-        self.share_documents(shown);
         if reschedule {
             self.server.background_wake().notify();
         }
-        Ok(self.batch(responses))
+        Ok((self.batch(responses), edited))
     }
 
     pub(crate) fn poll(&mut self, force: bool) -> Result<LspMessageBatch, HostError> {
@@ -782,6 +785,7 @@ impl LspSessionState {
             .map_err(crate::error::internal)
     }
 
+    #[cfg(test)]
     pub(crate) fn apply_file_change(
         &mut self,
         change: WorkspaceFileChangeDto,
@@ -818,7 +822,10 @@ impl LspSessionState {
         });
         self.server
             .write_workspace_file(changes, &path, text.clone(), revision);
-        self.share_documents(self.open.spelled_like(&path).collect());
+        let edits = self
+            .open
+            .rebind(self.server.analysis(), &self.root_uri, Some(&path));
+        self.publish_documents(edits);
         // Installs and removals on disk change what is already present. A
         // project without scripts has nothing to acquire for; its first
         // script re-plans through `compare_type_input`.
@@ -827,7 +834,7 @@ impl LspSessionState {
                 self.invalidate_type_inputs();
             }
         } else {
-            self.compare_type_input(&path, text.as_deref());
+            self.compare_type_input(&path, text.as_ref());
         }
         let content = text.map(salp_workspace::SourceContent::Text);
         if let Some((sources, _)) = &self.sources {
@@ -886,6 +893,7 @@ impl LspSessionState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn apply_file_changes(
         &mut self,
         changes: Vec<WorkspaceFileChangeDto>,
@@ -914,6 +922,7 @@ impl LspSessionState {
     }
 
     fn invalidate_type_inputs(&mut self) {
+        self.pending_scripts.clear();
         self.type_inputs_generation = self.type_inputs_generation.wrapping_add(1);
         self.types = match &mut self.types {
             TypeAcquisition::Fetching(keys) => TypeAcquisition::Reserved(std::mem::take(keys)),
@@ -923,36 +932,44 @@ impl LspSessionState {
         };
     }
 
-    /// An editor event changed `uri`; its effective text is the open buffer,
-    /// or the saved source once closed.
-    fn note_type_input(&mut self, uri: &str, closing_path: Option<String>) {
+    fn note_type_input(&mut self, path: &str, text: Option<&salp_revision::Revision>) {
         let Some(keys) = self.types.current_keys() else {
             return;
         };
-        let analysis = self.server.analysis();
-        let Some(path) = closing_path
-            .or_else(|| {
-                analysis
-                    .project_document_revision(uri)
-                    .map(|(path, _)| path.to_owned())
-            })
-            .or_else(|| analysis.workspace_relative_path(&self.root_uri, uri))
-        else {
-            return;
-        };
-        if salp_fs::layout::types_path(&path).is_some()
+        if salp_fs::layout::types_path(path).is_some()
             || path.split('/').any(|part| part == "node_modules")
         {
             return;
         }
-        if !keys.contains_key(&path)
-            && !salp_typescript::is_script(&path)
-            && salp_typescript::acquisition_input(&path, "").is_none()
-        {
+        if salp_typescript::is_script(path) {
+            if matches!(self.types, TypeAcquisition::NoScripts) {
+                self.invalidate_type_inputs();
+            } else {
+                self.pending_scripts.insert(path.to_owned(), text.cloned());
+            }
             return;
         }
-        let text = match self.server.analysis().document_info(uri) {
-            Some(document) => Some(document.text),
+        if !keys.contains_key(path) && salp_typescript::acquisition_input(path, "").is_none() {
+            return;
+        }
+        self.compare_editor_input(path, text.cloned());
+    }
+
+    /// Check the final edits between requests and before publishing a fetch.
+    /// If one input changed, the next capture will read all the others.
+    pub(super) fn check_script_imports(&mut self) -> bool {
+        while let Some((path, text)) = self.pending_scripts.pop_first() {
+            self.compare_editor_input(&path, text);
+            if self.types.current_keys().is_none() {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn compare_editor_input(&mut self, path: &str, text: Option<salp_revision::Revision>) {
+        let text = match text {
+            Some(text) => Some(text),
             None if path == "config.json" => self
                 .server
                 .analysis()
@@ -961,14 +978,14 @@ impl LspSessionState {
             None => self
                 .server
                 .typescript_sources()
-                .and_then(|sources| sources.files.get(path.as_str()).cloned()),
+                .and_then(|sources| sources.files.get(path).cloned()),
         };
-        self.compare_type_input(&path, text.as_deref());
+        self.compare_type_input(path, text.as_ref());
     }
 
     /// Advance the generation only when `path` changes the acquisition plan.
     /// Body edits keep the same imports, so typing never re-runs acquisition.
-    fn compare_type_input(&mut self, path: &str, text: Option<&str>) {
+    fn compare_type_input(&mut self, path: &str, text: Option<&salp_revision::Revision>) {
         let Some(keys) = self.types.current_keys() else {
             return;
         };
@@ -976,17 +993,31 @@ impl LspSessionState {
             self.invalidate_type_inputs();
             return;
         }
-        let key = text.and_then(|text| salp_typescript::acquisition_input(path, text));
         let previous = keys.get(path);
+        let script = salp_typescript::is_script(path);
+        let next = text
+            .map(|text| TypeInput::read(self.server.analysis(), path, text, previous))
+            .unwrap_or_default();
         // Even a script with no imports can satisfy a local alias. An inherited
         // config can have any JSON filename and was selected at capture time.
-        let script_set_changed = salp_typescript::is_script(path)
+        let script_set_changed = script
             && previous.is_some() != text.is_some()
             && (keys.contains_key("tsconfig.json") || keys.contains_key("jsconfig.json"));
         let selected_json_changed = (path.ends_with(".json") || path.ends_with(".jsonc"))
-            && previous.is_some_and(|(old, _)| old.as_deref() != text);
-        if script_set_changed || selected_json_changed || key != previous.and_then(|(_, key)| *key)
-        {
+            && previous.is_some_and(|input| input.config.as_ref() != text);
+        let changed = script_set_changed
+            || selected_json_changed
+            || next.digest != previous.and_then(|input| input.digest);
+        if script {
+            if let TypeAcquisition::Current(keys) | TypeAcquisition::Fetching(keys) =
+                &mut self.types
+            {
+                if let Some(entry) = keys.get_mut(path) {
+                    *entry = next;
+                }
+            }
+        }
+        if changed {
             self.invalidate_type_inputs();
         }
     }
@@ -1035,6 +1066,7 @@ impl LspSessionState {
 
     #[cfg(test)]
     pub(super) fn capture_type_sources(&mut self) -> Option<(u64, Arc<salp_typescript::Sources>)> {
+        self.check_script_imports();
         if !self.reserve_type_acquisition() {
             return None;
         }
@@ -1067,23 +1099,20 @@ impl LspSessionState {
             .files
             .iter()
             .filter_map(|(path, text)| {
-                let key = match previous.remove(path) {
-                    Some((Some(old), key)) if old == *text => key,
-                    _ => salp_typescript::acquisition_input(path, text),
-                };
+                let input = TypeInput::read(
+                    self.server.analysis(),
+                    path,
+                    text,
+                    previous.remove(path).as_ref(),
+                );
                 let config = configs.remove(path);
-                if salp_typescript::is_script(path) {
-                    Some((path.clone(), (None, key)))
-                } else if config || key.is_some() {
-                    Some((path.clone(), (Some(text.clone()), key)))
-                } else {
-                    None
-                }
+                (input.config.is_none() || config || input.digest.is_some())
+                    .then(|| (path.clone(), input))
             })
             .collect();
         // Keep unresolved references too, so restoring a deleted base config
         // invalidates any fallback request still in flight.
-        keys.extend(configs.into_iter().map(|path| (path, (None, None))));
+        keys.extend(configs.into_iter().map(|path| (path, TypeInput::default())));
         self.types = TypeAcquisition::Fetching(keys);
         Some((self.type_inputs_generation, sources))
     }
@@ -1094,11 +1123,12 @@ impl LspSessionState {
         generation: u64,
         changes: Vec<(String, Option<salp_revision::Revision>)>,
         diagnostics: Vec<salp_typescript::AcquisitionDiagnostic>,
-    ) {
+    ) -> bool {
+        self.check_script_imports();
         if !matches!(self.types, TypeAcquisition::Fetching(_))
             || generation != self.type_inputs_generation
         {
-            return;
+            return false;
         }
         let mut batch = salp_analysis::WorkspaceChanges::default();
         for (path, source) in changes {
@@ -1112,6 +1142,7 @@ impl LspSessionState {
                 "type":if diagnostic.warning { 2 } else { 1 }, "message":format!("TypeScript declarations: {}", diagnostic.message)
             }})
         }));
+        true
     }
 
     fn invalidate_startup_snapshot(&mut self) {
@@ -1415,7 +1446,9 @@ impl LspSessionState {
         path: &str,
         source: &Journaled,
     ) {
-        if salp_analysis::indexes_binary_contents(path) {
+        if salp_analysis::WorkspaceInput::builtin(path.into())
+            == salp_analysis::WorkspaceInput::Bytes
+        {
             let bytes = source
                 .as_ref()
                 .map(salp_workspace::SourceContent::shared_bytes);
@@ -1481,8 +1514,8 @@ impl LspSessionState {
                 );
             }
             for file in captured.files {
-                if salp_workspace::classify_workspace_path(camino::Utf8Path::new(&file.path))
-                    == salp_workspace::WorkspacePathKind::Text
+                if salp_analysis::WorkspaceInput::builtin(file.path.as_str().into())
+                    == salp_analysis::WorkspaceInput::Text
                 {
                     sources.set_saved(
                         file.path.into(),
@@ -1506,9 +1539,10 @@ impl LspSessionState {
             .map_err(crate::error::lsp)?;
         self.root_uri = root_uri;
         // The new snapshot can change which file each document shows.
-        let documents = self.server.analysis().open_documents();
-        let uris = documents.map(|(uri, _)| uri.to_owned());
-        self.share_documents(uris.collect());
+        let changes = self
+            .open
+            .rebind(self.server.analysis(), &self.root_uri, None);
+        self.publish_documents(changes);
         Ok(())
     }
 }
@@ -1531,14 +1565,17 @@ impl LspSessionState {
             mut texts,
         } = files;
         let analysis = self.server.analysis();
-        texts.retain(|(path, text)| {
+        texts.retain(|(path, _, text)| {
             let held = analysis.saved_project_source(path.as_str());
             match text.as_ref().and_then(salp_workspace::SourceContent::text) {
                 Some(text) => !held.is_some_and(|held| held.equals(text)),
                 None => held.is_some(),
             }
         });
-        let removed = removed.into_iter().map(|path| (path.into(), None));
+        let removed = removed.into_iter().map(|path| {
+            let kind = salp_analysis::WorkspaceInput::builtin(path.as_str().into());
+            (path.into(), kind, None)
+        });
         // First what is gone: a file can have made way for a folder.
         let news = removed.chain(assets).chain(texts).collect::<Vec<_>>();
         if news.is_empty() {
@@ -1546,12 +1583,12 @@ impl LspSessionState {
         }
         let mut batch = salp_analysis::WorkspaceChanges::default();
         let paths = news.iter();
-        let paths = paths.map(|(path, content)| (path.to_string(), content.is_none()));
+        let paths = paths.map(|(path, _, content)| (path.to_string(), content.is_none()));
         let paths = paths.collect::<Vec<_>>();
         note(&paths);
-        for (path, content) in news {
+        for (path, kind, content) in news {
             let path = path.as_str();
-            if salp_analysis::indexes_binary_contents(path) {
+            if kind == salp_analysis::WorkspaceInput::Bytes {
                 let bytes = content
                     .as_ref()
                     .map(salp_workspace::SourceContent::shared_bytes);
@@ -1597,25 +1634,6 @@ impl Drop for LspSessionState {
             sources.set_overlays(owner, Default::default());
         }
     }
-}
-
-/// The project file an editor writes, in the project's own spelling, else
-/// the spelling of its URI.
-fn document_path(analysis: &salp_analysis::Analysis, root: &str, uri: &str) -> Option<String> {
-    match analysis.project_document_revision(uri) {
-        Some((path, _)) => Some(path.to_owned()),
-        None => analysis.workspace_relative_path(root, uri),
-    }
-}
-
-pub(super) fn type_inputs_changed(method: &str) -> bool {
-    matches!(
-        method,
-        "textDocument/didOpen"
-            | "textDocument/didChange"
-            | "textDocument/didClose"
-            | "textDocument/didSave"
-    )
 }
 
 /// Parse a whole batch before mutating the server, so a malformed trailing
@@ -1893,9 +1911,9 @@ mod startup_tests {
             "jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}
         })]).unwrap();
         assert!(state.type_inputs_current());
-        let (source, key) = &state.types.current_keys().unwrap()[path];
-        assert!(source.is_none());
-        assert!(key.is_some());
+        let input = &state.types.current_keys().unwrap()[path];
+        assert!(input.config.is_none());
+        assert!(input.digest.is_some());
     }
 
     #[test]

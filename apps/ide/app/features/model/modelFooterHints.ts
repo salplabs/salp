@@ -1,6 +1,6 @@
-import { HISTORY_KEYBINDS } from '~/utils/historyKeybinds'
+import { HISTORY_KEYBINDS } from '~/shell/actions/historyKeybinds'
 import { MODEL_KEYBINDS } from './modelKeybinds'
-import type { FooterHint } from '~/workbench/panels/footerHints'
+import type { FooterHint } from '~/workbench/editorPanels/footerHints'
 
 export function modelEditorFooterHints(options: {
   tool: string

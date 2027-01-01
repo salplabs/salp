@@ -1,6 +1,3 @@
-import { extractRegion } from './pixelRegion'
-import { makeImageData } from '@salplabs/asset-source/imageData'
-import type { PixelRect } from './pixelRegion'
 import type { FlipbookEntry } from './flipbookFile'
 
 export type FlipbookLayout = {
@@ -48,8 +45,6 @@ export function flipbookLayoutIsReadOnly(warnings: FlipbookValidationWarning[]):
       warning.code === 'slot_mismatch'
   )
 }
-
-export type FlipbookViewMode = 'single' | 'strip'
 
 /** Expand `frames` field to playback slot indices. */
 export function expandPlaybackSequence(
@@ -166,26 +161,6 @@ export function validateFlipbookLayout(
   }
 
   return warnings
-}
-
-export function frameRect(slotIndex: number, layout: FlipbookLayout): PixelRect {
-  const y = slotIndex * layout.frameSize
-  return {
-    x: 0,
-    y,
-    width: layout.frameSize,
-    height: layout.frameSize
-  }
-}
-
-export function extractFrameImageData(
-  full: ImageData,
-  slotIndex: number,
-  layout: FlipbookLayout
-): ImageData {
-  const rect = frameRect(slotIndex, layout)
-  const clip = extractRegion(full, rect)
-  return makeImageData(clip.width, clip.height, new Uint8ClampedArray(clip.pixels))
 }
 
 /** Heuristic layout when no flipbook JSON entry exists. */

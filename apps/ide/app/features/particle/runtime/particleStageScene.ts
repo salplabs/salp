@@ -15,7 +15,7 @@ import {
   queryValue,
   scenarioFor,
   type ScenarioValues
-} from '~/shared/scenario/scenario'
+} from '~/workbench/studio/scenario'
 
 /** The simulation's step; what moves with the effect advances by it too. */
 export const PARTICLE_STAGE_STEP = 1 / 60

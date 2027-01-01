@@ -1,13 +1,9 @@
 import type { FileToClassify } from '@salplabs/protocol'
-import { detectRuntimeKind } from './runtimeKind'
+import { statelessRequest } from './runtimeService'
 
 async function classifyFiles(files: FileToClassify[]): Promise<(string | null)[]> {
-  if (detectRuntimeKind() === 'tauri') {
-    const { classifyNativeBedrockFiles } = await import('./tauriAdapter')
-    return classifyNativeBedrockFiles(files)
-  }
-  const { classifyWebBedrockFiles } = await import('./webAdapter')
-  return classifyWebBedrockFiles(files)
+  return (await statelessRequest({ domain: 'language', request: { type: 'classifyFiles', files } }))
+    .kinds
 }
 
 let batch: { files: FileToClassify[]; kinds: Promise<(string | null)[]> } | null = null
@@ -42,14 +38,10 @@ let vanillaBlockModels: Promise<Record<string, unknown>> | null = null
  */
 export function requestVanillaBlockModels(): Promise<Record<string, unknown>> {
   if (!vanillaBlockModels) {
-    const request = (async () => {
-      if (detectRuntimeKind() === 'tauri') {
-        const { nativeVanillaBlockModels } = await import('./tauriAdapter')
-        return nativeVanillaBlockModels()
-      }
-      const { vanillaWebBlockModels } = await import('./webAdapter')
-      return vanillaWebBlockModels()
-    })()
+    const request = statelessRequest({
+      domain: 'language',
+      request: { type: 'vanillaBlockModels' }
+    }).then(result => result.models)
     vanillaBlockModels = request
     request.catch(() => {
       if (vanillaBlockModels === request) vanillaBlockModels = null

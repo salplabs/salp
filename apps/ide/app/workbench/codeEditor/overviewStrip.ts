@@ -4,7 +4,7 @@ import {
   preferenceSnapshot,
   subscribePreferences,
   type PreferenceId
-} from '../../utils/idePreferences'
+} from '~/settings/idePreferences'
 
 /** The map of the code, only the marks beside the scrollbar, or nothing. */
 type Mode = 'map' | 'marks' | ''

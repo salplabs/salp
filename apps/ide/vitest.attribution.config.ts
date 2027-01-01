@@ -9,6 +9,6 @@ export default defineConfig({
     projects: undefined,
     setupFiles,
     environment: 'jsdom',
-    include: ['solid/verification/*.attribution.tsx']
+    include: ['test/attribution/*.attribution.tsx']
   }
 })

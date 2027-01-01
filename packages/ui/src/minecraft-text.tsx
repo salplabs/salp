@@ -1,7 +1,7 @@
 import { For, createMemo } from 'solid-js'
 import { classes } from './classes'
 
-export type MinecraftFormatCode = {
+type MinecraftFormatCode = {
   code: string
   label: string
   kind: 'color' | 'style' | 'reset'
@@ -46,7 +46,7 @@ export const MINECRAFT_FORMAT_CODES: readonly MinecraftFormatCode[] = [
 
 const CODES = new Map(MINECRAFT_FORMAT_CODES.map(entry => [entry.code, entry]))
 
-export type MinecraftTextRun = {
+type MinecraftTextRun = {
   text: string
   color?: string
   bold?: boolean
@@ -83,12 +83,6 @@ export function parseMinecraftText(text: string): MinecraftTextRun[] {
   }
   flush()
   return runs
-}
-
-export function stripMinecraftFormatting(text: string): string {
-  return parseMinecraftText(text)
-    .map(run => run.text)
-    .join('')
 }
 
 /** Renders Bedrock `§` formatting codes. `base` is the color used before any color code. */

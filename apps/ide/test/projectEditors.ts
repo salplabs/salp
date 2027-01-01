@@ -1,13 +1,14 @@
+import { editorCatalog } from './editors'
 import { createSignal } from '@solidjs/signals'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from './workspace'
 import { useIdePreviewServices } from '~/files/useIdePreviewServices'
 import { useOpenedFileConflicts } from '~/files/useOpenedFileConflicts'
 import { useProjectFiles } from '~/files/useProjectFiles'
 import { useProjectOverlays } from '~/files/useProjectOverlays'
 import { useProjectSaves } from '~/files/useProjectSaves'
 import { createEditorServices } from '~/session/editor'
-import { createOpenedFileStore } from '~/utils/openedFiles'
-import { createProjectLifetime, type FileChangeNotifications } from '~/utils/projectOperation'
+import { createOpenedFileStore } from '~/files/openedFiles'
+import { createProjectLifetime, type FileChangeNotifications } from '~/project/projectOperation'
 import { createTestProjectWorkspace } from './projectWorkspace'
 
 type Options = Parameters<typeof createEditorServices>[0]
@@ -23,8 +24,9 @@ type Workspace = Pick<
 export function provideProjectEditors({
   workspace = createTestProjectWorkspace<unknown>(null),
   documents = createIdeDocuments(),
-  openedFiles = createOpenedFileStore(),
+  openedFiles = createOpenedFileStore(editorCatalog().tabs),
   languageService = {},
+  build = { state: () => ({ finishedAt: null }), snapshot: () => ({ finishedAt: null }) },
   captureWorkspaceFileChanges = () =>
     Object.assign(async () => {}, { batch: async () => {} }) as FileChangeNotifications,
   scheduleWatchBuild = () => {},
@@ -36,6 +38,7 @@ export function provideProjectEditors({
   documents?: ReturnType<typeof createIdeDocuments>
   openedFiles?: ReturnType<typeof createOpenedFileStore>
   languageService?: object
+  build?: Parameters<typeof useIdePreviewServices>[0]['build']
   captureWorkspaceFileChanges?(): FileChangeNotifications
   scheduleWatchBuild?(path?: string): void
   refreshGitStatus?(): Promise<unknown>
@@ -49,14 +52,25 @@ export function provideProjectEditors({
   workspace.subscribeProjectChange((_previous, next) => start(next))
   const lifetime = createProjectLifetime(workspace as never, documents)
   const project = { workspace, documents, openedFiles, lifetime } as never as Options['project']
+  const signal = new AbortController().signal
+  const connectionNow = () => {
+    const connection = language.connection()
+    return connection && { connection, signal }
+  }
   const language = {
     connection: () => null,
     indexReady: () => false,
     indexError: () => null,
     indexRevision: createSignal(0)[0],
+    builtRevision: () => 0,
+    builtRevisionNow: () => language.builtRevision(),
+    connectionNow,
+    indexedConnectionNow: () => (language.indexReady() ? language.connectionNow() : null),
+    indexOwner: () => language.indexedConnectionNow()?.signal ?? null,
+    indexRevisionNow: () => language.indexRevision(),
     captureWorkspaceFileChanges,
     ...languageService
-  } as never as Options['languageService']
+  } as never as Parameters<typeof useIdePreviewServices>[0]['languageService']
   const projectFiles = useProjectFiles({
     project,
     languageService: language,
@@ -64,9 +78,9 @@ export function provideProjectEditors({
     refreshGitStatus
   })
   const { publisher } = projectFiles
-  const overlays = useProjectOverlays({ documents, lifetime, ...publisher })
+  const overlays = useProjectOverlays({ lifetime, ...publisher })
   const previews = useIdePreviewServices({
-    workspace: project.workspace,
+    build,
     lifetime,
     documents,
     openedFiles,
@@ -87,7 +101,6 @@ export function provideProjectEditors({
       saves: useProjectSaves({ lifetime, ...publisher, refreshProjectContext: async () => {} })
     },
     previewServices: previews,
-    languageService: language,
     deleteFile,
     fileCreated,
     importExternalFile: async () => {},

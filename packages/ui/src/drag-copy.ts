@@ -2,7 +2,7 @@ import { untrack } from 'solid-js'
 import { bindDrag, bindDragPreview, createAutoScroll, type DragPreview } from '@ui-sdk/core'
 
 export type DragPoint = { x: number; y: number }
-export type DragCopyOptions = {
+type DragCopyOptions = {
   /** The element whose copy follows the pointer, like the row a handle belongs to. */
   source: HTMLElement
   /** The press moved far enough to be a drag, just before the copy appears. */

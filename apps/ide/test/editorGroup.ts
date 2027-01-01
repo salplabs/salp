@@ -5,9 +5,9 @@ import type {
   EditorSection,
   EditorTab,
   EditorWorkspace
-} from '../solid/runtime/editor/group'
-import type { FeatureMenu, FeatureMenuContent } from '../solid/runtime/editor/featureMenu'
-import { testModel } from '../solid/testState'
+} from '~/workbench/editor/group'
+import type { FeatureMenu, FeatureMenuContent } from '~/workbench/tabs/featureMenu'
+import { testModel } from './testState'
 
 /** The values of a model's accessors. */
 type Values<Model> = {

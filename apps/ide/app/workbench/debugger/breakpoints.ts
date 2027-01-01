@@ -25,7 +25,7 @@ export function createBreakpoints(session: DebuggerSession, settings: Connection
     settings.values.now.breakpointsActive ? [...linesOf(path)] : []
 
   async function write(path: string, epoch: number) {
-    if (!session.values.now.configured || !session.isCurrent(epoch)) return
+    if (!session.configuredNow() || !session.isCurrent(epoch)) return
     const lines = activeLines(path)
     const result = (await session.command('setBreakpoints', { path, breakpoints: lines })) as {
       breakpoints?: BreakpointResult[]
@@ -92,7 +92,11 @@ export function createBreakpoints(session: DebuggerSession, settings: Connection
     },
     async syncAll() {
       const paths = new Set([...Object.keys(now.breakpoints), ...Object.keys(now.verified)])
-      for (const path of paths) await sync(path)
+      const epoch = session.epoch()
+      for (const path of paths) {
+        if (!session.isCurrent(epoch)) return
+        await sync(path)
+      }
     },
     /** Shows the breakpoints of another project. */
     restore: (breakpoints: Record<string, number[]>) => values.set({ breakpoints }),

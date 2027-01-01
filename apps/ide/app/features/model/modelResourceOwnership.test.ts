@@ -1,13 +1,13 @@
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createLifetime as createOwnerScope } from '~/runtime/owner'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { createLifetime as createOwnerScope } from '~/shared/owner'
+import { whenSettled as settledTick } from '~/shared/settled'
 import { useTabSession } from '~/workbench/editor/useTabSession'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { createModelEditTab } from './modelContracts'
 import type { ModelResource } from './modelEditorResource'
 import {
@@ -16,12 +16,12 @@ import {
   serializeAnimationDocument
 } from '@salplabs/editor-model'
 import { serializeAnimationEditorData } from '@salplabs/editor-model'
-import { animationEditorDataPath } from '~/utils/studioFiles'
+import { animationEditorDataPath } from '~/workbench/editor/studioFiles'
 import { modelFileOpeners } from './modelFileOpeners'
 import { resolveAnimationAssets } from './previewAssets'
-import type { FileOpenerHost } from '~/shared/fileOpeners'
+import type { FileOpenerHost } from '~/files/fileOpeners'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   bedrockFileType: (path: string) => (path.includes('/models/') ? 'geometry' : 'clientEntity'),
   resolveBedrockFileType: async (path: string) =>
     path.includes('/models/') ? 'geometry' : 'clientEntity'
@@ -61,8 +61,7 @@ async function fixture(seedPath = geometryPath, launchAnimationPath?: string | n
       disk.set(path, source)
     })
   }
-  const host = new TabHost({
-    registry: createEditorDefinitionRegistry(),
+  const host = new TabHost(createEditorDefinitionRegistry(), {
     resources: new EditorResourceRegistry(editorServices(services))
   })
   const workspace = useIdeWorkspace([], { tabHost: host })
@@ -328,6 +327,28 @@ describe('Model live resource ownership', () => {
     expect(originalAnimation.dirty.value).toBe(true)
   })
 
+  it('keeps the undo history of an animation until its pane has mounted', async () => {
+    const services = editorServices({ saveText: savesText(async () => {}) })
+    const host = new TabHost(createEditorDefinitionRegistry(), {
+      resources: new EditorResourceRegistry(services)
+    })
+    const workspace = useIdeWorkspace([], { tabHost: host })
+    activeWorkspaces.push(workspace)
+    workspace.resources.bindServices(services)
+    const document = workspace.openInBackground({ path: animationPath, content: animationSource })
+    await document.commit(animationSource.replace('[0,0,0]', '[1,2,3]'))
+    await document.save()
+    expect(document.dirty.value).toBe(false)
+    const { tab } = workspace.openEditorTab(
+      createModelEditTab({ path: geometryPath, animationPath, preview: false })
+    )
+    host.acquire(tab)
+    await settledTick()
+    expect(workspace.resources.documentAt(animationPath)).toBe(document)
+    expect(await document.undo()).toBe(true)
+    expect(document.source.value).toBe(animationSource)
+  })
+
   it('leaves resource state, revision and history untouched by an unrelated rename', async () => {
     const f = await fixture()
     await editModel(f)
@@ -538,12 +559,14 @@ describe('Model live resource ownership', () => {
       finish = resolve
     })
     const saveText = f.host.resources.services.saveText!
-    f.host.resources.services.saveText = async (document, source) => {
-      if (document.path === geometryPath) {
-        writing()
-        await gate
+    f.host.resources.services.saveText = (document, source) => {
+      if (document.path !== geometryPath) return saveText(document, source)
+      writing()
+      const save = gate.then(() => saveText(document, source))
+      return {
+        onDisk: save.then(result => result.onDisk),
+        published: save.then(result => result.published)
       }
-      return saveText(document, source)
     }
     const saving = f.model.save()
     await writeStarted

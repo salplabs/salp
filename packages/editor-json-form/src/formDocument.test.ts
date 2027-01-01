@@ -35,7 +35,7 @@ function lines(form: FormDocument): string[] {
   return Array.from({ length: form.rows.count }, (_, row) => {
     const indent = ' '.repeat(form.rows.depth[row]!)
     const kind = form.rows.kind[row]
-    const wrong = form.problemsOf(row).map(problem => `! ${form.problems[problem]!.message}`)
+    const wrong = form.problemsOf(row).map(problem => `! ${form.problems[problem]!.issue.message}`)
     if (kind === PROBLEM) return indent + wrong[0]
     return [`${indent}${kind === ABSENT ? '+' : ''}${form.label(row)}`, ...wrong].join(' ')
   })
@@ -60,7 +60,7 @@ function schema(properties: Record<string, Partial<FormSchema> & { required?: bo
 
 function setModel(form: FormDocument, pointer: string, model: FormSchema) {
   const ids = form.wanted(0, form.rows.count - 1)
-  const id = ids.find(id => form.entryOf(id) === form.tape.find(pointer))
+  const id = ids.find(id => form.values.entryOf(id) === form.tape.find(pointer))
   form.setModels([id!], [model], form.document.version)
 }
 
@@ -185,7 +185,7 @@ describe('schemas', () => {
     const { form: view } = form({ a: { b: 1 }, c: { d: 1 } })
     view.setOpen(view.tape.find('/c'), false)
     const ids = view.wanted(0, 10)
-    expect(ids.map(id => view.tape.pointer(view.entryOf(id))).sort()).toEqual(['', '/a'])
+    expect(ids.map(id => view.tape.pointer(view.values.entryOf(id))).sort()).toEqual(['', '/a'])
     view.setModels(ids, [null, null], view.document.version)
     expect(view.wanted(0, 10)).toEqual([])
     view.commit(row(view, '/a/b'), 2)
@@ -246,7 +246,7 @@ describe('following an edit', () => {
     const ids = view.wanted(0, 200)
     view.setModels(
       ids,
-      ids.map(id => (view.entryOf(id) ? schema(many) : null)),
+      ids.map(id => (view.values.entryOf(id) ? schema(many) : null)),
       0
     )
     const offered = () => lines(view).filter(line => line.includes('+')).length
@@ -319,8 +319,11 @@ describe('edits', () => {
   it('writes into everything that is selected, as one step', () => {
     const { form: view, document } = form()
     const value = view.tape.find('/minecraft:entity/components/minecraft:health/value')
-    view.setSelected(value, true)
-    view.setSelected(view.tape.find('/minecraft:entity/components/minecraft:health/max'), true)
+    view.values.setSelected(value, true)
+    view.values.setSelected(
+      view.tape.find('/minecraft:entity/components/minecraft:health/max'),
+      true
+    )
     view.commit(view.rows.of(value), 40)
     expect(document.text.toString()).toBe(
       SOURCE.replace('"value": 20, "max": 20', '"value": 40, "max": 40')
@@ -412,9 +415,9 @@ describe('edits', () => {
       e: []
     })
     view.selectAlike(view.tape.find('/a/x'))
-    view.setSelected(view.tape.find('/b/x'), true)
+    view.values.setSelected(view.tape.find('/b/x'), true)
     expect(JSON.parse(view.copy(true)!)).toEqual([{ x: 1 }, { x: 2 }])
-    view.clearSelection()
+    view.values.clearSelection()
     activate(view, '/a/x')
     expect(JSON.parse(view.copy(true)!)).toEqual({ x: 1 })
     activate(view, '/c/d/0')
@@ -470,10 +473,10 @@ describe('edits', () => {
   it('never gives an answer to a value that came after the question', () => {
     const { form: view, document } = form({ a: { x: 1 }, b: { y: 1 } })
     const wanted = view.wanted(0, 10)
-    const asked = wanted.find(handle => view.entryOf(handle) === view.tape.find('/a'))!
+    const asked = wanted.find(handle => view.values.entryOf(handle) === view.tape.find('/a'))!
     view.remove([view.tape.find('/a')])
     view.addMember(0, 'c', { z: 1 })
-    expect(view.entryOf(asked)).toBe(NONE)
+    expect(view.values.entryOf(asked)).toBe(NONE)
     view.setModels([asked], [schema({ wrong: { required: true } })], document.version)
     expect(lines(view)).not.toContain('+Wrong')
   })
@@ -591,7 +594,7 @@ describe('any order of edits', () => {
           view.move(next(2) ? 1 : -1)
           break
         case 3:
-          view.setOpen(entry, !view.isOpen(entry))
+          view.setOpen(entry, !view.values.isOpen(entry))
           break
         case 4:
           if (!isGroup) view.commit(at, next(100))
@@ -606,7 +609,7 @@ describe('any order of edits', () => {
           redo(document)
           break
         case 8:
-          view.setSelected(entry, !!next(2))
+          view.values.setSelected(entry, !!next(2))
           break
         case 9:
           view.rename(entry, `key_${next(20)}`)
@@ -642,7 +645,7 @@ describe('any order of edits', () => {
           open: view.openPointers()
         })
         // A form that starts somewhere has that open.
-        if (root !== NONE && !view.isOpen(root)) fresh.setOpen(fresh.root, false)
+        if (root !== NONE && !view.values.isOpen(root)) fresh.setOpen(fresh.root, false)
         fresh.setQuery(view.query)
         expect(lines(view)).toEqual(lines(fresh))
         fresh.dispose()
@@ -650,12 +653,12 @@ describe('any order of edits', () => {
       if (view.active !== NONE) expect(view.active).toBeLessThan(view.rows.count)
       let selected = 0
       for (let at = 0; at < view.tape.count; at++) {
-        const id = view['tags'].of(at)
+        const id = view.values.tags.of(at)
         if (id === NONE) continue
-        expect(view['entries'][id]).toBe(at)
-        if (view.isMarked(at)) selected++
+        expect(view.values.entries[id]).toBe(at)
+        if (view.values.isMarked(at)) selected++
       }
-      expect(view.selectedCount).toBe(selected)
+      expect(view.values.selectedCount).toBe(selected)
     }
   })
 })
@@ -663,7 +666,7 @@ describe('any order of edits', () => {
 describe('a second look', () => {
   const read = (document: EditorDocument) => JSON.parse(document.text.toString())
   const select = (form: FormDocument, ...pointers: string[]) => {
-    for (const pointer of pointers) form.setSelected(form.tape.find(pointer), true)
+    for (const pointer of pointers) form.values.setSelected(form.tape.find(pointer), true)
   }
 
   it('edits a value although the group around it is selected too', () => {
@@ -671,7 +674,7 @@ describe('a second look', () => {
     select(it, '/g', '/g/a', '/g/b', '/c')
     it.commit(row(it, '/g/a'), 9)
     expect(read(document)).toEqual({ g: { a: 9, b: 9, o: {} }, c: 9, p: {} })
-    it.clearSelection()
+    it.values.clearSelection()
     select(it, '/g', '/g/o', '/p')
     it.commit(row(it, '/g/o'), '')
     expect(read(document)).toEqual({ g: { a: 9, b: 9, o: '' }, c: 9, p: '' })
@@ -727,9 +730,9 @@ describe('a second look', () => {
     }
     it.setIssues(new Map([issue('/list/0'), issue('/list/1')]))
     it.moveTo(it.tape.find('/list/0'), 2)
-    expect(it.problems.map(({ message }) => message)).toEqual(['/list/1', '/list/0'])
+    expect(it.problems.map(({ issue }) => issue.message)).toEqual(['/list/1', '/list/0'])
     const [problem] = it.problemsOf(row(it, '/list/2'))
-    it.fix(problem!, it.fixesOf(problem!)[0]!)
+    it.fix(it.problems[problem!]!, it.fixesOf(problem!)[0]!)
     expect(read(document).list).toEqual(['worse', 'good', 'other'])
     expect(it.problems).toHaveLength(1)
   })
@@ -973,4 +976,14 @@ describe('the comment with the statements for a build', () => {
       expect(view.commentLine(view.active)).toBe('// why')
     }
   )
+})
+
+it('removes overlapping targets in any order as one undo step', () => {
+  const source = '{"a":{"x":1},"b":2,"c":3,"d":4}'
+  const { form: view, document } = form(source)
+  const entries = ['/d', '/a/x', '/a', '/d'].map(path => view.tape.find(path))
+  expect(view.remove(entries)).toBe(true)
+  expect(document.text.toString()).toBe('{"b":2,"c":3}')
+  undo(document)
+  expect(document.text.toString()).toBe(source)
 })

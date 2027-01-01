@@ -325,6 +325,16 @@ it('adds to a selection with Shift, but not what is in a selected frame', () => 
   expect(isSelected(inside)).toBe(false)
 })
 
+it('snaps the pressed card and preserves the offset of an earlier selected card', () => {
+  const { graph, card, drag } = open()
+  const other = card(603, 109, SELECTED)
+  const pressed = card(100, 100, SELECTED)
+  drag([150, 110], [187, 142])
+  const place = (node: number) => [...graph.box.slice(node * 4, node * 4 + 2)]
+  expect(place(pressed)).toEqual([140, 140])
+  expect(place(other)).toEqual([643, 149])
+})
+
 it('moves the others by whole steps when Shift took the pressed card out of the selection', () => {
   const { graph, card, drag } = open()
   const [other, pressed] = [card(600, 100), card(100, 100)]
@@ -523,4 +533,37 @@ it('keeps the DOM camera aligned through fractional pans, zoom and layer boundar
   expect(layer.style.transform).toBe('')
   const { x, y, scale } = view.scene
   expect(world.style.transform).toBe(`translate(${-x * scale}px, ${-y * scale}px) scale(${scale})`)
+})
+
+it('keeps both touches when a pinch replaces a card drag', () => {
+  const { graph, view, card, send } = open()
+  const node = card(100, 100)
+  const first = { pointerId: 1, pointerType: 'touch' }
+  const second = { pointerId: 2, pointerType: 'touch' }
+  send('pointerdown', 150, 110, first)
+  send('pointermove', 200, 110, first)
+  send('pointerdown', 300, 110, second)
+  expect(graph.box[node * 4]).toBe(100)
+  send('pointermove', 100, 110, first)
+  expect(view.scene.scale).toBeCloseTo(2)
+  send('pointercancel', 300, 110, second)
+  send('pointermove', 400, 110, second)
+  expect(view.scene.scale).toBeCloseTo(2)
+})
+
+it('glides the viewport center while zooming and stops on a pointer press', () => {
+  const { view, send } = open()
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
+  view.glideTo(100, 50, 2)
+  clock.mockReturnValue(180)
+  view.draw()
+  const { scene } = view
+  expect(scene.scale).toBeCloseTo(2 ** 0.875)
+  expect(scene.x + 500 / scene.scale).toBeCloseTo(500 + (350 - 500) * 0.875)
+  expect(scene.y + 400 / scene.scale).toBeCloseTo(400 + (250 - 400) * 0.875)
+  send('pointerdown', 200, 200)
+  clock.mockReturnValue(300)
+  view.draw()
+  expect(scene.scale).toBeCloseTo(2 ** 0.875)
 })

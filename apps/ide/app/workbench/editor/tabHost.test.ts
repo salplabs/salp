@@ -1,3 +1,5 @@
+import { editorCatalog } from '../../../test/editors'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -8,24 +10,24 @@ import {
   onCleanup,
   type Setter
 } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 
-import { createFileTab } from './ideTabs'
+import { createFileTab } from '~/workbench/tabs/ideTabs'
 import { createEditorDefinitionRegistry, fileEditorStub } from '../../../test/editorRegistry'
 import { TabHost } from './tabHost'
-import { TabStateStore } from './tabState'
+import { TabStateStore } from '~/workbench/tabs/tabState'
 import {
   createDocumentResource,
   createReadonlyResource,
   type DocumentResource
-} from '../resources/editorResources'
-import { EditorResourceRegistry } from '../resources/editorResourceStore'
-import { createAgentTab } from '../agent/agentContracts'
+} from '~/workbench/resources/editorResources'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
+import { createAgentTab } from '~/workbench/agent/agentContracts'
 
 describe('TabHost', () => {
   it('keeps contributed agent thread identities distinct even though their project paths are empty', () => {
-    const host = new TabHost()
+    const host = new TabHost(editorCatalog())
     const first = createAgentTab({ threadId: 'first', title: 'First conversation' })
     const second = createAgentTab({ threadId: 'second', title: 'Second conversation' })
     expect(host.identity(first)).not.toBe(host.identity(second))
@@ -35,7 +37,7 @@ describe('TabHost', () => {
   it('can close a reused tab id after an empty session finished closing', async () => {
     const registry = createEditorDefinitionRegistry()
     registry.register({ ...registry.get('file'), createSession: () => ({ resources: [] }) })
-    const host = new TabHost({ registry })
+    const host = new TabHost(registry)
     const first = createFileTab({ id: 'reused', path: 'first.ts' })
     host.acquire(first)
     await host.close(first.id)
@@ -56,7 +58,7 @@ describe('TabHost', () => {
         return { resources: [], context: { setValue, label: createMemo(() => `Value ${value()}`) } }
       }
     })
-    const host = new TabHost({ registry })
+    const host = new TabHost(registry)
     const tab = createFileTab({ id: 'retained-context', path: 'file.json' })
     const originalPane = createLifetime(),
       reopenedPane = createLifetime()
@@ -88,7 +90,7 @@ describe('TabHost', () => {
   })
 
   it('waits for background resource closure before clearing the registry', async () => {
-    const host = new TabHost()
+    const host = new TabHost(editorCatalog())
     let finish!: () => void
     const gate = new Promise<void>(resolve => {
       finish = resolve
@@ -114,7 +116,7 @@ describe('TabHost', () => {
   })
 
   it('reports background cleanup failures while releasing every resource', async () => {
-    const host = new TabHost()
+    const host = new TabHost(editorCatalog())
     const closeFailure = new Error('background close failed')
     const disposeFailure = new Error('background release failed')
     const otherDispose = vi.fn()
@@ -138,7 +140,7 @@ describe('TabHost', () => {
   })
   it('replaces an instance when the same id receives new tab metadata', () => {
     const registry = createEditorDefinitionRegistry()
-    const host = new TabHost({ registry })
+    const host = new TabHost(registry)
     const first = createFileTab({ id: 'shared', path: 'BP/one.json' })
     const second = createFileTab({ id: 'shared', path: 'BP/two.json' })
 
@@ -151,7 +153,7 @@ describe('TabHost', () => {
 
   it('resets tab state when an id is reused for different content', () => {
     const state = new TabStateStore()
-    const host = new TabHost({ state, registry: createEditorDefinitionRegistry() })
+    const host = new TabHost(createEditorDefinitionRegistry(), { state })
     const first = createFileTab({ id: 'stateful', path: 'BP/one.json' })
     const second = createFileTab({ id: 'stateful', path: 'BP/two.json' })
 
@@ -171,7 +173,7 @@ describe('TabHost', () => {
   })
 
   it('keeps the runtime instance for equivalent tab proxies', () => {
-    const host = new TabHost({ registry: createEditorDefinitionRegistry() })
+    const host = new TabHost(createEditorDefinitionRegistry())
     const first = createFileTab({ id: 'stable', path: 'BP/demo.json' })
     const second = { ...first }
 
@@ -179,7 +181,7 @@ describe('TabHost', () => {
   })
 
   it('keeps the runtime instance for equivalent document paths', () => {
-    const host = new TabHost({ registry: createEditorDefinitionRegistry() })
+    const host = new TabHost(createEditorDefinitionRegistry())
     const first = createFileTab({ id: 'normalized', path: 'BP/demo.json' })
     const equivalent = { ...first, path: './BP\\demo.json' }
 
@@ -187,7 +189,7 @@ describe('TabHost', () => {
   })
 
   it('keeps tab panel state when the pane remounts for the same tab', async () => {
-    const host = new TabHost({ registry: createEditorDefinitionRegistry() })
+    const host = new TabHost(createEditorDefinitionRegistry())
     const tab = createFileTab({ id: 'panel-state', path: 'BP/demo.json' })
     const first = host.acquire(tab)
     first.updateViewState!(state => {
@@ -206,7 +208,7 @@ describe('TabHost', () => {
   })
 
   it('invalidates a stale session when a tab id is reused for another path', () => {
-    const host = new TabHost({ registry: createEditorDefinitionRegistry() })
+    const host = new TabHost(createEditorDefinitionRegistry())
     const first = createFileTab({ id: 'reused', path: 'BP/first.json' })
     const second = createFileTab({ id: 'reused', path: 'BP/second.json' })
 
@@ -238,7 +240,7 @@ describe('TabHost', () => {
         ]
       })
     })
-    const host = new TabHost({ registry, resources })
+    const host = new TabHost(registry, { resources })
     const first = createFileTab({ id: 'one', path: 'BP/one.json' })
     const second = createFileTab({ id: 'two', path: 'BP/two.json' })
 
@@ -273,7 +275,7 @@ describe('TabHost', () => {
         ]
       })
     })
-    const host = new TabHost({ registry, resources })
+    const host = new TabHost(registry, { resources })
     const first = createFileTab({ id: 'one', path: 'BP/shared.json' })
     const second = createFileTab({ id: 'two', path: 'BP/shared.json' })
     const tabs = [first, second]
@@ -301,6 +303,7 @@ describe('TabHost', () => {
     expect(await document.commit('{"still":"alive"}')).toBe(true)
     expect(secondInstance.resources[0]?.dirty.value).toBe(true)
 
+    resources.discardOnRelease([document], new DiscardedEdits([document]))
     await close(second)
     expect(resources.list()).toHaveLength(0)
   })
@@ -333,7 +336,7 @@ describe('TabHost', () => {
         ]
       })
     })
-    const host = new TabHost({ registry })
+    const host = new TabHost(registry)
     const tab = createFileTab({ id: 'drained', path: 'BP/drained.json' })
     host.acquire(tab)
     const closing = host.close(tab.id)
@@ -374,16 +377,14 @@ describe('TabHost', () => {
       ...fileEditorStub(),
       createSession: ({ tab, resources }) => ({ resources: [resources.acquireDocument(tab.path)] })
     })
-    const host = new TabHost({
-      registry,
+    const host = new TabHost(registry, {
       resources: new EditorResourceRegistry(
         editorServices({ readExternalText: async () => '{"ok":true}' })
       )
     })
     const opened = host.resources.acquireDocument('BP/retained.json')
     const document = opened.resource
-    host.resources.keep(document)
-    opened.release()
+    host.resources.openInBackground(opened)
     const tab = createFileTab({
       id: 'retained-tab',
       path: 'BP/retained.json'
@@ -422,7 +423,7 @@ describe('TabHost', () => {
         )
       })
     })
-    const host = new TabHost({ registry, resources: new EditorResourceRegistry() })
+    const host = new TabHost(registry, { resources: new EditorResourceRegistry() })
     const tab = createFileTab({ id: 'both', path: 'both.json' })
     host.acquire(tab)
     expect(await host.unsavedWork.discardTabs([tab.id])).toBe(false)
@@ -456,7 +457,7 @@ describe('TabHost', () => {
           )
         })
       })
-      const host = new TabHost({ registry, resources })
+      const host = new TabHost(registry, { resources })
       const tab = createFileTab({ id: 'mixed', path: 'mixed.json' })
       host.acquire(tab)
       expect(await host.unsavedWork.discardTabs([tab.id])).toBe(false)
@@ -484,7 +485,7 @@ describe('TabHost', () => {
         ]
       })
     })
-    const host = new TabHost({ registry, resources })
+    const host = new TabHost(registry, { resources })
     const first = createFileTab({ id: 'reused', path: 'BP/first.json' })
     const session = host.acquire(first)
     const document = session.resources[0] as DocumentResource
@@ -495,6 +496,7 @@ describe('TabHost', () => {
     const second = createFileTab({ id: 'reused', path: 'BP/second.json' })
     expect(host.get(second.id, second)).toBeUndefined()
     expect(resources.list()).toHaveLength(1)
+    resources.discardOnRelease([document], new DiscardedEdits([document]))
     host.closeReplaced(second)
     await vi.waitFor(() => expect(resources.list()).toHaveLength(0))
     host.acquire(second)
@@ -519,7 +521,7 @@ describe('TabHost', () => {
         ]
       })
     })
-    const host = new TabHost({ registry, resources })
+    const host = new TabHost(registry, { resources })
     const tab = createFileTab({ id: 'alone', path: 'BP/alone.json' })
     const session = host.acquire(tab)
     const document = session.resources[0] as DocumentResource
@@ -547,7 +549,7 @@ describe('TabHost', () => {
           ]
         })
       })
-      const host = new TabHost({ registry })
+      const host = new TabHost(registry)
       const session = host.acquire(tab)
       const document = session.resources[0] as DocumentResource
       await document.flush()
@@ -565,13 +567,12 @@ describe('TabHost', () => {
     const resources = new EditorResourceRegistry()
     const opened = resources.acquireDocument('a.txt', { initialSource: 'a' })
     const background = opened.resource
-    resources.keep(background)
-    opened.release()
+    resources.openInBackground(opened)
     const dispose = vi.spyOn(background, 'dispose')
     const pane = resources.acquireDocument('a.txt')
     expect(pane.resource).toBe(background)
 
-    resources.drop('a.txt')
+    resources.releaseBackground(background)
     expect(resources.list()).toContain(background)
     expect(dispose).not.toHaveBeenCalled()
 
@@ -617,7 +618,7 @@ describe('TabHost', () => {
         ]
       })
     })
-    const host = new TabHost({ registry, resources })
+    const host = new TabHost(registry, { resources })
     const tab = createFileTab({ id: 'cleanup', path: 'old.json' })
     host.acquire(tab)
     expect(() => host.acquire({ ...tab, path: 'new.json' })).toThrow('old cleanup failed')
@@ -629,8 +630,7 @@ describe('TabHost', () => {
 it('captures authored workspace scope on the canonical session independently of tab identity', () => {
   const registry = createEditorDefinitionRegistry()
   registry.register({ ...registry.get('file'), createSession: () => ({ resources: [] }) })
-  const host = new TabHost({
-    registry,
+  const host = new TabHost(registry, {
     resources: new EditorResourceRegistry(
       editorServices({ project: { id: 'panel-project', fs: {} } })
     )
@@ -643,7 +643,7 @@ it('captures authored workspace scope on the canonical session independently of 
 })
 
 it('keeps departing native snapshots bound to their original identity when a tab id is reused', () => {
-  const host = new TabHost({ registry: createEditorDefinitionRegistry() })
+  const host = new TabHost(createEditorDefinitionRegistry())
   const first = host.acquire(createFileTab({ id: 'reused-state', path: 'first.txt' }))
   first.updateViewState!(draft => {
     draft.textSelection = { anchor: 7 }

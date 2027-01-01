@@ -1,16 +1,21 @@
+import type { EditorFileCategory } from '~/files/editorDefaults'
 import type { Accessor, Component } from 'solid-js'
-import type { FileOpenerDefinition } from '~/shared/fileOpeners'
-import type { IdeActionGroup } from '~/utils/actions'
+import type { FileOpenerDefinition } from '~/files/fileOpeners'
+import type { IdeActionGroup } from '~/shell/actions/actions'
 import type { SessionDefinition } from './editorDefinitions'
 import type { PaneModel, PaneStatus, TextPane } from './editorPane'
-import type { IdeTab } from './ideTabs'
+import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { PaneContent, SessionPane } from './paneInput'
 import type { TabDefinition } from './tabDefinition'
 
 /** What the app knows about an editor from the start, and how to get the rest. */
 export type EditorDefinition<Tab extends IdeTab = IdeTab> = {
   kind: Tab['kind']
+  /** Shared by the group, closed on hide after flushing, or kept within the window's budget. */
+  paneLifetime: 'shared' | 'close' | 'keep'
   tab: IdeTab extends Tab ? TabDefinition : TabDefinition<Tab>
+  /** Settings order is independent of the order of the Open With menu. */
+  categories?: readonly EditorFileCategory[]
   /** The entries of this editor in "Open with". */
   openers?: readonly FileOpenerDefinition[]
   /**
@@ -22,10 +27,7 @@ export type EditorDefinition<Tab extends IdeTab = IdeTab> = {
   commands?(): readonly IdeActionGroup[]
 } & (
   | {
-      /**
-       * Loads the rest when the editor first opens. Such an editor can stay built while another tab
-       * shows, if the handle of its pane has `heldBytes`.
-       */
+      /** Loads the rest when the editor first opens. */
       load(): Promise<EditorParts<Tab>>
       parts?: undefined
     }
@@ -67,7 +69,7 @@ export const editorParts = <Tab extends IdeTab, Model extends PaneModel>(parts: 
 
 type TabOf<Kind extends IdeTab['kind']> = Extract<IdeTab, { kind: Kind }>
 
-/** Describes an editor for the list in `solid/editors.ts`. */
+/** Describes an editor for the list in `app/features/editors.ts`. */
 export function defineEditor<Kind extends IdeTab['kind']>(
   definition: { kind: Kind } & EditorDefinition<TabOf<NoInfer<Kind>>>
 ): EditorDefinition<TabOf<NoInfer<Kind>>> {

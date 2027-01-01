@@ -1,6 +1,6 @@
 import { createSignal, untrack } from '@solidjs/signals'
-import type { PreviewTextureAsset } from '~/shared/preview/assetStore'
-import type { MissingAsset } from '~/shared/preview/missingAssets'
+import type { PreviewTextureAsset } from '~/workbench/preview/assetStore'
+import type { MissingAsset } from '~/workbench/preview/missingAssets'
 import { restingTexturePath } from '../../entityStateSources'
 import type { PreviewLookups } from './lookups'
 import type { PreviewOwner } from './owner'

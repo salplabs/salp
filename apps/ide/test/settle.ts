@@ -1,4 +1,4 @@
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 
 export async function settle() {
   // Flush the dynamic desktop import, its requests and Solid publications.

@@ -3,7 +3,7 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
 import { flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
-import { TreeContextMenu } from '../tree-menu'
+import { TreeContextMenu } from './context-menu'
 
 it('names its target and moves quick items into an icon bar that runs them after closing', async () => {
   const rename = vi.fn()

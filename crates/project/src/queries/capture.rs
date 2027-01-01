@@ -7,63 +7,6 @@ use super::modules::LoaderOptions;
 use salp_revision::Revision;
 use salp_workspace::SourceSnapshot;
 
-/// The inputs of the last build and the permit to commit its output.
-///
-/// [`Self::change_inputs`] removes the permit before the inputs change. A permit
-/// therefore always belongs to the current inputs, and they can be changed in
-/// place instead of copied.
-#[derive(Default)]
-pub(crate) struct BuildRecord {
-    inputs: SourceCapture,
-    permit: Option<salp_protocol::CommitPermit>,
-}
-
-impl BuildRecord {
-    pub(crate) fn new(inputs: SourceCapture) -> Self {
-        Self {
-            inputs,
-            permit: None,
-        }
-    }
-
-    pub(crate) fn inputs(&self) -> &SourceCapture {
-        &self.inputs
-    }
-
-    pub(crate) fn change_inputs(&mut self) -> &mut SourceCapture {
-        self.permit = None;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.inputs.read_started_ns = None;
-        }
-        &mut self.inputs
-    }
-
-    /// Issue a permit for the current inputs. Its session id is different for
-    /// every build, so a permit of an earlier build isn't accepted even if the
-    /// source revision is the same.
-    pub(crate) fn issue_permit(&mut self, owner: &str) {
-        use std::fmt::Write;
-        use std::sync::atomic::{AtomicU64, Ordering};
-
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let mut session = String::with_capacity(owner.len() + 17);
-        let _ = write!(
-            session,
-            "{owner}:{:x}",
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        self.permit = Some(salp_protocol::CommitPermit {
-            session,
-            revision: self.inputs.revision(),
-        });
-    }
-
-    pub(crate) fn permit(&self) -> Option<&salp_protocol::CommitPermit> {
-        self.permit.as_ref()
-    }
-}
-
 /// The sources of a build session and the data derived from them. Generated
 /// files are stored separately, so they can't replace an authored file with the
 /// same path.

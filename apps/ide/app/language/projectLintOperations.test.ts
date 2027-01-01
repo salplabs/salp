@@ -3,9 +3,9 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '../files/useIdeDocuments'
-import { createProjectLifetime } from '~/utils/projectOperation'
-import { writeEntries } from '~/utils/projectFiles'
+import { createIdeDocuments } from '../../test/workspace'
+import { createProjectLifetime } from '~/project/projectOperation'
+import { writeEntries } from '~/files/projectFiles'
 import { createProjectLintPlanApplier } from './projectLintOperations'
 
 function setup() {

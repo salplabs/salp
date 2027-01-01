@@ -1,19 +1,19 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { whenSettled as settledTick } from '~/shared/settled'
 import { extractServerBlockOverlays } from '../serverBlockPreview'
 import { extractServerEntityOverlays } from '../serverEntityPreview'
-import type { ViewerHandle } from '../../model/runtime/preview/types'
+import type { ViewerHandle } from '~/features/model/runtime/preview/types'
 import type { ServerCoordinatePreviewData } from '../types'
-import { resolveGroupedPreviewAssets } from '../../model/previewAssets'
-import { vanillaPacks } from '../../../shared/vanillaPacks'
-import { createPreviewResource } from '../../../workbench/resources/editorResources'
-import { documentStudioFixture } from '../../studio/ui/documentStudioFixture'
+import { resolveGroupedPreviewAssets } from '~/features/model/previewAssets'
+import { vanillaPacks } from '~/vanillaPacks'
+import { createPreviewResource } from '~/workbench/resources/editorResources'
+import { documentStudioFixture } from '~/workbench/studio/ui/documentStudioFixture'
 import { ServerCoordinateEditor } from './ServerCoordinateEditor'
 
 const views: Array<{ dispose(): void; setCoordinateOverlays: ReturnType<typeof vi.fn> }> = []
-vi.mock('../../model/loadModelViewer', () => ({
+vi.mock('~/features/model/loadModelViewer', () => ({
   loadModelViewer: async () => ({
     ModelEditorViewport: class {
       loadedModel = Promise.resolve()
@@ -38,11 +38,11 @@ vi.mock('../../model/loadModelViewer', () => ({
     }
   })
 }))
-vi.mock('../../model/previewAssets', () => ({
+vi.mock('~/features/model/previewAssets', () => ({
   resolvePreviewAssetsFromCache: async () => null,
   resolveGroupedPreviewAssets: vi.fn(async () => null)
 }))
-vi.mock('../../../utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   resolveBedrockFileType: async () => 'server_entity',
   bedrockFileType: () => 'server_entity'
 }))
@@ -80,6 +80,7 @@ it.each([
     const data = createPreviewResource<ServerCoordinatePreviewData>('server:data', () => {})
     const viewer = createPreviewResource<ViewerHandle>('server:viewer', view => view.dispose())
     const context = {
+      requestModelAssets: async () => ({ seedIdentifiers: [], owners: [] }),
       readText: async () => source,
       parseJsonc: async (text: string) => JSON.parse(text),
       readBytes: async () => new Uint8Array(),
@@ -121,7 +122,7 @@ it.each([
     expect(f.adapter.handle()).toBe(handle)
     expect(view.container.querySelector('canvas')).toBe(canvas)
     expect(views).toHaveLength(1)
-    await f.resource.load(JSON.stringify({ [root]: { components: { [component]: false } } }), true)
+    await f.resource.load(JSON.stringify({ [root]: { components: { [component]: false } } }))
     flush()
     await settledTick()
     await vi.waitFor(() => {
@@ -160,6 +161,11 @@ it.each([
     const f = await documentStudioFixture('server-entity-preview', source, () => ({
       path: 'BP/entities/jungle_skeleton.json',
       context: {
+        readBytes: async () => new Uint8Array(),
+        requestModelAssets: async () => ({ seedIdentifiers: [], owners: [] }),
+        requestLightningCacheData: async () => [],
+        requestLightningFind: async () => [],
+        requestLightningFindMultiple: async () => [],
         readText: async () => source,
         parseJsonc: async (text: string) => JSON.parse(text)
       },

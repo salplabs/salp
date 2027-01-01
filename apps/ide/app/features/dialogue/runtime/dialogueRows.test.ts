@@ -1,12 +1,5 @@
 import { expect, it } from 'vitest'
-import {
-  commandRows,
-  retainCommands,
-  reconcileScenes,
-  sceneRows,
-  editRows,
-  positions
-} from './dialogueRows'
+import { commandRows, reconcileScenes, sceneRows, editRows, positions } from './dialogueRows'
 
 const first = {
   scene_tag: 'a',
@@ -39,10 +32,7 @@ it('keeps uniquely matched scenes and retires ambiguous external replacements', 
 
 it('resolves a submitted command against surviving IDs and retains a renamed target', () => {
   const keys = [{}, {}, {}]
-  const old = { ...sceneRows(first), open: keys }
-  const scene = { ...first, on_open_commands: ['renamed', 'before'] }
-  const current = retainCommands(old, scene, new Map([[scene.on_open_commands, [1, 2]]]))
-  const next = commandRows(scene.on_open_commands, current.open, ['gone', 'old', 'new'], {
+  const next = commandRows(['renamed', 'before'], keys.slice(1), ['gone', 'old', 'new'], {
     previous: ['gone', 'old', 'before'],
     ids: keys
   })

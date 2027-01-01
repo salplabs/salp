@@ -12,7 +12,8 @@ const {
   SpriteRenderer,
   compositeFrame,
   spriteToStrip,
-  patchSpriteStrip
+  spriteStripRegions,
+  writeStripRegion
 } = await import(file)
 let uploaded = 0
 globalThis.ImageData = class {
@@ -44,7 +45,7 @@ for (const [size, count] of [
   const renderer = new SpriteRenderer(canvas())
   renderer.setFrame(sprite, 'f1')
   const rect = { x: 1, y: 2, width: 1, height: 1 }
-  let strip = spriteToStrip(sprite)
+  const strip = new Uint32Array(spriteToStrip(sprite).rgba.buffer)
   const onion = { before: 'f2', after: 'f3' }
   function run(name, n, fn) {
     for (let i = 0; i < 8; i++) fn(i)
@@ -87,7 +88,8 @@ for (const [size, count] of [
   run('strip', size > 512 ? 24 : 80, i => {
     const gesture = doc.begin('brush')
     gesture.pixels('l0', 'f1').set(1, 2, 0xff000000 + i)
-    strip = patchSpriteStrip(sprite, strip, gesture.commit())
+    for (const { rect, pixels } of spriteStripRegions(sprite, gesture.commit()))
+      writeStripRegion(strip, size, rect, pixels)
   })
   if (size <= 512) {
     renderer.setFrame(sprite, 'f1', undefined, onion)

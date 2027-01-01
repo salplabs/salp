@@ -2,7 +2,7 @@ import { omit } from 'solid-js'
 import { Toolbar, type ToolbarProps } from './toolbar'
 import { classes } from './classes'
 
-export type ToggleGroupProps = ToolbarProps & {
+type ToggleGroupProps = ToolbarProps & {
   density?: 'default' | 'compact'
   wrap?: boolean
 }

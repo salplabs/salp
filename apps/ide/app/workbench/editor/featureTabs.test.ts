@@ -1,9 +1,8 @@
+import { editorCatalog, replaceEditors } from '../../../test/editors'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { recoveryFeatureSlot } from './editorTabRecovery'
-import { tabGroupMemberPath } from './tabs'
-import { useIdeWorkspace } from './useIdeWorkspace'
-import { EditorGroupStore } from './ideGroups'
-import { createFileTab } from './ideTabs'
+import { useIdeWorkspace } from '../../../test/workspace'
+import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
+import { createFileTab } from '~/workbench/tabs/ideTabs'
 import { createFeatureCompositeProbe, reuseFeatureCompositeProbe } from './featureTabTestFixtures'
 
 const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
@@ -36,7 +35,7 @@ describe('feature tab slots', () => {
       child.id
     ])
     expect(slots.groupKey(child.id)).toBe('cow')
-    expect(child.featureSlot?.groupLabel).toBe('demo:cow')
+    expect(slots.groupForTab(child.id)?.label).toBe('demo:cow')
     expect(slots.isDirtyNow(child.id)).toBe(true)
     expect(workspace.getResource(first.path)).toBe(source)
     expect(workspace.tabState.get(first.id)).toEqual({ cursor: 23, scroll: 100 })
@@ -95,7 +94,7 @@ describe('feature tab slots', () => {
       'RP/animations/walk.json'
     )
     const walking = (workspace.groupStore.getActiveTab() ?? null)!
-    expect(tabGroupMemberPath(walking)).toBe('RP/animations/walk.json')
+    expect(editorCatalog().tabs.tabGroupMemberPath(walking)).toBe('RP/animations/walk.json')
     await slots.switchMember(
       walking.id,
       () => openAnimation('RP/animations/idle.json'),
@@ -271,12 +270,11 @@ describe('feature tab slots', () => {
   })
 
   it('restores one selected representative and isolates cross-group recovery records', () => {
-    const store = new EditorGroupStore()
+    const store = new EditorGroupStore(editorCatalog().tabs)
     const first = createFileTab({ id: 'first', path: 'a.json' })
     const child = createFileTab({ id: 'child', path: 'b.json' })
     const foreign = createFileTab({ id: 'foreign', path: 'c.json' })
-    for (const tab of [first, child, foreign])
-      tab.featureSlot = { id: 'slot', groupKey: 'cow', selected: true }
+    for (const tab of [first, child, foreign]) tab.groupMemberPath = tab.path
     store.restoreLayout(
       [
         { id: 'left', tabIds: ['first', 'child'], activeTabId: 'child' },
@@ -297,23 +295,22 @@ describe('feature tab slots', () => {
       ]
     )
     expect(store.tabGroups.visibleTabs('left').map(tab => tab.id)).toEqual(['child'])
-    expect(store.getTab('first')?.featureSlot?.selected).toBe(false)
-    expect(store.getTab('foreign')?.featureSlot).toBeUndefined()
+    expect(store.tabGroups.groupForTab('first')?.recentTabIds[0]).toBe('child')
+    expect(store.getTab('foreign')?.groupMemberPath).toBeUndefined()
     expect(store.tabGroups.visibleTabs('right').map(tab => tab.id)).toEqual(['foreign'])
   })
+})
 
-  it('accepts only bounded serializable slot records from recovery', () => {
-    expect(
-      recoveryFeatureSlot({ id: 'slot', groupKey: 'cow', selected: true, injected: 'ignored' })
-    ).toEqual({ id: 'slot', groupKey: 'cow', selected: true })
-    for (const invalid of [
-      null,
-      {},
-      { id: '', groupKey: null, selected: true },
-      { id: 'slot', selected: true },
-      { id: 'slot', groupKey: {}, selected: true }
-    ]) {
-      expect(recoveryFeatureSlot(invalid)).toBeUndefined()
-    }
-  })
+it('keeps the file ownership rules of the window that created a tab', () => {
+  const { workspace, first } = setup()
+  const file = workspace.editors.definitions.find(editor => editor.kind === 'file')!
+  const restore = replaceEditors([{ ...file, tab: { ...file.tab, keepsFile: false } }])
+  try {
+    const other = useIdeWorkspace()
+    workspaces.push(other)
+    expect(other.tabHost.sourcePaths(first)).toEqual([])
+    expect(workspace.tabHost.sourcePaths(first)).toEqual([first.path])
+  } finally {
+    restore()
+  }
 })

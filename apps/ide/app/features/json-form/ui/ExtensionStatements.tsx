@@ -4,7 +4,7 @@ import type { TransformerStatementInfo } from '@salplabs/ide-runtime/protocol'
 import { humanizeKey, type TransformerStatementDraft } from '@salplabs/editor-json-form'
 import { inWords, isBuiltin, statementIssues } from '../buildSettings'
 import type { JsonPane } from '../jsonPane'
-import { useObservedValue } from '../../../../solid/utils/useObservedValue'
+import { useObservedValue } from '~/shared/useObservedValue'
 import { FormIssues } from './FormIssues'
 
 /** What extensions add to a build, and statements that nobody here knows. */

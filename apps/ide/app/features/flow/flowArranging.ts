@@ -1,6 +1,6 @@
 import { COLLAPSED, FRAME, NONE, SELECTED } from '@salplabs/catena/graph'
 import { align, movable, move, type FlowAlignment } from '@salplabs/editor-flow'
-import { showMessage } from '~/utils/showMessage'
+import { showMessage } from '~/shell/notifications/showMessage'
 import type { FlowPane } from './flowPane'
 
 /** The places of the cards, and collapsing groups. */
@@ -9,7 +9,7 @@ export class FlowArranging {
 
   arrange(): void {
     if (!this.pane.files.canEdit) return
-    this.pane.flow.arrange()
+    this.pane.flow.layout.arrange()
     this.pane.files.saveLayout()
     this.pane.view.fit()
   }
@@ -51,7 +51,7 @@ export class FlowArranging {
         if (!changes) showMessage('flow', 'This group already has that component')
         this.pane.apply(changes)
       }
-      for (const parent of frames) if (graph.isLive(parent)) flow.stack(parent)
+      for (const parent of frames) if (graph.isLive(parent)) flow.layout.stack(parent)
       view.invalidate()
     }
     if (cards.length) this.pane.files.saveLayout(cards)
@@ -72,7 +72,7 @@ export class FlowArranging {
     const { flow, view } = this.pane
     if (!this.pane.files.canEdit || !frames.length) return
     const isCollapsed = !frames.every(frame => flow.graph.hasFlag(frame, COLLAPSED))
-    for (const frame of frames) flow.setCollapsed(frame, isCollapsed)
+    for (const frame of frames) flow.layout.setCollapsed(frame, isCollapsed)
     this.pane.files.saveLayout()
     view.invalidate()
   }

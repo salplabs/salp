@@ -60,7 +60,7 @@ for (const script of window.document.querySelectorAll('script[type="module"][src
 assert.equal(performance.getEntriesByName('salp-startup:entry-evaluated').length, 1)
 // Connecting is the first time a desktop session loads the editor palette.
 // Evaluate this entry before any editor opens so another import cannot hide a cycle.
-const client = manifest['app/workbench/lsp/ideLanguageClient.ts']
+const client = manifest['app/language/client/ideLanguageClient.ts']
 assert.equal(client?.isDynamicEntry, true)
 const { IdeLanguageClient } = await import(pathToFileURL(join(root, client.file)).href)
 assert.equal(typeof IdeLanguageClient, 'function')

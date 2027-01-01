@@ -4,11 +4,11 @@ import { createProbedServices, documentProbe } from '../../test/documentServices
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../test/workspace'
 import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
 
 const toastAdd = vi.hoisted(() => vi.fn())
-vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
+vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
 beforeEach(() => void toastAdd.mockClear())
 
 it.each([false, true])(
@@ -233,8 +233,8 @@ it('serializes a pending text overlay before saving the same session', async () 
     isExpected: (disk: string | null) => disk === '{}',
     snapshot: () => ({ source: '{"edited":true}' })
   }
-  const saved = await services.saves.saveText(document, '{"edited":true}')
-  if (saved.kind === 'conflict') throw new Error('Unexpected conflict')
+  const saved = services.saves.saveText(document, '{"edited":true}')
+  if ((await saved.onDisk).kind === 'conflict') throw new Error('Unexpected conflict')
   expect(applyChanges).toHaveBeenCalledTimes(1)
 
   releaseOverlay?.()
@@ -329,3 +329,45 @@ it.each(['text', 'bytes'] as const)(
     expect(toastAdd).toHaveBeenCalledOnce()
   }
 )
+
+it('reports a failed edit during flush even when another file succeeds', async () => {
+  const failure = new Error('First edit failed')
+  const applyChanges = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue({})
+  const services = createProbedServices({
+    workspace: createTestProjectWorkspace({ id: 'files', session: { applyChanges } }) as never,
+    documents: useIdeWorkspace() as never
+  })
+  services.overlays.publish({ path: 'first.json', source: '1', dirty: true })
+  services.overlays.publish({ path: 'second.json', source: '2', dirty: true })
+  await expect(services.overlays.flush()).rejects.toBe(failure)
+})
+
+it('does not send an older queued draft to the index after a save', async () => {
+  const path = 'pending.json'
+  const first = Promise.withResolvers<void>()
+  const sent: string[] = []
+  const services = createProbedServices({
+    workspace: createTestProjectWorkspace({
+      id: 'files',
+      session: { applyChanges: async () => ({ revision: 2 }) },
+      fs: { readText: async () => '', writeText: async () => {} }
+    }) as never,
+    documents: useIdeWorkspace() as never,
+    captureFileChangeNotifications: () => async (_path, source) => {
+      sent.push(String(source))
+      if (source === 'first') await first.promise
+    }
+  })
+  await services.overlays.publish({ path, source: 'first', dirty: true })
+  await services.overlays.publish({ path, source: 'second', dirty: true })
+  const save = services.saves.saveText(
+    { path, isExpected: () => true, snapshot: () => ({ source: 'saved' }) },
+    'saved'
+  )
+  await save.onDisk
+  await new Promise(resolve => setTimeout(resolve))
+  first.resolve()
+  await save.published
+  await services.overlays.flush()
+  expect(sent.at(-1)).toBe('saved')
+})

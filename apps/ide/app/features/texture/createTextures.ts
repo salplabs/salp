@@ -1,6 +1,6 @@
 /** Creates textures and texture sets. The dialogs load this while their form is open. */
-import { createFilePlan, prepareDraft, type CreationTarget } from '~/utils/filePlan'
-import { projectFormatter } from '~/utils/projectFormatting'
+import { createFilePlan, prepareDraft, type CreationTarget } from '~/files/filePlan'
+import { projectFormatter } from '~/files/projectFormatting'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import {
   appendAtlasTextureSource,
@@ -12,7 +12,7 @@ import {
   textureSetPathsForExistingTexture,
   type ExistingTextureSetMapSelection,
   type TextureCreateInput
-} from '~/shared/assets/textureCreation'
+} from '~/workbench/creation/textureCreation'
 import { appendFlipbookTextureSource, createFlipbookEntry } from './textureFlipbookCreation'
 
 const encoder = new TextEncoder()

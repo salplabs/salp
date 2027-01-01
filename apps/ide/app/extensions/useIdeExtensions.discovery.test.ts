@@ -3,7 +3,7 @@ import * as signals from '@solidjs/signals'
 import * as solid from 'solid-js'
 let flushPromises: typeof import('../../test/owner').flushPromises
 let mountOwner: typeof import('../../test/owner').mountOwner
-let settledTick: typeof import('~/runtime/settled').whenSettled
+let settledTick: typeof import('~/shared/settled').whenSettled
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { Request } from '@salplabs/ide-runtime/desktop'
@@ -13,11 +13,11 @@ import {
   createExtensionDiscoveryHost,
   createMemoryStorage,
   GLOBAL_EXTENSION_ROOT
-} from './test/extensionDiscoveryFixture'
+} from './extensionDiscoveryFixture'
 
 const ports = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: ports.invoke }))
-vi.mock('../shell/useColorMode', () => ({ useColorMode: () => ({ value: 'dark' }) }))
+vi.mock('~/settings/useColorMode', () => ({ useColorMode: () => ({ value: 'dark' }) }))
 
 let native: ReturnType<typeof createExtensionDiscoveryHost>
 const mounted: Array<ReturnType<typeof mountOwner>> = []
@@ -28,7 +28,7 @@ beforeEach(async () => {
   vi.doMock('solid-js', () => solid)
   vi.resetModules()
   ;({ flushPromises, mountOwner } = await import('../../test/owner'))
-  ;({ whenSettled: settledTick } = await import('~/runtime/settled'))
+  ;({ whenSettled: settledTick } = await import('~/shared/settled'))
   native = createExtensionDiscoveryHost()
   ports.invoke.mockReset().mockImplementation(native.invoke)
   vi.stubGlobal('localStorage', createMemoryStorage())
@@ -45,7 +45,7 @@ async function setup(project = signals.createSignal<OpenedProject | null>(null))
   const { useIdeExtensions } = await import('./useIdeExtensions')
   let host!: ExtensionHost
   const wrapper = mountOwner(() => {
-    host = useIdeExtensions({ project: project[0] })
+    host = useIdeExtensions({ project: project[0], projectNow: () => signals.untrack(project[0]) })
   })
   mounted.push(wrapper)
   return { host, project, wrapper }
@@ -146,6 +146,35 @@ it('runs a fresh manual scan and ignores an older manifest snapshot', async () =
   expect(native.counts.list).toBe(3)
 })
 
+it('reuses the newest global scan when a project opens after a delayed refresh', async () => {
+  native.addExtension(GLOBAL_EXTENSION_ROOT, 'fixture', 'First')
+  const { host, project: selection } = await setup()
+  await vi.waitFor(() => expect(host.loading()).toBe(false))
+  const gate = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  let delay = true
+  ports.invoke.mockImplementation(async (command, args) => {
+    const result = await native.invoke(command, args)
+    const envelope = args instanceof Uint8Array ? decodeFrame<Request>(args) : undefined
+    if (delay && envelope?.domain === 'fs' && envelope.request.type === 'readText') {
+      delay = false
+      started.resolve()
+      await gate.promise
+    }
+    return result
+  })
+  const older = host.refresh()
+  await started.promise
+  native.addExtension(GLOBAL_EXTENSION_ROOT, 'fixture', 'Latest')
+  await host.refresh()
+  gate.resolve()
+  await older
+  selection[1](await project('next'))
+  await settledTick()
+  await vi.waitFor(() => expect(host.loading()).toBe(false))
+  expect(host.records()[0]?.manifest?.name).toBe('Latest')
+})
+
 it('preserves enable, theme selection, deletion and explicit refresh behavior', async () => {
   native.addExtension(GLOBAL_EXTENSION_ROOT, 'fixture')
   const { host } = await setup()
@@ -156,7 +185,7 @@ it('preserves enable, theme selection, deletion and explicit refresh behavior', 
   expect(document.documentElement.style.getPropertyValue('--salp-surface')).toBe('#171717')
   await host.setEnabled(record, false)
   expect(host.themes()).toEqual([])
-  const { builtinTheme } = await import('./useIdeExtensions')
+  const { builtinTheme } = await import('./theme')
   expect(host.resolvedTheme()).toEqual(builtinTheme('dark'))
   await host.setEnabled(record, true)
   expect(host.themes()).toHaveLength(2)

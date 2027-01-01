@@ -329,6 +329,7 @@ fn main() {
                     session
                         .server
                         .handle_editor(menu)
+                        .replies
                         .into_iter()
                         .for_each(|reply| drop(reply.into_editor_bytes()));
                 });

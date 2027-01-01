@@ -18,8 +18,7 @@
     "./world": "./src/world.ts",
     "./tiles": "./src/tiles.ts",
     "./spatial": "./src/spatial.ts",
-    "./pose": "./src/pose.ts",
-    "./gpu": "./src/gpu.ts"
+    "./pose": "./src/pose.ts"
   },
   "scripts": {
     "build": "vp build",

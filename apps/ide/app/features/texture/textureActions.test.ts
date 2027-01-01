@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { resolveActionValue, flattenActionGroups } from '~/utils/actions'
-import { createTextureEditorActions } from './textureActions'
+import { resolveActionValue, flattenActionGroups } from '~/shell/actions/actions'
+import { createTextureEditorActions, type TextureActionState } from './textureActions'
 import { studioPanelDescriptors } from './studio/studioPanels'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 
@@ -131,15 +131,15 @@ describe('Texture Studio actions', () => {
 })
 
 it('publishes retained tool and preview choices through explicit toggle state', () => {
-  const state = {
+  const state: TextureActionState = {
     tool: 'pencil',
     hasSelection: false,
     clipboardReady: false,
     showGrid: true,
     tilePreview: false
   }
-  const setTool = vi.fn((tool: string) => {
-    state.tool = tool as typeof state.tool
+  const setTool = vi.fn((tool: TextureActionState['tool']) => {
+    state.tool = tool
   })
   const toggleGrid = vi.fn(() => {
     state.showGrid = !state.showGrid

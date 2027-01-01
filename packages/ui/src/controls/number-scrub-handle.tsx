@@ -4,7 +4,7 @@ import { ToolbarButton } from '../toolbar'
 import { scrubPrecision, startNumberScrub } from './number-scrub'
 import { classes } from '../classes'
 
-export type NumberScrubHandleProps = {
+type NumberScrubHandleProps = {
   value: number
   onValueChange(value: number): void
   label: string

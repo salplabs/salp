@@ -13,6 +13,7 @@ import {
   Selection,
   type Gesture,
   type PixelEdit,
+  type PackedColor,
   type SpriteChange,
   type SpriteDocument
 } from '@salplabs/editor-texture/sprite'
@@ -81,7 +82,7 @@ export function createStudioImageCommands(host: ImageCommandHost) {
     return true
   }
 
-  function clear(label: string) {
+  function paintSelection(color: PackedColor, label: string) {
     const document = host.document()
     const selected = host.selection()
     if (!document || !selected) return
@@ -91,7 +92,7 @@ export function createStudioImageCommands(host: ImageCommandHost) {
     const { bounds } = selected
     for (let y = bounds.y; y < bounds.y + bounds.height; y++)
       for (let x = bounds.x; x < bounds.x + bounds.width; x++)
-        if (selected.contains(x, y)) pixels.set(x, y, 0)
+        if (selected.contains(x, y)) pixels.set(x, y, color)
     host.committed(gesture.commit())
   }
 
@@ -124,6 +125,85 @@ export function createStudioImageCommands(host: ImageCommandHost) {
     host.committed(gesture.commit())
     host.setSelection(Selection.fromMask(pixels.width, pixels.height, mask))
     return true
+  }
+
+  function flip(axis: 'x' | 'y') {
+    const document = host.document()
+    if (!document) return
+    const current = document.sprite
+    const selected = host.selection()
+    const label = axis === 'x' ? 'Flip horizontally' : 'Flip vertically'
+    if (selected)
+      return transformSelection(label, selected, (x, y, area) => ({
+        x: area.x + (axis === 'x' ? area.width - 1 - x : x),
+        y: area.y + (axis === 'y' ? area.height - 1 - y : y)
+      }))
+    const area = { x: 0, y: 0, width: current.width, height: current.height }
+    const gesture = document.begin(label)
+    const pixels = gesture.pixels(host.layerId(), host.frameId())
+    if (!pixels) return gesture.cancel()
+    const source = getCel(document.sprite, host.layerId(), host.frameId())!.image.readPixels(area)
+    const flipped = new Uint32Array(source.length)
+    for (let y = 0; y < area.height; y++)
+      for (let x = 0; x < area.width; x++) {
+        const tx = axis === 'x' ? area.width - 1 - x : x
+        const ty = axis === 'y' ? area.height - 1 - y : y
+        flipped[ty * area.width + tx] = source[y * area.width + x]!
+      }
+    pixels.writePixels(area, flipped)
+    host.committed(gesture.commit())
+  }
+
+  /** Rotate the selected pixels around their centre. */
+  function rotateSelection(selected: Selection, turns: 1 | 2 | 3) {
+    const { bounds } = selected
+    // A quarter turn swaps the box's sides; keep it centred on the same spot.
+    const swap = turns % 2 === 1
+    const left = bounds.x + (swap ? Math.floor((bounds.width - bounds.height) / 2) : 0)
+    const top = bounds.y + (swap ? Math.floor((bounds.height - bounds.width) / 2) : 0)
+    transformSelection('Rotate', selected, (x, y, area) =>
+      turns === 1
+        ? { x: left + area.height - 1 - y, y: top + x }
+        : turns === 2
+          ? { x: left + area.width - 1 - x, y: top + area.height - 1 - y }
+          : { x: left + y, y: top + area.width - 1 - x }
+    )
+    return true
+  }
+
+  /**
+   * Move only the selected pixels of the active cel to where `map` puts them
+   * (relative to the selection's bounds), and move the selection with them.
+   * Unselected pixels stay; pixels landing outside the canvas drop out.
+   */
+  function transformSelection(
+    label: string,
+    selected: Selection,
+    map: (x: number, y: number, area: PixelRect) => { x: number; y: number }
+  ) {
+    const document = host.document()
+    if (!document) return
+    const { width, height } = document.sprite
+    const area = selected.bounds
+    const gesture = document.begin(label)
+    const pixels = gesture.pixels(host.layerId(), host.frameId())
+    if (!pixels) return gesture.cancel()
+    const source = getCel(document.sprite, host.layerId(), host.frameId())!.image.readPixels(area)
+    const mask = new Uint8Array(width * height)
+    for (let y = 0; y < area.height; y++)
+      for (let x = 0; x < area.width; x++)
+        if (selected.contains(area.x + x, area.y + y)) pixels.set(area.x + x, area.y + y, 0)
+    for (let y = 0; y < area.height; y++)
+      for (let x = 0; x < area.width; x++) {
+        if (!selected.contains(area.x + x, area.y + y)) continue
+        const target = map(x, y, area)
+        if (target.x < 0 || target.y < 0 || target.x >= width || target.y >= height) continue
+        pixels.set(target.x, target.y, source[y * area.width + x]!)
+        mask[target.y * width + target.x] = 1
+      }
+    const change = gesture.commit()
+    host.setSelection(Selection.fromMask(width, height, mask))
+    host.committed(change)
   }
 
   function beginAdjust(): boolean {
@@ -177,11 +257,13 @@ export function createStudioImageCommands(host: ImageCommandHost) {
   return {
     copy,
     cut() {
-      if (copy()) clear('Cut')
+      if (copy()) paintSelection(0, 'Cut')
     },
     paste,
     canPaste: hasTextureClipboard,
-    clear,
+    paintSelection,
+    flip,
+    rotateSelection,
     beginAdjust,
     previewAdjust,
     applyAdjust,

@@ -9,18 +9,7 @@ import {
   untrack,
   useContext
 } from 'solid-js'
-import {
-  Icon,
-  Menu,
-  SegmentedControl,
-  ToolbarButton,
-  ToolbarToggleButton,
-  ViewportBar,
-  ViewportBarDivider,
-  ViewportSlot,
-  ViewportToolRail,
-  ViewShown
-} from '@salplabs/ui'
+import { ViewportSlot, ViewShown } from '@salplabs/ui'
 import {
   DARK_RENDER_THEME,
   LIGHT_RENDER_THEME,
@@ -28,34 +17,13 @@ import {
   SpriteRenderer,
   type Camera,
   type ToolButton,
-  type ToolId,
+  textureTools,
   type ToolPointer
 } from '@salplabs/editor-texture/sprite'
-import { isTgaViewMode, TGA_VIEW_MODES } from '@salplabs/editor-texture'
 import type { TextureStudio } from '../../studio/createTextureStudio'
-import { MissingAssetsNotice } from '../../../../../solid/vanillaPacks/MissingAssetsNotice'
-import { StudioToolOptions } from './StudioToolOptions'
-
-export const STUDIO_TOOLS = [
-  { id: 'pencil', label: 'Pencil', icon: 'pencil', shortcut: 'b' },
-  { id: 'eraser', label: 'Eraser', icon: 'eraser', shortcut: 'e' },
-  { id: 'bucket', label: 'Fill', icon: 'paint-bucket', shortcut: 'g' },
-  { id: 'pick', label: 'Pick color', icon: 'pipette', shortcut: 'i' },
-  { id: 'line', label: 'Line', icon: 'slash', shortcut: 'l' },
-  { id: 'rectangle', label: 'Rectangle', icon: 'square', shortcut: 'u' },
-  { id: 'ellipse', label: 'Ellipse', icon: 'circle', shortcut: 'o' },
-  { id: 'gradient', label: 'Gradient', icon: 'blend', shortcut: 'Shift+G' },
-  { id: 'marquee', label: 'Select', icon: 'square-dashed', shortcut: 'm' },
-  { id: 'lasso', label: 'Lasso', icon: 'lasso', shortcut: 'q' },
-  { id: 'wand', label: 'Magic wand', icon: 'wand-sparkles', shortcut: 'w' },
-  { id: 'move', label: 'Move', icon: 'move', shortcut: 'v' }
-] as const satisfies readonly { id: ToolId; label: string; icon: string; shortcut: string }[]
-
-export type CanvasControls = {
-  zoomBy(direction: number): void
-  fit(): void
-  actualSize(): void
-}
+import { MissingAssetsNotice } from '~/vanillaPacks/ui/MissingAssetsNotice'
+import { StudioCanvasControls, type CanvasControls } from './StudioCanvasControls'
+import { cssColor } from '../../studio/studioPalettes'
 
 type Hover = { x: number; y: number; color: number | null }
 
@@ -80,9 +48,6 @@ export function StudioCanvas(props: {
   let fitted = false
   let pan: { x: number; y: number; camera: Camera } | null = null
   let pointerId: number | null = null
-  /** The button of the press in progress, so its color becomes a recent color. */
-  let pressed: ToolButton = 'primary'
-
   const dark = () =>
     typeof document !== 'undefined' &&
     getComputedStyle(document.documentElement).colorScheme.includes('dark')
@@ -108,7 +73,7 @@ export function StudioCanvas(props: {
     renderer.theme = dark() ? DARK_RENDER_THEME : LIGHT_RENDER_THEME
     const point = untrack(hover)
     const tool = untrack(studio.tool)
-    const paints = point && !pan && !studio.tools.active && brushTool(tool)
+    const paints = point && !pan && !studio.tools.active && textureTools[tool].brush
     renderer.draw({
       grid: untrack(studio.view).grid,
       uv: untrack(studio.uv.regions),
@@ -166,13 +131,14 @@ export function StudioCanvas(props: {
     if (renderer) setView(renderer.fit())
   }
 
-  props.controls({
-    zoomBy: direction => controlsZoom(direction),
+  const controls: CanvasControls = {
+    zoomBy: controlsZoom,
     fit,
     actualSize() {
       if (renderer) setView(renderer.centered(1))
     }
-  })
+  }
+  props.controls(controls)
 
   onSettled(() => {
     try {
@@ -309,9 +275,9 @@ export function StudioCanvas(props: {
     return { x: texel.x, y: texel.y, button, shift: event.shiftKey, alt: event.altKey }
   }
 
-  function updateHover(event: PointerEvent) {
+  function updateHover(event: PointerEvent, rect: DOMRect) {
     if (!renderer) return
-    const point = local(event)
+    const point = local(event, rect)
     const texel = renderer.toTexel(point.x, point.y)
     const x = Math.floor(texel.x)
     const y = Math.floor(texel.y)
@@ -332,7 +298,7 @@ export function StudioCanvas(props: {
   function finishPress() {
     pointerId = null
     if (!studio.tools.active) return
-    studio.commands.committed(studio.tools.up(), pressed)
+    studio.commands.finishGesture()
     draw()
   }
 
@@ -361,7 +327,6 @@ export function StudioCanvas(props: {
     if (!untrack(studio.document) || studio.commands.adjusting()) return
     renderer.camera = untrack(camera)
     const pointer = toolPointer(event)
-    pressed = pointer.button
     studio.tools.down(untrack(studio.tool), pointer)
     studio.commands.live()
     draw()
@@ -384,7 +349,9 @@ export function StudioCanvas(props: {
       })
       return
     }
-    updateHover(event)
+    if (!renderer) return
+    const rect = canvas.getBoundingClientRect()
+    updateHover(event, rect)
     if (!studio.tools.active || event.pointerId !== pointerId) return
     // The button came up where the canvas could not see it.
     if (event.pointerType === 'mouse' && event.buttons === 0) return finishPress()
@@ -392,9 +359,8 @@ export function StudioCanvas(props: {
     // Coalesced events keep fast strokes from skipping the samples the browser merged.
     const samples = event.getCoalescedEvents?.()
     if (samples?.length) {
-      const rect = canvas.getBoundingClientRect()
       for (const sample of samples) studio.tools.move(tool, toolPointer(sample, rect))
-    } else studio.tools.move(tool, toolPointer(event))
+    } else studio.tools.move(tool, toolPointer(event, rect))
     studio.commands.live()
     draw()
   }
@@ -455,10 +421,7 @@ export function StudioCanvas(props: {
   const cursor = () => {
     if (panning()) return 'grabbing'
     if (props.spaceHeld) return 'grab'
-    const tool = studio.tool()
-    if (tool === 'move') return 'move'
-    if (tool === 'pick') return 'copy'
-    return 'crosshair'
+    return textureTools[studio.tool()].cursor ?? 'crosshair'
   }
 
   return (
@@ -495,102 +458,7 @@ export function StudioCanvas(props: {
           onContextMenu={event => event.preventDefault()}
         />
       </div>
-      <ViewportToolRail
-        ariaLabel="Tools"
-        tools={STUDIO_TOOLS}
-        value={studio.tool()}
-        onValueChange={tool => studio.commands.setTool(tool as ToolId)}
-      >
-        <StudioToolOptions studio={studio} />
-      </ViewportToolRail>
-      <ViewportSlot position="top-end">
-        <ViewportBar ariaLabel="Canvas view">
-          <ToolbarToggleButton
-            size="xs"
-            icon="grid-3x3"
-            label="Pixel grid"
-            pressed={studio.view().grid}
-            onPressedChange={grid => studio.commands.setView({ grid })}
-          />
-          <ToolbarToggleButton
-            size="xs"
-            icon="layout-grid"
-            label="Tile mode"
-            pressed={studio.view().tileMode}
-            onPressedChange={tileMode => studio.commands.setView({ tileMode })}
-          />
-          <Show when={studio.uv.models().length}>
-            <ToolbarToggleButton
-              size="xs"
-              icon="scan-line"
-              label="Model UVs"
-              tooltip="UVs"
-              pressed={studio.uv.visible()}
-              onPressedChange={visible => studio.uv.setVisible(visible)}
-            />
-          </Show>
-          <Show when={studio.uv.visible() && studio.uv.models().length > 1}>
-            <Menu
-              ariaLabel="Model to outline"
-              groups={[
-                studio.uv.models().map(model => ({
-                  id: model.id,
-                  label: model.label,
-                  checked: studio.uv.model()?.id === model.id,
-                  onSelect: () => studio.uv.pick(model.id)
-                }))
-              ]}
-              renderTrigger={attributes => (
-                <button
-                  {...attributes}
-                  type="button"
-                  class="flex h-6 max-w-40 cursor-pointer select-none items-center gap-1 rounded px-1.5 hover:bg-[var(--salp-state-hover)]"
-                >
-                  <span class="truncate">{studio.uv.model()?.label}</span>
-                  <Icon name="chevron-down" size="xs" />
-                </button>
-              )}
-            />
-          </Show>
-          <Show when={studio.frames().length > 1}>
-            <ToolbarToggleButton
-              size="xs"
-              icon="ghost"
-              label="Onion skin"
-              pressed={studio.view().onion}
-              onPressedChange={onion => studio.commands.setView({ onion })}
-            />
-          </Show>
-          <ViewportBarDivider />
-          <ToolbarButton
-            size="xs"
-            icon="zoom-out"
-            label="Zoom out"
-            onClick={() => controlsZoom(-1)}
-          />
-          <span
-            class="min-w-12 text-center font-mono text-3xs tabular-nums text-[var(--salp-text-muted)]"
-            aria-label="Zoom"
-          >{`${Math.round(camera().zoom * 100)}%`}</span>
-          <ToolbarButton size="xs" icon="zoom-in" label="Zoom in" onClick={() => controlsZoom(1)} />
-          <ToolbarButton size="xs" icon="scan" label="Fit" onClick={fit} />
-        </ViewportBar>
-        {/* Bedrock colorable TGAs keep two layers in alpha; show one at a time. */}
-        <Show when={studio.tgaView.mode()}>
-          {mode => (
-            <ViewportBar ariaLabel="TGA layer" role="group" class="self-end">
-              <SegmentedControl
-                label="TGA layer"
-                value={mode()}
-                options={TGA_VIEW_MODES}
-                onValueChange={next => {
-                  if (isTgaViewMode(next)) studio.commands.setTgaView(next)
-                }}
-              />
-            </ViewportBar>
-          )}
-        </Show>
-      </ViewportSlot>
+      <StudioCanvasControls studio={studio} controls={controls} zoom={camera().zoom} />
       <ViewportSlot position="bottom-center" class="bottom-10!">
         <MissingAssetsNotice missing={studio.uv.missing()} />
       </ViewportSlot>
@@ -644,21 +512,7 @@ export function StudioCanvas(props: {
   }
 }
 
-function brushTool(tool: ToolId): boolean {
-  return (
-    tool === 'pencil' ||
-    tool === 'eraser' ||
-    tool === 'line' ||
-    tool === 'rectangle' ||
-    tool === 'ellipse'
-  )
-}
-
 function sizeLabel(studio: TextureStudio): string {
   const sprite = studio.sprite()
   return sprite ? `${sprite.width}×${sprite.height}` : ''
-}
-
-export function cssColor(color: number): string {
-  return `rgba(${color & 0xff},${(color >>> 8) & 0xff},${(color >>> 16) & 0xff},${((color >>> 24) / 255).toFixed(3)})`
 }

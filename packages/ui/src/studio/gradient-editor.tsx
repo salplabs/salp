@@ -7,7 +7,7 @@ import { classes } from '../classes'
 
 /** `color` is CSS hex: `#rrggbb` or `#rrggbbaa`. `position` runs from 0 to 1. */
 export type GradientStop = { id: string; position: number; color: string }
-export type GradientEditorProps = {
+type GradientEditorProps = {
   stops: readonly GradientStop[]
   onChange(stops: GradientStop[]): void
   onGestureStart?(): void

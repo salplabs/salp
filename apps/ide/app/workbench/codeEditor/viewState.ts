@@ -4,7 +4,7 @@ import {
   type Selection,
   type SelectionRange
 } from '@salplabs/pegea/document'
-import type { EditorSession, EditorViewState } from '../editor/editorDefinitions'
+import type { EditorSession, EditorViewState } from '~/workbench/editor/editorDefinitions'
 import type { TextViewState, ViewStatePort } from './types'
 
 /** Reads a selection from storage. Returns null if it does not fit the text any more. */

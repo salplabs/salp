@@ -9,13 +9,17 @@ import {
   type CameraView
 } from '@salplabs/ui'
 import type { JSX } from '@solidjs/web'
-import type { SpatialRuntime } from './useSpatialRuntime'
+import type { StudioCamera } from '~/features/voxel-studio/engine/studioCamera'
 
 const STUDIO_VIEWS: readonly CameraView[] = ['perspective', 'front', 'right', 'top']
 
 /** The shared camera bar; the studio adds fly navigation settings and its scene context. */
-export function StudioNavigation(props: { runtime: SpatialRuntime; context?: JSX.Element }) {
-  const s = props.runtime.studio
+export function StudioNavigation(props: {
+  camera: StudioCamera
+  frameSelection(): void
+  context?: JSX.Element
+}) {
+  const s = props.camera
   const quaternion = createMemo<readonly [number, number, number, number]>(() => {
     const y = s.orientation().yaw / 2,
       p = s.orientation().pitch / 2
@@ -33,29 +37,25 @@ export function StudioNavigation(props: { runtime: SpatialRuntime; context?: JSX
       quaternion={quaternion()}
       mirrorX={false}
       views={STUDIO_VIEWS}
-      grid={s.persisted.grid}
+      grid={s.grid()}
       onView={view => {
         if (view === 'top' || view === 'front' || view === 'perspective') s.setView(view)
         else if (view === 'right' || view === 'side') s.setView('side')
       }}
       onProjection={() => s.setView(s.view() === 'perspective' ? 'front' : 'perspective')}
       onFrame={() => s.frameAll()}
-      onFocusSelection={() => s.frameSelection()}
-      onGrid={value => {
-        s.updatePersisted(draft => {
-          draft.grid = value
-        })
-      }}
+      onFocusSelection={props.frameSelection}
+      onGrid={s.setGrid}
       onOrbitStart={event => s.beginNavDrag('orbit', event)}
       context={props.context}
     >
-      <NavigationSettings runtime={props.runtime} />
+      <NavigationSettings camera={s} />
     </ViewportToolbar>
   )
 }
 
-function NavigationSettings(props: { runtime: SpatialRuntime }) {
-  const s = props.runtime.studio
+function NavigationSettings(props: { camera: StudioCamera }) {
+  const s = props.camera
   const [settings, setSettings] = createSignal(false)
   return (
     <Popover

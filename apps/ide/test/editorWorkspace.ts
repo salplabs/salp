@@ -46,11 +46,8 @@ export function groupActions() {
   }
 }
 
-/** A group that shows this editor and keeps others built, by their tab. */
-export function mountedGroup(
-  handle: EditorPaneHandle,
-  hidden: ReadonlyMap<string, EditorPaneHandle> = new Map()
-): MountedGroup {
+/** A group that shows this editor. */
+export function mountedGroup(handle: EditorPaneHandle): MountedGroup {
   return {
     handle: () => handle,
     handleNow: () => handle,
@@ -61,7 +58,6 @@ export function mountedGroup(
     canOpenTabMenu: () => false,
     runTabCommand: () => false,
     canRunTabCommand: () => false,
-    hiddenNow: () => hidden,
     toolbar: () => [],
     history: createHistoryController({
       canUndo: () => false,

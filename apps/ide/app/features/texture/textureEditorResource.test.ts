@@ -1,6 +1,12 @@
+import {
+  sameImageDataContent,
+  sameTextureContent,
+  textureSetMapPadding
+} from './textureResourceValues'
+import { resolveTextureSetReferencePath, sameTextureSetValue } from './textureSetDocument'
 import { editorServices } from '../../../test/editorServices'
 import { savesBytes, savesText } from '../../../test/savedFiles'
-import { StudioDelta, StudioSnapshot, textureEdit, type EditedImage } from './model/texturePixels'
+import { StudioDelta, StudioSnapshot } from './model/texturePixels'
 import { createRoot, flush as flushSignals } from '@solidjs/signals'
 import { Tape } from '@salplabs/json-source/tape'
 import { createTextureStudio } from './studio/createTextureStudio'
@@ -8,21 +14,16 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   acquireTextureResource,
   acquireTextureSetResource,
-  resolveTextureSetReferencePath,
-  sameImageDataContent,
-  sameTextureContent,
-  sameTextureSetValue,
-  textureSetMapPadding,
   type TextureResource,
   type TextureResourceState
 } from './textureEditorResource'
 import { createEditorDefinitionRegistry, fileEditorStub } from '../../../test/editorRegistry'
-import { createFileTab } from '~/workbench/editor/ideTabs'
+import { createFileTab } from '~/workbench/tabs/ideTabs'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../../test/workspace'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
-import type { PreviewAssetStore } from '~/shared/preview/assetStore'
+import type { PreviewAssetStore } from '~/workbench/preview/assetStore'
 
 function image(fill: number): ImageData {
   return {
@@ -65,6 +66,37 @@ function textureSetFixture(
 }
 
 describe('Texture Studio resource', () => {
+  it('saves an edited map after selecting another map and releasing the set', async () => {
+    const saved = new Map<string, Uint8Array>()
+    const store = new EditorResourceRegistry(
+      editorServices({
+        readText: async () => '{"minecraft:texture_set":{"color":"stone","normal":"stone_normal"}}',
+        readBytes: async file => {
+          if (file.endsWith('.tga')) return bytes(1)
+          throw new Error('Unavailable')
+        },
+        saveBytes: savesBytes(async (path, data) => {
+          saved.set(path, data.slice())
+          return true
+        })
+      })
+    )
+    const path = 'RP/stone.tga'
+    const file = acquireTextureResource(path, store)
+    const set = acquireTextureSetResource('RP/stone.texture_set.json', store, path)
+    try {
+      await set.resource.ensureLoaded()
+      expect(await file.resource.commit(state(37))).toBe(true)
+      expect(await set.resource.selectLayer('normal')).toBe(true)
+      set.release()
+      expect(await file.resource.save()).toBe(true)
+      expect((await decodeImageBytes(path, saved.get(path)!)).data).toEqual(image(37).data)
+    } finally {
+      file.release()
+      store.clear()
+    }
+  })
+
   it('uses neutral padding values for each linked map kind', () => {
     expect(textureSetMapPadding('normal')).toEqual([128, 128, 255, 255])
     expect(textureSetMapPadding('heightmap')).toEqual([127, 127, 127, 255])
@@ -218,6 +250,27 @@ describe('Texture Studio resource', () => {
     }
   })
 
+  it('shows maps when the set JSON was already open before the studio', async () => {
+    const store = new EditorResourceRegistry(
+      editorServices({
+        readText: async () => '{"minecraft:texture_set":{"color":"stone","normal":"stone_normal"}}',
+        readBytes: async () => bytes(1)
+      })
+    )
+    const path = 'RP/stone.texture_set.json'
+    const code = store.acquireDocument(path)
+    await code.resource.flush()
+    flushSignals()
+    const set = acquireTextureSetResource(path, store, 'RP/stone.tga')
+    try {
+      await vi.waitFor(() => expect(set.resource.layerNames.value).toEqual(['color', 'normal']))
+    } finally {
+      set.release()
+      code.release()
+      store.clear()
+    }
+  })
+
   it('parses a texture set once for each version of its text', async () => {
     const wholeReads = vi.spyOn(Tape.prototype as never as { readAll(): boolean }, 'readAll')
     const parseTextureSet = vi.fn(async (source: string) => textureSetFixture(source))
@@ -233,7 +286,7 @@ describe('Texture Studio resource', () => {
       await set.ensureLoaded()
       expect(set.textureSetDocument.value?.layers.color?.value).toBe('#ffffff')
       expect(parseTextureSet).toHaveBeenCalledTimes(1)
-      const document = set.sourceDocument.value!
+      const document = set.sourceDocument
       await document.applyExternal('{"minecraft:texture_set":{"color":"#000000"}}')
       await vi.waitFor(() =>
         expect(set.textureSetDocument.value?.layers.color?.value).toBe('#000000')
@@ -263,7 +316,7 @@ describe('Texture Studio resource', () => {
     const handle = acquireTextureSetResource(setPath, store, 'RP/stone.tga')
     try {
       const set = handle.resource
-      const document = set.sourceDocument.value!
+      const document = set.sourceDocument
       expect(await set.ensureLoaded()).toBe(true)
       expect(await set.resizeAllLayers(2, 1)).toBe(false)
       expect(set.sourceError.value).toBe(`${setPath} does not exist.`)
@@ -350,13 +403,10 @@ describe('Texture Studio resource', () => {
       await resource.ensureLoaded!()
       const before = resource.snapshot().value!.imageData
       const painted = image(22)
-      const rect = { x: 0, y: 0, width: 1, height: 1 }
-      await resource.commit(new StudioSnapshot(painted, 1, before.data, rect), {
-        dirty: { fromRevision: 0, rect }
-      })
-      const adopted = resource.snapshot().value!.imageData as EditedImage
+      await resource.commit(new StudioSnapshot(painted, 1))
+      const adopted = resource.snapshot().value!.imageData
       expect(adopted.data).toBe(painted.data)
-      expect(adopted[textureEdit]?.base.deref()).toBe(before.data)
+      expect(resource.history.peekUndo()?.before.imageData.data).toEqual(before.data)
       expect(before.data[0]).toBe(1)
       await resource.save()
       const ordinary = state(33, 2)
@@ -663,7 +713,7 @@ describe('Texture Studio resource', () => {
         ]
       })
     })
-    const host = new TabHost({ registry, resources })
+    const host = new TabHost(registry, { resources })
     const tabs = [texturePath, sidecarPath].map(path => createFileTab({ id: path, path }))
     host.configureTabs(() => tabs)
     const texture = host.acquire(tabs[0]!)!.resources[0] as TextureResource
@@ -795,7 +845,7 @@ describe('Texture Studio resource', () => {
 
     const resource = textureSet.resource
     expect(await resource.ensureLoaded()).toBe(true)
-    const sidecar = resource.setFlipbookDocument(sidecarPath)
+    const sidecar = resource.activeTexture.value!.setFlipbookDocument(sidecarPath)
     await sidecar?.flush()
     const alias = store.acquireDocument(sidecarPath)
     expect(alias.resource).toBe(sidecar)
@@ -871,7 +921,7 @@ describe('Texture Studio resource', () => {
     const resource = resourceHandle.resource
     expect(await resource.ensureLoaded()).toBe(true)
     const codeEditorDocument = store.acquireDocument(sourcePath)
-    expect(codeEditorDocument.resource).toBe(resource.sourceDocument.value)
+    expect(codeEditorDocument.resource).toBe(resource.sourceDocument)
     await codeEditorDocument.resource.commit(
       JSON.stringify({
         format_version: '1.21.30',
@@ -882,7 +932,7 @@ describe('Texture Studio resource', () => {
         }
       })
     )
-    expect(resource.sourceDocument.value?.source.value).toContain('format_version')
+    expect(resource.sourceDocument.source.value).toContain('format_version')
     codeEditorDocument.release()
     expect(resource.activeLayer.value).toBe('color')
     expect(resource.layerNames.value).toEqual(['color', 'normal', 'metalness_emissive_roughness'])
@@ -909,7 +959,7 @@ describe('Texture Studio resource', () => {
 
     expect(await resource.selectLayer('metalness_emissive_roughness')).toBe(true)
     expect(resource.value.value?.imageData.data[0]).toBe(3)
-    await resource.commit(state(9))
+    await resource.activeTexture.value!.commit(state(9))
     expect(resource.dirty.value).toBe(true)
     const drafts = await Promise.all(
       store
@@ -986,6 +1036,43 @@ describe('Texture Studio resource', () => {
     resourceHandle.release()
   })
 
+  it('finishes a superseded texture set edit while the new maps stay open', async () => {
+    const store = new EditorResourceRegistry()
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    store.bindServices(
+      editorServices({
+        readText: async () => '{"minecraft:texture_set":{"color":"#ffffff"}}',
+        parseTextureSet: async source => {
+          if (source.includes('slow')) {
+            started.resolve()
+            await release.promise
+          }
+          return textureSetFixture(source)
+        }
+      })
+    )
+    const handle = acquireTextureSetResource('RP/stone.texture_set.json', store)
+    const set = handle.resource
+    try {
+      await set.ensureLoaded()
+      const finished = vi.fn()
+      const edit = set.updateTextureSetLayer('color', 'slow').then(finished)
+      await started.promise
+      await new Promise<void>(resolve => setTimeout(resolve, 0))
+      await set.sourceDocument.commit('{"minecraft:texture_set":{"color":"#123456"}}')
+      await vi.waitFor(() => {
+        expect(set.textureSetDocument.value?.layers.color?.value).toBe('#123456')
+        expect(finished).toHaveBeenCalledWith(true)
+      })
+      await edit
+    } finally {
+      release.resolve()
+      handle.release()
+      store.clear()
+    }
+  })
+
   it('does not let a slower linked-map refresh overwrite a newer JSON edit', async () => {
     const store = new EditorResourceRegistry()
     const setPath = 'RP/textures/blocks/stone.texture_set.json'
@@ -1025,7 +1112,7 @@ describe('Texture Studio resource', () => {
     expect(await resource.ensureLoaded()).toBe(true)
     await new Promise<void>(resolve => setTimeout(resolve, 0))
 
-    const document = resource.sourceDocument.value!
+    const document = resource.sourceDocument
     const sourceA = JSON.stringify({
       format_version: '1.21.30',
       'minecraft:texture_set': { color: 'slow_a' }
@@ -1088,9 +1175,9 @@ describe('Texture Studio resource', () => {
 
     const resource = handle.resource
     expect(await resource.ensureLoaded()).toBe(true)
-    await resource.sourceDocument.value?.flush()
+    await resource.sourceDocument.flush()
     await new Promise<void>(resolve => setTimeout(resolve, 0))
-    expect(resource.sourceDocument.value?.source.value).toBe(source)
+    expect(resource.sourceDocument.source.value).toBe(source)
     expect(parsedSources.length).toBeGreaterThan(0)
     expect(parsedSources).not.toContain('')
     expect(
@@ -1147,7 +1234,7 @@ describe('Texture Studio resource', () => {
     const resourceHandle = acquireTextureSetResource(sourcePath, store)
     const resource = resourceHandle.resource
     await resource.ensureLoaded()
-    await resource.commit(state(7))
+    await resource.activeTexture.value!.commit(state(7))
     expect(resource.history.canUndo).toBe(true)
     const overlaysBeforeSelection = overlays.length
     await resource.selectLayer('normal')
@@ -1197,7 +1284,7 @@ describe('Texture Studio resource', () => {
 
     const resource = handle.resource
     expect(await resource.ensureLoaded()).toBe(true)
-    await resource.sourceDocument.value?.flush()
+    await resource.sourceDocument.flush()
     expect(resource.value.value?.imageData.data[0]).toBe(6)
     expect(resource.textureSetDocument.value).toBeNull()
     expect(resource.sourceError.value).toContain('Unexpected end')
@@ -1208,8 +1295,8 @@ describe('Texture Studio resource', () => {
       format_version: '1.21.30',
       'minecraft:texture_set': { color: 'stone' }
     })
-    await resource.sourceDocument.value?.commit(source, { allowInvalid: true })
-    await resource.sourceDocument.value?.flush()
+    await resource.sourceDocument.commit(source, { allowInvalid: true })
+    await resource.sourceDocument.flush()
     await new Promise<void>(resolve => setTimeout(resolve, 0))
     expect(resource.textureSetDocument.value?.layers.color?.value).toBe('stone')
     expect(resource.sourceError.value).toBeNull()
@@ -1239,9 +1326,9 @@ describe('Texture Studio resource', () => {
 
     const resource = handle.resource
     await resource.ensureLoaded()
-    await resource.sourceDocument.value?.flush()
+    await resource.sourceDocument.flush()
     expect(await resource.updateTextureSetLayer('normal', [128, 128, 255, 255])).toBe(true)
-    expect(resource.sourceDocument.value?.source.value).toContain('128')
+    expect(resource.sourceDocument.source.value).toContain('128')
     expect(resource.textureSetDocument.value?.layers.normal?.value).toEqual([128, 128, 255, 255])
     handle.release()
   })
@@ -1273,8 +1360,8 @@ describe('Texture Studio resource', () => {
 
     const resource = handle.resource
     await resource.ensureLoaded()
-    await resource.sourceDocument.value?.flush()
-    const document = resource.sourceDocument.value!
+    await resource.sourceDocument.flush()
+    const document = resource.sourceDocument
     const revision = document.revision.value
 
     expect(sameTextureSetValue([128, 128, 255, 255], [128, 128, 255, 255])).toBe(true)

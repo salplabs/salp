@@ -1,4 +1,7 @@
-import { defineEditorPanels, type EditorPanelDescriptor } from '~/workbench/panels/editorPanels'
+import {
+  defineEditorPanels,
+  type EditorPanelDescriptor
+} from '~/workbench/editorPanels/editorPanels'
 
 /**
  * Particle Studio in Model Studio's positions and sizes: the stage in the

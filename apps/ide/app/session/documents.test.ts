@@ -1,13 +1,13 @@
-import { createProjectLifetime } from '~/utils/projectOperation'
+import { createProjectLifetime } from '~/project/projectOperation'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
-import { createLifetime } from '~/runtime/owner'
-import { useSavedTabGroups } from '~/workbench/editor/useSavedTabGroups'
+import { createIdeDocuments } from '../../test/workspace'
+import { createLifetime } from '~/shared/owner'
+import { useSavedTabGroups } from '~/workbench/tabs/useSavedTabGroups'
 import { createSavedGroups } from './documents'
 
-vi.mock('~/workbench/editor/useSavedTabGroups', async importOriginal => ({
-  ...(await importOriginal<typeof import('~/workbench/editor/useSavedTabGroups')>()),
+vi.mock('~/workbench/tabs/useSavedTabGroups', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/workbench/tabs/useSavedTabGroups')>()),
   useSavedTabGroups: vi.fn(() => ({}))
 }))
 

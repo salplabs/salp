@@ -1,6 +1,6 @@
 import { createSignal, flush } from '@solidjs/signals'
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { createQuietRevision } from './runtime/quietRevision'
 
 beforeEach(() => void vi.useFakeTimers())

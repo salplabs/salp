@@ -1,7 +1,7 @@
 import { isVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
-import { openerSupports } from '~/shared/fileOpeners'
-import { isOpenedFilePath } from '~/utils/openedFiles'
-import { editorCatalog } from './editorCatalog'
+import { openerSupports } from '~/files/fileOpeners'
+import { isOpenedFilePath } from '~/files/openedFiles'
+import type { FileOpenerDefinition } from '~/files/fileOpeners'
 import type {
   EditorAction,
   EditorActionGroup,
@@ -39,6 +39,7 @@ export function markGroupsRequiresEditorFocus(groups: EditorActionGroup[]): Edit
 }
 
 export type RuntimeLocalActionInput = LocalActionContext & {
+  openers?: readonly FileOpenerDefinition[]
   onReloadPreview?: LocalActionHandler
 }
 
@@ -98,11 +99,11 @@ function diffActions(context: LocalActionContext): EditorActionGroup[] {
 }
 
 /** Source-tab shortcuts are declared by their opener, including eligibility. */
-function contributedOpenActions(context: LocalActionContext): EditorActionGroup[] {
+function contributedOpenActions(context: RuntimeLocalActionInput): EditorActionGroup[] {
   const tab = context.activeTab
   const open = context.onOpenWith
   if (tab?.kind !== 'file' || !open) return []
-  return editorCatalog().openers.flatMap(opener => {
+  return (context.openers ?? []).flatMap(opener => {
     const action = opener.sourceAction
     if (
       !action ||

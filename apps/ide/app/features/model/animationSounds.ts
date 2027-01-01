@@ -3,10 +3,9 @@ import {
   isVanillaResourcePath,
   parseVanillaResourcePath
 } from '@salplabs/ide-runtime/vanilla-resource'
-import { prepareAudioPreview } from '~/workbench/audio/audioPreview'
-import type { AnimationDocument } from '@salplabs/editor-model'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
-import type { MissingAsset } from '~/shared/preview/missingAssets'
+import { prepareAudioPreview } from '~/features/audio/audioPreview'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
+import type { MissingAsset } from '~/workbench/preview/missingAssets'
 
 type SoundContext = Pick<
   ModelPreviewContext,
@@ -53,19 +52,6 @@ function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null
-}
-
-export function collectSoundEffectNames(document: AnimationDocument): string[] {
-  const names = new Set<string>()
-  for (const clip of Object.values(document.animations)) {
-    for (const value of Object.values(record(clip.extras?.sound_effects) ?? {})) {
-      for (const item of Array.isArray(value) ? value : [value]) {
-        const effect = record(item)?.effect
-        if (typeof effect === 'string' && effect.trim()) names.add(effect.trim())
-      }
-    }
-  }
-  return [...names]
 }
 
 function range(value: unknown, fallback = 1): SoundRange {

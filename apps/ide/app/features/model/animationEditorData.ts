@@ -1,6 +1,6 @@
 import { restoreAnimationEditorData, type AnimationDocument } from '@salplabs/editor-model'
-import { animationEditorDataPath } from '~/utils/studioFiles'
-import { isNotFound } from '~/utils/notFound'
+import { animationEditorDataPath } from '~/workbench/editor/studioFiles'
+import { isNotFound } from '~/files/notFound'
 
 export async function readAnimationEditorData(
   document: AnimationDocument,

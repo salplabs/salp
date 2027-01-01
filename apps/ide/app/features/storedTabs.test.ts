@@ -1,21 +1,24 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { recoveryFixture } from '../../test/recoveryFixture'
-import { createFeatureStudioTab } from '~/featureStudio/featureStudioTab'
+import { createFeatureStudioTab } from '~/features/featureStudio/featureStudioTab'
 import { createAgentReviewTab, createAgentTab } from '~/workbench/agent/agentContracts'
-import { createDiffTab, type IdeTab } from '~/workbench/editor/ideTabs'
-import { openTabGroupView } from '~/workbench/editor/savedTabViews'
-import { createDialogueTab } from './dialogue/dialogueContracts'
-import { createFlowTab } from './flow/flowContracts'
-import { createJsonFormTab } from './json-form/jsonFormContracts'
-import { createModelEditTab, createModelPreviewTab } from './model/modelContracts'
-import { createParticleEditTab, createParticlePreviewTab } from './particle/particleContracts'
+import { createDiffTab, type IdeTab } from '~/workbench/tabs/ideTabs'
+import { openTabGroupView } from '~/workbench/tabs/savedTabViews'
+import { createDialogueTab } from '~/features/dialogue/dialogueContracts'
+import { createFlowTab } from '~/features/flow/flowContracts'
+import { createJsonFormTab } from '~/features/json-form/jsonFormContracts'
+import { createModelEditTab, createModelPreviewTab } from '~/features/model/modelContracts'
+import {
+  createParticleEditTab,
+  createParticlePreviewTab
+} from '~/features/particle/particleContracts'
 import {
   createServerBlockPreviewTab,
   createServerEntityPreviewTab
-} from './serverPreview/serverPreviewContracts'
-import { createStructureTab } from './structure/structureContracts'
-import { createTextureTab } from './texture/textureContracts'
-import { createWorldTab } from './world/worldContracts'
+} from '~/features/serverPreview/serverPreviewContracts'
+import { createStructureTab } from '~/features/structure/structureContracts'
+import { createTextureTab } from '~/features/texture/textureContracts'
+import { createWorldTab } from '~/features/world/worldContracts'
 
 type PathTab = IdeTab & { path: string }
 

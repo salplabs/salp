@@ -2,7 +2,7 @@ import {
   contributedLanguage,
   contributedLanguageForPath,
   type ContributedLanguage
-} from '../../extensions/languages'
+} from '~/extensions/languages'
 
 export type EditorLanguage =
   | 'javascript'
@@ -15,7 +15,7 @@ export type EditorLanguage =
   | 'plaintext'
 
 /** LSP textDocument languageId values recognized by Salp LSP. */
-export type LspLanguageId =
+type LspLanguageId =
   | 'json'
   | 'jsonc'
   | (string & Record<never, never>)

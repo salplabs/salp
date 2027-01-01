@@ -1,7 +1,7 @@
 @import 'tailwindcss' theme(static);
 @import '@salplabs/ui/tailwind.css';
 /* The IDE's own shell tokens, so pages share one palette with the product. */
-@import '../../../ide/solid/app-shell.tokens.css';
+@import '../../../ide/app/boot/app-shell.tokens.css';
 
 @source "../../src/**/*.{astro,html,js,jsx,md,mdx,ts,tsx}";
 @source "../../../../packages/ui/src";

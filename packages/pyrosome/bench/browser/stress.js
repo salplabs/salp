@@ -1,22 +1,22 @@
-import { Model } from '../../../model-viewer/lib/Model'
+import { Model } from '../../../model-viewer/src/model'
 import skin from '../../../../apps/site/content/guides/custom-mob/pack/RP/textures/entity/overbite.png'
 import { blocks } from './blocks'
 import { populate } from './mobs'
 import { install, meters, destroyDevice, geometryBytes, compilation } from './meters'
 import { Scene, PerspectiveCamera } from '../../../scene/src/index'
-import { compileBedrockGeometryAsync } from '../../../model-viewer/lib/core/compileAsync'
+import { compileBedrockGeometryAsync } from '../../../model-viewer/src/core/compileAsync'
 import {
   BoneColumns,
   RenderControllerRuntime
-} from '../../../model-viewer/lib/Animations/renderControllers'
-import { BedrockModelInstance } from '../../../model-viewer/lib/scene/BedrockModelInstance'
-import { ViewportRenderer } from '../../../model-viewer/lib/scene/viewportRenderer'
-import { createEntityTextureMaterial } from '../../../model-viewer/lib/entityTextureMaterial'
-import { loadSharedImage, markPaint } from '../../../model-viewer/lib/scene/imageCache'
+} from '../../../model-viewer/src/animations/renderControllers'
+import { BedrockModelInstance } from '../../../model-viewer/src/scene/bedrockModelInstance'
+import { ViewportRenderer } from '../../../model-viewer/src/scene/viewportRenderer'
+import { createEntityTextureMaterial } from '../../../model-viewer/src/entityTextureMaterial'
+import { loadSharedImage, markPaint } from '../../../model-viewer/src/scene/imageCache'
 import { ParticleRenderOrder } from '../../../particle-renderer/src/particleRenderOrder'
 import { createRenderer } from '../../../particle-renderer/src/particleRendering'
 import { WorldFrame, openWorld, PAGE_WIDTH } from '../../src/world'
-import { createDraftReader } from '../../../../apps/ide/app/shared/preview/documentFrames'
+import { createDraftReader } from '../../../../apps/ide/app/workbench/preview/documentFrames'
 const frame = () => new Promise(r => requestAnimationFrame(r))
 const canvas = () => Object.assign(document.createElement('canvas'), { width: 1280, height: 720 })
 const image = () => ({ width: 16, height: 16, data: new Uint8Array(1024).fill(255) })

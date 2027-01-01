@@ -1,6 +1,6 @@
 import { createRoot, createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import { createInspectorHeading } from './ModelStudioInspector'
+import { createInspectorHeading } from './ModelInspectorHeading'
 import type { PartsSelection } from './partsSelection'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
 

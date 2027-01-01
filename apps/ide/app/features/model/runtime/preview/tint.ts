@@ -1,7 +1,7 @@
 import { createMemo, createSignal } from '@solidjs/signals'
 import { createBiomeTintPreview } from '~/features/biome/biomeTintPreview'
 import { isBiomeTintAlbedoPath } from '~/features/biome/model/biomeTint'
-import { textureCreateTargetForPath } from '~/shared/assets/textureCreateTarget'
+import { textureCreateTargetForPath } from '~/workbench/creation/textureCreateTarget'
 import { isTgaPath } from '~/shared/image/imageCodec'
 import { modelPreviewSeedKindForPath } from '../../modelKinds'
 import type { PreviewSubject } from './subject'

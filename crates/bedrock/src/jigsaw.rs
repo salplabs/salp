@@ -1073,7 +1073,7 @@ impl JigsawPackIndex {
     /// The template a `location` names, resolved by the `structurePath`
     /// cache rule of `file_type` so the preview and feature groups agree.
     fn structure_path(&self, file_type: &str, path: &str, location: &str) -> Option<String> {
-        let instructions = crate::project_index::compiled_lightning(
+        let instructions = crate::file_facts::compiled_lightning(
             crate::index_facts::indexing_catalog()?,
             file_type,
         )?;

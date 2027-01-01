@@ -1,7 +1,7 @@
 import { createSignal } from 'solid-js'
 import { CollapsibleCard, Textarea } from '@salplabs/ui'
 import type { DialogueText } from '../model'
-import { useObservedValue } from '../../../../solid/utils/useObservedValue'
+import { useObservedValue } from '~/shared/useObservedValue'
 
 /** Retain incomplete JSON locally; valid values still use canonical source edits. */
 export function RawSceneText(props: {

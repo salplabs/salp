@@ -1,5 +1,5 @@
 import type { AssetChangeListener } from '@salplabs/asset-source'
-import { sameDocumentPath } from '../editor/documentIdentity'
+import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 
 type AssetByteContext = {
   readBytes: (path: string) => Promise<Uint8Array>

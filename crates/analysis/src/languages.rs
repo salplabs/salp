@@ -103,20 +103,15 @@ impl Languages {
     /// compile through the user cache; a language that fails to load is
     /// recorded in [`Languages::errors`] and left out.
     pub async fn load(fs: &dyn ProjectFs) -> Self {
-        Self::load_reporting(fs, &mut |extension| {
+        Self::from_manifests(fs, &ExtensionManifests::load(fs).await).await
+    }
+
+    /// Use the same manifests as file discovery and report compiles to the host.
+    pub async fn from_manifests(fs: &dyn ProjectFs, manifests: &ExtensionManifests) -> Self {
+        Self::load_captured(fs, manifests, &mut |extension| {
             salp_extension_host::notify_compiling(extension)
         })
         .await
-    }
-
-    /// [`Languages::load`], calling `compiling` with an extension's id before
-    /// its guest compiles instead of the process-wide observer.
-    pub(crate) async fn load_reporting(
-        fs: &dyn ProjectFs,
-        compiling: &mut (dyn FnMut(&str) + Send),
-    ) -> Self {
-        let manifests = ExtensionManifests::load(fs).await;
-        Self::load_captured(fs, &manifests, compiling).await
     }
 
     /// Load guest modules for a captured set of manifests.
@@ -178,7 +173,7 @@ impl Languages {
 
     /// The language for an LSP language id, or else the one reading `uri`.
     pub fn detect(&self, uri: &str, language_id: &str) -> Option<&Arc<LanguageDefinition>> {
-        let path = uri.split('?').next().unwrap_or(uri);
+        let path = crate::documents::document_uri_path(uri);
         self.entries
             .iter()
             .find(|language| language.contribution.id.eq_ignore_ascii_case(language_id))

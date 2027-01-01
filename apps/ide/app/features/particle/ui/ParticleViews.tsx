@@ -34,7 +34,7 @@ export function ParticleProblems() {
         ariaLabel="Particle problems"
         emptyTitle="No problems"
         emptyDescription="The effect parses, its fields are valid and the preview raised no warnings."
-        items={studio.problems().map(problem => ({
+        items={studio.problems.all().map(problem => ({
           id: problem.id,
           severity: problem.severity,
           message: problem.message,

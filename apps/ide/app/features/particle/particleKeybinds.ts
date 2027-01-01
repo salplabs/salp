@@ -1,4 +1,4 @@
-import type { ActionKeybind } from '~/utils/actions'
+import type { ActionKeybind } from '~/shell/actions/actions'
 
 /** Shared by the particle actions and the controls dialog. */
 export const PARTICLE_KEYBINDS = {

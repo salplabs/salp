@@ -3,17 +3,7 @@ import { readableName } from '@salplabs/json-source'
 import type { FlowEventResponseCatalogEntry } from './flowEventResponseCatalog'
 
 /** Filter keys that compose child filters rather than test a value. */
-export const FLOW_FILTER_GROUP_KEYS = ['all_of', 'any_of', 'none_of'] as const
-
-export function flowFilterLabel(value: unknown): string {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Filters'
-  const record = value as Record<string, unknown>
-  const name =
-    typeof record.test === 'string'
-      ? record.test
-      : FLOW_FILTER_GROUP_KEYS.find(key => key in record)
-  return name ? readableName(name) : 'Filters'
-}
+const FLOW_FILTER_GROUP_KEYS: readonly string[] = ['all_of', 'any_of', 'none_of']
 
 /**
  * One library entry per filter test and logical group, read from the language
@@ -28,7 +18,7 @@ export function flowFilterCatalog(model: JsonEditorModel | null): FlowEventRespo
       ? [
           {
             name: 'filters',
-            label: flowFilterLabel({ test: option.value }),
+            label: option.value ? readableName(option.value) : 'Filters',
             description: option.value,
             value: { test: option.value }
           }
@@ -36,10 +26,10 @@ export function flowFilterCatalog(model: JsonEditorModel | null): FlowEventRespo
       : []
   )
   const groups = properties
-    .filter(property => (FLOW_FILTER_GROUP_KEYS as readonly string[]).includes(property.name))
+    .filter(property => FLOW_FILTER_GROUP_KEYS.includes(property.name))
     .map(property => ({
       name: 'filters',
-      label: property.title || flowFilterLabel({ [property.name]: [] }),
+      label: property.title || readableName(property.name),
       description: property.name,
       value: { [property.name]: [] }
     }))

@@ -4,8 +4,8 @@ import {
   resourceOwnershipContract,
   type ResourceOwnershipFixture
 } from '../../../test/resourceOwnershipContract'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import {
   acquireTextureResource,
   type TextureResourceState

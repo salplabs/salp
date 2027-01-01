@@ -1,7 +1,7 @@
 import { FRAME, NONE, kindOf } from '@salplabs/catena/graph'
 import { MENTIONED, type FlowClip } from '@salplabs/editor-flow'
 import { writeClipboardText } from '@salplabs/ui'
-import { showMessage } from '~/utils/showMessage'
+import { showMessage } from '~/shell/notifications/showMessage'
 import type { FlowPane } from './flowPane'
 
 /** Copies between files. The clipboard of the system has the same as text. */

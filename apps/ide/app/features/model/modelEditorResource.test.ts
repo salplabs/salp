@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   acquireModelResource,
-  snapshotModelResourceState,
   commitModelResourceTransition,
   geometrySourceSnapshotForCapture,
   type ModelResourceState
@@ -55,8 +54,8 @@ function documentFactory(
     ) as EditorResourceHandle<DocumentResource>
 }
 
-function emptyModelState(authored: string) {
-  return snapshotModelResourceState({
+function emptyModelState(authored: string): ModelResourceState {
+  return {
     geometry: { formatVersion: '1.21.0', geometries: [], extras: {}, legacy: false },
     geometrySourceSnapshot: authored,
     geometryPath: 'RP/models/cow.geo.json',
@@ -66,15 +65,33 @@ function emptyModelState(authored: string) {
     animationDirty: false,
     locks: {},
     selection: { geometry: 0, bone: null, cube: null, locator: null, face: 'north' }
-  })
+  }
 }
 
 describe('Model Studio resource', () => {
-  it('retains the authored geometry source as the initial snapshot', () => {
-    const authored = '{\n  // keep this comment\n  "minecraft:geometry": []\n}\n'
-    const created = emptyModelState(authored)
-
-    expect(created.geometrySourceSnapshot).toBe(authored)
+  it('retains unsaved geometry when rebinding the animation without another geometry owner', async () => {
+    const store = new EditorResourceRegistry()
+    const factory = documentFactory(store)
+    const geometryPath = 'RP/models/cow.geo.json'
+    const handle = acquireModelResource(geometryPath, null, store, factory, () => {})
+    try {
+      handle.resource.bindSources({ geometryPath, animationPath: null })
+      const geometry = handle.resource.snapshotSources().geometry!
+      const authored = '{\n  // keep this comment\n  "minecraft:geometry": []\n}\n'
+      await geometry.commit(authored)
+      handle.resource.bindSources({
+        geometryPath,
+        animationPath: 'RP/animations/cow.animation.json'
+      })
+      const linked = handle.resource.snapshotSources()
+      expect(linked.geometry).toBe(geometry)
+      expect(linked.geometry!.source.value).toBe(authored)
+      expect(linked.geometry!.hasUnsavedChangesNow?.()).toBe(true)
+      expect(linked.animation?.path).toBe('RP/animations/cow.animation.json')
+      expect(linked.curves).toBeTruthy()
+    } finally {
+      handle.release()
+    }
   })
 
   it('uses the authored snapshot for non-visual state captures', () => {
@@ -527,25 +544,6 @@ describe('Model Studio resource', () => {
     document.release()
     handle.release()
   })
-})
-
-it('shares immutable documents across resource snapshots', () => {
-  const input = {
-    ...state('source', ''),
-    geometry: {
-      formatVersion: '1.12.0',
-      geometries: [],
-      extras: { nested: { value: 1 } },
-      legacy: false
-    }
-  }
-  const snapshot = snapshotModelResourceState(input)
-  const shared = snapshotModelResourceState(snapshot)
-  expect(shared.geometry).toBe(snapshot.geometry)
-  expect(shared.selection).not.toBe(snapshot.selection)
-  expect(Object.isFrozen(snapshot.geometry!.extras.nested)).toBe(true)
-  input.geometry.extras.nested.value = 2
-  expect(snapshot.geometry!.extras.nested).toEqual({ value: 1 })
 })
 
 it('stops preview publication between linked paths when its Model owner is disposed', async () => {

@@ -13,9 +13,10 @@ const at = {
     description: 'Column counting from 1 (UTF-16 units: the character count for plain text).'
   }
 }
-export const SEMANTIC_TOOLS: readonly IdeToolSpec[] = [
+export const SEMANTIC_TOOLS = [
   {
     name: 'PlanRename',
+    requires: ['project', 'analysis'],
     mutating: false,
     description:
       "Preview renaming the identifier at a position (an entity ID, animation, lang key, …) everywhere Salp's language analysis finds it, with collision checks. Returns the planned edits and a plan_id; nothing is written until you pass the plan_id to ApplySemanticPlan. Renames that would also move or rename files can be previewed but not applied.",
@@ -39,6 +40,7 @@ export const SEMANTIC_TOOLS: readonly IdeToolSpec[] = [
   },
   {
     name: 'ListCodeActions',
+    requires: ['project', 'analysis'],
     mutating: false,
     description:
       'List the quick fixes Salp offers for the diagnostics at a position or range in a JSON or .lang file, each with a plan_id. Apply one with ApplySemanticPlan. Fixes that need an editor command are not offered.',
@@ -59,6 +61,7 @@ export const SEMANTIC_TOOLS: readonly IdeToolSpec[] = [
   },
   {
     name: 'ApplySemanticPlan',
+    requires: ['project', 'analysis'],
     mutating: true,
     description:
       'Apply a plan_id from PlanRename or ListCodeActions. The edits join the reviewable changeset like any other change. If a file in the plan changed since it was made, or has unsaved editor changes, nothing is written: make a fresh plan.',
@@ -75,4 +78,4 @@ export const SEMANTIC_TOOLS: readonly IdeToolSpec[] = [
       required: ['plan_id']
     }
   }
-]
+] as const satisfies readonly IdeToolSpec[]

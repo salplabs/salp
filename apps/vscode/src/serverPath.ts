@@ -3,10 +3,6 @@ import { join } from 'node:path'
 
 type ServerSource = 'configured' | 'bundled' | 'path' | 'workspace'
 
-export function platformBinaryName(platform = process.platform): string {
-  return platform === 'win32' ? 'salp.exe' : 'salp'
-}
-
 /** Resolve the Salp executable: explicit setting, bundled binary, workspace builds, then PATH. */
 export function resolveServerCommand(
   extensionPath: string,
@@ -23,7 +19,7 @@ export function resolveServerCommand(
     return { command, source: 'configured' }
   }
 
-  const binaryName = platformBinaryName(platform)
+  const binaryName = platform === 'win32' ? 'salp.exe' : 'salp'
   const bundled = join(extensionPath, 'bin', binaryName)
   if (existsSync(bundled)) {
     return { command: bundled, source: 'bundled' }

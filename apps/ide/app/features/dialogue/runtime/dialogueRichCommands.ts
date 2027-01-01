@@ -1,6 +1,6 @@
 import type { Accessor, Setter } from '@solidjs/signals'
 import type { RowChange } from './dialogueRows'
-import type { StudioReadCell } from '../../studio/runtime/types'
+import type { StudioReadCell } from '~/workbench/studio/runtime/types'
 import {
   isDialogueText,
   type DialogueButton,

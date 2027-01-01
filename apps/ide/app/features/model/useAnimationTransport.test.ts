@@ -1,6 +1,6 @@
 import { createSeeking } from './runtime/animation/seeking'
-import { createLifetime as createOwnerScope } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime as createOwnerScope } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
 import { createSignal as createCell } from '@solidjs/signals'
 import { useAnimationTransport } from './runtime/animation/useAnimationTransport'
@@ -29,15 +29,17 @@ function createTransport(overrides: Partial<Parameters<typeof useAnimationTransp
   }
   const transport = useAnimationTransport({
     selectedAnimation,
-    playingAnimationIds,
-    setPlayingAnimationIds,
-    pausedAnimationIds,
-    setPausedAnimationIds,
-    animateTime,
-    setAnimateTime,
-    setAnimateLength,
+    clock: {
+      playingAnimationIds,
+      setPlayingAnimationIds,
+      pausedAnimationIds,
+      setPausedAnimationIds,
+      animateTime,
+      setAnimateTime,
+      setAnimateLength,
+      duration: animateLength
+    },
     activeClip: () => ({ loop: true }),
-    duration: () => animateLength(),
     getViewer: () => viewer,
     ...overrides
   })

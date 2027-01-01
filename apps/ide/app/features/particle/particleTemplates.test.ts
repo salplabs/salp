@@ -11,7 +11,7 @@ import { parseParticleDocument } from '@salplabs/particle-renderer/core'
 import { Group } from '@salplabs/scene'
 import { createParticleStageRun } from './runtime/particleStageScene'
 import {
-  PARTICLE_MATERIALS,
+  particleMaterialOptions,
   PARTICLE_SPRITE_LAYOUT,
   PARTICLE_TEMPLATES,
   type ParticleStudioTemplate
@@ -47,7 +47,9 @@ describe('Particle Studio templates', () => {
       PARTICLE_TEMPLATES.length
     )
     for (const template of PARTICLE_TEMPLATES)
-      expect(PARTICLE_MATERIALS.map(entry => entry.value)).toContain(template.material)
+      expect(particleMaterialOptions([], null).map(entry => entry.value)).toContain(
+        template.material
+      )
   })
 
   it.each(['{}', '{\n  // Keep this file note.\n}'])(

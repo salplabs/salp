@@ -1,7 +1,7 @@
 import { Show } from 'solid-js'
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 
-export type ViewportStatusProps = {
+type ViewportStatusProps = {
   /** Element under the pointer, for example `head › cube 2`. */
   hover?: string | null
   selection?: string | null

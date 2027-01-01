@@ -1,9 +1,9 @@
 import { children, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 import { classes } from './classes'
 
-export type MediaThumbProps = {
+type MediaThumbProps = {
   /** An image URL; without one the icon shows. */
   src?: string | null
   /** Pixel art keeps hard edges. */
@@ -43,7 +43,7 @@ export function MediaThumb(props: MediaThumbProps) {
   )
 }
 
-export type MediaCardProps = {
+type MediaCardProps = {
   layout?: 'grid' | 'list'
   /** A MediaThumb, sized by the card. */
   media: JSX.Element

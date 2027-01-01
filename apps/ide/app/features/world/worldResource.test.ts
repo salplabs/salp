@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEffect } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
-import { createWorldStudioSource } from '../voxel-studio/adapters/worldStudioSourceModel'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
+import { createWorldStudioSource } from '~/features/voxel-studio/adapters/worldStudioSourceModel'
 import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 
 import { createWorldPreviewResource } from './worldResource'
@@ -139,6 +139,25 @@ describe('world draft recovery', () => {
     return { resource, state, readBlocks, applyEdits, save, revert }
   }
 
+  it('keeps each dimension’s original NBT through recovery and a second checkpoint', async () => {
+    const { resource, state } = await fixture()
+    state.set(key(before, 'nether'), before)
+    const draft: WorldDraft = {
+      version: 1,
+      worldPath: 'worlds/demo',
+      cells: [
+        { dimension: 'overworld', before, after },
+        { dimension: 'nether', before, after }
+      ]
+    }
+    expect(await resource.restoreSessionDraft!(draft)).toBe(true)
+    expect((await resource.captureSessionDraft!())?.value).toEqual(draft)
+    expect(await resource.revert()).toBe(true)
+    expect(await resource.captureSessionDraft!()).toBeNull()
+    expect(resource.takeRecoveredEdits!('nether')).toEqual([])
+    await resource.close()
+  })
+
   it('recovers exact unsaved blocks and NBT after the original viewport has gone', async () => {
     const original = await fixture()
     await original.resource.applyEdits([after])
@@ -272,15 +291,16 @@ describe('worldPreviewResource close', () => {
     await resource.close()
   })
 
-  it('awaits session close and clears chunk cache', async () => {
+  it('awaits session close and clears region occupancy', async () => {
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    await resource.listChunks()
+    await resource.open()
     expect(resource.value.value!.sessionName).toBe('demo')
+    resource.value.value!.occupancy.set(1, 2, 3)
     await resource.close()
     expect(close).toHaveBeenCalledOnce()
     expect(cancelLoadsBefore).toHaveBeenCalled()
-    await expect(resource.listChunks()).rejects.toMatchObject({ name: 'AbortError' })
-    expect(resource.value.value!.chunks.size).toBe(0)
+    await expect(resource.open()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(resource.value.value!.occupancy.get(1, 2)).toBeUndefined()
   })
 
   it('opens only one browser session while its project handle is pending', async () => {
@@ -289,8 +309,8 @@ describe('worldPreviewResource close', () => {
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo', {
       webRoot: () => root
     })
-    const first = resource.listChunks()
-    const second = resource.listChunks()
+    const first = resource.open()
+    const second = resource.open()
     resolveRoot(null)
     await Promise.all([first, second])
     expect(openWorldSession).toHaveBeenCalledOnce()
@@ -313,13 +333,13 @@ describe('worldPreviewResource close', () => {
       close: sessionClose
     }))
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    await resource.listChunks()
+    await resource.open()
     resource.value.value!.occupancy.set(0, 0, 1)
     const closing = resource.close()
     expect(resource.close()).toBe(closing)
     await expect(closing).rejects.toMatchObject({ errors: [cancellationFailure, closeFailure] })
     expect(sessionClose).toHaveBeenCalledOnce()
-    await expect(resource.listChunks()).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(resource.open()).rejects.toMatchObject({ name: 'AbortError' })
     expect(resource.value.value!.occupancy.get(0, 0)).toBeUndefined()
   })
 
@@ -330,7 +350,7 @@ describe('worldPreviewResource close', () => {
     const cancellationFailure = new Error('late cancel failed')
     const sessionClose = vi.fn(async () => undefined)
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    const loading = resource.listChunks()
+    const loading = resource.open()
     await vi.waitFor(() => expect(openWorldSession).toHaveBeenCalledOnce())
     const closing = resource.close()
     resolveOpen({
@@ -343,7 +363,7 @@ describe('worldPreviewResource close', () => {
     await expect(loading).rejects.toBe(cancellationFailure)
     await expect(closing).rejects.toBe(cancellationFailure)
     expect(sessionClose).toHaveBeenCalledOnce()
-    await expect(resource.listChunks()).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(resource.open()).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   it('does not open or publish a world after close during project-handle lookup', async () => {
@@ -352,14 +372,14 @@ describe('worldPreviewResource close', () => {
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo', {
       webRoot: () => root
     })
-    const loading = resource.listChunks()
+    const loading = resource.open()
     const closing = resource.close()
     resolveRoot(null)
     await expect(loading).rejects.toMatchObject({ name: 'AbortError' })
     await closing
     expect(openWorldSession).not.toHaveBeenCalled()
     expect(resource.value.value!.sessionName).toBe('')
-    await expect(resource.listChunks()).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(resource.open()).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   it('reports a late session cleanup failure when close races the open', async () => {
@@ -368,7 +388,7 @@ describe('worldPreviewResource close', () => {
     vi.mocked(openWorldSession).mockImplementationOnce(() => opening)
     const failure = new Error('database close failed')
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    const loading = resource.listChunks()
+    const loading = resource.open()
     await vi.waitFor(() => expect(openWorldSession).toHaveBeenCalledOnce())
     const closing = resource.close()
     const lateClose = vi.fn(async () => {
@@ -381,7 +401,43 @@ describe('worldPreviewResource close', () => {
     await expect(loading).rejects.toBe(failure)
     await expect(closing).rejects.toBe(failure)
     expect(lateClose).toHaveBeenCalledOnce()
-    await expect(resource.listChunks()).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(resource.open()).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('distinguishes an empty occupancy page from unread regions', async () => {
+    const base = await baseSession()
+    vi.mocked(openWorldSession).mockResolvedValueOnce({
+      ...base,
+      listRegionOccupancy: async () => []
+    })
+    const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
+    try {
+      await resource.loadRegionOccupancy(-2, 3, 1, 'overworld')
+      const index = resource.value.value!.occupancy
+      expect(index.get(-3, 4)).toBe(0)
+      expect(index.get(-4, 4)).toBeUndefined()
+    } finally {
+      await resource.close()
+    }
+  })
+
+  it('discards occupancy from a dimension that finished loading late', async () => {
+    const base = await baseSession()
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof base.listRegionOccupancy>>>()
+    const listRegionOccupancy = vi.fn(() => pending.promise)
+    vi.mocked(openWorldSession).mockResolvedValueOnce({ ...base, listRegionOccupancy })
+    const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
+    try {
+      await resource.reloadSummaries('nether')
+      const loading = resource.loadRegionOccupancy(0, 0, 1, 'nether')
+      await vi.waitFor(() => expect(listRegionOccupancy).toHaveBeenCalledOnce())
+      await resource.reloadSummaries('overworld')
+      pending.resolve([{ regionX: 0, regionZ: 0, columnMask: 1 }])
+      await loading
+      expect(resource.value.value!.occupancy.get(0, 0)).toBeUndefined()
+    } finally {
+      await resource.close()
+    }
   })
 
   it('clears a summary error on a successful dimension reload', async () => {
@@ -473,7 +529,7 @@ describe('worldPreviewResource close', () => {
     const describeDimension = vi.fn(() => description)
     vi.mocked(openWorldSession).mockImplementationOnce(async () => ({ ...base, describeDimension }))
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    await resource.listChunks()
+    await resource.open()
     const reload = resource.reloadSummaries()
     await vi.waitFor(() => expect(describeDimension).toHaveBeenCalledOnce())
     const closing = resource.close()
@@ -505,7 +561,7 @@ describe('worldPreviewResource close', () => {
       close: sessionClose
     }))
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    await resource.listChunks()
+    await resource.open()
     const applying = resource.applyEdits([
       {
         x: 0,
@@ -571,7 +627,7 @@ describe('worldPreviewResource close', () => {
       .mockImplementationOnce(() => secondEdit)
     vi.mocked(openWorldSession).mockImplementationOnce(async () => ({ ...base, applyEdits }))
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    await resource.listChunks()
+    await resource.open()
     const edit = { x: 0, y: 0, z: 0, block: { name: 'minecraft:stone', states: {}, version: 1 } }
     const first = resource.applyEdits([edit]).catch(cause => cause)
     const second = resource.applyEdits([edit])
@@ -601,7 +657,7 @@ describe('worldPreviewResource close', () => {
       close: sessionClose
     }))
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    await resource.listChunks()
+    await resource.open()
     await seedWorldEdit(resource)
     const savingResource = resource.save()
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
@@ -625,7 +681,7 @@ describe('worldPreviewResource close', () => {
       applyEdits: async () => ({ subChunksTouched: 1, voxelsChanged: 1 })
     }))
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    await resource.listChunks()
+    await resource.open()
     await seedWorldEdit(resource)
     const savingResource = resource.save()
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
@@ -652,7 +708,7 @@ describe('worldPreviewResource close', () => {
       applyEdits
     }))
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    await resource.listChunks()
+    await resource.open()
     await seedWorldEdit(resource)
     return { resource, revert, applyEdits }
   }
@@ -689,7 +745,7 @@ describe('worldPreviewResource close', () => {
       applyEdits
     }))
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    await resource.listChunks()
+    await resource.open()
     await seedWorldEdit(resource)
     const painting = resource.applyEdits([{ x: 1, y: 0, z: 0, erase: true }])
     await vi.waitFor(() => expect(applyEdits).toHaveBeenCalledOnce())
@@ -759,7 +815,7 @@ describe('worldPreviewResource close', () => {
       applyEdits
     }))
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
-    await resource.listChunks()
+    await resource.open()
     await seedWorldEdit(resource)
     const firstDiscard = resource.revert()
     await vi.waitFor(() => expect(revert).toHaveBeenCalledOnce())

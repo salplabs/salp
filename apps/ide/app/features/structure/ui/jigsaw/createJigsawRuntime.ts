@@ -1,9 +1,10 @@
 import { createSignal, createMemo, createStore, createEffect } from 'solid-js'
 import { createMcstructure } from '@salplabs/ide-runtime/browser'
-import { DEFAULT_BLOCK_VERSION } from '../../../../utils/blockVersion'
-import type { EditorPanelLayoutModel } from '../../../../workbench/panels/createEditorPanelLayout'
+import { DEFAULT_BLOCK_VERSION } from '~/workbench/creation/blockVersion'
+import type { EditorPanelLayoutModel } from '~/workbench/editorPanels/createEditorPanelLayout'
 import type { StructureResource } from '../../structureResource'
-import { createJigsawEditor } from '../../jigsaw/createJigsawEditor'
+import { showMessage } from '~/shell/notifications/showMessage'
+import { createJigsawEditor, type JigsawEditor } from '../../jigsaw/createJigsawEditor'
 import {
   CONNECTOR_COLORS,
   jigsawAnnotations,
@@ -19,34 +20,37 @@ import {
   templateLabel,
   type JigsawSelection
 } from '../../jigsaw/jigsawModel'
-import type { VoxelStudio } from '../../../voxel-studio/engine/createVoxelStudio'
-import type { ToolPointer } from '../../../voxel-studio/tools/toolTypes'
-import type { SpatialPaneModel, SpatialProps } from '../contracts'
+import type { StudioCamera } from '~/features/voxel-studio/engine/studioCamera'
+import type { StudioAnnotation } from '~/features/voxel-studio/engine/overlays'
+import type { ToolPointer } from '~/features/voxel-studio/tools/toolTypes'
+import type { SpatialProps } from '../contracts'
 import { keepSelection } from './inspectorModel'
 
-export function createJigsawRuntime(options: {
-  props: SpatialProps
-  resource(): StructureResource | undefined
-  viewState: Record<string, unknown>
-  layout: EditorPanelLayoutModel
-  model: SpatialPaneModel
-}) {
-  let studio: VoxelStudio | undefined
-  const editor = createJigsawEditor({
-    resource: options.resource,
-    files: () => options.props.files ?? null,
-    path: () => options.props.path,
-    notify: (message, tone) => studio?.notify(message, tone),
-    namespace: () => {
-      const context = options.props.context
-      return (context && 'projectNamespace' in context && context.projectNamespace?.()) || null
-    },
+export function createJigsawPaneEditor(
+  props: () => SpatialProps,
+  resource: () => StructureResource | undefined
+) {
+  return createJigsawEditor({
+    resource,
+    files: () => props().files ?? null,
+    path: () => props().path,
+    notify: (message, tone) => showMessage('voxel', message, tone),
+    namespace: () => props().context?.projectNamespace?.() || null,
     blankStructure: size =>
       createMcstructure({
         size,
         initialBlock: { name: 'minecraft:air', states: {}, version: DEFAULT_BLOCK_VERSION }
       })
   })
+}
+
+export function createJigsawRuntime(options: {
+  editor: JigsawEditor
+  viewState: Record<string, unknown>
+  layout: EditorPanelLayoutModel
+  openPath(path: string): void
+}) {
+  const { editor } = options
   const [view, setView] = createStore({
     pieces: true,
     connectors: true,
@@ -87,7 +91,7 @@ export function createJigsawRuntime(options: {
         lastPieceClick = { piece: hit.piece, time: now }
         if (pointer.clicks >= 2 || repeated) {
           lastPieceClick = null
-          options.model.commands.openPath(piece.path)
+          options.openPath(piece.path)
           return true
         }
       }
@@ -132,67 +136,72 @@ export function createJigsawRuntime(options: {
         }
       : null
   })
-  createEffect(
-    () =>
-      jigsawAnnotations({
-        pieces: editor.pieces(),
-        connectors: editor.connectors(),
-        showPieces: view.pieces,
-        showConnectors: view.connectors,
-        selectedPiece: piece =>
-          editor.pieceMatches(piece, editor.selection()) ||
-          editor.pieceMatches(piece, editor.hovered()),
-        hoveredPiece: hoveredPiece(),
-        selectedConnector: connector => editor.connectorMatches(connector, editor.selection()),
-        hoveredConnector: hoveredConnector()
-      }),
-    annotations => studio?.setAnnotations(annotations)
-  )
-  createEffect(
-    () => ({
-      selection: editor.selection(),
-      connectors: editor.connectors(),
-      pieces: editor.pieces()
-    }),
-    ({ selection, connectors, pieces }) => {
-      const fromViewport = pickedInViewport
-      pickedInViewport = false
-      if (fromViewport || !selection || !studio) return
-      if (selection.kind === 'connector') {
-        const connector = connectors.find(entry => editor.connectorMatches(entry, selection))
-        if (connector)
-          studio.goTo({
-            x: connector.position[0],
-            y: connector.position[1],
-            z: connector.position[2]
-          })
-      } else if (selection.kind === 'element' || selection.kind === 'template') {
-        const piece = pieces.find(entry => editor.pieceMatches(entry, selection))
-        if (!piece) return
-        const box = pieceBox(piece),
-          pad = Math.max(6, box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z)
-        studio.frameBox({
-          min: { x: box.min.x - pad, y: box.min.y, z: box.min.z - pad },
-          max: { x: box.max.x + pad, y: box.max.y + pad / 2, z: box.max.z + pad }
-        })
-      }
-    },
-    { defer: true }
-  )
   keepSelection(editor)
-  /** Null until something was shown; empty while there are no pieces to look at. */
-  let framedLayout: string | null = null
-  createEffect(
-    () => editor.assembly(),
-    assembly => {
-      if (!assembly) return
-      const layout = assembly.pieces.length ? `${assembly.seed}:${assembly.maxDepth}` : ''
-      if (framedLayout !== null && layout && layout !== framedLayout)
-        queueMicrotask(() => studio?.frameAll())
-      framedLayout = layout
-    },
-    { defer: true }
-  )
+  function attach(
+    camera: Pick<StudioCamera, 'goTo' | 'frameBox' | 'frameAll'>,
+    setAnnotations: (items: readonly StudioAnnotation[]) => void
+  ) {
+    createEffect(
+      () =>
+        jigsawAnnotations({
+          pieces: editor.pieces(),
+          connectors: editor.connectors(),
+          showPieces: view.pieces,
+          showConnectors: view.connectors,
+          selectedPiece: piece =>
+            editor.pieceMatches(piece, editor.selection()) ||
+            editor.pieceMatches(piece, editor.hovered()),
+          hoveredPiece: hoveredPiece(),
+          selectedConnector: connector => editor.connectorMatches(connector, editor.selection()),
+          hoveredConnector: hoveredConnector()
+        }),
+      setAnnotations
+    )
+    createEffect(
+      () => ({
+        selection: editor.selection(),
+        connectors: editor.connectors(),
+        pieces: editor.pieces()
+      }),
+      ({ selection, connectors, pieces }) => {
+        const fromViewport = pickedInViewport
+        pickedInViewport = false
+        if (fromViewport || !selection) return
+        if (selection.kind === 'connector') {
+          const connector = connectors.find(entry => editor.connectorMatches(entry, selection))
+          if (connector)
+            camera.goTo({
+              x: connector.position[0],
+              y: connector.position[1],
+              z: connector.position[2]
+            })
+        } else if (selection.kind === 'element' || selection.kind === 'template') {
+          const piece = pieces.find(entry => editor.pieceMatches(entry, selection))
+          if (!piece) return
+          const box = pieceBox(piece),
+            pad = Math.max(6, box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z)
+          camera.frameBox({
+            min: { x: box.min.x - pad, y: box.min.y, z: box.min.z - pad },
+            max: { x: box.max.x + pad, y: box.max.y + pad / 2, z: box.max.z + pad }
+          })
+        }
+      },
+      { defer: true }
+    )
+    /** Null until something was shown; empty while there are no pieces to look at. */
+    let framedLayout: string | null = null
+    createEffect(
+      () => editor.assembly(),
+      assembly => {
+        if (!assembly) return
+        const layout = assembly.pieces.length ? `${assembly.seed}:${assembly.maxDepth}` : ''
+        if (framedLayout !== null && layout && layout !== framedLayout)
+          queueMicrotask(() => camera.frameAll())
+        framedLayout = layout
+      },
+      { defer: true }
+    )
+  }
   return {
     editor,
     view,
@@ -209,9 +218,7 @@ export function createJigsawRuntime(options: {
       showProblems(false)
       options.layout.activate('inspector')
     },
-    attach(value: VoxelStudio) {
-      studio = value
-    }
+    attach
   }
 }
 export type JigsawRuntime = ReturnType<typeof createJigsawRuntime>

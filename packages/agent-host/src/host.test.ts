@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vite-plus/test'
 import type { AgentEvent, AgentTurnRequest } from './protocol'
-import type { ClaudeQuery } from './runners'
+import type { ClaudeQuery } from './claude'
 import { createAgentHost } from './host'
 
 // The SDK is mocked; the host only needs a Claude Code path, not an installed CLI.

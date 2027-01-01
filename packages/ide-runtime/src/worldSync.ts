@@ -10,13 +10,7 @@ import type {
   WorldIcon
 } from './contracts'
 import { detectRuntimeKind } from './runtimeKind'
-import { joinProjectPath } from './paths'
-import { DEFAULT_WORLD_DIRECTORY, worldDirectoryFromConfigValue } from './worldConfig'
-export {
-  DEFAULT_WORLD_DIRECTORY,
-  DEFAULT_WORLD_GLOB,
-  worldDirectoryFromConfigValue
-} from './worldConfig'
+import { joinProjectPath, normalizeProjectPath } from './paths'
 import { parseJsonc } from './parseJsonc'
 import { HostFailure, hostErrorFromUnknown } from './protocol'
 
@@ -37,6 +31,22 @@ async function desktopWorldRequest<T extends WorldRequest>(
 export async function listNativeWorlds(projectPath: string): Promise<WorldsList> {
   const result = await desktopWorldRequest({ type: 'list', projectPath })
   return servicePayload(result)
+}
+
+export const DEFAULT_WORLD_DIRECTORY = 'worlds'
+export const DEFAULT_WORLD_GLOB = './worlds/*'
+
+/** Convert a configured world glob into the project-relative directory it targets. */
+export function worldDirectoryFromConfigValue(value: string): string | null {
+  const normalized = value.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/\*$/, '')
+  if (!normalized || normalized.startsWith('/') || normalized.split('/').includes('..')) {
+    return null
+  }
+  try {
+    return normalizeProjectPath(normalized) || null
+  } catch {
+    return null
+  }
 }
 
 /** Read the project-relative roots used by the IDE's configured-world surface. */

@@ -1,7 +1,7 @@
 import { editAnimationSource, editModelSource } from '@salplabs/editor-model/sourceCommands'
-import type { ModelCommandToolkit } from '~/workbench/agent/modelCommandToolkit'
+import type { ModelCommandToolkit } from '~/workbench/agent/tools/modelCommandToolkit'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
-import { animationEditorDataPath } from '~/utils/studioFiles'
+import { animationEditorDataPath } from '~/workbench/editor/studioFiles'
 export const modelCommandToolkit: ModelCommandToolkit = {
   id: 'model-commands',
   async model(source, identifier, commands) {

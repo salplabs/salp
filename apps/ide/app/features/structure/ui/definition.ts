@@ -1,9 +1,26 @@
+import { fileCategory } from '~/files/editorDefaults'
 import { defineEditor } from '~/workbench/editor/defineEditor'
-import { createStructureTab, structureTitlePrefix } from '~/features/structure/structureContracts'
-import { structureFileOpeners } from '~/features/structure/structureFileOpeners'
+import { createStructureTab, structureTitlePrefix } from '../structureContracts'
+import { isJigsaw, structureFileOpeners } from '../structureFileOpeners'
 
 export const structureEditor = defineEditor({
+  paneLifetime: 'keep',
   kind: 'structure',
+  categories: [
+    fileCategory('jigsaw', 'Jigsaw structures', 'puzzle', {
+      order: 40,
+      balanced: 'structure-preview',
+      sample: { path: 'BP/worldgen/structures/sample.json', fileType: 'jigsawStructure' },
+      matches: isJigsaw
+    }),
+    fileCategory('mcstructure', 'Structure files', 'boxes', {
+      order: 40,
+      balanced: 'structure-edit',
+      binary: true,
+      sample: { path: 'BP/structures/sample.mcstructure', fileType: 'mcstructure' },
+      matches: structureFileOpeners[1]!.supports
+    })
+  ],
   tab: {
     icon: 'i-lucide-blocks',
     titlePrefix: structureTitlePrefix,

@@ -2,7 +2,8 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
 import { settled } from '../test/settled'
-import { createTextTriggerMenuController, TextTriggerMenu } from './text-trigger-menu'
+import { createTriggerMenuController } from '@ui-sdk/solid/trigger-menu'
+import { TextTriggerMenu } from './text-trigger-menu'
 
 // jsdom's synthetic typing doesn't reach ui-sdk's text-field adapter, so the controller opens the
 // suggestions for the trigger the text already holds, as typing it would.
@@ -13,7 +14,7 @@ it('suggests for the trigger at the caret, keeps keys in the field and removes t
       .filter(path => path.includes(query))
       .map(path => ({ value: path, label: path }))
   )
-  const controller = createTextTriggerMenuController()
+  const controller = createTriggerMenuController()
   const [field, setField] = createSignal<HTMLTextAreaElement>()
   const [tick, setTick] = createSignal(0)
   render(() => (

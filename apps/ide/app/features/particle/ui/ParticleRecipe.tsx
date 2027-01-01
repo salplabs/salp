@@ -53,7 +53,7 @@ function RecipeSection(props: { definition: ParticleSectionDefinition }) {
   const document = studio.document
   const id = props.definition.id
   const state = () => document.effect()?.sections.find(section => section.id === id)
-  const problems = () => studio.problemsAt(id).filter(problem => problem.severity !== 'info')
+  const problems = () => studio.problems.section(id)
   /** Problems with a value are shown at that value. */
   const general = () => problems().filter(problem => !problem.id.startsWith('field:'))
   const addable = () =>
@@ -204,7 +204,7 @@ export function ParticleRecipeActions() {
         />
       }
     >
-      <Show when={studio.problemCount()}>
+      <Show when={studio.problems.count()}>
         {count => (
           <Button
             label={String(count())}
@@ -212,9 +212,7 @@ export function ParticleRecipeActions() {
             icon="circle-alert"
             size="xs"
             variant="ghost"
-            tone={
-              studio.problems().some(problem => problem.severity === 'error') ? 'danger' : 'warning'
-            }
+            tone={studio.problems.hasErrors() ? 'danger' : 'warning'}
             onClick={() => studio.show('problems')}
           />
         )}

@@ -46,7 +46,7 @@ web-time = { workspace = true }
 [dev-dependencies]
 salp_extension_host = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-salp_fs = { workspace = true, features = ["native"] }
+salp_fs = { workspace = true, features = ["native", "test-support"] }
 salp_project = { workspace = true, features = ["build"] }
 criterion = { workspace = true }
 

@@ -1,22 +1,24 @@
+import { isTextFilePath } from '@salplabs/ide-runtime/browser'
+import type { DocumentResource } from '~/workbench/resources/editorResources'
+import { mapConcurrent } from '@salplabs/task-queue'
+import { findStudioMoves, kindOf, makeRoom, type PathMove } from '~/workbench/editor/studioFiles'
+import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import {
+  configuredWorldFilter,
+  isBinaryProjectAsset,
+  type WorkspaceMutation
+} from './workspaceEvents'
+import type { ProjectOperation } from '~/project/projectOperation'
+import {
+  allOrNothing,
   fileEvents,
   writeEntries,
   type EntryChange,
   type ProjectFilePublisher
-} from '~/utils/projectFiles'
-import { mapConcurrent } from '@salplabs/task-queue'
-import type {
-  FileChangeNotifications,
-  ProjectLifetime,
-  ProjectOperation
-} from '~/utils/projectOperation'
-import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
-import {
-  isBinaryProjectAsset,
-  configuredWorldFilter,
-  type WorkspaceMutation
-} from '~/utils/workspaceEvents'
-import type { NotificationSink } from '~/utils/notifications'
+} from './projectFiles'
+import type { ProjectLifetime } from '~/project/projectOperation'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import { describeError } from './reportSave'
 import type { IdeDocuments } from './useIdeDocuments'
 
 export function useIdeFileMutations(options: {
@@ -32,60 +34,7 @@ export function useIdeFileMutations(options: {
 }) {
   const { lifetime, documents, publisher, updateFileReferences, toast } = options
 
-  /** The files in the folder `path`, or `null` when it is a file. */
-  async function listFolder(operation: ProjectOperation, path: string): Promise<string[] | null> {
-    let entries
-    try {
-      entries = await operation.fs.list(path)
-    } catch {
-      operation.assertCurrent()
-      return null
-    }
-    const files: string[] = []
-    for (const entry of entries) {
-      if (entry.kind !== 'directory') files.push(entry.path)
-      else files.push(...((await listFolder(operation, entry.path)) ?? []))
-    }
-    return files
-  }
-
-  /** The text of an open file. */
-  async function openText(operation: ProjectOperation, path: string): Promise<string | undefined> {
-    const resource = documents.getResource(path)
-    await operation.run(() => resource?.flushEdits())
-    return resource?.snapshot().source
-  }
-
-  /** Tell the language index about files that appeared on disk. */
-  async function publishFiles(
-    operation: ProjectOperation,
-    notify: FileChangeNotifications,
-    paths: readonly string[]
-  ) {
-    // World databases hold many large files the index has no use for.
-    const isWorld = await configuredWorldFilter(operation.fs, paths)
-    operation.assertCurrent()
-    const files = paths.filter(path => !isWorld(path))
-    for (let offset = 0; offset < files.length; offset += 64) {
-      const changes = await mapConcurrent(files.slice(offset, offset + 64), 8, async path => {
-        let source = ''
-        try {
-          if (!isBinaryProjectAsset(path)) {
-            const saved = await operation.fs.readText(path)
-            source = (await openText(operation, path)) ?? saved
-          }
-        } catch {
-          operation.assertCurrent() /* Binary assets remain path-only. */
-        }
-        return { path, source }
-      })
-      if (notify.batch) await operation.run(() => notify.batch!(changes))
-      else
-        for (const change of changes) await operation.run(() => notify(change.path, change.source))
-    }
-  }
-
-  function begin() {
+  async function apply(change: EntryChange, updateNames: boolean) {
     const operation = lifetime.capture()
     if (!operation) throw new Error('No project is open')
     const events = fileEvents(
@@ -93,113 +42,270 @@ export function useIdeFileMutations(options: {
       publisher.captureFileChangeNotifications,
       publisher.scheduleWatchBuild
     )
-    return { operation, events }
-  }
-
-  async function applyExplorerMutation(
-    payload: EntryChange,
-    { operation, events }: ReturnType<typeof begin> = begin(),
-    onMoved?: () => void
-  ) {
-    const { notify, publish } = events
-    operation.assertCurrent()
-    await writeEntries(operation, documents, payload, async changes => {
-      if (payload.kind !== 'rename') {
-        await publish(changes)
-        const first = changes[0]
-        if (first?.kind === 'rescan')
-          await publishFiles(
-            operation,
-            notify,
-            (await listFolder(operation, first.path)) ?? [first.path]
-          )
-        return
-      }
-      onMoved?.()
-      operation.assertCurrent()
-      const [, ...studioChanges] = changes
-      const { path: from, to } = payload
-      const moved = await listFolder(operation, to)
-      // The open files have moved already. Saves wait for the move, so this can't wait for them.
-      const open = documents.resources.documentsWithin(to)
-      await operation.run(() => Promise.all(open.map(document => document.flushEdits())))
-      const openChanges = () =>
-        open.map((document): WorkspaceMutation & { to: string } => ({
-          kind: 'rename',
-          path: `${from}${documentPathSuffix(document.path, to)}`,
-          to: document.path,
-          content: document.snapshot().source
-        }))
-      if (moved) {
-        await publish(() => [
-          { kind: 'rescan', path: from },
-          { kind: 'rescan', path: to },
-          ...openChanges(),
-          ...studioChanges
-        ])
-        await operation.run(() => notify(from, null))
-        const published = new Set(open.map(document => document.path))
-        await publishFiles(
-          operation,
-          notify,
-          moved.filter(path => !published.has(path))
-        )
-        return
-      }
-      if (open.length) return publish(() => [...openChanges(), ...studioChanges])
-
-      let content: string
-      try {
-        content = payload.content ?? (await operation.fs.readText(to))
-      } catch {
-        operation.assertCurrent()
-        // Binary files are indexed by path, without text.
-        content = ''
-      }
-      await publish([{ ...payload, content }, ...studioChanges])
-    })
-    operation.assertCurrent()
-    publisher.markProjectIndexDirty()
-    void publisher.refreshGitStatus?.()
-  }
-
-  /**
-   * A rename, move or delete the user asked for on the file itself. The files
-   * naming it follow it; a rename that starts from a name in the source brings
-   * its own reference edits and uses {@link applyExplorerMutation}.
-   */
-  async function applyUserMutation(payload: EntryChange) {
-    if (payload.kind !== 'rename') return applyExplorerMutation(payload)
-    const command = begin()
-    const { isCurrent, assertCurrent } = command.operation
-    const warn = (description: string) =>
-      toast.add({ title: 'References were not updated', description, color: 'warning' })
-    let updateReferences: (() => Promise<boolean>) | undefined
-    let failure: unknown
-    try {
-      updateReferences = await updateFileReferences(payload.path, payload.to)
-    } catch (err) {
-      failure = err
-    }
+    const { assertCurrent, isCurrent, controller, fs } = operation
     assertCurrent()
-    let hasMoved = false
-    try {
-      await applyExplorerMutation(payload, command, () => {
-        hasMoved = true
-      })
-    } finally {
-      if (hasMoved && isCurrent()) {
+    const refresh = () => {
+      assertCurrent()
+      publisher.markProjectIndexDirty()
+      void publisher.refreshGitStatus?.()
+    }
+    const warn = (description: string) =>
+      toast.add({ title: 'Workspace update failed', description, color: 'warning' })
+    if (change.kind !== 'rename') {
+      let unread: unknown
+      await writeEntries(operation, documents, change, async changes => {
+        await events.publish(changes)
+        if (change.kind !== 'rescan' && change.kind !== 'copy') return
+        const path = change.kind === 'copy' ? change.to : change.path
         try {
-          if (updateReferences && !(await updateReferences()))
-            failure = `Files that changed in the meantime still name “${payload.path}”.`
+          const directory = !path || (await kindOf(fs, path)) === 'directory'
+          if (directory) await publishFolder(operation, documents, events.index, path)
+          else await publishFiles(operation, documents, events.index, [path])
+        } catch (error) {
+          assertCurrent()
+          unread = error
+        }
+      })
+      refresh()
+      if (unread)
+        warn(`The files are in place, but some could not be read: ${describeError(unread)}`)
+      return
+    }
+
+    const { path, to } = change
+    let references: (() => Promise<boolean>) | undefined
+    let failure: unknown
+    if (updateNames) {
+      try {
+        references = await updateFileReferences(path, to)
+      } catch (error) {
+        failure = error
+      }
+      assertCurrent()
+    }
+    const { kind, moves } = await findStudioMoves(fs, path, to)
+    let committed: CommittedMove | undefined
+    try {
+      await controller.withMoveReservation(
+        path,
+        to,
+        async () => {
+          const pairs: PathMove[] = [[path, to], ...moves]
+          const releases: (() => void)[] = []
+          try {
+            for (const [from, target] of pairs)
+              releases.push(await documents.resources.reserveMove(from, target, fs.exists))
+            const movedCompanions = await moveOnDisk(operation, pairs)
+            assertCurrent()
+            const open = documents.resources.documentsWithin(path).map(document => ({
+              document,
+              path: document.path,
+              to: to + documentPathSuffix(document.path, path)
+            }))
+            committed = { ...change, directory: kind === 'directory', movedCompanions, open }
+            controller.sources.invalidate(path)
+            controller.sources.invalidate(to)
+          } finally {
+            for (const release of releases) release()
+          }
+          // No tab may open between releasing the destinations and moving the documents.
+          documents.remapPath(path, to, moves)
+          await publishMove(operation, documents, events, committed)
+          assertCurrent()
+        },
+        moves.flat()
+      )
+    } catch (error) {
+      if (!committed || !isCurrent()) throw error
+      const description = `Filesystem rename succeeded (${path} → ${to}) but workspace update failed: ${describeError(error)}`
+      if (!updateNames) throw new Error(description, { cause: error })
+      warn(description)
+    } finally {
+      if (committed && isCurrent()) refresh()
+      // Reference edits may save files. They run after the holds end, even if publication failed.
+      if (committed && updateNames && isCurrent()) {
+        try {
+          if (references && !(await references()))
+            failure = `Files that changed in the meantime still name “${committed.path}”.`
         } catch (error) {
           failure = error
         }
         if (failure && isCurrent())
-          warn(failure instanceof Error ? failure.message : String(failure))
+          toast.add({
+            title: 'References were not updated',
+            description: describeError(failure),
+            color: 'warning'
+          })
       }
     }
   }
 
-  return { applyExplorerMutation, applyUserMutation }
+  return {
+    // A rename from the language service already has its own reference edits.
+    applyExplorerMutation: (change: EntryChange) => apply(change, false),
+    applyUserMutation: (change: EntryChange) => apply(change, true)
+  }
+}
+
+type Rename = Extract<EntryChange, { kind: 'rename' }>
+type CommittedMove = Readonly<
+  Rename & {
+    directory: boolean
+    movedCompanions: readonly PathMove[]
+    open: readonly { path: string; to: string; document: DocumentResource }[]
+  }
+>
+
+async function moveOnDisk(operation: ProjectOperation, pairs: readonly PathMove[]) {
+  const { fs } = operation
+  const movedCompanions: PathMove[] = []
+  await allOrNothing(operation, async steps => {
+    for (const pair of pairs) {
+      const [from, target] = pair
+      if (pair !== pairs[0]) {
+        if (!(await fs.exists(from))) continue
+        await makeRoom(steps, pair)
+        movedCompanions.push(pair)
+      }
+      await fs.rename(from, target)
+      steps.done(() => operation.project.fs.rename(target, from))
+    }
+  })
+  return movedCompanions
+}
+
+async function publishMove(
+  operation: ProjectOperation,
+  documents: IdeDocuments,
+  { publish, index }: ReturnType<typeof fileEvents>,
+  move: CommittedMove
+) {
+  const { path, to, open, directory } = move
+  const studioChanges = move.movedCompanions.flatMap(([from, target]): WorkspaceMutation[] => [
+    { kind: 'unlink', path: from },
+    { kind: 'rescan', path: target }
+  ])
+  if (!directory && !open.length) {
+    let content: string
+    try {
+      content = move.content ?? (await readIndexText(operation, to))
+    } catch (error) {
+      operation.assertCurrent()
+      await publish([{ kind: 'unlink', path }, { kind: 'rescan', path: to }, ...studioChanges])
+      throw error
+    }
+    return publish([{ kind: 'rename', path, to, content }, ...studioChanges])
+  }
+  // Saves wait for this reservation. Flush only edits and read their text in the session turn.
+  await operation.run(() => Promise.all(open.map(({ document }) => document.flushEdits())))
+  const scans: WorkspaceMutation[] = directory
+    ? [
+        { kind: 'rescan', path },
+        { kind: 'rescan', path: to }
+      ]
+    : []
+  await publish([
+    ...scans,
+    ...open.map(({ path, to, document }): WorkspaceMutation => ({
+      kind: 'rename',
+      path,
+      to,
+      document
+    })),
+    ...studioChanges
+  ])
+  if (!directory) return
+  await index([{ path, source: null }])
+  await publishFolder(operation, documents, index, to, new Set(open.map(file => file.to)))
+}
+
+/** Index readable files first so a locked folder cannot hide its siblings. */
+async function publishFolder(
+  operation: ProjectOperation,
+  documents: IdeDocuments,
+  index: ReturnType<typeof fileEvents>['index'],
+  path: string,
+  published?: ReadonlySet<string>
+) {
+  const { fs, assertCurrent } = operation
+  const files: string[] = []
+  const retry: string[] = []
+  const failures: unknown[] = []
+  async function visit(folder: string, retrying = false) {
+    let entries
+    try {
+      entries = await fs.list(folder)
+    } catch (error) {
+      assertCurrent()
+      if (retrying) failures.push(error)
+      else retry.push(folder)
+      return
+    }
+    for (const entry of entries) {
+      if (entry.kind === 'directory') await visit(entry.path)
+      else if (!published?.has(entry.path)) files.push(entry.path)
+    }
+  }
+  await visit(path)
+  await publishFiles(operation, documents, index, files, failures)
+  if (retry.length) {
+    files.length = 0
+    for (const folder of retry) await visit(folder, true)
+    await publishFiles(operation, documents, index, files, failures)
+  }
+  if (failures.length) throw failures[0]
+}
+
+async function readIndexText(operation: ProjectOperation, path: string) {
+  if (isBinaryProjectAsset(path)) return ''
+  try {
+    return await operation.fs.readText(path)
+  } catch {
+    operation.assertCurrent()
+    // Desktop text reads also reject unknown binary formats. Index those by path.
+    if (
+      !isTextFilePath(path) &&
+      !/\.(?:[cm]?[jt]sx?|layers|md|ya?ml|toml|css|html|xml|glsl|molang)$/i.test(path)
+    )
+      return ''
+    return operation.fs.readText(path)
+  }
+}
+
+/** Tell the language index about files that appeared on disk. */
+async function publishFiles(
+  operation: ProjectOperation,
+  documents: IdeDocuments,
+  index: ReturnType<typeof fileEvents>['index'],
+  paths: readonly string[],
+  failures?: unknown[]
+) {
+  // World databases hold many large files the index has no use for.
+  const isWorld = await configuredWorldFilter(operation.fs, paths)
+  operation.assertCurrent()
+  const files = paths.filter(path => !isWorld(path))
+  for (let offset = 0; offset < files.length; offset += 64) {
+    const batch = await mapConcurrent(files.slice(offset, offset + 64), 8, async path => {
+      let source: string
+      try {
+        source = await readIndexText(operation, path)
+      } catch (error) {
+        operation.assertCurrent()
+        if (!failures) throw error
+        failures.push(error)
+        return
+      }
+      const resource = !isBinaryProjectAsset(path) && documents.getResource(path)
+      if (resource)
+        try {
+          await operation.run(() => resource.flushEdits())
+          return { path, source, document: resource }
+        } catch {
+          operation.assertCurrent() // Keep disk text if the editor failed to flush.
+        }
+      return { path, source }
+    })
+    const changes = batch.filter(change => change !== undefined)
+    if (changes.length) await index(changes)
+  }
 }

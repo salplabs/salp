@@ -5,8 +5,8 @@ import {
   type Changes,
   type LineEnding
 } from '@salplabs/pegea/document'
-import type { DocumentHistory } from '../editor/documentHistory'
-import { readSource, SourceText } from '../editor/sourceText'
+import type { DocumentHistory } from '~/workbench/editor/documentHistory'
+import { readSource, SourceText } from '~/workbench/editor/sourceText'
 import { ParsedValue } from './parsedValue'
 
 export type ChangesOf = (text: EditorDocument['text'], next: string) => Changes

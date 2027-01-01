@@ -1,5 +1,4 @@
-import type { useEditorPrefs } from '~/shell/useEditorPrefs'
-import type { useIdePrefs } from '~/shell/useIdePrefs'
+import type { useEditorPrefs } from '~/settings/useEditorPrefs'
 import type { useIdeExtensions } from '~/extensions/useIdeExtensions'
 import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import type { useProjectDocumentServices } from '~/files/useProjectDocumentServices'
@@ -11,21 +10,21 @@ import { createMemo, setContext } from '@solidjs/signals'
 import { openMcstructureSession, parseJsonc, parseTextureSet } from '@salplabs/ide-runtime/browser'
 import { createFileServices } from '~/files/fileServices'
 import { featureContexts } from '~/features/featureComposition'
-import { projectFormatter } from '~/utils/projectFormatting'
+import { projectFormatter } from '~/files/projectFormatting'
 import type { GitEditorContext } from '~/workbench/editor/gitDiffSelection'
 import type { EditorServices, FileServices } from '~/workbench/resources/editorServices'
 import type { PreviewServices } from '~/files/useIdePreviewServices'
 import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { useIdeGitStatus } from '~/project/useIdeGitStatus'
+import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import { useTexturePreviews } from '~/files/useTexturePreviews'
 import { TexturePreviewKey } from '~/workbench/codeEditor/texturePreviewKey'
 import { GitChangesKey } from '~/workbench/codeEditor/gitChangesKey'
-import { useGitChangesSource } from '~/project/useGitChangesSource'
-import type { TextureSetupRequest } from '~/shared/assets/textureCreation'
+import { useGitChangesSource } from '~/workbench/sourceControl/useGitChangesSource'
+import type { TextureSetupRequest } from '~/workbench/creation/textureCreation'
 import type { Closing } from '~/files/closing'
-import type { Project } from './project'
+import type { ProjectServices } from './project'
 
 const STRUCTURE_PATH = /\.mcstructure$/i
 
@@ -74,12 +73,11 @@ function createGitContext(
 
 /** Gives every project what its editors need, and the files that are open without one as well. */
 export function createEditorServices(options: {
-  project: Project
+  project: ProjectServices
   config: ProjectConfig
   projectFiles: ProjectFiles
   projectDocuments: ReturnType<typeof useProjectDocumentServices>
   previewServices: PreviewServices
-  languageService: ReturnType<typeof useLanguageService>
   deleteFile: FileServices['deleteFile']
   fileCreated(): void
   importExternalFile(path: string): Promise<void>
@@ -90,7 +88,7 @@ export function createEditorServices(options: {
   onGitWorktreeChanged(): Promise<void>
   openSource(path: string): Promise<void>
 }) {
-  const { projectFiles, projectDocuments, languageService } = options
+  const { projectFiles, projectDocuments } = options
   const { documents, openedFiles, lifetime } = options.project
   const { assetChanges, publisher } = projectFiles
   documents.provideServices(controller => {
@@ -116,7 +114,7 @@ export function createEditorServices(options: {
       project: project ?? { id: 'opened-files', fs: openedFiles.owner.fs },
       contexts: {
         ...featureContexts({
-          ...options.previewServices.createContexts(controller, files),
+          previews: options.previewServices.createInputs(controller, files),
           textureActions: {
             requestSetup: options.requestSetup
           },
@@ -153,19 +151,20 @@ export function createEditorServices(options: {
       },
       // The language session reads saved structures from its index. Unsaved ones are sent along.
       assembleJigsawPreview: input =>
-        run(async () => {
-          const connection = await languageService.waitForIndex()
-          if (!connection.assembleJigsaw)
-            throw new Error('This language host cannot assemble jigsaw previews.')
-          const overlays = sources.capture(path => STRUCTURE_PATH.test(path))
-          return connection.assembleJigsaw({ ...input, overlays })
-        })
+        run(() =>
+          options.previewServices.queries.waitForIndex(controller, connection => {
+            if (!connection.assembleJigsaw)
+              throw new Error('This language host cannot assemble jigsaw previews.')
+            const overlays = sources.capture(path => STRUCTURE_PATH.test(path))
+            return connection.assembleJigsaw({ ...input, overlays })
+          })
+        )
     }
   })
 }
 
 export function provideEditorPreviews(
-  workspace: Project['workspace'],
+  { workspace, documents }: ProjectServices,
   git: ReturnType<typeof useIdeGitStatus>,
   { packRoots }: ProjectConfig
 ) {
@@ -181,14 +180,22 @@ export function provideEditorPreviews(
     })
   )
   // Hovering a texture path in a JSON editor previews the image.
-  setContext(TexturePreviewKey, useTexturePreviews({ project: workspace.project, packRoots }))
+  setContext(
+    TexturePreviewKey,
+    useTexturePreviews({
+      project: () => {
+        documents.activationRevision()
+        return documents.resources.services.reader
+      },
+      packRoots
+    })
+  )
 }
 
 /** The getters keep the inputs of the editor workspace reactive. */
 export function createEditor(options: {
-  project: Project
+  project: ProjectServices
   editorPrefs: ReturnType<typeof useEditorPrefs>
-  idePrefs: ReturnType<typeof useIdePrefs>
   extensions: ReturnType<typeof useIdeExtensions>
   previewServices: PreviewServices
   config: ProjectConfig
@@ -213,7 +220,6 @@ export function createEditor(options: {
     featureGroups: previewServices.extensionFeatureGroups,
     references: previewServices.extensionReferences,
     prefs: { ...options.editorPrefs, indentSpaces: options.config.indentSpaces },
-    idePrefs: options.idePrefs,
     documents: project.documents,
     get colorMode() {
       return colorMode()

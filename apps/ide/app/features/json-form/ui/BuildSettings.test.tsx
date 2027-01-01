@@ -4,7 +4,7 @@ import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import { flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { JsonPane } from '../jsonPane'
-import { createDocumentResource } from '../../../workbench/resources/editorResources'
+import { createDocumentResource } from '~/workbench/resources/editorResources'
 import { readComment } from '../../../../test/transformerComment'
 import { BuildSettings } from './BuildSettings'
 

@@ -4,22 +4,24 @@ import type {
   FileOpenerHost,
   FileOpenRequest,
   FileOpenTarget
-} from '~/shared/fileOpeners'
+} from '~/files/fileOpeners'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { isConfiguredBehaviorPackPath } from '~/utils/structurePaths'
+import { isConfiguredBehaviorPackPath } from '~/workbench/creation/structurePaths'
 
 import { createStructureTab, reuseStructureTab } from './structureContracts'
 
 const UNAVAILABLE = 'Structure editor unavailable'
 const MCSTRUCTURE = /\.mcstructure$/i
 
-function supportsStructure({ path, fileType, behaviorPackRoot = 'BP' }: FileOpenTarget) {
+export const isJigsaw = ({ path, fileType }: FileOpenTarget) =>
+  fileType === 'jigsawStructure' ||
+  fileType === 'structureSet' ||
+  /(?:^|\/)worldgen\/(?:structures|structure_sets)\/.*\.jsonc?$/i.test(path)
+
+function supportsStructure(target: FileOpenTarget) {
   return (
-    MCSTRUCTURE.test(path) ||
-    (isConfiguredBehaviorPackPath(path, behaviorPackRoot) &&
-      (fileType === 'jigsawStructure' ||
-        fileType === 'structureSet' ||
-        /(?:^|\/)worldgen\/(?:structures|structure_sets)\/.*\.jsonc?$/i.test(path)))
+    MCSTRUCTURE.test(target.path) ||
+    (isConfiguredBehaviorPackPath(target.path, target.behaviorPackRoot) && isJigsaw(target))
   )
 }
 
@@ -75,9 +77,6 @@ export const structureFileOpeners: readonly FileOpenerDefinition[] = [
     label: 'Structure Preview',
     icon: 'i-lucide-box',
     supports: supportsStructure,
-    // Jigsaw definitions are spread over many files; the jigsaw editor is
-    // the easiest way in. Text stays one "Open With" (or "Edit as JSON") away.
-    opensByDefault: target => !MCSTRUCTURE.test(target.path) && supportsStructure(target),
     open: (request, host) => openStructure(host, request, 'preview')
   },
   {
@@ -87,7 +86,6 @@ export const structureFileOpeners: readonly FileOpenerDefinition[] = [
     label: 'Edit Structure',
     icon: 'i-lucide-hammer',
     supports: ({ path }) => MCSTRUCTURE.test(path),
-    opensByDefault: ({ path }) => MCSTRUCTURE.test(path),
     open: (request, host) => openStructure(host, request, 'edit')
   }
 ]

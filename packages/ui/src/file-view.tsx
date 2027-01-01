@@ -6,8 +6,8 @@ import { Empty } from './empty'
 
 /** The same path/name/kind shape used by the project explorer. */
 export type FileViewEntry = { path: string; name: string; kind: 'file' | 'directory' }
-export type FileViewRow = FileViewEntry & { depth: number }
-export type FileViewProps = {
+type FileViewRow = FileViewEntry & { depth: number }
+type FileViewProps = {
   entries: readonly FileViewEntry[]
   label: string
   searchLabel?: string

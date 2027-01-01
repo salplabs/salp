@@ -1,5 +1,5 @@
-import { createEditorPanelLayout } from '~/workbench/panels/createEditorPanelLayout'
-import { useFooterHintBinding } from '~/workbench/panels/useFooterHintBinding'
+import { createEditorPanelLayout } from '~/workbench/editorPanels/createEditorPanelLayout'
+import { useFooterHintBinding } from '~/workbench/editorPanels/useFooterHintBinding'
 import { usePreviewResourceBinding } from '~/workbench/resources/usePreviewResourceBinding'
 import { useBiomeTintPreviewState } from '~/features/biome'
 import type { ModelRuntime } from './runtime/runtime'

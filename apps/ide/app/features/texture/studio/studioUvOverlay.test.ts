@@ -1,6 +1,6 @@
 import { createRoot, flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
-import type { ImageEditContext } from '~/shared/preview/previewContext'
+import type { ImageEditContext } from '~/workbench/preview/previewContext'
 import { blockFaceFilter, createStudioUvOverlay, loadUvModels, uvRegions } from './studioUvOverlay'
 
 const cube = (uv: unknown, extra = {}) => ({ origin: [0, 0, 0], size: [2, 4, 1], uv, ...extra })

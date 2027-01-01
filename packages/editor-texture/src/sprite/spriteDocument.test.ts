@@ -206,3 +206,31 @@ describe('SpriteDocument', () => {
     expect(undone).toBe(4)
   })
 })
+
+it('replays folded steps and rejects discarded revisions without changing the sprite', () => {
+  const dropped: number[] = []
+  const doc = new SpriteDocument(document().sprite, {
+    limit: 2,
+    contentRevision: 42,
+    discardUndoBefore: revision => dropped.push(revision)
+  })
+  const changes: number[] = []
+  const changed = () => changes.push(doc.contentRevision)
+  doc.apply({ kind: 'addLayer' })
+  const first = doc.contentRevision
+  doc.apply({ kind: 'addLayer' })
+  const second = doc.contentRevision
+  doc.apply({ kind: 'addLayer' })
+  const third = doc.contentRevision
+  expect(dropped).toEqual([first])
+  expect(doc.moveTo(42, changed)).toBe(false)
+  expect(doc.contentRevision).toBe(third)
+  expect(doc.moveTo(first, changed)).toBe(true)
+  expect(doc.moveTo(third, changed)).toBe(true)
+  expect(changes).toEqual([second, first, second, third])
+  doc.undo()
+  doc.apply({ kind: 'addLayer' })
+  expect(doc.contentRevision).toBeGreaterThan(third)
+  expect(doc.moveTo(third, changed)).toBe(false)
+  expect(doc.sprite.layers).toHaveLength(4)
+})

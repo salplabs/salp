@@ -10,13 +10,13 @@ import {
   type CommandPaletteProps,
   type CommandResultList
 } from '../command-palette'
-import { Kbd } from '../primitives'
+import { Kbd } from '../kbd'
 import { closeTooltips } from '../overlays/tooltip'
 import { useOverlayMount } from '../overlay-mount'
 import { MorphSurface, type MorphPhase } from './surface'
 import { classes } from '../classes'
 
-export type MorphCommandPaletteProps<TItem extends CommandItem = CommandItem> = Omit<
+type MorphCommandPaletteProps<TItem extends CommandItem = CommandItem> = Omit<
   CommandPaletteProps<TItem>,
   'class'
 > & {

@@ -1068,7 +1068,7 @@ pub fn compile_globs(patterns: &[String]) -> Result<GlobSet, DiscoverError> {
 pub enum WorkspacePathKind {
     /// JSON / Molang / lang / scripts — read full UTF-8 source for indexing.
     Text,
-    /// Binary / media assets — keep the path for enums, skip content reads.
+    /// Assets whose content requirements depend on the index.
     Asset,
     /// Irrelevant pack junk (caches, OS metadata leftovers, etc.).
     Skip,
@@ -1178,17 +1178,32 @@ impl ProjectLoaders {
         }
     }
 
+    /// Project languages take precedence. A custom loader can also consume
+    /// a file with no registered language.
+    pub fn classify(&self, path: &Utf8Path, languages: &ExtensionFiles) -> WorkspacePathKind {
+        if languages.matches(path.as_str()) {
+            return WorkspacePathKind::Text;
+        }
+        match classify_workspace_path(path) {
+            WorkspacePathKind::Skip if self.matches(path) => WorkspacePathKind::Text,
+            kind => kind,
+        }
+    }
+
     /// Whether what `path` defines is known only after a build, because one
     /// of the project's own loaders reads a file type Salp does not know.
     pub fn reads(&self, path: &Utf8Path) -> bool {
         !self.loaders.is_empty()
             && classify_workspace_path(path) == WorkspacePathKind::Skip
-            // Builds use the first loader that matches.
-            && self
-                .loaders
-                .iter()
-                .find(|loader| loader.include.is_match(path) && !loader.exclude.is_match(path))
-                .is_some_and(|loader| loader.own)
+            && self.matches(path)
+    }
+
+    fn matches(&self, path: &Utf8Path) -> bool {
+        // Builds use the first loader that matches.
+        self.loaders
+            .iter()
+            .find(|loader| loader.include.is_match(path) && !loader.exclude.is_match(path))
+            .is_some_and(|loader| loader.own)
     }
 }
 
@@ -1358,21 +1373,7 @@ impl ExtensionManifests {
     }
 }
 
-/// [`classify_workspace_path`], with the project's extension languages.
-pub fn classify_workspace_path_in(
-    path: &Utf8Path,
-    languages: &ExtensionFiles,
-) -> WorkspacePathKind {
-    if languages.matches(path.as_str()) {
-        WorkspacePathKind::Text
-    } else {
-        classify_workspace_path(path)
-    }
-}
-
-/// Classify a pack file by extension: indexed text, path-only asset, or
-/// irrelevant to analysis. Project extension languages need
-/// [`classify_workspace_path_in`].
+/// Built-in and bundled file types. Use [`ProjectLoaders::classify`] for a project.
 pub fn classify_workspace_path(path: &Utf8Path) -> WorkspacePathKind {
     let Some(extension) = path.extension() else {
         return WorkspacePathKind::Skip;
@@ -1380,7 +1381,14 @@ pub fn classify_workspace_path(path: &Utf8Path) -> WorkspacePathKind {
     if salp_bundled_extensions::is_language_path(path.as_str()) {
         return WorkspacePathKind::Text;
     }
-    match extension.to_ascii_lowercase().as_str() {
+    let lower;
+    let extension = if extension.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        lower = extension.to_ascii_lowercase();
+        lower.as_str()
+    } else {
+        extension
+    };
+    match extension {
         // Parsed / referenced by the Bedrock project index and LSP features.
         "json" | "jsonc" | "material" | "lang" | "molang" | "mcfunction" | "js" | "ts" | "mjs"
         | "cjs" | "mts" | "cts" | "jsx" | "tsx" => WorkspacePathKind::Text,

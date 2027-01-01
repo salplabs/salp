@@ -6,7 +6,7 @@ import { wasmFetchLock } from './wasmModuleShare'
 // The service worker is a plain script, so it repeats these names.
 it('the service worker uses the caches and locks of the runtime', () => {
   const source = readFileSync(
-    new URL('../../../apps/ide/solid/host/web/serviceWorker.js', import.meta.url),
+    new URL('../../../apps/ide/app/boot/host/web/serviceWorker.js', import.meta.url),
     'utf8'
   )
   const runtime = readFileSync(new URL('./bedrockDataShare.ts', import.meta.url), 'utf8')

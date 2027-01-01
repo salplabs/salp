@@ -6,13 +6,24 @@ import {
 import { createEffect, createMemo, onCleanup } from '@solidjs/signals'
 import type { ModelAnimationBindingOptions } from '../../modelAnimationBindingTypes'
 
-type RequestKind = 'viewer' | 'load' | 'preload'
+type RequestKind = 'effects' | 'viewer' | 'load' | 'preload'
 
 /**
  * The running requests for animations. A new one replaces the one of its kind, and all of them
  * end when the studio shows another model.
  */
-export function createAnimationRequests(options: ModelAnimationBindingOptions) {
+export function createAnimationRequests(
+  options: Pick<
+    ModelAnimationBindingOptions,
+    | 'props'
+    | 'modelResource'
+    | 'activeGeometry'
+    | 'activeAnimationPath'
+    | 'connectedAnimationPaths'
+    | 'setAnimateStatus'
+    | 'emitState'
+  >
+) {
   const { props, modelResource, activeGeometry } = options
   const operations = new Map<RequestKind, CapturedOperation>()
   let disposed = false
@@ -39,7 +50,7 @@ export function createAnimationRequests(options: ModelAnimationBindingOptions) {
 
   function invalidate(kind?: RequestKind) {
     for (const [key, operation] of operations) {
-      if (kind && kind !== key) continue
+      if (kind && kind !== key && !(kind === 'viewer' && key === 'effects')) continue
       operation.cancel('superseded')
       operations.delete(key)
     }

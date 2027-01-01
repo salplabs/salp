@@ -1,9 +1,9 @@
 import { Show } from 'solid-js'
 import { Slider, SliderControl, SliderThumb, SliderTrack } from '@ui-sdk/solid/slider'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 import { classes } from './classes'
 
-export type ImageComparisonProps = {
+type ImageComparisonProps = {
   before?: string | null
   after?: string | null
   position: number
@@ -11,7 +11,7 @@ export type ImageComparisonProps = {
   onImageLoad?(side: 'before' | 'after', image: HTMLImageElement): void
   class?: string
 }
-export type ComparisonSliderProps = {
+type ComparisonSliderProps = {
   label: string
   /** Share of the width that shows the first side, 0 to 100. */
   position: number

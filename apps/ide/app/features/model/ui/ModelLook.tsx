@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'so
 import { TooltipArea, Badge, Empty, InspectorSection, Switch } from '@salplabs/ui'
 import { fieldLiteral, readRenderController, renderControllerEdits } from '@salplabs/editor-model'
 import { setDescriptionValue } from '../entityDescriptionEdits'
-import { shallowEqual } from '../../../utils/shallowEqual'
+import { shallowEqual } from '~/shared/shallowEqual'
 import { ModelLookArrays } from './ModelLookArrays'
 import { LookDraws, OwnershipNotice } from './ModelLookCard'
 import { ModelLookGeometry, ModelLookLayers, renderControllerGeometry } from './ModelLookLayers'

@@ -50,7 +50,7 @@ export function normalizeScene(value: unknown): DialogueScene {
   }
 }
 
-export function normalizeDialogueDocument(value: unknown): DialogueDocument {
+function normalizeDialogueDocument(value: unknown): DialogueDocument {
   const root = isRecord(value) ? value : {}
   const definition = isRecord(root['minecraft:npc_dialogue']) ? root['minecraft:npc_dialogue'] : {}
   return {
@@ -185,19 +185,6 @@ export function transitionFromCommand(
   const parsed = parseStructuredCommand(command)
   if (!parsed || parsed.target.startsWith('@')) return null
   return { command, action: parsed.action, target: parsed.target, commandIndex }
-}
-
-export function transitionsForCommands(
-  commands: readonly string[] | undefined
-): DialogueTransition[] {
-  return (commands ?? []).flatMap((command, index) => {
-    const transition = transitionFromCommand(command, index)
-    return transition ? [transition] : []
-  })
-}
-
-export function transitionsForButton(button: DialogueButton): DialogueTransition[] {
-  return transitionsForCommands(button.commands)
 }
 
 export function allSceneTransitions(scene: DialogueScene) {
@@ -349,7 +336,9 @@ export function validateDialogueDocument(
     validateScene(scene, rawScenes[sceneIndex], sceneIndex, tags.has(scene.scene_tag), diagnostics)
     if (scene.scene_tag.trim()) tags.set(scene.scene_tag, sceneIndex)
   })
-  scenes.forEach((scene, sceneIndex) => validateTargets(scene, sceneIndex, tags, diagnostics))
+  scenes.forEach((scene, sceneIndex) =>
+    validateTargets(allSceneTransitions(scene), sceneIndex, tags, diagnostics)
+  )
   return diagnostics
 }
 
@@ -418,22 +407,18 @@ export function validateScene(
 }
 
 export function validateTargets(
-  scene: DialogueScene,
+  transitions: ReturnType<typeof allSceneTransitions>,
   sceneIndex: number,
   tags: { has(tag: string): boolean },
-  diagnostics: DialogueDiagnostic[],
-  transitions = allSceneTransitions(scene)
+  diagnostics: DialogueDiagnostic[]
 ) {
   transitions.forEach(transition => {
     if (!tags.has(transition.target)) {
-      const buttonIndex = (scene.buttons ?? []).findIndex(button =>
-        transitionsForButton(button).some(candidate => candidate.command === transition.command)
-      )
       diagnostics.push({
         severity: 'warning',
         message: `Scene target “${transition.target}” does not exist in this file.`,
         sceneIndex,
-        ...(buttonIndex >= 0 ? { buttonIndex } : {}),
+        ...(typeof transition.origin === 'number' ? { buttonIndex: transition.origin } : {}),
         commandIndex: transition.commandIndex
       })
     }
@@ -507,64 +492,4 @@ export function renderDialogueText(
 
 export function displayDialogueText(value: unknown, fallback = ''): string {
   return renderDialogueText(value, {}, true) || fallback
-}
-
-function mapCommandLists(
-  document: DialogueDocument,
-  map: (command: string) => string | null,
-  origins?: Map<unknown[], readonly (number | null)[]>
-): number {
-  let changed = 0
-  const scenes = document['minecraft:npc_dialogue'].scenes ?? []
-  const update = (commands: string[] | undefined): string[] | undefined => {
-    if (!commands?.length) return commands
-    const retained: number[] = []
-    const next = commands.flatMap((command, index) => {
-      const replacement = map(command)
-      if (replacement === null) {
-        if (origins) retained.push(index)
-        return [command]
-      }
-      changed++
-      return replacement ? [replacement] : []
-    })
-    if (next.length !== commands.length) origins?.set(next, retained)
-    return next.length ? next : undefined
-  }
-  for (const scene of scenes) {
-    scene.on_open_commands = update(scene.on_open_commands)
-    scene.on_close_commands = update(scene.on_close_commands)
-    for (const button of scene.buttons ?? []) button.commands = update(button.commands)
-  }
-  return changed
-}
-
-/** Update all native dialogue command references when a scene tag changes. */
-export function renameDialogueSceneReferences(
-  document: DialogueDocument,
-  from: string,
-  to: string
-): number {
-  if (!from || !to || from === to) return 0
-  return mapCommandLists(document, command => {
-    const parsed = parseStructuredCommand(command)
-    return parsed?.target === from ? updateStructuredCommandTarget(command, to) : null
-  })
-}
-
-/** Remove native commands that point at a scene being deleted. */
-export function removeDialogueSceneReferences(
-  document: DialogueDocument,
-  target: string,
-  origins?: Map<unknown[], readonly (number | null)[]>
-): number {
-  if (!target) return 0
-  return mapCommandLists(
-    document,
-    command => {
-      const parsed = parseStructuredCommand(command)
-      return parsed?.target === target ? '' : null
-    },
-    origins
-  )
 }

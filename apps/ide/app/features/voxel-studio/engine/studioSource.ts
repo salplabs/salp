@@ -1,6 +1,6 @@
 import type { Accessor } from '@solidjs/signals'
 import type { RegionUpload } from './voxelRenderer'
-import type { Box, Cell, StudioBlock, StudioEdit } from './studioTypes'
+import type { Box, Cell, ReadCell, StudioBlock, StudioEdit } from './studioTypes'
 
 /** Part of a single edit has already been staged and is available for undo. */
 export class PartialVoxelEditError extends Error {
@@ -57,16 +57,9 @@ export type VoxelStudioSource = {
    * Read every block in a box, including blocks hidden inside terrain.
    * Missing entries are air.
    */
-  readBox: (box: Box) => Promise<
-    Array<
-      Cell & {
-        block: StudioBlock
-        voxelData?: import('@salplabs/ide-runtime/protocol').VoxelCellData
-      }
-    >
-  >
+  readBox: (box: Box) => Promise<ReadCell[]>
   /** Apply edits as one undoable step. Returns the number of changed blocks. */
-  apply: (edits: StudioEdit[], operation?: 'move') => Promise<number>
+  apply: (edits: StudioEdit[], operation?: 'move' | 'place') => Promise<number>
   undo: () => Promise<boolean>
   redo: () => Promise<boolean>
   canUndo: () => boolean

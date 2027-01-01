@@ -1,18 +1,18 @@
-import { createVoxelClipboardStore } from '~/shared/voxelClipboardModel'
+import { createVoxelClipboardStore } from '~/workbench/editor/voxelClipboardModel'
 import { cleanup, render } from '@solidjs/testing-library'
 import { createSignal, flush, Loading, runWithOwner, type Component } from 'solid-js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { WorldPreviewResource } from '../../world/worldResource'
+import type { WorldPreviewResource } from '~/features/world/worldResource'
 import type { StructureResource } from '../structureResource'
-import type { EditorPaneHandle } from '../../../workbench/editor/editorRegistry'
-import { rememberEditorPanels } from '../../../workbench/panels/editorPanelLayoutCache'
-import { createStructureStudioSource } from '../../voxel-studio/adapters/structureStudioSourceModel'
-import { createWorldStudioSource } from '../../voxel-studio/adapters/worldStudioSourceModel'
-import type { CreateSpatialSource } from '../../voxel-studio/adapters/spatialSource'
+import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import { rememberEditorPanels } from '~/workbench/editorPanels/editorPanelLayoutCache'
+import { createStructureStudioSource } from '~/features/voxel-studio/adapters/structureStudioSourceModel'
+import { createWorldStudioSource } from '~/features/voxel-studio/adapters/worldStudioSourceModel'
+import type { CreateSpatialSource } from '~/features/voxel-studio/adapters/spatialSource'
 import type { SpatialPaneModel, SpatialProps } from './contracts'
-import { opens } from '../../studio/ui/opens.fixture'
+import { opens } from '~/workbench/studio/ui/opens.fixture'
 import { useSpatialRuntime, type SpatialRuntime } from './useSpatialRuntime'
-import { previewReleaseChanged } from '../../../shared/preview/previewReleaseRevision'
+import { previewReleaseChanged } from '~/workbench/preview/previewReleaseRevision'
 
 const catalogLoads = vi.hoisted(() =>
   vi.fn(async () => ({
@@ -20,10 +20,10 @@ const catalogLoads = vi.hoisted(() =>
     files: { blocks: {}, terrain: {}, geometries: {} }
   }))
 )
-vi.mock('../../shared/worldBlocks', () => ({ loadWorldBlockLibrary: catalogLoads }))
+vi.mock('~/features/shared/worldBlocks', () => ({ loadWorldBlockLibrary: catalogLoads }))
 /** The app's vanilla packs state, set by tests. */
 const vanilla = vi.hoisted(() => ({ set: (_state: unknown) => {} }))
-vi.mock('../../../shared/vanillaPacks', async () => {
+vi.mock('~/vanillaPacks', async () => {
   const { createSignal } = await import('solid-js')
   const [state, setState] = createSignal<unknown>({
     status: { kind: 'checking' },
@@ -331,7 +331,7 @@ it('restarts world streaming for a new canonical owner without remounting the st
       loading: { value: false },
       dirty: { value: false },
       restoredGeneration: () => 0,
-      admitLoads: vi.fn(() => ({ __brand: 'WorldLoadEpoch' as const })),
+      admitLoads: vi.fn(() => ({ owner: Symbol(), generation: 1 })),
       reloadSummaries: vi.fn(async () => {}),
       takeRecoveredEdits: () => []
     }) as unknown as WorldPreviewResource
@@ -379,13 +379,13 @@ it('invalidates stable thumbnail owners only after clearing a newly loaded catal
     view = await f.attach()
   try {
     const r = f.runtime(),
-      before = r.iconRevision()
+      before = r.studio.iconRevision()
     expect(r.catalog().library).toBeNull()
     const clear = vi.spyOn(r.studio.icons, 'clear')
     resolve({ library: { blocks: {} }, files: { blocks: {}, terrain: {}, geometries: {} } })
     await vi.waitFor(() => {
       flush()
-      expect(r.iconRevision()).toBeGreaterThan(before)
+      expect(r.studio.iconRevision()).toBeGreaterThan(before)
       expect(r.catalog().library).toBeTruthy()
     })
     expect(clear).toHaveBeenCalled()
@@ -409,7 +409,7 @@ it('settles restored World admission when summary status republishes the same re
     loading: { value: false },
     dirty: { value: false },
     restoredGeneration: () => 0,
-    admitLoads: vi.fn(() => ({ __brand: 'WorldLoadEpoch' as const })),
+    admitLoads: vi.fn(() => ({ owner: Symbol(), generation: 1 })),
     takeRecoveredEdits: () => [],
     reloadSummaries: vi.fn(async () => {
       // Real summary reads publish loading/descriptor/revision through the pane
@@ -470,7 +470,7 @@ function worldRevertFixture() {
     loading: { value: false },
     dirty: { value: false },
     restoredGeneration: () => 0,
-    admitLoads: vi.fn(() => ({ __brand: 'WorldLoadEpoch' as const })),
+    admitLoads: vi.fn(() => ({ owner: Symbol(), generation: 1 })),
     reloadSummaries: vi.fn(async () => {}),
     takeRecoveredEdits: () => [],
     revert: vi.fn(async () => true)

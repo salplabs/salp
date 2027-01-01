@@ -1,6 +1,6 @@
+import { FACE_NAMES } from './geometrySchema'
 import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import {
-  FACE_NAMES,
   isFaceUv,
   type FaceUv,
   type EditableCube,

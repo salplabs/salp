@@ -1,3 +1,4 @@
+import type { ModelElementRef } from './modelClipboard'
 import type { EditableBone, GeometryDocument } from './geometryEditor'
 
 export type OutlinerDrag =
@@ -17,18 +18,13 @@ export type OutlinerDropHint =
   | { kind: 'locator'; bone: string; index: number; edge: 'before' | 'after' }
   | { kind: 'bone-append'; bone: string }
 
-export type OutlinerElementRef =
-  | { kind: 'bone'; bone: string }
-  | { kind: 'cube'; bone: string; index: number }
-  | { kind: 'locator'; bone: string; name: string }
-
 /** Where a drag's pointer is, and the outliner row under it. */
 export type OutlinerPoint = { clientX: number; clientY: number; el: HTMLElement }
 
 type ModelOutlinerTreeActions = {
   switchSeedGeometry: (value: string) => void
   selectGeometry: (value: number) => void
-  setSelection: (refs: OutlinerElementRef[], primary: OutlinerElementRef | null) => void
+  setSelection: (refs: ModelElementRef[], primary: ModelElementRef | null) => void
   /** Starts dragging an element; returns `false` when it's locked. */
   startOutlinerDrag: (payload: OutlinerDrag) => boolean
   clearOutlinerDropHint: () => void
@@ -48,7 +44,7 @@ type ModelOutlinerTreeActions = {
   showAllBones: () => void
   isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
   toggleElementLock: (bone: string, cube?: number | null, locator?: string | null) => void
-  rename: (ref: OutlinerElementRef, name: string) => void
+  rename: (ref: ModelElementRef, name: string) => void
   addBone: (asChild: boolean) => void
   addCube: () => void
   addLocator: () => void

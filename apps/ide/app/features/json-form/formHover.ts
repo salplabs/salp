@@ -7,7 +7,7 @@ import {
 } from '@salplabs/pegea-lsp'
 import { problemElement } from '@salplabs/pegea-lsp/details'
 import { NONE } from '@salplabs/json-source/tape'
-import { DOCUMENTATION_HOST } from '~/workbench/lsp/ideLanguageClient'
+import { DOCUMENTATION_HOST } from '~/language/client/ideLanguageClient'
 import '~/workbench/codeEditor/editorTheme.css'
 
 const SEVERITIES = { error: 1, warning: 2, info: 3 } as const
@@ -18,13 +18,14 @@ export function hoverProblems(view: FormView): Hover {
   const source: HoverSource = {
     async ask(row) {
       const parts = form.problemsOf(row).map(problem => {
-        const { help, severity, ...issue } = form.problems[problem]!
+        const offered = form.problems[problem]!
+        const { help, severity, ...issue } = offered.issue
         const message = form.messageOf(row, problem)
         const fixes = form.fixesOf(problem).map(fix => ({
           label: fix.title.replaceAll('`', ''),
           run() {
             hover.hide()
-            form.fix(problem, fix)
+            form.fix(offered, fix)
           }
         }))
         const diagnostic = { ...issue, message, severity: SEVERITIES[severity], data: { help } }

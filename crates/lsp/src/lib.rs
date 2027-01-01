@@ -9,7 +9,7 @@ mod diagnostic_probe;
 mod diagnostics;
 mod dispatcher;
 mod editor;
-pub use editor::{EditorMessage, EditorReply};
+pub use editor::{EditorDispatch, EditorMessage, EditorReply};
 mod handlers;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 mod native_workspace;
@@ -22,17 +22,14 @@ mod slots;
 mod tests;
 mod transport;
 pub use background_wake::{timer_slice, BackgroundWake, WakeCursor};
-pub use dispatcher::{
-    escape_non_ascii_uri, Dispatcher, IndexingProgress, BUILT_NOTIFICATION, LANGUAGES_NOTIFICATION,
-};
+pub use dispatcher::{Dispatcher, IndexingProgress, BUILT_NOTIFICATION, LANGUAGES_NOTIFICATION};
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub use native_workspace::{changes_installed_packages, load_watched_file_batch, NativeWorkspace};
+pub use native_workspace::{changes_installed_packages, load_watched_file_batch, WatchedFile};
 pub use outbound::Outbound;
 pub use salp_analysis::{
-    capture, capture_config_only, classify_workspace_path, file_uri, join_workspace_uri,
-    relative_path_from_workspace_uri, Analysis, AnalysisError, CapturePolicy, CaptureScope,
-    DocumentSnapshot, Language, Languages, WorkspaceError, WorkspaceFileEntry, WorkspacePathKind,
-    WorkspaceSnapshot,
+    capture, capture_config_only, file_uri, join_workspace_uri, Analysis, AnalysisError,
+    CapturePolicy, DocumentEvent, DocumentSnapshot, Language, Languages, WorkspaceError,
+    WorkspaceFileEntry, WorkspaceSnapshot,
 };
 pub use schedulers::StartupDiagnostics;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]

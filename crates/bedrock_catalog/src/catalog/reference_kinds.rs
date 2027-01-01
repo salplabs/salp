@@ -65,7 +65,7 @@ impl Unknown {
         }
     }
 
-    /// The runtime's `check` ([`crate::ReferenceCheck`]).
+    /// The runtime's `check` ([`crate::schema_keywords::ReferenceCheck`]).
     #[inline]
     fn check(&self) -> Option<&'static str> {
         match self {

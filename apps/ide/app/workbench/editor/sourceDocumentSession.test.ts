@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { createDocumentResource, type DocumentResourceOptions } from '../resources/editorResources'
+import {
+  createDocumentResource,
+  type DocumentResourceOptions
+} from '~/workbench/resources/editorResources'
 
 const resources: Array<{ dispose(): void }> = []
 afterEach(() => {

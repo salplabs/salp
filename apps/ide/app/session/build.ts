@@ -1,19 +1,18 @@
 import { createEffect, createMemo, onCleanup, runWithOwner, untrack } from '@solidjs/signals'
 import { exportProject } from '@salplabs/ide-runtime/browser'
-import type { useIdePrefs } from '~/shell/useIdePrefs'
+import type { useIdePrefs } from '~/settings/useIdePrefs'
 import { useProjectExport } from '~/builds/useProjectExport'
 import type { ProjectConfig } from '~/project/useProjectConfig'
-import { updatePreference } from '~/utils/idePreferences'
-import type { NotificationSink } from '~/utils/notifications'
-import { StaleProjectOperation } from '~/utils/projectOperation'
-import type { DraftTests } from '~/workbench/agent/draftTest'
+import { updatePreference } from '~/settings/idePreferences'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import { StaleProjectOperation } from '~/project/projectOperation'
+import type { DraftTests } from '~/workbench/agent/tools/draftTest'
 import type { ScriptDebugger } from '~/workbench/debugger/scriptDebugger'
 import { useBuildSession } from '~/builds/useBuildSession'
 import { useBuildSource } from '~/builds/useBuildSource'
 import { useMinecraftSync } from '~/minecraft/useMinecraftSync'
 import { useExportStatus } from '~/builds/useExportStatus'
 import { useServerMove } from '~/minecraft/useServerMove'
-import type { BuildConfiguration } from '~/builds/useSessionProfile'
 import { useDeviceLink } from '~/minecraft/useDeviceLink'
 import { useLiveReload } from '~/minecraft/useLiveReload'
 import { useBuildMethod } from '~/builds/useBuildMethod'
@@ -23,14 +22,14 @@ import {
   findProfile,
   profileLabel,
   serverPin
-} from '~/shared/buildProfiles'
+} from '~/builds/buildProfiles'
 import { createBuildProfile, createServer } from './buildProfile'
-import type { Project } from './project'
+import type { ProjectServices } from './project'
 import type { createWorldDiscovery } from './worlds'
 
 export type Build = ReturnType<typeof createBuild>
 
-export function createBuild(options: { project: Project; configuration: BuildConfiguration }) {
+export function createBuild(options: { project: ProjectServices }) {
   const { workspace, documents, lifetime } = options.project
   const exportStatus = useExportStatus({
     scope: () => {
@@ -42,7 +41,7 @@ export function createBuild(options: { project: Project; configuration: BuildCon
     resources: documents.resources
   })
   const buildSource = useBuildSource({
-    configuration: () => options.configuration.forProfile(untrack(workspace.buildProfile))
+    configuration: workspace.configurationNow
   })
   const buildSession = useBuildSession({
     source: buildSource.session,
@@ -54,12 +53,7 @@ export function createBuild(options: { project: Project; configuration: BuildCon
         throw new Error('Wait for the current export to finish before building.')
       await operation.run(() => operation.controller.waitForWrites())
     },
-    buildMode: workspace.buildMode,
-    setBuildMode: workspace.setBuildMode,
-    buildProfile: workspace.buildProfile,
-    // Passes the targets in the same request, so that the server stays one of them.
-    setBuildProfile: (profile, mode) =>
-      workspace.setBuildProfile(profile, mode, options.configuration.forProfile(profile))
+    setBuildProfile: workspace.setBuildProfile
   })
   const build = {
     ...buildSession,
@@ -77,16 +71,16 @@ export type Builds = ReturnType<typeof createBuilds>
 /** What builds the open project: its server, the builds themselves and the profile they use. */
 export function createBuilds(
   options: Parameters<typeof createServer>[0] &
-    Pick<Parameters<typeof createBuildProfile>[0], 'idePrefs' | 'persistentStorage'>
+    Pick<Parameters<typeof createBuildProfile>[0], 'config' | 'idePrefs' | 'persistentStorage'>
 ) {
   const server = createServer(options)
-  const engine = createBuild({ project: options.project, configuration: server.configuration })
+  const engine = createBuild({ project: options.project })
   const profile = createBuildProfile({ ...options, server, build: engine.build })
   return { ...engine, server, profile }
 }
 
 export function createProjectExport(
-  { workspace, documents, lifetime }: Project,
+  { workspace, documents, lifetime }: ProjectServices,
   { build, exportStatus }: Build,
   options: Pick<Parameters<typeof useProjectExport>[0], 'buildProfiles' | 'toast'>
 ) {
@@ -109,7 +103,7 @@ export function createProjectExport(
 export type BuildTargets = ReturnType<typeof createBuildTargets>
 
 export function createBuildTargets(options: {
-  project: Project
+  project: ProjectServices
   builds: Builds
   idePrefs: ReturnType<typeof useIdePrefs>
   projectExport: ReturnType<typeof useProjectExport>
@@ -137,12 +131,14 @@ export function createBuildTargets(options: {
   const { selectProfile, ensureDevelopmentProfile } = options.builds.profile
   const minecraftSync = useMinecraftSync({
     project: workspace.project,
+    projectNow: workspace.projectNow,
     native,
     toast,
     profile: workspace.buildProfile,
     preview: () => findProfile(config.buildProfiles(), workspace.buildProfile()).preview,
     async configureSession({ profile, overwrite }) {
-      const lasting = server.configuration.forProfile(profile)
+      const lasting = workspace.configurationNow()
+      if (lasting.profile !== profile) throw new StaleProjectOperation()
       // Only the session that builds next may overwrite packs.
       const draft = buildSource.selected()
       await workspace.configureSession(draft ? lasting : { ...lasting, overwrite })
@@ -239,7 +235,7 @@ export function createBuildTargets(options: {
     },
     native,
     build: full => build.runBuild('manual', full),
-    project: () => workspace.projectNow()?.locationKey,
+    sessionNow: () => workspace.projectNow()?.session,
     phase: () => build.snapshot().phase,
     minecraft: {
       check: () => liveReload.checkSetup(),
@@ -307,6 +303,7 @@ export function createBuildTargets(options: {
   // The device link serves the builds of one project, so stop it when another one opens.
   onCleanup(
     workspace.subscribeProjectChange(() => {
+      buildMethod.cancel()
       buildSource.select(null)
       exportStatus.forget()
       if (untrack(deviceLink.status).running) void deviceLink.stop()
@@ -384,7 +381,7 @@ export function createBuildTargets(options: {
 }
 
 export function createExportDialog(
-  workspace: Project['workspace'],
+  workspace: ProjectServices['workspace'],
   projectExport: ReturnType<typeof useProjectExport>,
   config: ProjectConfig,
   worlds: ReturnType<typeof createWorldDiscovery>

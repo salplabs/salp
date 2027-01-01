@@ -1,25 +1,28 @@
 import { createMemo, createSignal, runWithOwner } from '@solidjs/signals'
-import type { useIdePrefs } from '~/shell/useIdePrefs'
+import type { useIdePrefs } from '~/settings/useIdePrefs'
 import { useIdePanels, type ContentPanelId } from '~/shell/useIdePanels'
-import { useIdeSidebarLayout } from '~/shell/useIdeSidebarLayout'
-import { useBottomPanel } from '~/shell/useBottomPanel'
-import type { useIdeAppActions } from '~/shell/useIdeAppActions'
-import type { useIdeGitStatus } from '~/project/useIdeGitStatus'
+import { useIdeSidebarLayout } from '~/shell/sidebar/useIdeSidebarLayout'
+import { useBottomPanel } from '~/workbench/output/useBottomPanel'
+import type { useIdeAppActions } from '~/shell/actions/useIdeAppActions'
+import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
-import type { SidebarRequests } from '~/shell/useSidebarRequests'
+import type { SidebarRequests } from '~/shell/sidebar/useSidebarRequests'
 import { useWindowChrome } from '~/shell/useWindowChrome'
-import type { SidebarClipboardTarget } from '~/shared/sidebarHost'
-import type { GuidedTourId } from '~/shared/guidedTours'
-import type { BottomPanelDescriptor } from '~/utils/bottomPanels'
-import { readStored, writeStored, type PersistentStorage } from '~/utils/persistentStorage'
-import { canOpenSidebarPane, isSidebarPaneId, type SidebarPaneId } from '~/utils/sidebarPanes'
+import type { SidebarClipboardTarget } from '~/shell/sidebar/sidebarHost'
+import type { GuidedTourId } from '~/shell/tours/guidedTours'
+import { outputDescriptors } from '~/workbench/output/bottomPanels'
+import { readStored, writeStored, type PersistentStorage } from '~/shared/persistentStorage'
 import {
-  mobileNavigationItems,
+  canOpenSidebarPane,
+  sidebarBadges,
+  isSidebarPaneId,
+  type SidebarPaneId
+} from '~/shell/sidebar/sidebarPanes'
+import {
+  contentNavigation,
   navigationActionItem,
-  sidebarActions,
-  sidebarNavigationItems,
-  type IdeNavigationItem
-} from '~/utils/ideNavigation'
+  sidebarNavigationItems
+} from '~/shell/ideNavigation'
 import type { trackFiles } from './files'
 
 type Workspace = ReturnType<typeof useProjectWorkspace>
@@ -63,47 +66,7 @@ export function createLayout(
 }
 
 export function createPanelLayout(workspace: Workspace, panels: Panels) {
-  // `useBottomPanel` reads this before the build and terminal sessions exist, so badges and status
-  // are missing here. `panelTabs` adds them.
-  const bottomPanelDescriptors = createMemo<BottomPanelDescriptor[]>(() => [
-    { id: 'compiler', label: 'Build', icon: 'i-lucide-hammer' },
-    {
-      id: 'problems',
-      label: 'Problems',
-      icon: 'i-lucide-circle-alert',
-      available: !!workspace.project()
-    },
-    {
-      id: 'terminal',
-      label: 'Terminal',
-      icon: 'i-lucide-square-terminal',
-      available: workspace.runtimeKind() === 'tauri' && !!workspace.project()
-    },
-    {
-      id: 'language',
-      label: 'Language Server',
-      icon: 'i-lucide-message-square-code',
-      available: !!workspace.project()
-    },
-    {
-      id: 'debugger',
-      label: 'Debugger',
-      icon: 'i-lucide-bug',
-      available: workspace.runtimeKind() === 'tauri' && !!workspace.project()
-    },
-    {
-      id: 'performance',
-      label: 'Performance',
-      icon: 'i-lucide-activity',
-      available: workspace.runtimeKind() === 'tauri' && !!workspace.project()
-    },
-    {
-      id: 'server',
-      label: 'Server',
-      icon: 'i-lucide-server',
-      available: workspace.runtimeKind() === 'tauri' && workspace.project()?.origin === 'native'
-    }
-  ])
+  const bottomPanelDescriptors = createMemo(() => outputDescriptors(workspace))
   /** A maximized panel covers the editor area until it is restored or closed. */
   const [panelMaximized, setPanelMaximized] = createSignal(false)
   const bottomPanel = useBottomPanel(bottomPanelDescriptors)
@@ -182,19 +145,15 @@ export function createLayoutDialogs() {
     step: number
     stepId?: string
   } | null>(null)
-  const [settingsOpen, setSettingsOpen] = createSignal(false)
-  const [settingsSection, setSettingsSection] = createSignal<string | null>(null)
+  // Undefined closes the window. Null opens it without requesting a specific page.
+  const [settingsTarget, setSettingsTarget] = createSignal<string | null | undefined>(undefined)
 
   // Solid doesn't allow signal writes inside an owned scope, and callers can be effects or
   // components.
   const change = (apply: () => void) => runWithOwner(null, apply)
   const setCommandBarOpen = (value: boolean) => change(() => setBarOpen(value))
   const setCommandBarMode = (value: 'quickOpen' | 'commands') => change(() => setBarMode(value))
-  const showSettings = (section: string) =>
-    change(() => {
-      setSettingsSection(section)
-      setSettingsOpen(true)
-    })
+  const showSettings = (section: string) => change(() => setSettingsTarget(section))
 
   return {
     commandBarOpen,
@@ -207,19 +166,15 @@ export function createLayoutDialogs() {
     guidedTour,
     setGuidedTour: (value: ReturnType<typeof guidedTour>) =>
       change(() => setGuidedTour(() => value)),
-    settingsOpen,
-    settingsSection,
+    settingsOpen: () => settingsTarget() !== undefined,
+    settingsSection: () => settingsTarget() ?? null,
     showSettings,
-    closeSettings: () =>
-      change(() => {
-        setSettingsOpen(false)
-        setSettingsSection(null)
-      }),
+    closeSettings: () => change(() => setSettingsTarget(undefined)),
     openCommandBar(mode: 'quickOpen' | 'commands' = 'quickOpen') {
       setCommandBarMode(mode)
       setCommandBarOpen(true)
     },
-    openSettings: () => change(() => setSettingsOpen(true)),
+    openSettings: () => change(() => setSettingsTarget(target => target ?? null)),
     openProfileSettings: () => showSettings('build'),
     openServerSettings: () => showSettings('dedicated-server'),
     startGuidedTour: (id: GuidedTourId) => change(() => setGuidedTour({ id, step: 0 }))
@@ -233,15 +188,13 @@ export function createSidebarLayout(
   { showPane }: SidebarRequests
 ) {
   const { panels, mobileViewport } = layout
-  const { toggleSidebarRegion, toggleSidebarPane } = panelLayout
+  const { toggleSidebarPane } = panelLayout
   const desktopSidebarPaneId = createMemo<SidebarPaneId | null>(() =>
     mobileViewport() || !hasProject() ? null : panels.regionPanes().left
   )
   const desktopSecondaryPaneId = createMemo<SidebarPaneId | null>(() =>
     mobileViewport() || !hasProject() ? null : panels.regionPanes().right
   )
-  const toggleSidebar = () => toggleSidebarRegion('left')
-  const toggleSecondarySidebar = () => toggleSidebarRegion('right')
   const mobileSidebarPaneId = createMemo<SidebarPaneId | null>(() => {
     const id = panels.activePanel()
     return isSidebarPaneId(id) ? id : null
@@ -280,8 +233,6 @@ export function createSidebarLayout(
     /** What the focused Explorer can copy and paste. */
     clipboardTarget: () => (explorerShown() ? clipboardTarget() : null),
     setClipboardTarget: (target: SidebarClipboardTarget | null) => setClipboardTarget(() => target),
-    toggleSidebar,
-    toggleSecondarySidebar,
     focusOrToggleSidebarPane
   }
 }
@@ -298,82 +249,48 @@ export function createNavigation(options: {
   const { dirtyCount, hasEditor, shownLooseFiles } = options.status
   const { panels, mobileViewport } = options.layout
   const { toggleSidebarPane, openSidebarPane, showMobilePanel } = options.panelLayout
-  const navigationActions = (mobile = false) =>
-    sidebarActions({
-      toggle: toggleSidebarPane,
-      isActive: id => (mobile ? panels.activePanel() === id : panels.isPaneVisible(id))
-    })
-  const runNavigationAction = (id: string) => {
-    // Clicks in the activity bar toggle the pane, like in VS Code. Keyboard shortcuts focus it
-    // instead (see `focusOrToggleSidebarPane`).
-    const pane = id.startsWith('work.') ? id.slice(5) : ''
-    if (isSidebarPaneId(pane)) {
-      if (mobileViewport() && panels.activePanel() !== pane) openSidebarPane(pane)
-      else toggleSidebarPane(pane)
-      return
-    }
-    void ideActions.run(id)
+  // The rail toggles a pane. A keyboard shortcut first focuses it.
+  function toggle(pane: SidebarPaneId) {
+    if (mobileViewport() && panels.activePanel() !== pane) openSidebarPane(pane)
+    else toggleSidebarPane(pane)
   }
-  const sidebarBadge = (id: SidebarPaneId) => {
-    if (id === 'explorer') return dirtyCount()
-    const git = id === 'sourceControl' ? gitStatus() : undefined
-    return git?.supported ? git.entries.length : 0
-  }
-  const libraryNavigationItem: IdeNavigationItem = {
-    id: 'library',
-    label: 'Library',
-    icon: 'i-lucide-library',
-    disabled: false,
-    get active() {
-      return panels.activePanel() === 'library' || !hasEditor()
-    },
-    onSelect: () => showMobilePanel('library')
-  }
-  const editorNavigationItem: IdeNavigationItem = {
-    id: 'editor',
-    label: 'Editor',
-    icon: 'i-lucide-file-code',
-    get active() {
-      return panels.activePanel() === 'editor'
-    },
-    disabled: false,
-    onSelect: () => showMobilePanel('editor')
-  }
+  const sidebarBadge = sidebarBadges(dirtyCount, gitStatus)
+  const { library, editor, output } = contentNavigation({
+    activePanel: panels.activePanel,
+    hasEditor,
+    select: showMobilePanel
+  })
   const showsLooseFiles = createMemo(() => shownLooseFiles().size > 0)
   // Each item updates its own state. The list is only rebuilt when panes are added, removed or
   // moved.
   const sidebarPrimaryItems = createMemo(() => [
-    libraryNavigationItem,
-    ...(showsLooseFiles() ? [editorNavigationItem] : []),
+    library,
+    ...(showsLooseFiles() ? [editor] : []),
     ...sidebarNavigationItems({
       mobile: false,
       context: actionContext(),
-      actions: navigationActions(),
-      run: runNavigationAction,
+      actions: { toggle, isActive: panels.isPaneVisible },
       badge: sidebarBadge,
       regions: panels.regionViews(),
       move: panels.movePane
     })
   ])
-  const sidebarFooterItems = createMemo(() =>
-    ['work.settings'].flatMap(id => {
-      const action = ideActions.registry.get(id)
-      return action ? [navigationActionItem(action, actionContext(), runNavigationAction)] : []
-    })
-  )
-  const mobileTabItems = createMemo(() =>
-    mobileNavigationItems({
-      sidebars: sidebarNavigationItems({
-        mobile: true,
-        context: actionContext(),
-        actions: navigationActions(true),
-        run: runNavigationAction,
-        badge: sidebarBadge
-      }),
-      activePanel: panels.activePanel,
-      hasEditor,
-      select: showMobilePanel
-    })
-  )
+  const sidebarFooterItems = createMemo(() => {
+    const action = ideActions.registry.get('work.settings')
+    return action
+      ? [navigationActionItem(action, actionContext(), () => void ideActions.run(action.id))]
+      : []
+  })
+  const mobileTabItems = createMemo(() => [
+    library,
+    ...sidebarNavigationItems({
+      mobile: true,
+      context: actionContext(),
+      actions: { toggle, isActive: id => panels.activePanel() === id },
+      badge: sidebarBadge
+    }),
+    editor,
+    output
+  ])
   return { sidebarPrimaryItems, sidebarFooterItems, mobileTabItems }
 }

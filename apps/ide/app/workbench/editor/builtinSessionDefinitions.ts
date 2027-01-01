@@ -1,7 +1,7 @@
 import { emptyActionAdapter } from './editorActionAdapters'
 import type { SessionDefinition } from './editorDefinitions'
 import { createAudioSession, createDiffSession, createFileSession } from './editorSessionFactories'
-import type { IdeDiffTab, IdeFileTab, IdeMediaTab } from './ideTabs'
+import type { IdeDiffTab, IdeFileTab, IdeMediaTab } from '~/workbench/tabs/ideTabs'
 
 export const fileSessionDefinition: SessionDefinition<IdeFileTab> = {
   kind: 'file',

@@ -10,7 +10,7 @@ import type {
   BdsVersions
 } from '@salplabs/ide-runtime/protocol'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import type { NotificationSink } from '~/utils/notifications'
+import type { NotificationSink } from '~/shell/notifications/notifications'
 
 const LOG_LIMIT = 2_000
 const ACTIVE_POLL_MS = 750

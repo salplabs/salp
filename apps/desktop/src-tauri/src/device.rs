@@ -61,10 +61,9 @@ impl DeviceAssets for BundledPage {
 /// modules, styles and images, never other files Vite would serve, as the
 /// device server listens on the network.
 fn dev_path_allowed(path: &str) -> bool {
-    const ROOTS: [&str; 8] = [
+    const ROOTS: [&str; 7] = [
         "/sidecar/",
         "/app/",
-        "/solid/",
         "/node_modules/",
         "/@vite/client",
         "/@vite/env",

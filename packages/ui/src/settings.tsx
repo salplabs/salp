@@ -1,6 +1,7 @@
 import { children, createMemo, createUniqueId, For, omit, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon, Mark } from './primitives'
+import { Icon } from './icon'
+import { Mark } from './mark'
 import { ToolbarButton } from './toolbar'
 import { classes } from './classes'
 import { applyRest, ownProps } from './rest'
@@ -50,7 +51,7 @@ export function HighlightText(props: { text: string; query?: string }) {
   )
 }
 
-export interface SettingsPageHeaderProps {
+interface SettingsPageHeaderProps {
   title: JSX.Element
   description?: JSX.Element
   icon?: string
@@ -105,7 +106,7 @@ export function SettingsPageHeader(props: SettingsPageHeaderProps) {
   )
 }
 
-export interface SettingGroupProps extends Omit<JSX.HTMLAttributes<HTMLElement>, 'title'> {
+interface SettingGroupProps extends Omit<JSX.HTMLAttributes<HTMLElement>, 'title'> {
   title?: JSX.Element
   description?: JSX.Element
   icon?: string
@@ -160,7 +161,7 @@ export function SettingGroup(props: SettingGroupProps) {
   )
 }
 
-export interface SettingRowProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, 'title'> {
+interface SettingRowProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, 'title'> {
   label: string
   description?: string
   /** Associates the visible label with the row's control. */

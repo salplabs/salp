@@ -83,7 +83,7 @@ function describe(flow: FlowDocument): string[] {
     if (!graph.isWire(wire)) continue
     const from = pinRow(graph.wireFrom(wire))
     const node = graph.nodeOfRow(from)
-    const entry = flow.entryOfWire(wire)
+    const entry = flow.links.entryOfWire(wire)
     lines.push(
       `${nameOf(node)}#${graph.indexOfRow(from)} -${graph.wireStyle(wire)}-> ${nameOf(graph.nodeOfRow(pinRow(graph.wireTo(wire))))} ${entry === NONE ? '' : flow.tape.source(entry)}`
     )
@@ -138,7 +138,7 @@ it('continues a partially saved column on the grid after clearing a wider frame'
     collapsed: new Set()
   })
   // b fits above g, c must clear it, and each following card starts from the rounded bottom.
-  expect([...flow.positions().places]).toEqual([
+  expect([...flow.layout.positions().places]).toEqual([
     ['/component_groups/g', [-120, 275]],
     ['/events/a', [-111, 91]],
     ['/events/b', [-120, 160]],
@@ -293,7 +293,7 @@ it('makes room for a card that grows, and takes it back with an undo', () => {
     number,
     number
   ]
-  flow.arrange()
+  flow.layout.arrange()
   const top = (node: number) => graph.box[node * 4 + 1]!
   const bottom = (node: number) => top(node) + graph.box[node * 4 + 3]!
   const before = [x, y, z].map(top)
@@ -453,7 +453,7 @@ it('preserves all four styles at the last rows when shared names disappear and r
       }
       const style = graph.wireStyle(wire)
       links.push([graph.indexOfRow(from), style])
-      if (style === CONTINUES) expect(flow.ownerOf(to)).toBe(source)
+      if (style === CONTINUES) expect(flow.links.ownerOf(to)).toBe(source)
       else expect(to).toBe(style === TRIGGERS ? target : group)
     }
     expect(graph.wireCount).toBe(6)
@@ -475,4 +475,17 @@ it('preserves all four styles at the last rows when shared names disappear and r
   replace('"gone":{}', '"target":{}')
   check()
   flow.dispose()
+})
+
+it('restores component frames and unresolved references with their positions', () => {
+  const { flow } = open()
+  const baby = flow.cardOf('demo:baby', true)
+  flow.layout.setCollapsed(baby, true)
+  const saved = flow.layout.positions()
+  expect(saved.collapsed).toContain('/minecraft:entity/component_groups/demo:baby')
+  expect(saved.places.has('event demo:gone')).toBe(true)
+  flow.layout.setCollapsed(baby, false)
+  flow.layout.arrange()
+  flow.layout.restore(saved)
+  expect(flow.layout.positions()).toEqual(saved)
 })

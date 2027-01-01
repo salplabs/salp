@@ -1,4 +1,4 @@
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import {
   createMemo as createDerived,
   createSignal as createCell,

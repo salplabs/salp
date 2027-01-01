@@ -2,7 +2,7 @@ import { createMemo } from '@solidjs/signals'
 import { MINECRAFT_LINK_PORT } from '@salplabs/protocol'
 import { createValues } from './debuggerValues'
 
-export type ConnectionMode = 'listen' | 'attach'
+type ConnectionMode = 'listen' | 'attach'
 
 export type DebuggerConnectionSettings = {
   mode: ConnectionMode

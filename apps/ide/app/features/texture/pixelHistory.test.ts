@@ -2,7 +2,8 @@ import { StudioDelta } from './model/texturePixels'
 import { describe, expect, it } from 'vitest'
 import { makeImageData as createImage } from '@salplabs/asset-source/imageData'
 import { ResourceTransactions } from '@salplabs/ide-core/workspace'
-import { changedPixelRect, PixelPatchHistory, createPixelPatchHistory } from './pixelHistory'
+import { changedPixelRect } from './pixelPatch'
+import { PixelPatchHistory, createPixelPatchHistory } from './pixelHistory'
 import type { TextureResourceState } from './textureEditorResource'
 import { samePixelBytes } from './textureResourceValues'
 import { SPRITE_HISTORY_LIMIT } from '@salplabs/editor-texture/sprite'
@@ -68,19 +69,6 @@ describe('changedPixelRect', () => {
 
   it('returns null for different sizes', () => {
     expect(changedPixelRect(createImage(4, 4), createImage(2, 2))).toBeNull()
-  })
-
-  it('narrows scanning to an optional searchRect', () => {
-    const before = createImage(8, 8)
-    const after = createImage(8, 8)
-    fillRect(after, 4, 5, 2, 1, [12, 34, 56, 255])
-    expect(changedPixelRect(before, after, { x: 3, y: 4, width: 4, height: 4 })).toEqual({
-      x: 4,
-      y: 5,
-      width: 2,
-      height: 1
-    })
-    expect(changedPixelRect(before, after, { x: 0, y: 0, width: 3, height: 3 })).toBeNull()
   })
 })
 
@@ -463,46 +451,29 @@ describe('PixelPatchHistory cursor state', () => {
     expect(imagesEqual(redone.before.imageData, base)).toBe(true)
   })
 
-  it('uses hintPatch when revisions match and falls back to full scan on mismatch', () => {
+  it('applies matching regions and compares all pixels when the base differs', () => {
     const history = createPixelPatchHistory()
-    const base = createImage(8, 8)
-    const first = createImage(8, 8)
-    fillRect(first, 5, 6, 2, 2, [20, 40, 60, 255])
-
-    // Matching hint skips full scan and stores the exact patch.
-    history.hintPatch(0, 10, { x: 5, y: 6, width: 2, height: 2 })
-    expect(
-      history.push({
-        before: stateWith(base, { contentRevision: 0 }),
-        after: stateWith(first, { contentRevision: 10 })
-      })
-    ).toBe(true)
-    expect(imagesEqual(history.undo()!.before.imageData, base)).toBe(true)
-    expect(imagesEqual(history.redo()!.after.imageData, first)).toBe(true)
-
-    // Null hint for hidden-layer revision bump records metadata step with no pixel scan.
-    history.hintPatch(10, 11, null)
-    expect(
-      history.push({
-        before: stateWith(first, { contentRevision: 10 }),
-        after: stateWith(first, { contentRevision: 11 })
-      })
-    ).toBe(true)
+    const base = stateWith(createImage(8, 8), { contentRevision: 0 })
+    const rect = { x: 5, y: 6, width: 2, height: 2 }
+    const first = new StudioDelta(base, [{ rect, pixels: new Uint32Array(4).fill(0xff3c2814) }], 10)
+    const expected = createImage(8, 8)
+    fillRect(expected, 5, 6, 2, 2, [20, 40, 60, 255])
+    expect(history.push({ before: base, after: first })).toBe(true)
+    expect(first.previous).toBe(base)
+    expect(history.undo()!.before.imageData).toEqual(base.imageData)
+    expect(history.redo()!.after.imageData).toEqual(expected)
+    const hidden = new StudioDelta(first, [], 11)
+    expect(history.push({ before: first, after: hidden })).toBe(true)
     expect(history.undoSize).toBe(2)
-
-    // Mismatched fromRevision ignores the stale hint and falls back to full diff.
-    const second = createImage(8, 8)
-    second.data.set(first.data)
-    fillRect(second, 1, 1, 1, 1, [99, 88, 77, 255])
-    history.hintPatch(999, 12, { x: 7, y: 7, width: 1, height: 1 })
-    expect(
-      history.push({
-        before: stateWith(first, { contentRevision: 11 }),
-        after: stateWith(second, { contentRevision: 12 })
-      })
-    ).toBe(true)
-    expect(imagesEqual(history.undo()!.before.imageData, first)).toBe(true)
-    expect(imagesEqual(history.redo()!.after.imageData, second)).toBe(true)
+    const unrelated = stateWith(createImage(8, 8), { contentRevision: 11 })
+    const second = new StudioDelta(
+      unrelated,
+      [{ rect: { x: 1, y: 1, width: 1, height: 1 }, pixels: Uint32Array.of(0xff4d5863) }],
+      12
+    )
+    expect(history.push({ before: hidden, after: second })).toBe(true)
+    expect(history.undo()!.before.imageData).toEqual(expected)
+    expect(history.redo()!.after.imageData).toEqual(second.imageData)
   })
 })
 

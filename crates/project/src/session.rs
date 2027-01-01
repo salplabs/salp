@@ -12,6 +12,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::ProjectFileState;
 use salp_fs::{FsMetadata, PathKey, ProjectFs};
 use salp_pipeline::BuildPipeline;
+use salp_protocol::CommitPermit;
 use salp_workspace::{SourceContent, SourceSnapshot, WorkspaceSources};
 
 use crate::build::{BuildHost, OutputCommitPermit};
@@ -149,6 +150,55 @@ impl From<BuildDelta> for salp_protocol::SourceDelta {
     }
 }
 
+/// The editor can read these results while the host decides whether to write.
+#[derive(Debug)]
+pub struct PreparedBuild {
+    stats: BuildStats,
+    permit: CommitPermit,
+}
+
+impl PreparedBuild {
+    /// An edit or a second preparation may have replaced the graph.
+    pub fn editor_outputs(
+        &self,
+        host: &mut ProjectBuildHost,
+        project_global: bool,
+    ) -> Result<salp_source::OutputList, BuildError> {
+        host.inner.record.prepared_for(&self.permit)?;
+        Ok(host.effective_outputs(project_global))
+    }
+
+    pub fn report(&self) -> salp_protocol::BuildStats {
+        (&self.stats).into()
+    }
+
+    pub fn into_permit(self) -> CommitPermit {
+        self.permit
+    }
+}
+
+/// A successful publication. Only these destinations can trigger a reload.
+#[derive(Debug)]
+pub struct CommittedBuild {
+    stats: BuildStats,
+}
+
+impl CommittedBuild {
+    pub fn published(&self) -> &[crate::PublishedDestination] {
+        &self.stats.published
+    }
+
+    pub fn report(&self) -> salp_protocol::BuildStats {
+        (&self.stats).into()
+    }
+}
+
+enum Evaluation {
+    #[cfg(not(target_arch = "wasm32"))]
+    Reused(BuildStats),
+    Prepared(PreparedBuild),
+}
+
 /// Host-facing project session.
 ///
 /// Collects source changes for the next build. The inner [`BuildHost`] stores
@@ -166,10 +216,6 @@ pub struct ProjectBuildHost {
     /// editor sessions serve.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     reuse_unread: bool,
-    /// The plan of a partial build, whose result still has to be merged into
-    /// the previous graph.
-    #[cfg(not(target_arch = "wasm32"))]
-    pending_partial: Option<crate::build::partial::PartialPlan>,
 }
 
 impl ProjectBuildHost {
@@ -191,8 +237,6 @@ impl ProjectBuildHost {
             verified_saved_revision: None,
             warning_free: false,
             outputs: Default::default(),
-            #[cfg(not(target_arch = "wasm32"))]
-            pending_partial: None,
             reuse_unread: true,
         })
     }
@@ -214,8 +258,6 @@ impl ProjectBuildHost {
                 verified_saved_revision: None,
                 warning_free: stats.warnings.is_empty(),
                 outputs: Default::default(),
-                #[cfg(not(target_arch = "wasm32"))]
-                pending_partial: None,
                 reuse_unread: true,
             },
         ))
@@ -598,6 +640,7 @@ impl ProjectBuildHost {
         }
         inner.set_output_session_id(self.output_session_id().to_owned());
         inner.cache = self.inner.cache.reopened(inner.options.mode);
+        inner.record.inherit_disk(self.inner.record.disk_revision());
         let inputs = inner.record.change_inputs();
         inputs.continue_revision(self.revision());
         for (path, source) in overlays {
@@ -607,10 +650,6 @@ impl ProjectBuildHost {
         self.pending_changes.clear();
         self.verified_saved_revision = None;
         self.warning_free = false;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.pending_partial = None;
-        }
         self.inner = inner;
         Ok(())
     }
@@ -630,7 +669,7 @@ impl ProjectBuildHost {
         if self.may_build_partially() {
             return self.publish(pipeline).await;
         }
-        let partial = self.inner.is_warmed() && !self.pending_changes.is_empty();
+        let partial = self.inner.record.has_full_graph() && !self.pending_changes.is_empty();
         let previous_warning_free = self.warning_free;
         self.warning_free = false;
         let stats = if partial {
@@ -654,10 +693,13 @@ impl ProjectBuildHost {
     }
 
     async fn publish(&mut self, pipeline: &dyn BuildPipeline) -> Result<BuildStats, BuildError> {
-        let (stats, permit) = self.prepare_build_checked(pipeline).await?;
-        match permit {
-            Some(permit) => self.commit_build(permit, pipeline).await,
-            None => Ok(stats),
+        match self.prepare_build_checked(pipeline).await? {
+            #[cfg(not(target_arch = "wasm32"))]
+            Evaluation::Reused(stats) => Ok(stats),
+            Evaluation::Prepared(build) => Ok(self
+                .commit_build(build.into_permit(), pipeline)
+                .await?
+                .stats),
         }
     }
 
@@ -675,18 +717,17 @@ impl ProjectBuildHost {
     pub async fn prepare_build(
         &mut self,
         pipeline: &dyn BuildPipeline,
-    ) -> Result<(BuildStats, salp_protocol::CommitPermit), BuildError> {
-        let (mut stats, permit) = self.prepare_build_checked(pipeline).await?;
-        // A caller asking for a permit commits even a reused build, to
-        // re-check ownership without writing anything.
-        let permit = match permit {
-            Some(permit) => permit,
-            None => {
+    ) -> Result<PreparedBuild, BuildError> {
+        self.checking_sources();
+        match self.prepare_build_checked(pipeline).await? {
+            Evaluation::Prepared(build) => Ok(build),
+            // Browser commits recheck ownership even without writes.
+            #[cfg(not(target_arch = "wasm32"))]
+            Evaluation::Reused(mut stats) => {
                 self.inner.ensure_pending_output(&mut stats);
-                self.pending_permit()?
+                self.prepared(stats)
             }
-        };
-        Ok((stats, permit))
+        }
     }
 
     /// [`Self::prepare_build`] as one `no_cache` build that also writes outputs
@@ -695,12 +736,12 @@ impl ProjectBuildHost {
     pub async fn prepare_uncached_build(
         &mut self,
         pipeline: &dyn BuildPipeline,
-    ) -> Result<(BuildStats, salp_protocol::CommitPermit), BuildError> {
+    ) -> Result<PreparedBuild, BuildError> {
         let no_cache = std::mem::replace(&mut self.inner.options.no_cache, true);
         let prepared = self.prepare_build(pipeline).await;
         // A full build hands its options on to the host that replaces this one.
         self.inner.options.no_cache = no_cache;
-        if let (Ok(_), Some(pending)) = (&prepared, &mut self.inner.pending_output) {
+        if let (Ok(_), Some(pending)) = (&prepared, self.inner.record.pending_mut()) {
             pending.rewrite = true;
         }
         prepared
@@ -710,7 +751,7 @@ impl ProjectBuildHost {
     async fn prepare_build_checked(
         &mut self,
         pipeline: &dyn BuildPipeline,
-    ) -> Result<(BuildStats, Option<salp_protocol::CommitPermit>), BuildError> {
+    ) -> Result<Evaluation, BuildError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             use crate::build::stamp::StampCheck;
@@ -719,34 +760,32 @@ impl ProjectBuildHost {
             } else {
                 StampCheck::Full
             };
-            self.drop_pending_partial();
             match check {
                 StampCheck::Reused(stats) => {
-                    self.inner.discard_pending_output();
+                    self.inner.record.discard();
                     self.inner.record.change_inputs();
-                    return Ok((*stats, None));
+                    return Ok(Evaluation::Reused(*stats));
                 }
                 StampCheck::Changed { recorded, changed } => {
                     if let Some(stats) = self.prepare_partial(pipeline, recorded, changed).await? {
                         self.pending_changes.clear();
                         self.warning_free = false;
                         self.verified_saved_revision = None;
-                        let permit = self.pending_permit()?;
-                        return Ok((stats, Some(permit)));
+                        return self.prepared(stats).map(Evaluation::Prepared);
                     }
                 }
                 StampCheck::Full => {}
             }
         }
         let reuse_verified = self.can_reuse_verified_graph(pipeline);
-        let partial =
-            reuse_verified || (self.inner.is_warmed() && !self.pending_changes.is_empty());
+        let partial = reuse_verified
+            || (self.inner.record.has_full_graph() && !self.pending_changes.is_empty());
         let previous_warning_free = self.warning_free;
         self.warning_free = false;
         self.verified_saved_revision = None;
         let stats = if reuse_verified {
             self.inner.prepare_verified_outputs(pipeline).await?
-        } else if self.inner.is_warmed() && !self.pending_changes.is_empty() {
+        } else if self.inner.record.has_full_graph() && !self.pending_changes.is_empty() {
             let changed = self
                 .pending_changes
                 .iter()
@@ -760,14 +799,19 @@ impl ProjectBuildHost {
         };
         self.pending_changes.clear();
         self.warning_free = (!partial || previous_warning_free) && stats.warnings.is_empty();
-        let permit = self.pending_permit()?;
-        Ok((stats, Some(permit)))
+        self.prepared(stats).map(Evaluation::Prepared)
     }
 
-    fn pending_permit(&self) -> Result<salp_protocol::CommitPermit, BuildError> {
-        self.inner.record.permit().cloned().ok_or_else(|| {
+    /// Whether the last preparation can still be committed.
+    pub fn awaits_commit(&self) -> bool {
+        self.inner.record.permit().is_some()
+    }
+
+    fn prepared(&self, stats: BuildStats) -> Result<PreparedBuild, BuildError> {
+        let permit = self.inner.record.permit().cloned().ok_or_else(|| {
             BuildError::Other("Prepare finished without a pending output commit".into())
-        })
+        })?;
+        Ok(PreparedBuild { stats, permit })
     }
 
     /// Drop a prepare's unpublished outputs (their encoded bytes), for a host
@@ -775,18 +819,7 @@ impl ProjectBuildHost {
     /// speculative evaluation. A permit for the dropped prepare no longer
     /// commits.
     pub fn discard_prepared_build(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        self.drop_pending_partial();
-        self.inner.discard_pending_output();
-    }
-
-    /// Forget a partial prepare that won't commit. Its graph holds only what
-    /// it loaded, so the next build starts over.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn drop_pending_partial(&mut self) {
-        if self.pending_partial.take().is_some() {
-            self.inner.mark_cold();
-        }
+        self.inner.record.discard();
     }
 
     /// Authorize then publish a pending prepare. `permit` must match the prepare
@@ -797,33 +830,20 @@ impl ProjectBuildHost {
     /// Remains public for browser/service Publication.
     pub async fn commit_build(
         &mut self,
-        permit: salp_protocol::CommitPermit,
+        permit: CommitPermit,
         pipeline: &dyn BuildPipeline,
-    ) -> Result<BuildStats, BuildError> {
-        let gate = OutputCommitPermit::new(permit, || {
-            pipeline
-                .registry()
-                .check_cancelled()
-                .map_err(BuildError::from)
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        let uncached = self
-            .inner
-            .pending_output
-            .as_ref()
-            .is_some_and(|p| p.rewrite);
-        let mut stats = self.inner.commit_pending_output(&gate).await?;
+    ) -> Result<CommittedBuild, BuildError> {
+        let gate = OutputCommitPermit::for_build(permit, pipeline);
+        let committed = self.inner.commit_pending_output(&gate).await?;
+        let mut stats = committed.stats;
         self.inner.flush_profiled_cache(&mut stats).await;
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(plan) = self.pending_partial.take() {
+        if let Some(plan) = committed.partial {
             crate::build::partial::record_partial(&self.inner, pipeline, &stats, plan).await;
-            // The graph holds only what this build loaded: the next build starts over.
-            self.inner.mark_cold();
-            self.warning_free = false;
-        } else if !uncached {
+        } else if !committed.rewrite && self.inner.record.has_full_graph() {
             crate::build::stamp::record_session(&self.inner, pipeline, &stats).await;
         }
-        Ok(stats)
+        Ok(CommittedBuild { stats })
     }
 
     /// Check the last stamped build and retain the input comparison for a
@@ -863,7 +883,8 @@ impl ProjectBuildHost {
     #[cfg(not(target_arch = "wasm32"))]
     fn may_build_partially(&self) -> bool {
         self.reuse_unread
-            && !self.inner.is_warmed()
+            && !self.inner.record.has_full_graph()
+            && self.inner.record.pending().is_none()
             && self.pending_changes.is_empty()
             && !self.inner.record.inputs().view.has_overlays()
     }
@@ -910,12 +931,14 @@ impl ProjectBuildHost {
             || crate::build::partial::rebundles(&self.inner, &plan)
             || crate::build::partial::outdated(&self.inner, &plan)
         {
-            self.inner.discard_pending_output();
-            self.inner.mark_cold();
+            self.inner.record.discard();
             return Ok(None);
         }
         self.inner.cache.observe_matching(observed);
-        self.pending_partial = Some(plan);
+        let pending = self.inner.record.pending_mut().ok_or_else(|| {
+            BuildError::Other("Prepare finished without a pending output commit".into())
+        })?;
+        pending.partial = Some(plan);
         Ok(Some(stats))
     }
 
@@ -926,10 +949,7 @@ impl ProjectBuildHost {
         &self,
         pipeline: &dyn BuildPipeline,
     ) -> Option<crate::TrustedSources> {
-        if !self.inner.is_warmed()
-            || self.inner.pending_output.is_some()
-            || !self.inner.built.complete
-        {
+        if !self.inner.record.has_full_graph() || self.inner.record.published_files().is_none() {
             return None;
         }
         let files = self.inner.record.inputs().file_states();
@@ -1096,8 +1116,30 @@ impl ProjectBuildHost {
         self.inner.record.inputs().snapshot()
     }
 
-    /// Wire dependency nodes for the retained module graph (unordered).
-    pub fn dependency_nodes(&self) -> Vec<salp_protocol::BuildDependencyNode> {
+    /// Hide the graph while a host checks external inputs. Verification can
+    /// still reuse it if none changed.
+    pub fn checking_sources(&mut self) {
+        self.inner.record.checking_sources();
+    }
+
+    /// Only a published, complete graph describes all the current sources.
+    pub fn dependency_graph(&self) -> salp_protocol::BuildDependencyGraph {
+        let record = &self.inner.record;
+        let current = record.current_graph();
+        let mut nodes = if current {
+            self.dependency_nodes()
+        } else {
+            Vec::new()
+        };
+        nodes.sort_by(|left, right| left.path.cmp(&right.path));
+        salp_protocol::BuildDependencyGraph {
+            built: record.disk_revision().is_some(),
+            current,
+            nodes,
+        }
+    }
+
+    fn dependency_nodes(&self) -> Vec<salp_protocol::BuildDependencyNode> {
         self.inner
             .graph()
             .nodes()
@@ -1109,8 +1151,7 @@ impl ProjectBuildHost {
                 },
                 // Without the files a script looked for and didn't find.
                 imports: node
-                    .imports
-                    .iter()
+                    .imports()
                     .filter(|path| self.inner.graph().contains(path))
                     .map(ToString::to_string)
                     .collect(),
@@ -1556,7 +1597,10 @@ mod startup_tests {
             .write(Utf8Path::new("out/BP/a.json"), b"tampered")
             .await
             .unwrap();
-        let (prepared, permit) = session.prepare_build(&pipeline).await.unwrap();
+        let PreparedBuild {
+            stats: prepared,
+            permit,
+        } = session.prepare_build(&pipeline).await.unwrap();
         assert_eq!(prepared.input_revision, session.revision());
         assert_eq!(permit.revision, session.revision());
         assert_eq!(prepared.files_written, 1);
@@ -1639,7 +1683,11 @@ mod startup_tests {
             }])
             .await
             .unwrap();
-        let (_, stale_permit) = session.prepare_build(&pipeline).await.unwrap();
+        let stale_permit = session
+            .prepare_build(&pipeline)
+            .await
+            .unwrap()
+            .into_permit();
 
         session
             .set_mode(BuildMode::Production, release.clone())
@@ -1695,10 +1743,14 @@ mod startup_tests {
         )
         .await
         .unwrap();
-        let (_, permit) = session.prepare_build(&pipeline).await.unwrap();
-        assert!(session.inner.pending_output.is_some());
+        let permit = session
+            .prepare_build(&pipeline)
+            .await
+            .unwrap()
+            .into_permit();
+        assert!(session.inner.record.pending().is_some());
         session.discard_prepared_build();
-        assert!(session.inner.pending_output.is_none());
+        assert!(session.inner.record.pending().is_none());
         assert!(session.commit_build(permit, &pipeline).await.is_err());
         assert!(!output.exists(Utf8Path::new("out/BP/a.json")).await.unwrap());
 
@@ -2014,8 +2066,8 @@ mod mutation_order_tests {
         session.prepare_build(&pipeline).await.unwrap(); // denied by host
         let a_path = session
             .inner
-            .pending_output
-            .as_ref()
+            .record
+            .pending()
             .unwrap()
             .writes
             .iter()
@@ -2030,7 +2082,11 @@ mod mutation_order_tests {
             }])
             .await
             .unwrap();
-        let (_, permit) = session.prepare_build(&pipeline).await.unwrap();
+        let permit = session
+            .prepare_build(&pipeline)
+            .await
+            .unwrap()
+            .into_permit();
         session.commit_build(permit, &pipeline).await.unwrap();
         let a: serde_json::Value =
             serde_json::from_slice(&output.read(&a_path).await.unwrap()).unwrap();
@@ -2052,7 +2108,11 @@ mod mutation_order_tests {
             }])
             .await
             .unwrap();
-        let (_, permit) = session.prepare_build(&pipeline).await.unwrap();
+        let permit = session
+            .prepare_build(&pipeline)
+            .await
+            .unwrap()
+            .into_permit();
         session.commit_build(permit, &pipeline).await.unwrap();
         let a: serde_json::Value =
             serde_json::from_slice(&output.read(&a_path).await.unwrap()).unwrap();
@@ -2075,7 +2135,11 @@ mod mutation_order_tests {
             .await
             .unwrap();
         session.prepare_build(&pipeline).await.unwrap(); // incremental successor
-        let (_, permit) = session.prepare_build(&pipeline).await.unwrap(); // full successor
+        let permit = session
+            .prepare_build(&pipeline)
+            .await
+            .unwrap()
+            .into_permit(); // full successor
         session.commit_build(permit, &pipeline).await.unwrap();
         assert!(output.read(&a_path).await.is_err());
     }
@@ -2512,6 +2576,62 @@ mod mutation_order_tests {
     }
 
     #[tokio::test]
+    async fn removing_writers_reveals_the_previous_writer_then_the_authored_file() {
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"writers","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["generator","json"]}}}"#,
+        ).unwrap();
+        let source = Arc::new(MemFs::with_files([
+            ("BP/item.json", r#"{"value":0}"#),
+            (
+                "BP/a.gen.js",
+                r#"const c = new Collection(); c.add("BP/item.json", {value:1}); export default c;"#,
+            ),
+            (
+                "BP/b.gen.js",
+                r#"const c = new Collection(); c.add("BP/item.json", {value:2}); export default c;"#,
+            ),
+        ]));
+        let output = Arc::new(MemFs::new());
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut session) = ProjectBuildHost::start(
+            source.clone(),
+            output.clone(),
+            &config,
+            BuildOptions {
+                targets: salp_project_config::TargetPlan::folder("out"),
+                ..Default::default()
+            },
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        let target = Utf8Path::new("out/BP/item.json");
+        for (writer, before, after) in [("BP/b.gen.js", 2, 1), ("BP/a.gen.js", 1, 0)] {
+            let previous = output.read(target).await.unwrap();
+            assert!(previous.contains(&(b'0' + before)));
+            source.remove_file(writer.into()).await.unwrap();
+            session
+                .apply_changes(&[BuildChange::Upsert(writer.into())])
+                .await
+                .unwrap();
+            let permit = session
+                .prepare_build(&pipeline)
+                .await
+                .unwrap()
+                .into_permit();
+            assert_eq!(output.read(target).await.unwrap(), previous);
+            assert!(session.built_files().is_none());
+            session.commit_build(permit, &pipeline).await.unwrap();
+            let published = output.read(target).await.unwrap();
+            assert!(published.contains(&(b'0' + after)));
+            assert_eq!(
+                session.built_files().unwrap()["BP/item.json"].bytes(),
+                published
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_permit_names_one_prepare_even_without_an_edit() {
         let pipeline = salp_std::BuiltinPipeline::new();
         let mut session = ProjectBuildHost::open(
@@ -2522,8 +2642,15 @@ mod mutation_order_tests {
         )
         .await
         .unwrap();
-        let (_, first) = session.prepare_build(&pipeline).await.unwrap();
-        let (_, second) = session.prepare_build(&pipeline).await.unwrap();
+        let first = session.prepare_build(&pipeline).await.unwrap();
+        let second = session.prepare_build(&pipeline).await.unwrap();
+        assert!(matches!(
+            first.editor_outputs(&mut session, false),
+            Err(BuildError::StaleRevision { .. })
+        ));
+        second.editor_outputs(&mut session, false).unwrap();
+        let first = first.into_permit();
+        let second = second.into_permit();
         assert_eq!(first.revision, second.revision);
         assert_ne!(first, second);
         assert!(matches!(
@@ -2545,7 +2672,11 @@ mod mutation_order_tests {
         )
         .await
         .unwrap();
-        let (_, old) = session.prepare_build(&pipeline).await.unwrap();
+        let old = session
+            .prepare_build(&pipeline)
+            .await
+            .unwrap()
+            .into_permit();
         session
             .apply_changes(&[BuildChange::EditorOverlay {
                 path: "BP/a.json".into(),
@@ -2556,7 +2687,11 @@ mod mutation_order_tests {
         let error = session.commit_build(old, &pipeline).await.unwrap_err();
         assert!(matches!(error, BuildError::StaleRevision { .. }), "{error}");
 
-        let (_, new) = session.prepare_build(&pipeline).await.unwrap();
+        let new = session
+            .prepare_build(&pipeline)
+            .await
+            .unwrap()
+            .into_permit();
         session.commit_build(new, &pipeline).await.unwrap();
         let built = session.built_files().unwrap();
         assert!(built["BP/a.json"].bytes().contains(&b'2'));

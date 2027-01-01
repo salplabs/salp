@@ -30,12 +30,14 @@ use crate::json_document::{
     json_symbols_with_index,
 };
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Document {
     pub(crate) uri: String,
     pub(crate) language_id: String,
     pub(crate) language: Language,
     pub(crate) version: i32,
+    /// Versions are local to a URI. Aliases need a common edit order.
+    pub(crate) edited: u64,
     pub(crate) text: salp_revision::Revision,
     /// Immediate position/classification state. On the deferred stdio path this
     /// stays lightweight until analysis finishes.
@@ -112,23 +114,6 @@ impl DocumentInput {
     }
 }
 
-impl Clone for Document {
-    fn clone(&self) -> Self {
-        Self {
-            uri: self.uri.clone(),
-            language_id: self.language_id.clone(),
-            language: self.language,
-            version: self.version,
-            text: self.text.clone(),
-            snapshot: self.snapshot.clone(),
-            analysis: Arc::clone(&self.analysis),
-            input: self.input,
-            path_definition: self.path_definition,
-            lineage: Arc::clone(&self.lineage),
-        }
-    }
-}
-
 /// Each installation has its own snapshot feature storage, even if a reopened document
 /// reuses both the client version and the same immutable text. A weak handle
 /// identifies that installation without keeping an obsolete parse alive.
@@ -159,6 +144,7 @@ impl Document {
             language_id,
             language: snapshot.language(),
             version,
+            edited: 0,
             text: snapshot.source.clone(),
             snapshot,
             analysis: Arc::new(OnceLock::new()),
@@ -915,7 +901,7 @@ pub enum Language {
 
 impl Language {
     pub fn detect(uri: &str, language_id: &str) -> Self {
-        let path = uri.split('?').next().unwrap_or(uri);
+        let path = document_uri_path(uri);
         let is = |id: &str, extensions: &[&str]| {
             language_id.eq_ignore_ascii_case(id)
                 || extensions.iter().any(|extension| path.ends_with(extension))
@@ -1935,13 +1921,22 @@ fn complete_snapshot(
 
 /// Decode a native file URI without consulting the filesystem.
 pub fn file_uri_path(uri: &str) -> Option<std::path::PathBuf> {
-    uri.starts_with("file://")
+    uri.starts_with("file:/")
         .then(|| std::path::PathBuf::from(uri_path_string(uri)))
 }
 
 /// Encode a native absolute path as a file URI shared by native LSP hosts.
 pub fn file_uri(path: &Path) -> String {
-    let value = salp_fs::normalize_slashes(&path.to_string_lossy());
+    let raw = path.to_string_lossy();
+    // Editors can supply Windows paths on any host. In a Unix absolute path
+    // a backslash belongs to a filename.
+    let drive = raw.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && matches!(raw.as_bytes().get(1..3), Some(b":\\" | b":/"));
+    let value = if cfg!(windows) || drive || raw.starts_with(r"\\") {
+        salp_fs::normalize_slashes(&raw)
+    } else {
+        raw.into_owned()
+    };
     // What `canonicalize` returns on Windows: `\\?\C:\a` and `\\?\UNC\server\a`.
     let value = match value.strip_prefix("//?/") {
         Some(path) => match path.strip_prefix("UNC/") {
@@ -1971,8 +1966,29 @@ pub fn file_uri(path: &Path) -> String {
     }
 }
 
+/// Split before decoding so escaped delimiters remain part of the name.
+/// Language detection also receives plain paths, where a hash is literal.
+pub(crate) fn file_uri_without_suffix(uri: &str) -> &str {
+    if uri.starts_with("file:") {
+        uri.split_once(['?', '#']).map_or(uri, |(path, _)| path)
+    } else {
+        uri
+    }
+}
+
+pub(crate) fn document_uri_path(uri: &str) -> &str {
+    if uri.starts_with("file:") {
+        file_uri_without_suffix(uri)
+    } else {
+        uri.split_once('?').map_or(uri, |(path, _)| path)
+    }
+}
+
 /// Whether the first component names a UNC server, and the encoded path.
-pub(crate) fn file_uri_components(path: &str) -> (bool, &str) {
+pub(crate) fn file_uri_components(uri: &str) -> (bool, &str) {
+    let Some(path) = uri.strip_prefix("file://") else {
+        return (false, uri.strip_prefix("file:").unwrap_or(uri));
+    };
     let raw = path.split('/').next().unwrap_or_default();
     let decoded;
     let authority = if raw.contains('%') {
@@ -1994,10 +2010,10 @@ pub(crate) fn file_uri_components(path: &str) -> (bool, &str) {
 }
 
 pub(crate) fn uri_path_string(uri: &str) -> String {
-    let path = uri.split('?').next().unwrap_or_default();
-    let Some(path) = path.strip_prefix("file://") else {
+    let path = document_uri_path(uri);
+    if !path.starts_with("file:/") {
         return percent_decode(path);
-    };
+    }
     let (unc, path) = file_uri_components(path);
     let decoded = if unc {
         percent_decode(&format!("//{path}"))
@@ -2277,6 +2293,23 @@ mod document_cache_tests {
             clone.json_document().unwrap(),
             snapshot.json_document().unwrap()
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_file_uri_preserves_literal_backslashes() {
+        let path = Path::new(r"/tmp/a\b.json");
+        assert_eq!(file_uri(path), "file:///tmp/a%5Cb.json");
+        assert_eq!(file_uri_path(&file_uri(path)).as_deref(), Some(path));
+    }
+
+    #[test]
+    fn native_file_uri_accepts_an_absolute_path_without_authority() {
+        assert_eq!(
+            file_uri_path("file:/tmp/a%20b#part"),
+            file_uri_path("file:///tmp/a%20b")
+        );
+        assert_eq!(file_uri_path("file:relative"), None);
     }
 
     #[test]

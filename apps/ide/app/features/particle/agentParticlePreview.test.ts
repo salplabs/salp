@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vite-plus/test'
 import { ParticleRuntime } from '@salplabs/particle-renderer'
 import { previewAgentParticle } from './agentParticlePreview'
-import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
+import { renderAgentFrames } from '~/workbench/preview/agentPreviewRenderer'
 
-vi.mock('~/shared/preview/agentPreviewRenderer', () => ({ renderAgentFrames: vi.fn() }))
+vi.mock('~/workbench/preview/agentPreviewRenderer', () => ({ renderAgentFrames: vi.fn() }))
 const value = {
   particle_effect: {
     description: { identifier: 'demo:preview' },

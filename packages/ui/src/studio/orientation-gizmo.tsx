@@ -4,7 +4,7 @@ import { ToolbarButton } from '../toolbar'
 import { orientationBubbles, type CameraView } from './orientation-model'
 import { classes } from '../classes'
 
-export type OrientationGizmoProps = {
+type OrientationGizmoProps = {
   quaternion: readonly [number, number, number, number]
   projection: 'perspective' | 'orthographic'
   mirrorX?: boolean

@@ -1,28 +1,29 @@
+import { editorCatalog } from '../../../test/editors'
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { createMemo, setContext } from '@solidjs/signals'
 
 import { mountOwner } from '../../../test/owner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
-import { animationEditorDataPath } from '~/utils/studioFiles'
+import { animationEditorDataPath } from './studioFiles'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { createModelEditTab, createModelPreviewTab } from '~/features/model/modelContracts'
 import type { ModelResource } from '~/features/model/modelEditorResource'
-import { buildFeatureGroups } from '~/shared/featureGroups'
+import { buildFeatureGroups } from '~/workbench/tabs/featureGroups'
 import {
   FeatureTabProjectKey,
   useFeatureTabProject,
   type FeatureTabOpenScope
-} from './featureTabProject'
-import { TabGroupsKey } from './tabGroups'
+} from '~/workbench/tabs/featureTabProject'
+import { TabGroupsKey } from '~/workbench/tabs/tabGroups'
 import { TabHost } from './tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from './useIdeWorkspace'
-import { useFeatureTabNavigation } from './useFeatureTabNavigation'
+import { useIdeWorkspace } from '../../../test/workspace'
+import { useFeatureTabNavigation } from '~/workbench/tabs/useFeatureTabNavigation'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   bedrockFileType: (path: string) => (path.includes('/models/') ? 'geometry' : 'clientEntity'),
   resolveBedrockFileType: async (path: string) =>
     path.includes('/models/') ? 'geometry' : 'clientEntity'
@@ -57,8 +58,7 @@ async function fixture() {
     readExternalText: async () => '{}',
     saveText: savesText(vi.fn(async () => {}))
   }
-  const host = new TabHost({
-    registry: createEditorDefinitionRegistry(),
+  const host = new TabHost(createEditorDefinitionRegistry(), {
     resources: new EditorResourceRegistry(editorServices(services))
   })
   const workspace = useIdeWorkspace([], { tabHost: host })
@@ -152,6 +152,7 @@ async function fixture() {
       createMemo(() => workspace.tabGroups)
     )
     navigation = useFeatureTabNavigation({
+      descriptions: editorCatalog().tabs,
       tabs: () => workspace.tabs(),
       tabsNow: () => workspace.groupStore.listTabs(),
       groupId: () => paneId,
@@ -218,7 +219,7 @@ describe('composite studio group navigation', () => {
           path: ownerPath,
           animationPath: otherAnimation,
           initialTool: 'animate',
-          featureSlot: expect.objectContaining({ memberPath: otherAnimation })
+          groupMemberPath: otherAnimation
         })
       ])
     )

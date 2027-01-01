@@ -6,12 +6,13 @@ import {
   createDocumentResource,
   createPreviewResource
 } from '~/workbench/resources/editorResources'
-import { featureStateRuntime } from '../studio/runtime/featureStateRuntime.fixture'
+import { featureStateRuntime } from '~/workbench/studio/runtime/featureStateRuntime.fixture'
 import { particleActionAdapter } from './particleActionAdapter'
 import { particleMaterialOptions, PARTICLE_TEMPLATES } from './particleStudioData'
 import * as spriteTexture from './particleSpriteTexture'
-import { createCurveGraph } from '../shared/curveGraph/createCurveGraph'
+import { createCurveGraph } from '~/features/shared/createCurveGraph'
 import { createParticleCurveController } from './runtime/createParticleCurveController'
+import { createParticleDocument } from './runtime/particleDocument'
 import { createParticleStudio } from './runtime/createParticleStudio'
 
 const SOURCE = JSON.stringify({
@@ -33,7 +34,7 @@ const SOURCE = JSON.stringify({
 const SPEED = '/particle_effect/components/minecraft:particle_initial_speed'
 const TIMELINE = '/particle_effect/components/minecraft:emitter_lifetime_events/timeline'
 
-type Context = import('~/shared/preview/previewContext').ParticlePreviewContext
+type Context = import('~/workbench/preview/previewContext').ParticlePreviewContext
 
 async function mountStudio(
   viewState: Record<string, unknown> = {},
@@ -72,6 +73,45 @@ async function mountStudio(
 }
 
 describe('Particle Studio runtime', () => {
+  it('keeps the root simulation when switching recipes and edits only the chosen file', async () => {
+    const root = createDocumentResource({ identity: 'root', initialSource: SOURCE })
+    const child = createDocumentResource({
+      identity: 'child',
+      initialSource: SOURCE.replace('test:smoke', 'test:spark')
+    })
+    root.readJson()
+    child.readJson()
+    await Promise.all([root.flush(), child.flush()])
+    const [linked, setLinked] = createSignal(false)
+    let document!: ReturnType<typeof createParticleDocument>
+    const wrapper = mountOwner(() => {
+      document = createParticleDocument({
+        path: () => 'smoke.json',
+        resource: () => root,
+        linked: () => (linked() ? { path: 'spark.json', resource: child } : null),
+        readonly: () => false,
+        onCommitted() {}
+      })
+    })
+    const config = document.root.config()
+    expect(config).toBeTruthy()
+    expect(document.config()).toBe(config)
+    setLinked(true)
+    await flushPromises()
+    expect(document.effect()?.identifier).toBe('test:spark')
+    await document.write(SPEED, 3)
+    expect(child.history.canUndo).toBe(true)
+    expect(root.source.value).toBe(SOURCE)
+    expect(document.root.config()).toBe(config)
+    setLinked(false)
+    await flushPromises()
+    expect(document.config()).toBe(config)
+    expect(document.canUndo()).toBe(false)
+    wrapper.unmount()
+    root.dispose()
+    child.dispose()
+  })
+
   it('reads the effect as a recipe with summaries, Motion and Look open', async () => {
     const { studio, wrapper } = await mountStudio()
     const effect = studio.document.effect()!
@@ -154,7 +194,7 @@ describe('Particle Studio runtime', () => {
     expect(text()).toBe(before)
     expect(studio.document.errors[SPEED]).toBeTruthy()
     // The problem points at the section that owns the field, not a banner.
-    expect(studio.problems()).toContainEqual(
+    expect(studio.problems.all()).toContainEqual(
       expect.objectContaining({ id: `field:${SPEED}`, section: 'motion' })
     )
     expect(studio.document.editError()).toBeNull()
@@ -201,6 +241,85 @@ describe('Particle Studio runtime', () => {
     expect(studio.isShown(root)).toBe(true)
     wrapper.unmount()
   })
+
+  it('ignores a linked recipe error after the root was selected again', async () => {
+    const spark = 'RP/particles/spark.json'
+    const source = JSON.parse(SOURCE)
+    source.particle_effect.events = { pop: { particle_effect: { effect: 'demo:spark' } } }
+    const { studio, wrapper, document } = await mountStudio(
+      {},
+      {
+        readText: async () => SOURCE,
+        parseJsonc: async (text: string) => JSON.parse(text),
+        entities: { requestLightningFind: async () => [spark] }
+      } as never,
+      JSON.stringify(source)
+    )
+    const child = createDocumentResource({ identity: 'spark', initialSource: '' })
+    await child.flush()
+    child.setEditError('Child could not be read')
+    const waiting = Promise.withResolvers<void>()
+    vi.spyOn(child, 'flushEdits').mockReturnValueOnce(waiting.promise)
+    studio.props.links = { open: () => child, opened: () => [], flush: async () => {} }
+    await vi.waitFor(() => expect(studio.parts.list().map(part => part.path)).toContain(spark))
+    const selection = studio.selectPart(spark)
+    await studio.selectPart(studio.props.path)
+    waiting.resolve()
+    await selection
+    expect(document.snapshot().editError).toBeNull()
+    wrapper.unmount()
+    child.dispose()
+  })
+
+  it.each(['copy', 'sprite', 'texture'] as const)(
+    'keeps a late %s lookup out of another recipe',
+    async operation => {
+      const spark = 'RP/particles/spark.json'
+      const source = JSON.parse(SOURCE)
+      source.particle_effect.events = { pop: { particle_effect: { effect: 'demo:spark' } } }
+      const waiting = Promise.withResolvers<void>()
+      const context = {
+        readText: async (path: string) => {
+          if (path === 'copy.json') await waiting.promise
+          return SOURCE.replace('test:smoke', 'test:copy')
+        },
+        readBytes: async () => {
+          await waiting.promise
+          return new Uint8Array()
+        },
+        parseJsonc: async (text: string) => JSON.parse(text),
+        requestLightningCacheData: vi.fn(async () => ({ texturePath: ['spark.png'] })),
+        entities: { requestLightningFind: async () => [spark] }
+      }
+      const { studio, wrapper } = await mountStudio({}, context as never, JSON.stringify(source))
+      const child = createDocumentResource({ identity: 'spark', initialSource: SOURCE })
+      child.readJson()
+      await child.flush()
+      studio.props.links = { open: () => child, opened: () => [], flush: async () => {} }
+      await vi.waitFor(() => expect(studio.parts.list().map(part => part.path)).toContain(spark))
+      if (operation === 'texture')
+        context.requestLightningCacheData.mockImplementationOnce(async () => {
+          await waiting.promise
+          return { texturePath: ['root.png'] }
+        })
+      const pending =
+        operation === 'copy'
+          ? studio.assets.copyEffect('copy.json')
+          : operation === 'sprite'
+            ? studio.assets.applySprite(PARTICLE_TEMPLATES[0]!.sprite)
+            : studio.assets.refreshTexturePath()
+      await studio.selectPart(spark)
+      expect(studio.part()).toBe(spark)
+      waiting.resolve()
+      const result = await pending
+      await flushPromises()
+      expect(studio.transport.texturePath()).toBe('spark.png')
+      expect(child.source.value).toBe(SOURCE)
+      if (operation !== 'texture') expect(result).toBe(false)
+      wrapper.unmount()
+      child.dispose()
+    }
+  )
 
   it('switches the shape as one edit', async () => {
     const { studio, wrapper, json, document } = await mountStudio()
@@ -524,8 +643,8 @@ describe('Particle Studio runtime', () => {
   it('lists triggered but undefined events as problems in their section', async () => {
     const { studio, wrapper } = await mountStudio()
     await studio.document.write(TIMELINE, { 0.5: 'ghost' })
-    expect(studio.problemsAt('events')).toHaveLength(1)
-    expect(studio.problemCount()).toBe(1)
+    expect(studio.problems.section('events')).toHaveLength(1)
+    expect(studio.problems.count()).toBe(1)
     wrapper.unmount()
   })
 
@@ -750,6 +869,20 @@ describe('Particle Studio runtime', () => {
     await studio.document.undo()
     expect(text()).toBe(before)
     wrapper.unmount()
+  })
+
+  it('keeps recipe sections and the paused clock when returning to the tab', async () => {
+    const saved = { playing: false, time: 1.25 }
+    const first = await mountStudio(saved)
+    first.studio.setSectionOpen('shape', true)
+    first.studio.setSectionOpen('motion', false)
+    await flushPromises()
+    first.wrapper.unmount()
+    const second = await mountStudio(saved)
+    expect(second.studio.openSections.shape).toBe(true)
+    expect(second.studio.openSections.motion).toBe(false)
+    expect(second.restore).toHaveBeenCalledWith(1.25, false)
+    second.wrapper.unmount()
   })
 
   it('plays a freshly opened particle and restores no stale playback', async () => {

@@ -34,7 +34,7 @@ export type TileStream = {
   layers: number
   size: number
 }
-export type TilePass = { draw(input: TileStream): void; dispose(): void }
+type TilePass = { draw(input: TileStream): void; dispose(): void }
 
 const vertex = `layout(location=0) in vec3 point;
 layout(location=1) in vec2 uv;

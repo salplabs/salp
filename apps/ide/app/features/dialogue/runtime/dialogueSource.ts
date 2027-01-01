@@ -1,6 +1,6 @@
 import { ARRAY, NONE, OBJECT, TapeReader, type Span, type Tape } from '@salplabs/json-source/tape'
 import type { EditorDocument, Update } from '@salplabs/pegea/document'
-import { collectPreviewTranslationKeys } from '~/shared/preview/previewTranslationModel'
+import { collectPreviewTranslationKeys } from '~/workbench/preview/previewTranslationModel'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import {
   displayDialogueText,
@@ -185,7 +185,7 @@ export class DialogueSource {
     for (const key of item.keys) this.keys.set(key, (this.keys.get(key) ?? 0) + 1)
   }
   private checkTargets(item: SceneItem) {
-    validateTargets(item.scene, item.index, this.tags, item.issues, item.links)
+    validateTargets(item.links, item.index, this.tags, item.issues)
     if (item.issues.length) {
       this.problems.add(item)
       this.issueRevision++

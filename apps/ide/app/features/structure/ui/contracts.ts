@@ -1,14 +1,13 @@
-import type { EditorPanelMemory } from '../../../workbench/panels/editorPanelLayoutCache'
-import type { EditorPaneHandle } from '../../../workbench/editor/editorRegistry'
-import type { EditorPanelLayoutModel } from '../../../workbench/panels/createEditorPanelLayout'
-import type { StructurePreviewContext } from '../structureResource'
+import type { VoxelPreviewContext } from '~/features/voxel-studio/studioContracts'
+import type { EditorPanelMemory } from '~/workbench/editorPanels/editorPanelLayoutCache'
+import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import type { EditorPanelLayoutModel } from '~/workbench/editorPanels/createEditorPanelLayout'
 import type {
   CreateSpatialSource,
   SpatialResource
-} from '../../voxel-studio/adapters/spatialSource'
-import type { LinkedFiles } from '../../../workbench/editor/linkedFiles'
-import type { WorldPreviewContext } from '../../world/worldPreviewContext'
-import type { VoxelClipboardStore } from '../../../shared/voxelClipboardModel'
+} from '~/features/voxel-studio/adapters/spatialSource'
+import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
+import type { VoxelClipboardStore } from '~/workbench/editor/voxelClipboardModel'
 
 export type SpatialProps = {
   kind: 'world' | 'structure'
@@ -16,7 +15,7 @@ export type SpatialProps = {
   mode?: 'preview' | 'edit'
   readonly?: boolean
   viewState: Record<string, unknown>
-  context: StructurePreviewContext | WorldPreviewContext | null
+  context: VoxelPreviewContext | null
   resource?: SpatialResource
   /** The files a jigsaw editor changes, saved and reverted with its tab. */
   files?: LinkedFiles | null

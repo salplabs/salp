@@ -197,7 +197,7 @@ it('keeps scratch storage proportional to typical mark and token counts', () => 
     expect(view.rows.all.length).toBeGreaterThan(10)
     const bytes = view.rows.all.reduce((sum, row) => sum + row.painted.data.byteLength, 0)
     expect(bytes / view.rows.all.length).toBeLessThanOrEqual(192)
-    expect(view['marks'].from.byteLength).toBeLessThanOrEqual(64)
+    expect(view['decorations'].marks.from.byteLength).toBeLessThanOrEqual(64)
   } finally {
     view.dispose()
     model.dispose()

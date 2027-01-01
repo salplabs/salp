@@ -1,6 +1,6 @@
 import { createMemo } from '@solidjs/signals'
-import type { ActionKeybind, IdeAction } from '~/utils/actions'
-import type { LatePart } from '~/runtime/latePart'
+import type { ActionKeybind, IdeAction } from '~/shell/actions/actions'
+import type { LatePart } from '~/shared/latePart'
 import type { AgentController } from './agentController'
 
 const HOUR = 3_600_000

@@ -1,7 +1,7 @@
 import type { PackedColor } from '../sprite/packedColor'
 
 /** Largest channel difference between two packed colors, alpha included. */
-function colorDistance(a: PackedColor, b: PackedColor): number {
+export function colorDistance(a: PackedColor, b: PackedColor): number {
   let max = 0
   for (let shift = 0; shift < 32; shift += 8) {
     const delta = Math.abs(((a >>> shift) & 0xff) - ((b >>> shift) & 0xff))
@@ -30,6 +30,19 @@ export function matchColorRegion(
   const matches = (px: number, py: number) =>
     (!selection || selection[py * width + px] === 1) &&
     colorDistance(read(px, py), target) <= tolerance
+  return scanRegion(width, height, x, y, contiguous, matches)
+}
+
+/** Optional coverage stores each row's first and last matched indices plus one. */
+export function scanRegion(
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  contiguous: boolean,
+  matches: (x: number, y: number) => boolean,
+  coverage?: Uint32Array
+): Uint8Array {
   const mask = new Uint8Array(width * height)
   if (!contiguous) {
     for (let py = 0; py < height; py++)
@@ -47,7 +60,14 @@ export function matchColorRegion(
     let right = sx
     while (right < width - 1 && !mask[sy * width + right + 1] && matches(right + 1, sy)) right++
     mask.fill(1, sy * width + left, sy * width + right + 1)
-    for (const ny of [sy - 1, sy + 1]) {
+    if (coverage) {
+      const row = sy * 2
+      const start = sy * width + left + 1
+      const end = sy * width + right + 1
+      if (!coverage[row] || start < coverage[row]!) coverage[row] = start
+      if (end > coverage[row + 1]!) coverage[row + 1] = end
+    }
+    for (let ny = sy - 1; ny <= sy + 1; ny += 2) {
       if (ny < 0 || ny >= height) continue
       let inRun = false
       for (let px = left; px <= right; px++) {

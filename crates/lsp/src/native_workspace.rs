@@ -10,7 +10,7 @@ use futures_util::{
 };
 use salp_analysis::{
     capture, file_uri, file_uri_path, relative_path_from_workspace_uri, CapturePolicy,
-    WorkspacePathKind,
+    WorkspaceInput,
 };
 use salp_fs::{FsError, NativeFs, ProjectFs};
 use salp_project_config::ProjectConfig;
@@ -24,7 +24,7 @@ const MAX_WATCHED_FILE_REQUESTS: usize = 16;
 
 /// Stdio host that captures filesystem inputs before the pure dispatcher.
 #[derive(Default)]
-pub struct NativeWorkspace {
+pub(crate) struct NativeWorkspace {
     sources: Arc<WorkspaceSources>,
     /// The folder the editor opened, until its project is loaded.
     folder: Option<PathBuf>,
@@ -44,7 +44,7 @@ pub struct NativeWorkspace {
 impl NativeWorkspace {
     /// Capture native inputs before a notification reaches the pure dispatcher.
     /// `emit` sends server notifications, such as compile progress, at once.
-    pub async fn prepare(
+    pub(crate) async fn prepare(
         &mut self,
         server: &mut Dispatcher,
         message: &Value,
@@ -218,13 +218,10 @@ impl NativeWorkspace {
                         continue;
                     }
                     let path = Utf8PathBuf::from(path);
-                    let kind = match salp_workspace::classify_workspace_path_in(&path, extensions) {
-                        WorkspacePathKind::Skip if self.loaders.reads(&path) => {
-                            WorkspacePathKind::Text
-                        }
-                        WorkspacePathKind::Skip => continue,
-                        kind => kind,
-                    };
+                    let kind = WorkspaceInput::in_project(&path, extensions, &self.loaders);
+                    if kind == WorkspaceInput::Skip {
+                        continue;
+                    }
                     planned.push((path, change, kind));
                 }
                 let loaded = load_watched_file_batch(
@@ -237,9 +234,9 @@ impl NativeWorkspace {
                 )
                 .await;
                 let mut changes = salp_analysis::WorkspaceChanges::default();
-                for (path, source) in loaded {
+                for (path, kind, source) in loaded {
                     self.sources.set_saved(path.clone(), source.clone());
-                    if salp_analysis::indexes_binary_contents(path.as_str()) {
+                    if kind == WorkspaceInput::Bytes {
                         server.write_workspace_binary(
                             &mut changes,
                             path.as_str(),
@@ -406,6 +403,9 @@ async fn load_languages(
     }
 }
 
+/// The read plan also determines how a host applies a deletion.
+pub type WatchedFile = (Utf8PathBuf, WorkspaceInput, Option<SourceContent>);
+
 /// Load watched-file contents after exclusion checks.
 ///
 /// `parallel` overlaps independent awaits (production). The sequential path is
@@ -417,9 +417,9 @@ pub fn load_watched_file_batch<'a>(
     fs: &'a dyn ProjectFs,
     config_path: &'a Utf8Path,
     excluded: &'a SourceExclusions,
-    planned: Vec<(Utf8PathBuf, Option<u64>, WorkspacePathKind)>,
+    planned: Vec<(Utf8PathBuf, Option<u64>, WorkspaceInput)>,
     parallel: bool,
-) -> BoxFuture<'a, Vec<(Utf8PathBuf, Option<SourceContent>)>> {
+) -> BoxFuture<'a, Vec<WatchedFile>> {
     load_batch(sources, fs, config_path, excluded, planned, parallel).boxed()
 }
 
@@ -428,9 +428,9 @@ async fn load_batch(
     fs: &dyn ProjectFs,
     config_path: &Utf8Path,
     excluded: &SourceExclusions,
-    planned: Vec<(Utf8PathBuf, Option<u64>, WorkspacePathKind)>,
+    planned: Vec<(Utf8PathBuf, Option<u64>, WorkspaceInput)>,
     parallel: bool,
-) -> Vec<(Utf8PathBuf, Option<SourceContent>)> {
+) -> Vec<WatchedFile> {
     let loads = if parallel {
         stream::iter(planned)
             .map(|entry| async move {
@@ -471,7 +471,7 @@ async fn load_batch(
             // and its project declarations until a later change succeeds.
             Err(_) => return None,
         };
-        Some((path, source))
+        Some((path, kind, source))
     };
     if parallel {
         stream::iter(loads)
@@ -496,53 +496,46 @@ async fn read_watched_source(
     fs: &dyn ProjectFs,
     path: &Utf8Path,
     change_type: Option<u64>,
-    kind: WorkspacePathKind,
+    kind: WorkspaceInput,
 ) -> Result<Option<SourceContent>, FsError> {
     if change_type == Some(3) {
         return Ok(None);
     }
     Ok(match kind {
-        WorkspacePathKind::Text => match sources.read_shared(fs, path).await? {
+        WorkspaceInput::Text => match sources.read_shared(fs, path).await? {
             text @ SourceContent::Text(_) => Some(text),
             // A project loader may read types the built-in capture doesn't know.
-            _ if salp_workspace::classify_workspace_path(path) == WorkspacePathKind::Skip => {
+            _ if WorkspaceInput::builtin(path) == WorkspaceInput::Skip => {
                 Some(SourceContent::from(""))
             }
             _ => None,
         },
-        WorkspacePathKind::Asset if salp_analysis::indexes_binary_contents(path.as_str()) => {
-            Some(sources.read_shared(fs, path).await?)
-        }
-        WorkspacePathKind::Asset => fs.exists(path).await?.then(|| SourceContent::from("")),
-        WorkspacePathKind::Skip => None,
+        WorkspaceInput::Bytes => Some(sources.read_shared(fs, path).await?),
+        WorkspaceInput::Path => fs.exists(path).await?.then(|| SourceContent::from("")),
+        WorkspaceInput::Skip => None,
     })
 }
 
 impl NativeWorkspace {
-    /// Pass `message` to the dispatcher. If it is a save, also store the text
-    /// of the document as its saved source.
-    pub(crate) fn dispatch<T>(
-        &mut self,
-        server: &mut Dispatcher,
-        message: Value,
-        send: impl FnOnce(&mut Dispatcher, Value) -> Vec<T>,
-    ) -> Vec<T> {
-        let saved = (message["method"] == "textDocument/didSave")
-            .then(|| message["params"]["textDocument"]["uri"].as_str())
-            .flatten()
-            .map(|uri| crate::dispatcher::escape_non_ascii_uri(uri).into_owned());
-        let responses = send(server, message);
-        if let (Some(root), Some(uri)) = (&self.root_uri, saved) {
-            if let Some((path, document)) = relative_path_from_workspace_uri(root, &uri)
-                .zip(server.analysis().document_revision(&uri))
-            {
-                let source = SourceContent::Text(document.clone());
-                self.sources.set_saved(path.into(), Some(source));
+    pub(crate) fn observe(&self, server: &Dispatcher, event: Option<crate::DocumentEvent>) {
+        if let (Some(root), Some(crate::DocumentEvent::Saved { uri, path, text })) =
+            (&self.root_uri, event)
+        {
+            if let Some(path) = path.or_else(|| {
+                server
+                    .analysis()
+                    .workspace_relative_path(root, uri.as_str())
+            }) {
+                self.sources
+                    .set_saved(path.into(), Some(SourceContent::Text(text)));
             }
         }
-        responses
     }
 }
+
+#[cfg(test)]
+#[path = "../../analysis/tests/support/pack.rs"]
+mod pack;
 
 #[cfg(test)]
 mod tests {
@@ -600,7 +593,12 @@ mod tests {
         message: Value,
     ) -> Vec<Value> {
         host.prepare(server, &message, &mut |_| {}).await;
-        host.dispatch(server, message, Dispatcher::handle)
+        let (responses, event) = server.dispatch_with(message, crate::outbound::Encoding::Value);
+        host.observe(server, event);
+        responses
+            .into_iter()
+            .map(crate::Outbound::into_value)
+            .collect()
     }
     fn source(host: &NativeWorkspace, path: &str) -> Option<String> {
         host.sources
@@ -783,6 +781,53 @@ mod tests {
             assert!(server.workspace_root_uri().is_none());
             assert!(host.filesystem.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn watched_sources_match_a_cold_capture() {
+        let fixture = Fixture::new();
+        let mut files = pack::project().into_iter();
+        let (config_path, config) = files.next().unwrap();
+        let config = std::str::from_utf8(&config).unwrap();
+        fixture.write(config_path, config);
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        host.load(&mut server, &fixture.0, &mut |_| {}).await;
+        let mut changes = Vec::new();
+        for (path, bytes) in files {
+            let file = fixture.0.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, bytes).unwrap();
+            changes.push(json!({"uri":fixture.uri(path),"type":1}));
+        }
+        handle(
+            &mut host,
+            &mut server,
+            json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":changes}}),
+        )
+        .await;
+        let root = host.root_uri.as_ref().unwrap();
+        let watched = salp_analysis::WorkspaceSnapshot::from_source_snapshot(
+            root,
+            config,
+            &host.sources.snapshot(None),
+        );
+        let cold = capture(
+            &Default::default(),
+            host.filesystem.as_ref().unwrap(),
+            root,
+            CapturePolicy::packs(config_path.into(), false),
+            &|_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(watched.files, cold.files);
+        let group = server.analysis().pack_feature_group(pack::TOWN).unwrap();
+        assert!(group.members.iter().any(|member| member.path == pack::ROAD));
+        assert!(server
+            .analysis()
+            .saved_project_source("BP/ignored.zip")
+            .is_none());
     }
 
     #[tokio::test]
@@ -1254,6 +1299,29 @@ mod tests {
         assert!(!server
             .analysis()
             .contains_project_file(&fixture.uri("BP/added.molang")));
+    }
+
+    #[tokio::test]
+    async fn rejected_save_keeps_the_native_saved_source() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        let path = "BP/example.molang";
+        fixture.write(path, "1");
+        let uri = fixture.uri(path);
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        handle(&mut host, &mut server, open(&uri, "1")).await;
+        for message in [
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"2"}]}}),
+            json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":3}}),
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+        ] {
+            handle(&mut host, &mut server, message).await;
+        }
+        assert_eq!(source(&host, path).as_deref(), Some("1"));
     }
 
     #[tokio::test]

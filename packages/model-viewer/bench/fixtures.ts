@@ -5,8 +5,8 @@
  * instances. Sizes span a mob (≈100 cubes), a detailed model (≈1k) and a
  * stress model (10k).
  */
-import type { IGeoSchema } from '../lib/Schema/Model'
-import type { ISingleAnimation } from '../lib/Schema/Animation'
+import type { IGeoSchema } from '../src/schema/model'
+import type { ISingleAnimation } from '../src/schema/animation'
 
 type Vec3 = [number, number, number]
 

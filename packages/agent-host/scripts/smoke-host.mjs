@@ -82,7 +82,7 @@ async function turn(mode, prompt, requiredTools) {
 
 await turn(
   'ask',
-  'Synthetic integration test: call the Salp Glob tool with glob_pattern="BP/**/*.json", then the Salp Read tool with path="BP/entities/firefly.json". Both calls are mandatory. Do not edit files or use other tools. Report the entity identifier, then stop.',
+  'Synthetic integration test: call the Salp Glob tool with glob="BP/**/*.json", then the Salp Read tool with path="BP/entities/firefly.json". Both calls are mandatory. Do not edit files or use other tools. Report the entity identifier, then stop.',
   ['Glob', 'Read']
 )
 await turn(

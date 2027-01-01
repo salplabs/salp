@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { editors } from '../../solid/editors'
+import { editors } from './editors'
 import { replaceEditors } from '../../test/editors'
 import { recoveryFixture } from '../../test/recoveryFixture'
 import type { EditorDefinition } from '~/workbench/editor/defineEditor'
-import type { WorkspaceRecoveryStore } from '~/workbench/editor/workspaceRecovery'
-import { createStructureTab } from './structure/structureContracts'
-import { createTextureTab } from './texture/textureContracts'
+import type { WorkspaceRecoveryStore } from '~/workbench/recovery/workspaceRecovery'
+import { createStructureTab } from '~/features/structure/structureContracts'
+import { createTextureTab } from '~/features/texture/textureContracts'
 
 const PATH = 'BP/room.mcstructure'
 const draft = { kind: 'binary', path: PATH, bytes: new Uint8Array([1]), baseline: null } as const

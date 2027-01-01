@@ -11,9 +11,9 @@ import type { AssetChange, AssetChangeListener } from '@salplabs/asset-source'
 import { captureOwnedOperation, type CapturedOperation } from '@salplabs/ide-core/workspace'
 import type { ParticleDocument } from '@salplabs/particle-renderer/core'
 import type { ParticleRuntime } from '@salplabs/particle-renderer'
-import { assetPathsMatch } from '~/shared/preview/assetStore'
-import type { MissingAsset } from '~/shared/preview/missingAssets'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import { assetPathsMatch } from '~/workbench/preview/assetStore'
+import type { MissingAsset } from '~/workbench/preview/missingAssets'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import {
   particleIdentifierFromJson,
@@ -28,10 +28,10 @@ import {
   type AnimationSoundSample
 } from './animationSounds'
 
-export type EffectNames = { particles: readonly string[]; sounds: readonly string[] }
+type EffectNames = { particles: readonly string[]; sounds: readonly string[] }
 
 /** The client entities or attachables whose short names resolve the effects. */
-export type EffectOwners = { paths: readonly string[]; seed?: string }
+type EffectOwners = { paths: readonly string[]; seed?: string }
 
 /** Who asks for names (and owners): the entity Play runs, or the open animation document. */
 type EffectSource = 'entity' | 'document'

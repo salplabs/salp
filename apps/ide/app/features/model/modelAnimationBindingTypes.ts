@@ -1,4 +1,4 @@
-import type { ModelViewerAnimationState } from '@salplabs/model-viewer/editor'
+import type { ModelEditorViewport } from '@salplabs/model-viewer/editor'
 import type { Accessor, Setter } from '@solidjs/signals'
 import type {
   AnimationDocument,
@@ -7,35 +7,32 @@ import type {
   EditableBone
 } from '@salplabs/editor-model'
 import type { ModelResource } from './modelEditorResource'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import type { EffectLayerViewer, EntityEffectSet } from './entityEffectSet'
-import type { ModelEditTool, ModelSidePanel } from './runtime/useModelSelectionState'
+import { type ModelEditTool, type ModelSidePanel } from './runtime/modelViewSettings'
 
-export type ModelAnimationPreviewViewer = {
-  loadAnimations?: (animations: Record<string, unknown>) => void
-  upsertAnimation?: (id: string, animation: unknown) => void
-  removeAnimation?: (id: string) => boolean
-  renameAnimation?: (from: string, to: string) => boolean
-  playAnimation?: (id: string, options?: { exclusive?: boolean }) => boolean | undefined
-  setClipPlaying?: (id: string, playing: boolean) => boolean | undefined
-  stopAnimation?: (id?: string) => boolean | undefined
-  getPlayingAnimationIds?: () => string[]
-  selectAnimation?: (id: string | null) => boolean | undefined
-  pauseAnimation?: (id?: string) => void
-  resetToBindPose?: () => void
-  seekAnimation?: (id: string, time: number) => boolean | undefined
-  getAnimationState?: () => ModelViewerAnimationState
-  listAnimationIds?: () => string[]
-  setOnionSkin?: (
-    options: {
-      animationId: string
-      layers: { time: number; color?: number; opacity?: number }[]
-      bones?: string[] | null
-    } | null
-  ) => void
-  setKeyframeBoneHighlights?: (names: Iterable<string> | null) => void
-  setAnimationPlaybackSpeed?: (speed: number) => void
-} & EffectLayerViewer
+export type ModelAnimationPreviewViewer = Partial<
+  Pick<
+    ModelEditorViewport,
+    | 'loadAnimations'
+    | 'upsertAnimation'
+    | 'removeAnimation'
+    | 'renameAnimation'
+    | 'playAnimation'
+    | 'setClipPlaying'
+    | 'stopAnimation'
+    | 'selectAnimation'
+    | 'pauseAnimation'
+    | 'resetToBindPose'
+    | 'seekAnimation'
+    | 'getAnimationState'
+    | 'listAnimationIds'
+    | 'setOnionSkin'
+    | 'setKeyframeBoneHighlights'
+    | 'setAnimationPlaybackSpeed'
+  >
+> &
+  EffectLayerViewer
 
 export type PendingKeyframeFormatConversion = {
   animationId: string
@@ -47,7 +44,7 @@ export type PendingKeyframeFormatConversion = {
 
 export type OnionMode = 'previous' | 'neighbors' | 'neighbors_rest'
 
-export type ModelAnimationBindingProps = {
+type ModelAnimationBindingProps = {
   path: string
   seedIdentifier?: string | null
   context?: ModelPreviewContext | null
@@ -68,10 +65,9 @@ export type ModelAnimationBindingOptions = {
   writeTool: Setter<ModelEditTool>
   bones: Accessor<EditableBone[]>
   selectedBoneName: Accessor<string | null>
-  setSelectedBoneName: Setter<string | null>
-  setSelectedBoneGroup: Setter<string[]>
-  setSelectedCubeIndex: Setter<number | null>
-  setSelectedLocatorName: Setter<string | null>
+  selectedBoneNameNow: () => string | null
+  selectPosedBone: (bone: string) => void
+  selectKeyBone: (name: string) => void
   currentElementLocked: Accessor<boolean>
   selectBoneByName: (name: string) => void
   activeGeometry: Accessor<{ description: { identifier?: string } } | null>
@@ -82,8 +78,6 @@ export type ModelAnimationBindingOptions = {
   setAnimationDocument: Setter<AnimationDocument | null>
   activeAnimationPath: Accessor<string | null>
   setActiveAnimationPath: Setter<string | null>
-  animationIds: Accessor<string[]>
-  setAnimationIds: Setter<string[]>
   selectedAnimation: Accessor<string | null>
   setSelectedAnimation: Setter<string | null>
   animateStatus: Accessor<string | null>
@@ -97,7 +91,6 @@ export type ModelAnimationBindingOptions = {
     isReady?: () => boolean
   } | null
   isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
-  selectBone: (bone: EditableBone) => void
   applyAnimationEdit: (next: AnimationDocument) => void
   /** Returns false if `replaced` isn't shown any more. */
   bindAnimationSource: (

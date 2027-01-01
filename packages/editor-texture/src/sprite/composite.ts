@@ -475,13 +475,3 @@ const OPAQUE_TILE_KERNELS: Partial<Record<BlendMode, TileKernel>> = {
   normal: normalOpaqueTile,
   multiply: multiplyOpaqueTile
 }
-
-/** A composited frame as RGBA bytes, for codecs and `ImageData`. */
-export function frameToRgba(
-  sprite: Sprite,
-  frameId: string,
-  options: CompositeOptions = {}
-): Uint8ClampedArray {
-  const pixels = compositeFrame(sprite, frameId, options)
-  return new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength)
-}

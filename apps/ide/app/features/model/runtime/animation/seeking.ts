@@ -8,7 +8,10 @@ import type { TimelineViewer } from './viewer'
 
 /** Moves the playhead. The viewer follows once per frame. */
 export function createSeeking(
-  { selectedAnimation, emitState }: ModelAnimationBindingOptions,
+  {
+    selectedAnimation,
+    emitState
+  }: Pick<ModelAnimationBindingOptions, 'selectedAnimation' | 'emitState'>,
   {
     viewer,
     clock,

@@ -11,11 +11,10 @@ import {
   classes
 } from '@salplabs/ui'
 import { createMemo, createSignal, For, Show } from 'solid-js'
-import type { createDialogueStudio } from '../runtime/createDialogueStudio'
+import type { DialogueController } from '../runtime/createDialogueStudio'
 import { mergeCommandDraft } from '../runtime/dialogueRows'
 import { RichTextField } from './RichTextField'
 
-export type DialogueController = ReturnType<typeof createDialogueStudio>
 const MAX_CHOICES = 6
 const MODES = [
   { value: 'close', label: 'Close', icon: 'x' },
@@ -98,7 +97,7 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
                 label="Choice label"
                 placeholder="What the player says"
                 value={button().name}
-                langKeys={api.langKeySuggestions()}
+                langKeys={api.preview.langKeySuggestions()}
                 readOnly={props.readOnly}
                 onChange={(value, change) => api.setButtonField(index, 'name', value, change)}
                 onRich={() => api.setButtonField(index, 'name', api.asRichText(button().name))}
@@ -119,7 +118,7 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
                   label="URL"
                   placeholder="https://…"
                   value={button().url}
-                  langKeys={api.langKeySuggestions()}
+                  langKeys={api.preview.langKeySuggestions()}
                   readOnly={props.readOnly}
                   onChange={(value, change) => api.setButtonField(index, 'url', value, change)}
                   onRich={() => api.setButtonField(index, 'url', api.asRichText(button().url))}
@@ -132,7 +131,7 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
                 <div class="flex items-center gap-1.5 rounded-md bg-[var(--salp-surface)] p-1.5">
                   <span class="shrink-0 text-2xs text-[var(--salp-text-muted)]">Goes to</span>
                   <TargetScene api={api} index={index} readOnly={props.readOnly} />
-                  <Show when={api.buttonTransition(index)}>
+                  <Show when={api.preview.buttonTransition(index)}>
                     {transition => (
                       <ToolbarButton
                         label={`Open scene ${transition().target}`}
@@ -140,7 +139,7 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
                         icon="arrow-right"
                         size="xs"
                         disabled={!api.hasTarget(transition().target)}
-                        onClick={() => api.previewButton(index)}
+                        onClick={() => api.preview.choose(index)}
                       />
                     )}
                   </Show>
@@ -285,7 +284,7 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
 /** A closed picker only needs the selected label. The SDK indexes every option it receives. */
 function TargetScene(props: { api: DialogueController; index: number; readOnly?: boolean }) {
   const [open, setOpen] = createSignal(false)
-  const target = createMemo(() => props.api.buttonTransition(props.index)?.target ?? null)
+  const target = createMemo(() => props.api.preview.buttonTransition(props.index)?.target ?? null)
   const [query, setQuery] = createSignal(() => target() ?? '')
   const change = (value: string | null) => {
     if (value) props.api.updateButtonCommandTarget(props.index, value)

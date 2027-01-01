@@ -1,7 +1,7 @@
 import { createSignal } from 'solid-js'
-import type { FileTreeEntry } from '../app/utils/fileTree'
-import type { Explorer } from '../solid/runtime/explorer'
-import { testModel } from '../solid/testState'
+import type { FileTreeEntry } from '~/workbench/explorer/fileTree'
+import type { Explorer } from '~/workbench/explorer/explorer'
+import { testModel } from './testState'
 
 /** The values of a model's accessors. */
 type Values<Model> = {

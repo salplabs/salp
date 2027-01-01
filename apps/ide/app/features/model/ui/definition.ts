@@ -1,12 +1,14 @@
-import { createModelEditTab, createModelPreviewTab } from '~/features/model/modelContracts'
-import { isRecoveryPath } from '~/workbench/editor/editorTabRecovery'
+import { fileCategory } from '~/files/editorDefaults'
+import { createModelEditTab, createModelPreviewTab } from '../modelContracts'
+import { isRecoveryPath } from '~/workbench/tabs/editorTabRecovery'
 import { defineEditor } from '~/workbench/editor/defineEditor'
-import { modelFileOpeners } from '~/features/model/modelFileOpeners'
+import { modelFileOpeners } from '../modelFileOpeners'
 
 const stringOrNull = (value: unknown) => (typeof value === 'string' ? value : null)
 const keybindings = 'Model Studio'
 
 export const modelPreviewEditor = defineEditor({
+  paneLifetime: 'keep',
   kind: 'model-preview',
   tab: {
     icon: 'i-lucide-box',
@@ -21,7 +23,14 @@ export const modelPreviewEditor = defineEditor({
 })
 
 export const modelEditEditor = defineEditor({
+  paneLifetime: 'keep',
   kind: 'model-edit',
+  categories: [
+    fileCategory('geometry', 'Models', 'box', { balanced: 'model-edit' }),
+    fileCategory('clientAnimation', 'Animations', 'film', { balanced: 'animation' }),
+    fileCategory('clientEntity', 'Client entities', 'user-round', { artist: 'model-edit' }),
+    fileCategory('attachable', 'Attachables', 'sword', { artist: 'model-edit' })
+  ],
   tab: {
     icon: 'i-lucide-box',
     editable: true,

@@ -1,5 +1,5 @@
-import type { FileOpenerDefinition, FileOpenerHost, FileOpenRequest } from '~/shared/fileOpeners'
-import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
+import type { FileOpenerDefinition, FileOpenerHost, FileOpenRequest } from '~/files/fileOpeners'
+import { resolveBedrockFileType } from '~/files/bedrockFileTypes'
 import { createServerBlockPreviewTab, createServerEntityPreviewTab } from './serverPreviewContracts'
 import {
   supportsServerBlockPreviewType,

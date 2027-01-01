@@ -8,7 +8,7 @@ import {
 } from '@ui-sdk/solid/color-picker'
 import { classes } from './classes'
 
-export type ColorPlaneProps = {
+type ColorPlaneProps = {
   ariaLabel: string
   /** Names the saturation and brightness area. */
   areaLabel?: string

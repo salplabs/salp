@@ -3,10 +3,10 @@ import { describe, expect, it, vi } from 'vite-plus/test'
 import { parseIdeProjectConfig } from '@salplabs/ide-runtime/browser'
 import { createDocumentServices } from '../../test/documentServices'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createIdeDocuments } from '../files/useIdeDocuments'
+import { createIdeDocuments } from '../../test/workspace'
 import { useProjectConfig } from './useProjectConfig'
-import { createLifetime } from '~/runtime/owner'
-import { createProjectLifetime } from '~/utils/projectOperation'
+import { createLifetime } from '~/shared/owner'
+import { createProjectLifetime } from './projectOperation'
 
 vi.mock('@salplabs/ide-runtime/browser', () => ({
   parseIdeProjectConfig: vi.fn(async (source: string) => JSON.parse(source))

@@ -4,9 +4,9 @@ import { replaceJsoncValue, type Jsonc } from '@salplabs/json-source'
 import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSignal, createStore as createShallowMutable, markRaw } from '@solidjs/signals'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { whenSettled as settledTick } from '~/shared/settled'
 import { flushPromises, mountOwner } from '../../../test/owner'
-import { PreviewAssetStore } from '~/shared/preview/assetStore'
+import { PreviewAssetStore } from '~/workbench/preview/assetStore'
 import { linkedFilesFixture } from '~/workbench/editor/linkedFilesTestFixtures'
 import { createPreviewResource } from '~/workbench/resources/editorResources'
 import { resolveBuiltinBlockPreviewAssets, resolveGroupedPreviewAssets } from './previewAssets'
@@ -77,7 +77,7 @@ vi.mock('./previewAssets', () => ({
   resolveBuiltinBlockPreviewAssets: vi.fn(),
   resolveGroupedPreviewAssets: vi.fn()
 }))
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   resolveBedrockFileType: async () => 'geometry',
   bedrockFileType: (path: string) =>
     path.startsWith('RP/entity/')
@@ -1016,6 +1016,7 @@ it.each([true, false])(
       }
       const files = {
         opened: () => [],
+        isReadonly: () => false,
         link: () => texture
       } as unknown as ModelPreviewPanelInput['files']
       return { files, texture }
@@ -1075,6 +1076,7 @@ it.each([false, true])(
     }
     const files = {
       opened: () => [],
+      isReadonly: () => false,
       link: () => texture
     } as unknown as ModelPreviewPanelInput['files']
     const f = fixture(false, { files, context: { writeText: async () => {} } })

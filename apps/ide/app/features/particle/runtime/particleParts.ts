@@ -1,4 +1,11 @@
-import { createEffect, createSignal, onCleanup, untrack, type Accessor } from '@solidjs/signals'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  untrack,
+  type Accessor
+} from '@solidjs/signals'
 import {
   copyParticlePreviewSettings,
   inferParticleDuration,
@@ -10,9 +17,9 @@ import {
   parseParticleDocument
 } from '@salplabs/particle-renderer/core'
 import type { ParticleBounds, ParticleEffectTrace } from '@salplabs/particle-renderer'
-import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
-import { assetPathsMatch } from '~/shared/preview/assetStore'
-import { resolveParticleDocument } from '../../shared/particleDocuments'
+import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
+import { assetPathsMatch } from '~/workbench/preview/assetStore'
+import { resolveParticleDocument } from '~/features/shared/particleDocuments'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
 import { createQuietRevision } from './quietRevision'
 import { createParticleStageRun, type FiredEffect, type LocatorTrack } from './particleStageScene'
@@ -155,7 +162,7 @@ export function createParticleParts(options: {
     current: () => boolean
   ) {
     const [{ Group }, { traceParticleEffect }] = await Promise.all([
-      import('~/shared/preview/scenePrimitives'),
+      import('~/workbench/preview/scenePrimitives'),
       import('@salplabs/particle-renderer')
     ])
     const settings = untrack(() => copyParticlePreviewSettings(options.settings))
@@ -296,7 +303,7 @@ export function createParticleParts(options: {
     /** The open file first, then what it starts; empty until it was read. */
     list: parts,
     /** Whether the effect consists of more than its own file. */
-    linked: () => parts().length > 1,
+    linked: createMemo(() => parts().length > 1),
     run: (id: string): ParticlePartRun | null => runs()[id] ?? null,
     bounds: covered,
     settled,

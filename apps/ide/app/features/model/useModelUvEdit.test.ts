@@ -1,4 +1,5 @@
-import { whenSettled } from '~/runtime/settled'
+import { createFaceSelection } from './runtime/useModelSelectionState'
+import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
 import { createMemo as createDerived, createSignal as createCell } from '@solidjs/signals'
 import { useModelUvEdit } from './runtime/useModelUvEdit'
@@ -42,9 +43,7 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
   const currentCube = createDerived(() => activeGeometry()?.bones[0]?.cubes[0] ?? null, {
     equals: false
   })
-  const [selectedFace, setSelectedFace] = createCell<
-    'north' | 'south' | 'east' | 'west' | 'up' | 'down'
-  >('north')
+  const faces = createFaceSelection('north')
   const textureWidth = createDerived(() => 16)
   const textureHeight = createDerived(() => 16)
   const [uvPxPerTexel, setUvPxPerTexel] = createCell(4)
@@ -86,8 +85,8 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
       const bone = currentBone()
       return bone ? bone.cubes.map((entry, index) => ({ bone, index, cube: entry })) : []
     },
-    selectedFace,
-    setSelectedFace,
+    ...faces,
+    isElementLocked: () => false,
     textureWidth,
     textureHeight,
     uvPxPerTexel,
@@ -115,8 +114,8 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
     cube,
     currentBone,
     currentCube,
-    selectedFace,
-    setSelectedFace,
+    selectedFace: faces.selectedFace,
+    setSelectedFace: faces.selectFace,
     uvPxPerTexel,
     viewportEl,
     historyLabels
@@ -435,6 +434,9 @@ describe('useModelUvEdit', () => {
     h.setSelectedFace('up')
     await whenSettled()
     expect(h.edits.selectedFaces()).toEqual(['up'])
+    h.setSelectedFace('south')
+    await whenSettled()
+    expect(h.edits.selectedFaces()).toEqual(['south'])
   })
 
   it('draws the faces of the selected cubes, the primary face on top', async () => {

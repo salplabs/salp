@@ -3,7 +3,7 @@ import type {
   StructureFrame,
   StructureGrid,
   StructureView
-} from '~/workbench/agent/structureToolkit'
+} from '~/workbench/agent/tools/structureToolkit'
 
 type Rgba = [number, number, number, number]
 

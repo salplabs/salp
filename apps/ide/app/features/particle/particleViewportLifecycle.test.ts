@@ -7,7 +7,7 @@ import {
   createParticlePreviewPanel,
   type ParticlePreviewPanelInput
 } from './runtime/createParticlePreviewPanel'
-import { featureStateRuntime } from '../studio/runtime/featureStateRuntime.fixture'
+import { featureStateRuntime } from '~/workbench/studio/runtime/featureStateRuntime.fixture'
 import { createPreviewResource } from '~/workbench/resources/editorResources'
 import { DEFAULT_PARTICLE_PREVIEW_SETTINGS } from './types'
 
@@ -28,7 +28,7 @@ const playback = vi.hoisted(() => ({
 }))
 // jsdom calls itself WebKit, where the last frame is drawn more than once.
 vi.hoisted(() => Object.defineProperty(navigator, 'userAgent', { value: 'jsdom' }))
-vi.mock('~/features/particle/runtime/particleViewport', async () => {
+vi.mock('./runtime/particleViewport', async () => {
   const { mockParticleRenderer } = await import('../../../test/particleRenderer')
   const Renderer = mockParticleRenderer(counts, 'rendererDispose')
   return { openParticleViewport: async () => new Renderer() }
@@ -287,6 +287,26 @@ describe('particle viewport lifecycle', () => {
     const { api, wrapper } = mountPanel('missing-texture', { path: 'RP/particles/probe.json' })
     await vi.waitFor(() => expect(api.missing()).toEqual([asset]))
     expect(api.status()).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('ignores a resume that finishes after a paused preview replaced its runtime', async () => {
+    const { api, resource, wrapper } = mountPanel('late-resume', {
+      path: 'test.json',
+      initialPlaying: false
+    })
+    await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
+    const play = Promise.withResolvers<void>()
+    const runtime = resource.snapshot().value as { play(): Promise<void> }
+    vi.spyOn(runtime, 'play').mockReturnValueOnce(play.promise)
+    const resume = api.exposed.resumeParticlePlayback()
+    await api.exposed.reload()
+    await flushPromises()
+    expect(resource.snapshot().value).not.toBe(runtime)
+    play.resolve()
+    await resume
+    await flushPromises()
+    expect(api.playing()).toBe(false)
     wrapper.unmount()
   })
 

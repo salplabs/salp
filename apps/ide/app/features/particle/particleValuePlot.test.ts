@@ -33,3 +33,7 @@ it('holds randoms still', () => {
   expect(ends('math.random(2, 4)')).toEqual([3, 3])
   expect(ends('v.particle_random_1')).toEqual([0.5, 0.5])
 })
+
+it('plots compact names with the same ages and stable randoms', () => {
+  expect(ends('v.ParticleAge / v.ParticleLifetime + v.EmitterRandom4')).toEqual([0.5, 1.5])
+})

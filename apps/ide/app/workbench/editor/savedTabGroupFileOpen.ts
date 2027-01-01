@@ -1,19 +1,11 @@
 import { sameDocumentPath } from './documentIdentity'
-import type { SavedTabGroup } from './savedTabGroups'
-import type { useIdeWorkspace } from './useIdeWorkspace'
+import type { SavedTabGroup } from '~/workbench/tabs/savedTabGroups'
+import type { EditorDocuments } from './useIdeWorkspace'
 
 /** Follow the existing retained-view preference: focused pane and active group first. */
-export function preferredSavedGroupsForFile(
-  documents: ReturnType<typeof useIdeWorkspace>,
-  path: string
-): string[] {
-  const panes = [...documents.groupStore.listGroups()].sort(
-    (left, right) =>
-      Number(right.id === documents.groupStore.getFocusedGroupId()) -
-      Number(left.id === documents.groupStore.getFocusedGroupId())
-  )
+export function preferredSavedGroupsForFile(documents: EditorDocuments, path: string): string[] {
   const result: string[] = []
-  for (const pane of panes) {
+  for (const pane of documents.groupStore.focusedFirst()) {
     const active = pane.activeTabId ? documents.tabGroups.groupForTab(pane.activeTabId) : null
     for (const id of new Set([...(active?.tabIds ?? []), ...pane.tabIds])) {
       const group = documents.tabGroups.groupForTab(id)

@@ -2,7 +2,7 @@ import { spread } from '@solidjs/web'
 import { children, createComponent, createEffect } from 'solid-js'
 import { Button as UiButton } from '@ui-sdk/solid/button'
 import { Toggle as UiToggle } from '@ui-sdk/solid/toggle'
-import { connectButtons } from './primitives'
+import { connectButtons } from './button'
 
 /**
  * Lets a ui-sdk agent find and press our buttons. They are plain elements, which such an agent

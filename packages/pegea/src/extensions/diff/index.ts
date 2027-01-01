@@ -1,1 +1,1 @@
-export { DiffView, type DiffViewOptions } from './diffView'
+export { DiffView } from './diffView'

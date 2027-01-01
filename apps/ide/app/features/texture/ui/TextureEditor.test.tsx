@@ -1,3 +1,4 @@
+import { setKeybindOverride } from '~/shell/actions/keybinds'
 import { editorServices } from '../../../../test/editorServices'
 import { savesBytes, savesText } from '../../../../test/savedFiles'
 import { Blob as NodeBlob } from 'node:buffer'
@@ -5,22 +6,23 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, within } from '@testing-library/dom'
 import { ViewShown } from '@salplabs/ui'
 import { createEffect, createRoot, createSignal, flush } from 'solid-js'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { whenSettled as settledTick } from '~/shared/settled'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ColorPanel, LayersPanel } from './studio/StudioPanels'
-import { opens } from '../../studio/ui/opens.fixture'
+import { ColorPanel } from './studio/StudioColorPanel'
+import { LayersPanel } from './studio/StudioPanels'
+import { opens } from '~/workbench/studio/ui/opens.fixture'
 import { TextureEditor } from './TextureEditor'
 import { testTextureSource } from './testTextureSource'
 import { acquireTextureResource } from '../textureEditorResource'
-import { EditorResourceRegistry } from '../../../workbench/resources/editorResourceStore'
-import { encodeImageBytes } from '../../../shared/image/imageCodec'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
+import { encodeImageBytes } from '~/shared/image/imageCodec'
 import {
   SPRITE_HISTORY_LIMIT,
   SpriteViews,
   applySpriteEdit,
   createSprite
 } from '@salplabs/editor-texture/sprite'
-import { layerFilePathFor } from '~/utils/studioFiles'
+import { layerFilePathFor } from '~/workbench/editor/studioFiles'
 
 const cleanup: Array<() => void> = []
 beforeEach(() => {
@@ -169,7 +171,9 @@ it('keeps the mounted studio when the edit context becomes read-only', async () 
   source.setReadonly(true)
   flush()
   expect(source.model.props().context).toBeNull()
-  expect(source.pane()?.model).toBe(source.model)
+  const pane = source.pane()
+  if (pane?.type !== 'feature') throw new Error('Expected the texture editor')
+  expect(pane.model).toBe(source.model)
   expect(source.handle()).toBe(handle)
   expect(screen.getByLabelText('Texture Studio')).toBe(root)
   source.setReadonly(false)
@@ -177,6 +181,24 @@ it('keeps the mounted studio when the edit context becomes read-only', async () 
   expect(source.model.props().context).toBe(context)
   expect(source.handle()).toBe(handle)
   view.unmount()
+})
+
+it('leaves rebound tool shortcuts to the workbench', async () => {
+  const { view, source } = await openTexture()
+  const root = screen.getByLabelText('Texture Studio')
+  const texture = source.handle()!.capabilities!.texture!
+  texture.setTool!('eraser')
+  flush()
+  setKeybindOverride('texture.tool.pencil', [{ key: 'p' }])
+  try {
+    expect(fireEvent.keyDown(root, { key: 'b' })).toBe(true)
+    flush()
+    expect(screen.getByLabelText('Eraser').getAttribute('aria-pressed')).toBe('true')
+    expect(fireEvent.keyDown(root, { key: 'G', shiftKey: true })).toBe(true)
+  } finally {
+    setKeybindOverride('texture.tool.pencil', null)
+    view.unmount()
+  }
 })
 
 it('leaves Space and Enter to the focused studio button', async () => {
@@ -283,7 +305,7 @@ it('says why a texture that cannot be edited does not show', async () => {
 })
 
 function showReadOnly(path: string, readBytes: () => Promise<Uint8Array>) {
-  const store = new EditorResourceRegistry({ readBytes })
+  const store = new EditorResourceRegistry(editorServices({ readBytes }))
   const resource = acquireTextureResource(path, store)
   const source = testTextureSource({ path, context: null }, resource.resource)
   const view = render(() => <TextureEditor model={source.model} />)
@@ -306,7 +328,7 @@ it('tries a texture again that could not be read', async () => {
     if (isAsleep) throw new Error('The disk is asleep')
     return bytes
   }
-  const store = new EditorResourceRegistry({ readBytes })
+  const store = new EditorResourceRegistry(editorServices({ readBytes }))
   const resource = acquireTextureResource(path, store)
   const source = testTextureSource({ path, context: { readBytes } as never }, resource.resource)
   const view = render(() => <TextureEditor model={source.model} />)
@@ -351,7 +373,11 @@ it('keeps rejected layers protected until moving the old file to Trash succeeds'
   store.bindServices(
     editorServices({
       ...context,
-      readExternalText: async target => disk.get(target),
+      readExternalText: async target => {
+        const text = disk.get(target)
+        if (text === undefined) throw new DOMException(target, 'NotFoundError')
+        return text
+      },
       readExternalBytes: async () => bytes,
       saveBytes: savesBytes(async () => true),
       saveText: savesText(saveText),

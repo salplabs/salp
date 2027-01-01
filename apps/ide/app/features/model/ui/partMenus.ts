@@ -1,16 +1,11 @@
+import { EFFECT_TRACKS } from '@salplabs/editor-model'
 import type { MenuItem } from '@salplabs/ui'
 import { setDescriptionValue } from '../entityDescriptionEdits'
 import type { EffectKind } from '../shortNameRename'
 import type { EntityParts } from './entityParts'
-import type { InspectorHeading } from './ModelStudioInspector'
+import { type InspectorHeading } from './ModelInspectorHeading'
 import { timelinePlays } from './partRows'
-import {
-  EFFECT_TRACKS,
-  playSound,
-  showPart,
-  splitPartId,
-  type PartsSelection
-} from './partsSelection'
+import { playSound, showPart, splitPartId, type PartsSelection } from './partsSelection'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
 
 type MenuGroups = (readonly MenuItem[])[]

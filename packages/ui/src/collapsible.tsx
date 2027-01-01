@@ -1,13 +1,11 @@
 import { children, createMemo, createSignal, createUniqueId, omit, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon, Spinner } from './primitives'
+import { Icon } from './icon'
+import { Spinner } from './spinner'
 import { collapsibleStyles as c } from './collapsible.styles'
 import { classes } from './classes'
 
-export interface CollapsibleProps extends Omit<
-  JSX.HTMLAttributes<HTMLDivElement>,
-  'title' | 'children'
-> {
+interface CollapsibleProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, 'title' | 'children'> {
   label: JSX.Element
   description?: JSX.Element
   icon?: string
@@ -174,7 +172,7 @@ export function Collapsible(props: CollapsibleProps) {
   )
 }
 
-export type CollapsibleCardProps = Omit<CollapsibleProps, 'label' | 'variant'> & {
+type CollapsibleCardProps = Omit<CollapsibleProps, 'label' | 'variant'> & {
   title: JSX.Element
 }
 

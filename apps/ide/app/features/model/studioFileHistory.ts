@@ -6,7 +6,7 @@
  * while every file still holds what the studio left there, so an edit made
  * elsewhere since is never overwritten.
  */
-import { Cell } from '~/utils/cell'
+import { Cell } from '~/shared/cell'
 import type {
   HistoryDirection,
   ResourceTransaction,
@@ -20,10 +20,9 @@ import type {
   LinkedFiles
 } from '~/workbench/editor/linkedFiles'
 import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
-import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
 
-export type StudioFileAccess = {
+type StudioFileAccess = {
   /** The tab's shared resources of the files it edits. */
   files: LinkedFiles
   exists: (path: string) => Promise<boolean>
@@ -179,7 +178,7 @@ export function createStudioFileHistory(access: () => StudioFileAccess | null) {
     })
 
   async function loadTexture(io: StudioFileAccess, path: string) {
-    if (isReadonlyResourcePath(path)) throw new Error(`${path} is read only.`)
+    if (io.files.isReadonly(path)) throw new Error(`${path} is read only.`)
     // Brings the layers and undo steps of the texture studio, which only an edit needs.
     const { acquireTextureResource } = await import('~/features/texture/textureEditorResource')
     const texture = io.files.link(path, acquireTextureResource)

@@ -8,9 +8,9 @@ import {
 } from '@salplabs/ui'
 import type { JSX } from '@solidjs/web'
 import { Show } from 'solid-js'
-import type { MissingAsset } from '../../../shared/preview/missingAssets'
+import type { MissingAsset } from '~/workbench/preview/missingAssets'
 import type { createParticlePreviewPanel } from '../runtime/createParticlePreviewPanel'
-import { MissingAssetsNotice } from '../../../../solid/vanillaPacks/MissingAssetsNotice'
+import { MissingAssetsNotice } from '~/vanillaPacks/ui/MissingAssetsNotice'
 
 type ParticlePreview = ReturnType<typeof createParticlePreviewPanel>
 export function ParticleViewport(props: {
@@ -80,18 +80,9 @@ export function ParticleViewport(props: {
         onView={api.setCameraView}
         onProjection={api.toggleProjection}
         onFrame={() => (props.onFrame ?? api.frameAll)()}
-        onGrid={value => {
-          api.setDisplay('showGrid', value)
-          props.onDisplay?.('showGrid', value)
-        }}
-        onAxes={value => {
-          api.setDisplay('showAxes', value)
-          props.onDisplay?.('showAxes', value)
-        }}
-        onToggle={(_id, value) => {
-          api.setDisplay('showEmitterShape', value)
-          props.onDisplay?.('showEmitterShape', value)
-        }}
+        onGrid={value => (props.onDisplay ?? api.setDisplay)('showGrid', value)}
+        onAxes={value => (props.onDisplay ?? api.setDisplay)('showAxes', value)}
+        onToggle={(_id, value) => (props.onDisplay ?? api.setDisplay)('showEmitterShape', value)}
       >
         {props.toolbar}
       </ViewportToolbar>

@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js'
 import { NumberScrubField } from '../controls/number-scrub-field'
-export type VectorFieldProps = {
+type VectorFieldProps = {
   label: string
   value: readonly number[]
   onValueChange: (value: number[], axis: number) => void

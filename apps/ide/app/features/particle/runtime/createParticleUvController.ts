@@ -8,9 +8,9 @@ import {
   particleUvRectFromDrag,
   type ParticleUvRect
 } from '@salplabs/editor-particle'
-import { viewAssetListener } from '~/shared/preview/assetListener'
-import { assetPathsMatch, resolvePreviewTextureSource } from '~/shared/preview/assetStore'
-import { studioLiteralNumber } from '~/utils/studioInteractions'
+import { viewAssetListener } from '~/workbench/preview/assetListener'
+import { assetPathsMatch, resolvePreviewTextureSource } from '~/workbench/preview/assetStore'
+import { studioLiteralNumber } from '~/workbench/studio/studioInteractions'
 import type { ParticleEffectEdit } from '@salplabs/editor-particle'
 import type { ParticleStudio } from './createParticleStudio'
 import { createQuietRevision } from './quietRevision'

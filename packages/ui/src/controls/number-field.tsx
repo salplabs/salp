@@ -1,7 +1,7 @@
 import { createSignal, createUniqueId, onCleanup, Show, untrack, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { classes } from '../classes'
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 import { controlStyles as c } from '../controls.styles'
 import {
   ControlMessages,
@@ -12,7 +12,7 @@ import {
 } from './shared'
 import { parseNumber, readDecimalMark } from './number-text'
 
-export type NumberFieldProps = ControlChrome & {
+type NumberFieldProps = ControlChrome & {
   /** An empty field is represented by null, never NaN. */
   value: number | null
   onValueChange: (value: number | null) => void

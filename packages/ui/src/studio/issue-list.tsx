@@ -1,10 +1,11 @@
 import { For, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Button, Icon } from '../primitives'
+import { Button } from '../button'
+import { Icon } from '../icon'
 import { classes } from '../classes'
 
-export type IssueSeverity = 'error' | 'warning' | 'info'
-export type IssueListItem = {
+type IssueSeverity = 'error' | 'warning' | 'info'
+type IssueListItem = {
   id: string
   severity: IssueSeverity
   message: JSX.Element
@@ -21,7 +22,7 @@ export type IssueListItem = {
   onSelect?: () => void
   selected?: boolean
 }
-export type IssueListProps = {
+type IssueListProps = {
   items: readonly IssueListItem[]
   ariaLabel: string
   /** Shown when there are no items; omit to render nothing. */

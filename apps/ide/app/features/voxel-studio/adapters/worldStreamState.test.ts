@@ -1,8 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IllegalPhaseTransition } from '@salplabs/task-queue'
 import {
   beginWorldStream,
-  clearWorldStreamFrame,
   disposeWorldStream,
   finishWorldStream,
   initialWorldStream,
@@ -11,11 +10,18 @@ import {
 } from './worldStreamState'
 
 describe('world stream control', () => {
+  afterEach(() => vi.unstubAllGlobals())
   it('queues a frame, runs, and re-queues when a pass is requested mid-stream', () => {
     const state = initialWorldStream()
-    expect(queueWorldStream(state)).toBe(true)
-    expect(queueWorldStream(state)).toBe(false)
-    clearWorldStreamFrame(state)
+    const schedule = vi.fn((_run: () => void) => 0)
+    vi.stubGlobal('requestAnimationFrame', schedule)
+    const run = vi.fn()
+    queueWorldStream(state, run)
+    queueWorldStream(state, run)
+    expect(schedule).toHaveBeenCalledOnce()
+    schedule.mock.calls[0]![0]()
+    expect(run).toHaveBeenCalledOnce()
+    expect(state.frame).toBeNull()
     const token = beginWorldStream(state)
     expect(token).not.toBeNull()
     expect(worldStreamIsCurrent(state, token!)).toBe(true)
@@ -27,11 +33,13 @@ describe('world stream control', () => {
 
   it('ignores work after dispose', () => {
     const state = initialWorldStream()
-    clearWorldStreamFrame(state)
     const token = beginWorldStream(state)
     expect(token).not.toBeNull()
     disposeWorldStream(state)
-    expect(queueWorldStream(state)).toBe(false)
+    const schedule = vi.fn()
+    vi.stubGlobal('requestAnimationFrame', schedule)
+    queueWorldStream(state, vi.fn())
+    expect(schedule).not.toHaveBeenCalled()
     expect(beginWorldStream(state)).toBe(null)
     expect(finishWorldStream(state)).toBe(false)
     expect(worldStreamIsCurrent(state, token!)).toBe(false)

@@ -1,6 +1,6 @@
 import { isConstrainedConnection } from './buildWasmPrefetch'
 import { sharedWorkspaceModule } from './wasmModuleShare'
-import { beginWebStartup } from './webProjectHub'
+import { beginWebStartup } from './webCatalog'
 
 /**
  * Start everything the remembered project needs at `t = 0`, before the workbench

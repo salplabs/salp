@@ -1,35 +1,32 @@
+import { type AnimationEventTrackName } from '@salplabs/model-viewer/core'
 import {
-  inferredAnimationLength,
   mergeAnimationDocuments,
-  moveAnimationEvent,
-  removeAnimationEvent,
-  roundedAnimationTime as stamp,
-  setAnimationEvent,
   type AnimationClip,
-  type AnimationDocument,
-  type AnimationEventTrackName
-} from './animationEditor'
+  type AnimationDocument
+} from './animationDocument'
+import { inferredAnimationLength, roundedAnimationTime as stamp } from './animationClip'
+import { moveAnimationEvent, removeAnimationEvent, setAnimationEvent } from './animationEvents'
 import { animationEvents, type AnimationEventDetail } from './animationTimelineModel'
 
-export type AnimationEventSelection = { track: AnimationEventTrackName; time: number }
-export type AnimationEditingTarget = {
+type AnimationEventSelection = { track: AnimationEventTrackName; time: number }
+type AnimationEditingTarget = {
   document: AnimationDocument
   animationId: string | null
   /** The host captures its existing document/resource activation, never another copy. */
   isCurrent(): boolean
 }
-export type AnimationEditingPorts = {
+type AnimationEditingPorts = {
   capture(): AnimationEditingTarget | null
   apply(document: AnimationDocument): void
   /** History stays with the canonical multi-file resource, including geometry edits. */
   undo(): void | Promise<void>
   redo(): void | Promise<void>
 }
-export type AnimationEventEdit =
+type AnimationEventEdit =
   | { status: 'changed'; event: AnimationEventDetail | null; length: number }
   | { status: 'blocked'; message: string }
   | { status: 'unchanged' | 'stale' }
-export type AnimationImport =
+type AnimationImport =
   | {
       status: 'changed'
       document: AnimationDocument

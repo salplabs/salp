@@ -21,7 +21,37 @@ pub(crate) struct CompletionReply {
     defaults: ItemDefaults,
 }
 
+/// Keep the property name and value separate. Both layouts can reuse one
+/// insertion for many names without building a protocol item per property.
+enum MenuItem<'a> {
+    Property {
+        menu: &'a PropertyMenu,
+        suggestion: salp_analysis::PropertySuggestion<'a>,
+    },
+    Provider {
+        item: &'a CompletionItem,
+        text: Option<&'a str>,
+        opens: bool,
+    },
+}
+
 impl CompletionReply {
+    fn rows(&self) -> impl Iterator<Item = MenuItem<'_>> {
+        let (properties, items): (_, &[CompletionItem]) = match &self.items {
+            CompletionItems::Properties(menu) => (Some(menu), &[]),
+            CompletionItems::Items(items) => (None, items),
+        };
+        let properties = properties.into_iter().flat_map(|menu| {
+            menu.iter()
+                .map(move |suggestion| MenuItem::Property { menu, suggestion })
+        });
+        properties.chain(items.iter().map(|item| {
+            let text = inserted_text(item);
+            let opens = opens_completion_slot(self.language, item, text);
+            MenuItem::Provider { item, text, opens }
+        }))
+    }
+
     pub(crate) fn response(
         &self,
         id: Option<Value>,
@@ -62,9 +92,34 @@ impl CompletionReply {
             out.extend_from_slice(br#","items":"#);
         }
         out.push(b'[');
-        match &self.items {
-            CompletionItems::Properties(menu) => self.write_properties(menu, &mut out),
-            CompletionItems::Items(items) => self.write_items(items, &mut out),
+        let mut properties = None;
+        let mut ends = None;
+        for (index, row) in self.rows().enumerate() {
+            if index > 0 {
+                out.push(b',');
+            }
+            match row {
+                MenuItem::Property { menu, suggestion } => {
+                    let fields = properties.get_or_insert_with(|| self.property_fields(menu));
+                    self.write_property(fields, menu, suggestion, &mut out);
+                }
+                MenuItem::Provider { item, opens, .. } => {
+                    // The handle takes the place of a provider's own data.
+                    if item.data.is_none() {
+                        write_json(&mut out, item);
+                    } else {
+                        let mut item = item.clone();
+                        item.data = None;
+                        write_json(&mut out, &item);
+                    }
+                    out.pop();
+                    let ends =
+                        ends.get_or_insert_with(|| [self.item_end(false), self.item_end(true)]);
+                    out.extend_from_slice(&ends[usize::from(opens)]);
+                }
+            }
+            write_json(&mut out, &index);
+            out.extend_from_slice(b"]}}");
         }
         out.extend_from_slice(if list { b"]}}" } else { b"]}" });
         String::from_utf8(out).expect("JSON is UTF-8")
@@ -85,9 +140,7 @@ impl CompletionReply {
 
     /// The names of a menu differ, but nearly all of them insert one of a few
     /// values. Encode what follows a name once per value and copy it after.
-    fn write_properties(&self, menu: &PropertyMenu, out: &mut Vec<u8>) {
-        const MAX_TAILS: usize = 8;
-        let mut tails: Vec<(&str, std::ops::Range<usize>)> = Vec::new();
+    fn property_fields<'a>(&self, menu: &'a PropertyMenu) -> PropertyFields<'a> {
         let mut fields = Vec::with_capacity(160);
         fields.extend_from_slice(br#","kind":"#);
         write_json(&mut fields, &PropertyMenu::KIND);
@@ -104,79 +157,74 @@ impl CompletionReply {
         } else {
             fields.extend_from_slice(br#","textEditText":"\""#);
         }
-        let (kind, open) = fields.split_at(kind_end);
-        for (index, property) in menu.iter().enumerate() {
-            if index > 0 {
-                out.push(b',');
-            }
-            let key = property.key;
-            out.extend_from_slice(br#"{"label":"#);
-            match key {
-                Cow::Borrowed(name) => write_plain(out, name),
-                Cow::Owned(_) => write_json(out, &property.label),
-            }
-            out.extend_from_slice(kind);
-            if let Some(detail) = property.detail {
-                out.extend_from_slice(br#","detail":"#);
-                write_text(out, detail);
-            }
-            if let Some(deprecated) = property.deprecated {
-                out.extend_from_slice(br#","deprecated":"#);
-                write_json(out, &deprecated);
-            }
-            if let Some(sort) = property.sort_text {
-                out.extend_from_slice(br#","sortText":"#);
-                write_text(out, sort);
-            }
-            out.extend_from_slice(open);
-            match key {
-                Cow::Borrowed(name) => out.extend_from_slice(name.as_bytes()),
-                Cow::Owned(key) => write_contents(out, &key),
-            }
-            let value = property.value;
-            if let Some((_, tail)) = tails.iter().find(|(known, _)| *known == value) {
-                out.extend_from_within(tail.clone());
-            } else {
-                let start = out.len();
-                let (tail, opens) = property_tail(menu, value);
-                out.extend_from_slice(br#"\""#);
-                write_contents(out, &tail);
-                out.push(b'"');
-                if has_range {
-                    out.push(b'}');
-                }
-                out.extend_from_slice(&self.item_end(opens));
-                if tails.len() < MAX_TAILS {
-                    tails.push((value, start..out.len()));
-                }
-            }
-            write_json(out, &index);
-            out.extend_from_slice(b"]}}");
+        PropertyFields {
+            fields,
+            kind_end,
+            has_range,
+            tails: Vec::new(),
         }
     }
 
-    fn write_items(&self, items: &[CompletionItem], out: &mut Vec<u8>) {
-        let ends = [self.item_end(false), self.item_end(true)];
-        for (index, item) in items.iter().enumerate() {
-            if index > 0 {
-                out.push(b',');
+    fn write_property<'a>(
+        &self,
+        fields: &mut PropertyFields<'a>,
+        menu: &PropertyMenu,
+        property: salp_analysis::PropertySuggestion<'a>,
+        out: &mut Vec<u8>,
+    ) {
+        const MAX_TAILS: usize = 8;
+        let (kind, open) = fields.fields.split_at(fields.kind_end);
+        let has_range = fields.has_range;
+        let tails = &mut fields.tails;
+        let key = property.key;
+        out.extend_from_slice(br#"{"label":"#);
+        match key {
+            Cow::Borrowed(name) => write_plain(out, name),
+            Cow::Owned(_) => write_json(out, &property.label),
+        }
+        out.extend_from_slice(kind);
+        if let Some(detail) = property.detail {
+            out.extend_from_slice(br#","detail":"#);
+            write_text(out, detail);
+        }
+        if let Some(deprecated) = property.deprecated {
+            out.extend_from_slice(br#","deprecated":"#);
+            write_json(out, &deprecated);
+        }
+        if let Some(sort) = property.sort_text {
+            out.extend_from_slice(br#","sortText":"#);
+            write_text(out, sort);
+        }
+        out.extend_from_slice(open);
+        match key {
+            Cow::Borrowed(name) => out.extend_from_slice(name.as_bytes()),
+            Cow::Owned(key) => write_contents(out, &key),
+        }
+        let value = property.value;
+        if let Some((_, tail)) = tails.iter().find(|(known, _)| *known == value) {
+            out.extend_from_within(tail.clone());
+        } else {
+            let start = out.len();
+            let (tail, opens) = property_tail(menu, value);
+            out.extend_from_slice(br#"\""#);
+            write_contents(out, &tail);
+            out.push(b'"');
+            if has_range {
+                out.push(b'}');
             }
-            // The handle takes the place of a provider's own data.
-            if item.data.is_none() {
-                write_json(out, item);
-            } else {
-                let mut item = item.clone();
-                item.data = None;
-                write_json(out, &item);
+            out.extend_from_slice(&self.item_end(opens));
+            if tails.len() < MAX_TAILS {
+                tails.push((value, start..out.len()));
             }
-            // Reopen the object, which always has a label.
-            out.pop();
-            let opens = opens_completion_slot(self.language, item);
-            out.extend_from_slice(&ends[usize::from(opens)]);
-            write_json(out, &index);
-            out.extend_from_slice(b"]}}");
         }
     }
+}
+
+struct PropertyFields<'a> {
+    fields: Vec<u8>,
+    kind_end: usize,
+    has_range: bool,
+    tails: Vec<(&'a str, std::ops::Range<usize>)>,
 }
 
 /// Protocol types have string keys, and a `Vec` takes every write.
@@ -439,11 +487,11 @@ fn property_tail(menu: &PropertyMenu, value: &str) -> (String, bool) {
 /// stop, a string, or a literal default) reopens. An object or array value
 /// does not, so Enter inside the inserted `{}` splits the braces. Other
 /// languages reopen after any structural opener (`=`, `:`, `{`, `[`, `,`).
-fn opens_completion_slot(language: Language, item: &CompletionItem) -> bool {
+fn opens_completion_slot(language: Language, item: &CompletionItem, text: Option<&str>) -> bool {
     if item.command.is_some() {
         return false;
     }
-    let text = inserted_text(item).unwrap_or(&item.label);
+    let text = text.unwrap_or(&item.label);
     let snippet = item.insert_text_format == Some(InsertTextFormat::SNIPPET);
     opens_slot(language, text, snippet)
 }
@@ -473,6 +521,10 @@ fn opens_slot(language: Language, text: &str, snippet: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn opens_completion_slot(language: Language, item: &CompletionItem) -> bool {
+        super::opens_completion_slot(language, item, inserted_text(item))
+    }
 
     #[test]
     fn mixed_menus_keep_unusual_fields_and_individual_edits() {

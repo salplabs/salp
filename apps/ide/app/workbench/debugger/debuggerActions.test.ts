@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { displayKeybindParts, setKeybindOverride } from '~/utils/actions'
-import { DEBUG_KEYBINDS, debuggerShortcuts, scriptDebuggerActions } from './debuggerActions'
+import { displayKeybindParts, setKeybindOverride } from '~/shell/actions/keybinds'
+import { debuggerShortcuts, scriptDebuggerActions } from './debuggerActions'
 import type { ScriptDebugger } from './scriptDebugger'
 
 beforeEach(() => {
@@ -16,7 +16,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('debugger shortcuts', () => {
   it('shows the keys the user set', () => {
-    expect(debuggerShortcuts().stop).toEqual(displayKeybindParts(DEBUG_KEYBINDS.stop))
+    expect(debuggerShortcuts().stop).toEqual(displayKeybindParts({ key: 'F5', shift: true }))
     setKeybindOverride('debug.stop', [{ key: 'n', alt: true }])
     setKeybindOverride('debug.start', [])
     expect(debuggerShortcuts().stop).toEqual(displayKeybindParts({ key: 'n', alt: true }))

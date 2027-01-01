@@ -1,4 +1,4 @@
-import { textureSessionDefinition } from '~/features/texture/textureSessionDefinition'
+import { textureSessionDefinition } from '../textureSessionDefinition'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { TextureEditor } from './TextureEditor'
 import { texturePane } from './texturePane'

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { StudioBlock } from '../../voxel-studio/engine/studioTypes'
+import type { StudioBlock } from '~/features/voxel-studio/engine/studioTypes'
 import type { SpatialRuntime } from './useSpatialRuntime'
 import { SelectionPanel } from './SelectionPanel'
 
@@ -23,7 +23,7 @@ it('keeps a fully replaced block chosen instead of replacing everything next', a
       focus: () => {},
       source: { revision: () => 0, usedBlocks: blocks },
       studio: {
-        persisted: { selection: { min: cell, max: cell } },
+        selectedRegion: () => ({ min: cell, max: cell }),
         editable: () => true,
         activeBlock: () => moss,
         hasClipboard: () => false,

@@ -5,8 +5,9 @@ import type {
   JigsawPreviewResult,
   McStructureSession
 } from '@salplabs/ide-runtime/protocol'
-import type { SavedBinary, SavedDocument, SaveResult } from '~/utils/documentWriter'
-import type { GitEditorContext } from '../editor/gitDiffSelection'
+import type { ProjectReader } from '~/files/projectFileServices'
+import type { SavedBinary, SavedDocument, SaveResult } from '~/files/documentWriter'
+import type { GitEditorContext } from '~/workbench/editor/gitDiffSelection'
 import type { DiscardedEdits } from './discardedEdits'
 import type { DocumentResource } from './editorResourceTypes'
 
@@ -27,9 +28,15 @@ export type FileServices = {
   /** Reports what a file holds after it changed on disk, but not what editors publish. */
   subscribeBytes(path: string, listener: (bytes: Uint8Array) => void): () => void
   publishOverlay(path: string, source: DraftSource, dirty: boolean): void | Promise<void>
-  publishBinaryOverlay(path: string, bytes: Uint8Array, dirty: boolean): void | Promise<void>
+  /** Only a file that replaces its encoded array on every edit can share the revision. */
+  publishBinaryOverlay(
+    path: string,
+    bytes: Uint8Array,
+    dirty: boolean,
+    ownership?: 'shared'
+  ): void | Promise<void>
   /** Writes the text of a document, which changes its own state with the result. */
-  saveText(document: SavedDocument, text: string): Promise<SaveResult>
+  saveText(document: SavedDocument, text: string): SaveResult
   /** Writes a binary file. Rejects if that fails. */
   saveBytes(file: SavedBinary, bytes: Uint8Array): Promise<void>
   /**
@@ -52,6 +59,7 @@ export type FileServices = {
 export type EditorServices = FileServices & {
   /** Null before the window has a workspace. Files without a project have no `locationKey`. */
   readonly project: (WorkspaceProjectIdentity & { readonly locationKey?: string }) | null
+  readonly reader: ProjectReader | null
   readonly contexts: EditorContexts
   /** Shows the unsaved text of a document in previews with the next frame. */
   previewEdit(path: string, document: Pick<DocumentResource, 'snapshot'>): void
@@ -94,10 +102,13 @@ export const noServices: EditorServices = {
   previewEdit() {},
   publishOverlay() {},
   publishBinaryOverlay() {},
-  saveText: ({ path }) => unavailable('Saving')(path),
+  saveText: ({ path }) => {
+    throw new Error(`Saving is not available for ${path}.`)
+  },
   saveBytes: ({ path }) => unavailable('Saving')(path),
   formatText: async (_path, source) => source,
   project: null,
+  reader: null,
   // No studio opens before there is a workspace.
   contexts: {} as EditorContexts,
   listFiles: async () => [],

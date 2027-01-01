@@ -13,7 +13,6 @@ export function createOpenAnimation(
   const [activeAnimationPath, setActiveAnimationPath] = createSignal<string | null>(
     modelResource()?.value.value?.animationPath ?? props.animationPath ?? null
   )
-  const [animationIds, setAnimationIds] = createSignal<string[]>([])
   const [selectedAnimation, setSelectedAnimation] = createSignal<string | null>(
     typeof storedModelView.selectedAnimation === 'string' ? storedModelView.selectedAnimation : null
   )
@@ -26,8 +25,6 @@ export function createOpenAnimation(
     setAnimationDocument,
     activeAnimationPath,
     setActiveAnimationPath,
-    animationIds,
-    setAnimationIds,
     selectedAnimation,
     setSelectedAnimation,
     animateStatus,

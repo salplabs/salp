@@ -1,37 +1,40 @@
+import { toViewerAnimationClips } from './viewerAnimation'
 import { describe, expect, it } from 'vite-plus/test'
+import {
+  mergeAnimationDocuments,
+  parseAnimationDocument,
+  serializeAnimationDocument,
+  type AnimationClip
+} from './animationDocument'
+import { inferredAnimationLength, keyframeTimesFromClip } from './animationClip'
+import { removeAnimationEvent, setAnimationEvent, moveAnimationEvent } from './animationEvents'
 import {
   getBoneKeyframeValues,
   getBoneKeyframeDelta,
-  getBoneKeyframeChannelDetail,
-  getBoneKeyframeSideDetail,
-  canMaterializeBoneKeyframeChannel,
-  convertBoneKeyframeChannelFormat,
-  evaluateKeyframePreview,
   bonesKeyedAt,
-  inferredAnimationLength,
-  keyframeTimesFromClip,
-  removeAnimationEvent,
-  setAnimationEvent,
-  moveAnimationEvent,
   moveKeyframe,
   renameBoneInAnimationDocument,
   animationBoneRenameCollides,
-  mergeAnimationDocuments,
-  parseAnimationDocument,
   removeKeyframeAt,
   removeBoneKeyframeChannelAt,
   removeAnimationChannelClusterAt,
-  removeAnimationBoneData,
-  serializeAnimationDocument,
+  removeAnimationBoneData
+} from './animationKeys'
+import {
+  getBoneKeyframeChannelDetail,
+  getBoneKeyframeSideDetail,
+  canMaterializeBoneKeyframeChannel,
+  evaluateKeyframePreview
+} from './keyframeDetails'
+import {
+  convertBoneKeyframeChannelFormat,
   setBoneKeyframeChannelRaw,
   setBoneKeyframeChannelSide,
   setBoneKeyframeChannelValue,
   setBoneKeyframeTransformChannel,
   setPoseKeyframesWithResult,
-  toViewerAnimationClips,
   copyKeyframes,
-  pasteKeyframes,
-  type AnimationClip
+  pasteKeyframes
 } from './animationEditor'
 
 const SAMPLE = `{

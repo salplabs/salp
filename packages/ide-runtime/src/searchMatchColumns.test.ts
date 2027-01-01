@@ -1,7 +1,7 @@
 import { expect, it } from 'vite-plus/test'
-import { searchMatchColumnsFromMatches, searchMatchesFromColumns } from './searchMatchColumns'
+import { searchMatchesFromColumns } from './searchMatchColumns'
 
-it('round-trips search hits through columnar packing with a shared path table', () => {
+it('expands search hits with a shared path table', () => {
   const matches = [
     {
       path: 'BP/a.json',
@@ -21,8 +21,15 @@ it('round-trips search hits through columnar packing with a shared path table', 
     },
     { path: 'RP/b.json', line: 9, column: 4, endColumn: 8, preview: 'gamma' }
   ]
-  const columns = searchMatchColumnsFromMatches(matches)
-  expect(columns.paths).toEqual(['BP/a.json', 'RP/b.json'])
-  expect(columns.pathIndex).toEqual([0, 0, 1])
+  const columns = {
+    paths: ['BP/a.json', 'RP/b.json'],
+    pathIndex: [0, 0, 1],
+    line: [1, 3, 9],
+    column: [2, 1, 4],
+    endColumn: [5, 4, 8],
+    preview: ['alpha', 'beta', 'gamma'],
+    previewStartColumn: [1, 0, 0],
+    previewTruncatedEnd: [false, true, false]
+  }
   expect(searchMatchesFromColumns(columns)).toEqual(matches)
 })

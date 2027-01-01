@@ -1,18 +1,18 @@
 import { editorServices } from '../../test/editorServices'
 import { createDocumentServices } from '../../test/documentServices'
 import { savesText } from '../../test/savedFiles'
-import { createProjectLifetime } from '~/utils/projectOperation'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createProjectLifetime } from '~/project/projectOperation'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { useIdeWorkspace } from '../../test/workspace'
 
 const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
 const owners: ReturnType<typeof createLifetime>[] = []
 const add = vi.hoisted(() => vi.fn())
-vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add }) }))
+vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add }) }))
 afterEach(async () => {
   for (const owner of owners.splice(0)) owner.dispose()
   for (const workspace of workspaces.splice(0)) await workspace.disposeActivation()

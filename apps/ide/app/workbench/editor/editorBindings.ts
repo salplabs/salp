@@ -1,5 +1,5 @@
 import type { DocumentResource, PreviewResource } from '~/workbench/resources/editorResources'
-import type { EditorSession } from '~/workbench/editor/editorDefinitions'
+import type { EditorSession } from './editorDefinitions'
 
 /** The document that a session edits. */
 export function documentResourceFor({ resources }: EditorSession): DocumentResource | undefined {

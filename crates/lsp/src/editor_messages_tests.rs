@@ -82,8 +82,16 @@ fn commands_are_the_example_messages() {
         let message =
             EditorMessage::decode(&bytes(&case)).unwrap_or_else(|_| panic!("{}", differs(&case)));
         let uri = text(&case["uri"]);
-        let uri = crate::escape_non_ascii_uri(&uri);
-        assert_eq!(message.uri(), Some(&*uri), "{}", differs(&case));
+        let uri = crate::dispatcher::escape_non_ascii_uri(&uri);
+        let decoded = match &message {
+            EditorMessage::Edit(p) => &p.text_document.uri,
+            EditorMessage::Colors { uri, .. } => uri,
+            EditorMessage::Completion { params, .. } => {
+                &params.text_document_position.text_document.uri
+            }
+            EditorMessage::Rpc(_) => unreachable!(),
+        };
+        assert_eq!(decoded.as_str(), &*uri, "{}", differs(&case));
         let mut expected = case.clone();
         let fields = expected.as_object_mut().unwrap();
         fields.retain(|name, _| !matches!(name.as_str(), "name" | "uri" | "bytes"));
