@@ -213,13 +213,11 @@ impl StoredFile {
 struct StoredCheckpoint {
     id: String,
     // A replacement can have the same name and files but different folders.
-    #[serde(default)]
     revision: u64,
     // Empty directories live only for this open draft.
     #[serde(skip)]
     created_dirs: BTreeSet<PathKey>,
     files: Vec<StoredFile>,
-    #[serde(default)]
     removed_dirs: Vec<String>,
 }
 
@@ -234,9 +232,7 @@ struct Manifest {
     created_ms: u64,
     updated_ms: u64,
     files: Vec<StoredFile>,
-    #[serde(default)]
     removed_dirs: Vec<String>,
-    #[serde(default)]
     checkpoints: Vec<StoredCheckpoint>,
 }
 
