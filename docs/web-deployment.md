@@ -2,7 +2,7 @@
 
 Use the [Void CLI](https://void.cloud/guide/deployment) from the workspace with Salp's own Cloudflare account. Each package has its own `void.config.ts`. Deploy only the apps that changed.
 
-A stable [release](cli-release.md#what-a-release-updates) deploys all but the nightly one. Use the steps below for the first deployment, for previews and for changes between releases.
+A stable [release](cli-release.md#what-a-release-updates) deploys all but the nightly one. Until the first one, alphas and betas do too. Use the steps below for the first deployment, for previews and for changes between releases.
 
 | Worker | Intended host | Build locally | Output |
 | --- | --- | --- | --- |

@@ -134,11 +134,16 @@ export function commitsBetween(from, to = 'HEAD', root = ROOT) {
     })
 }
 
-/** The notes of a GitHub release. The first release has only what was written by hand. */
+/**
+ * The notes of a GitHub release. The first release has only what was written by
+ * hand. A prerelease without text of its own shows that of the coming release.
+ */
 export function releaseNotes(tag, root = ROOT) {
   const from = previousTag(tag, mergedTags(root))
+  const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8')
+  const version = tag.slice(1)
   return [
-    written(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), tag.slice(1)),
+    written(changelog, version) || written(changelog, version.split('-')[0]),
     from && `## Changes since ${from}\n\n${changes(commitsBetween(from, 'HEAD', root)) || 'None.'}`,
     readFileSync(join(root, 'docs/release-notice.md'), 'utf8').trim()
   ]

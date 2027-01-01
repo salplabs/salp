@@ -13,6 +13,7 @@ import {
   editorPanelLayoutCache
 } from '../workbench/panels/editorPanelLayoutCache'
 
+import { buildChannel, WEB_APP_VERSION } from './appInfo'
 import { browserStorage, readStored, removeStored, writeStored } from './persistentStorage'
 
 export type PreferenceValues = {
@@ -638,15 +639,16 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
     label: 'Update channel',
     description:
       'Salp IDE checks this channel after launch and when you change it. Each channel also receives newer releases from the more stable ones. After switching to a more stable channel, Status offers its latest release, even when that is older than your build.',
-    keywords: 'upgrade release beta nightly prerelease version',
+    keywords: 'upgrade release alpha beta nightly prerelease version',
     kind: 'select',
-    default: 'stable',
+    // A prerelease would otherwise wait for a stable release that is newer.
+    default: buildChannel(WEB_APP_VERSION),
     options: [
       { label: 'Stable', value: 'stable', description: 'Tested releases' },
       {
         label: 'Beta',
         value: 'beta',
-        description: 'Release candidates before each stable release'
+        description: 'Alphas, betas and release candidates before each stable release'
       },
       {
         label: 'Nightly',
