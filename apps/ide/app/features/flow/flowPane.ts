@@ -918,8 +918,7 @@ export class FlowPane implements Host {
     if (!graph.isLive(node)) return
     this.select([node])
     if (button & 1) this.edit(graph.firstRow[node]!, true)
-    else if (this.isEvent(node)) this.addToEvent(node)
-    else this.addToFrame(node)
+    else this.addToCard(node)
   }
 
   // What is selected
@@ -1068,6 +1067,12 @@ export class FlowPane implements Host {
   /** Where a list opens that belongs to a button. */
   private belowButton(node: number): Point {
     return { x: this.buttonX(node) - BUTTON / 2, y: this.buttonY(node) + BUTTON / 2 + 4 }
+  }
+
+  /** Opens the list of what a card with a plus can get. */
+  private addToCard(node: number): void {
+    if (this.isEvent(node)) this.addToEvent(node)
+    else this.addToFrame(node)
   }
 
   /** Opens the list of the components that a frame does not have yet, at a place or below its button. */
@@ -1302,20 +1307,25 @@ export class FlowPane implements Host {
       return
     }
     const entry = flow.entryOfRow(row)
-    if (entry === NONE || (kind === DEFAULTS && !index && !isAdding)) return
+    if (entry === NONE || (kind === DEFAULTS && !index)) return
     const pointer = tape.pointer(entry)
     this.openOverlay({ kind: 'form', node, index, pointer, isAdding })
   }
 
-  /** Opens the form of what is selected, and in it the list of what can be added there. */
+  /** Opens the list of what can be added to the selected card, which a component has in its form. */
   addInside(): void {
     const { flow, view } = this
     const nodes = flow.selected()
     if (nodes.length !== 1 || !this.canEdit) return
+    const [node] = nodes as [number]
+    if (this.buttonKind(node) === 'add') {
+      this.addToCard(node)
+      return
+    }
     const { selectedRow } = view.scene
     // There is nothing inside of a simple value, so what is new goes next to it.
     const isGroup = selectedRow !== NONE && flow.tape.kind(flow.entryOfRow(selectedRow)) <= ARRAY
-    this.edit(isGroup ? selectedRow : flow.graph.firstRow[nodes[0]!]!, true, true)
+    this.edit(isGroup ? selectedRow : flow.graph.firstRow[node]!, true, true)
   }
 
   /** Adds an event or a group that so far is only mentioned. */

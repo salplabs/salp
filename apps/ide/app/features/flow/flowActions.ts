@@ -44,7 +44,7 @@ export function createFlowActionGroups(target?: FlowEditorCapabilities): EditorA
       },
       {
         id: 'flow.addInside',
-        title: 'Add a setting to the selected card…',
+        title: 'Add to the selected card…',
         icon: 'i-lucide-list-plus',
         run: run('addInside'),
         defaultKeybind: FLOW_KEYBINDS.addInside,

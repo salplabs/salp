@@ -212,6 +212,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       id: 'component',
       label: 'Add component…',
       iconName: 'plus',
+      shortcuts: ['Mod', 'Enter'],
       disabled,
       onSelect: () => pane.addToFrame(node, { x, y })
     })

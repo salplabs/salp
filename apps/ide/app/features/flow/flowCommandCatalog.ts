@@ -51,7 +51,7 @@ export const FLOW_SHORTCUT_GROUPS: ReadonlyArray<{
       { id: 'flow.quickAdd', label: 'Add something', keybind: FLOW_KEYBINDS.quickAdd },
       {
         id: 'flow.addInside',
-        label: 'Add a setting to the card',
+        label: 'Add something to the card',
         keybind: FLOW_KEYBINDS.addInside
       },
       { id: 'flow.wireDrop', label: 'Connect, or add and connect', keys: ['Drag pin'] },
