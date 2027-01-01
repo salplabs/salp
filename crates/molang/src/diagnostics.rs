@@ -5,6 +5,7 @@ use salp_text::char_boundary_at_or_before;
 
 pub use salp_molang_syntax::{parse_help, CODE_PARSE, CODE_TOKENIZE};
 pub(crate) const CODE_UNKNOWN_MATH: &str = "salp::molang::unknown_math";
+pub(crate) const CODE_MATH_UNAVAILABLE: &str = "salp::molang::math_unavailable";
 pub(crate) const CODE_UNKNOWN_QUERY: &str = "salp::molang::unknown_query";
 pub(crate) const CODE_QUERY_CONTEXT: &str = "salp::molang::query_context";
 pub(crate) const CODE_QUERY_UNAVAILABLE: &str = "salp::molang::query_unavailable";
@@ -18,6 +19,7 @@ pub(crate) const CODE_INVALID_COALESCE: &str = "salp::molang::invalid_coalesce";
 pub(crate) const CODE_INVALID_REDIRECT: &str = "salp::molang::invalid_redirect";
 pub(crate) const CODE_INVALID_ASSIGNMENT: &str = "salp::molang::invalid_assignment";
 pub(crate) const CODE_RESOURCE_ARRAY_ARITHMETIC: &str = "salp::molang::resource_array_arithmetic";
+pub(crate) const CODE_STRING_ARITHMETIC: &str = "salp::molang::string_arithmetic";
 pub(crate) const CODE_INVALID_LOOP_CONTROL: &str = "salp::molang::invalid_loop_control";
 pub(crate) const CODE_UNREACHABLE_STATEMENT: &str = "salp::molang::unreachable_statement";
 pub(crate) const CODE_SIGN_POST_OP: &str = "salp::molang::sign_post_op";

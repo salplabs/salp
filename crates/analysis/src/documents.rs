@@ -237,6 +237,10 @@ impl Document {
             let analyze = |node: salp_json::NodeId, source: &str| {
                 command_at(commands.as_deref(), node, source)
             };
+            let target_version = db
+                .zip(workspace)
+                .and_then(|(db, workspace)| workspace.target_version(db).as_deref())
+                .and_then(salp_molang::MolangVersion::from_engine_version_str);
             let previous = Arc::clone(
                 &self
                     .lineage
@@ -245,7 +249,9 @@ impl Document {
                     .unwrap_or_else(PoisonError::into_inner),
             );
             let parses = crate::queries::EmbeddedParses::after(&previous);
-            let molang = |decoded: &str| parses.parse(decoded);
+            let molang = |decoded: &str, version: Option<salp_molang::MolangVersion>| {
+                parses.parse(decoded, version)
+            };
             let definition = |catalog: &BedrockCatalog, snapshot: &DocumentSnapshot| {
                 self.query_matching_source(db, file, |db, file| {
                     Some(crate::queries::file_definition(db, workspace, file).map(Cow::Borrowed))
@@ -270,6 +276,7 @@ impl Document {
                 bedrock,
                 parsed,
                 definition,
+                target_version,
                 &analyze,
                 &molang,
             );
@@ -457,6 +464,8 @@ struct EmbeddedCommands {
     pending: OnceLock<PendingEmbedded>,
     /// The rules to find them with on first read.
     languages: Option<salp_bedrock_catalog::EmbeddedLanguages>,
+    /// Project target Molang version fallback for pending embedded scans.
+    target_version: Option<salp_molang::MolangVersion>,
 }
 
 #[derive(Clone)]
@@ -471,14 +480,19 @@ impl EmbeddedCommands {
             found: Some(Arc::from(commands)),
             pending: OnceLock::new(),
             languages: None,
+            target_version: None,
         }
     }
 
-    fn pending(languages: salp_bedrock_catalog::EmbeddedLanguages) -> Self {
+    fn pending(
+        languages: salp_bedrock_catalog::EmbeddedLanguages,
+        target_version: Option<salp_molang::MolangVersion>,
+    ) -> Self {
         Self {
             found: None,
             pending: OnceLock::new(),
             languages: Some(languages),
+            target_version,
         }
     }
 }
@@ -1227,7 +1241,7 @@ impl DocumentSnapshot {
         let embedded = &self.json()?.embedded_mcfunction;
         let languages = embedded.languages.as_ref()?;
         Some(embedded.pending.get_or_init(|| {
-            let found = self.find_embedded(languages);
+            let found = self.find_embedded(languages, embedded.target_version);
             PendingEmbedded {
                 commands: found.mcfunction.into(),
                 molang: found.molang.into(),
@@ -1342,8 +1356,10 @@ impl DocumentSnapshot {
     /// walk. Without a parse (mid-typing), commands are found in the text.
     pub(crate) fn with_embedded(
         mut self,
+        definition: Option<&str>,
         languages: Option<&salp_bedrock_catalog::EmbeddedLanguages>,
-        parse: &dyn Fn(&str) -> Arc<MolangParsed>,
+        target_version: Option<salp_molang::MolangVersion>,
+        parse: ParseMolang<'_>,
         analyze: &dyn Fn(salp_json::NodeId, &str) -> Arc<CommandDocument>,
     ) -> Self {
         let Some(languages) = languages.filter(|languages| !languages.is_empty()) else {
@@ -1354,11 +1370,19 @@ impl DocumentSnapshot {
             // by: text-found commands always get their own analysis, so they
             // can be found when first read instead.
             if let Some(json) = self.json_mut() {
-                json.embedded_mcfunction = EmbeddedCommands::pending(languages.clone());
+                json.embedded_mcfunction =
+                    EmbeddedCommands::pending(languages.clone(), target_version);
             }
             return self;
         };
-        let found = scan_embedded(&document, languages, Some(parse), Some(analyze));
+        let found = scan_embedded(
+            &document,
+            definition,
+            languages,
+            target_version,
+            Some(parse),
+            Some(analyze),
+        );
         if let Some(json) = self.json_mut() {
             json.embedded_molang = found.molang.into();
             json.embedded_molang_scanned = true;
@@ -1383,9 +1407,14 @@ impl DocumentSnapshot {
         &mut self,
         catalog: Option<&BedrockCatalog>,
         definition: Option<&'static str>,
+        target_version: Option<salp_molang::MolangVersion>,
     ) {
-        if self.schema_context() != definition {
-            self.reset_editor_definition(catalog, definition);
+        if self.schema_context() != definition
+            || self
+                .json()
+                .is_some_and(|json| json.embedded_mcfunction.target_version != target_version)
+        {
+            self.reset_editor_definition(catalog, definition, target_version);
         }
     }
 
@@ -1395,6 +1424,7 @@ impl DocumentSnapshot {
         &mut self,
         catalog: Option<&BedrockCatalog>,
         definition: Option<&'static str>,
+        target_version: Option<salp_molang::MolangVersion>,
     ) {
         let Some(json) = self.json_mut() else {
             return;
@@ -1408,7 +1438,9 @@ impl DocumentSnapshot {
             .and_then(|(catalog, definition)| catalog.embedded_languages(definition).ok());
         json.embedded_mcfunction = languages
             .filter(|languages| !languages.is_empty())
-            .map_or_else(EmbeddedCommands::default, EmbeddedCommands::pending);
+            .map_or_else(EmbeddedCommands::default, |languages| {
+                EmbeddedCommands::pending(languages, target_version)
+            });
     }
 
     /// The commands and Molang `languages` finds in this snapshot: in its
@@ -1417,24 +1449,49 @@ impl DocumentSnapshot {
     fn find_embedded(
         &self,
         languages: &salp_bedrock_catalog::EmbeddedLanguages,
+        target_version: Option<salp_molang::MolangVersion>,
     ) -> EmbeddedStrings {
-        let parse = |decoded: &str| Arc::new(parse_molang(decoded));
+        let parse = |decoded: &str, version: Option<salp_molang::MolangVersion>| {
+            Arc::new(match version {
+                Some(version) => salp_molang::parse_with_version(decoded, version),
+                None => parse_molang(decoded),
+            })
+        };
         let analyze =
             |_: Option<salp_json::NodeId>, source: &str| Arc::new(CommandDocument::new(source));
+        let definition = self.schema_context();
         if let Some(document) = self.json_document() {
             return scan_embedded(
                 document,
+                definition,
                 languages,
+                target_version,
                 Some(&parse),
                 Some(&|node, source| analyze(Some(node), source)),
             );
         }
+        let document_version = effective_document_molang_version(
+            definition,
+            salp_molang::scan_jsonc_strings(&self.source, &["/format_version".into()])
+                .into_iter()
+                .next()
+                .and_then(|entry| {
+                    salp_molang::MolangVersion::from_engine_version_str(&entry.decoded)
+                }),
+        );
         let automaton = languages.automaton();
         let hosts =
             salp_molang::scan_jsonc_strings_with_automaton(&self.source, &automaton, |_, _| true)
                 .into_iter()
                 .map(|(rule, host)| (rule, host, None));
-        collect_embedded(languages, hosts, Some(&parse), Some(&analyze))
+        collect_embedded(
+            languages,
+            hosts,
+            document_version,
+            target_version,
+            Some(&parse),
+            Some(&analyze),
+        )
     }
 
     pub(crate) fn cached_symbols(&self) -> &[DocumentSymbol] {
@@ -1613,8 +1670,9 @@ impl DocumentSnapshot {
     }
 }
 
-/// Parses an embedded Molang expression.
-pub(crate) type ParseMolang<'a> = &'a dyn Fn(&str) -> Arc<MolangParsed>;
+/// Parses an embedded Molang expression with an optional explicit version.
+pub(crate) type ParseMolang<'a> =
+    &'a dyn Fn(&str, Option<salp_molang::MolangVersion>) -> Arc<MolangParsed>;
 /// Analyzes the command in a string node of the document.
 pub(crate) type AnalyzeCommand<'a> = &'a dyn Fn(salp_json::NodeId, &str) -> Arc<CommandDocument>;
 /// [`AnalyzeCommand`] for hosts that may lack a parse node (found in text).
@@ -1663,12 +1721,75 @@ pub(crate) struct EmbeddedStrings {
     pub(crate) mcfunction: Vec<ParsedEmbeddedMcfunction>,
 }
 
+/// Extract the [`salp_molang::MolangVersion`] implied by a JSON document's root
+/// `"format_version"` property, if present and valid.
+pub(crate) fn document_molang_version(
+    document: &JsonDocument,
+) -> Option<salp_molang::MolangVersion> {
+    document
+        .root()?
+        .get("format_version")?
+        .as_str()
+        .and_then(salp_molang::MolangVersion::from_engine_version_str)
+}
+
+/// File definitions whose JSON `"format_version"` stays at `"1.8.0"` or
+/// `"1.10.0"` in modern Bedrock packs while Molang follows the pack's
+/// `min_engine_version` / project `target_version`.
+fn uses_legacy_frozen_format_version(definition: Option<&str>) -> bool {
+    matches!(
+        definition,
+        Some(
+            "clientEntity"
+                | "attachable"
+                | "clientAnimation"
+                | "clientAnimationController"
+                | "renderController"
+                | "particle"
+                | "animation"
+                | "animationController"
+        )
+    )
+}
+
+fn effective_document_molang_version(
+    definition: Option<&str>,
+    document_version: Option<salp_molang::MolangVersion>,
+) -> Option<salp_molang::MolangVersion> {
+    match document_version {
+        Some(salp_molang::MolangVersion::V0) if uses_legacy_frozen_format_version(definition) => {
+            None
+        }
+        other => other,
+    }
+}
+
+/// Derive the effective [`salp_molang::MolangVersion`] for an embedded Molang
+/// expression:
+/// 1. Explicit versioned object `{"expression": "...", "version": N}`, else
+/// 2. Document root `"format_version"` (ignoring legacy `1.8.0`/`1.10.0`
+///    headers on resource-pack and animation file types), else
+/// 3. Project `target_version`, else
+/// 4. `None` (`MolangVersion::LATEST` without an explicit cap).
+fn effective_molang_version(
+    object_version: Option<i16>,
+    document_version: Option<salp_molang::MolangVersion>,
+    target_version: Option<salp_molang::MolangVersion>,
+) -> Option<salp_molang::MolangVersion> {
+    object_version
+        .map(salp_molang::MolangVersion::from_raw)
+        .or(document_version)
+        .or(target_version)
+}
+
 /// The embedded Molang (when `parse` is given) and commands (when `analyze`
 /// is) of a parsed document, found in one walk of it, each in source order.
 /// Only strings a rule matches and activates are decoded or parsed.
 pub(crate) fn scan_embedded(
     document: &JsonDocument,
+    definition: Option<&str>,
     languages: &salp_bedrock_catalog::EmbeddedLanguages,
+    target_version: Option<salp_molang::MolangVersion>,
     parse: Option<ParseMolang<'_>>,
     analyze: Option<AnalyzeCommand<'_>>,
 ) -> EmbeddedStrings {
@@ -1685,6 +1806,9 @@ pub(crate) fn scan_embedded(
             hosts.push((hit.rule, host, Some(hit.node.id())));
         }
     });
+    let document_version = parse.and_then(|_| {
+        effective_document_molang_version(definition, document_molang_version(document))
+    });
     let analyze = analyze.map(|analyze| {
         move |node: Option<salp_json::NodeId>, command: &str| match node {
             Some(node) => analyze(node, command),
@@ -1694,6 +1818,8 @@ pub(crate) fn scan_embedded(
     collect_embedded(
         languages,
         hosts,
+        document_version,
+        target_version,
         parse,
         analyze
             .as_ref()
@@ -1714,6 +1840,8 @@ fn collect_embedded(
             Option<salp_json::NodeId>,
         ),
     >,
+    document_version: Option<salp_molang::MolangVersion>,
+    target_version: Option<salp_molang::MolangVersion>,
     parse: Option<ParseMolang<'_>>,
     analyze: Option<AnalyzeHost<'_>>,
 ) -> EmbeddedStrings {
@@ -1732,9 +1860,11 @@ fn collect_embedded(
                 activation,
             } => {
                 if let Some(parse) = parse.filter(|_| activation.matches(&host.decoded)) {
+                    let version =
+                        effective_molang_version(host.version, document_version, target_version);
                     found.molang.push(ParsedEmbeddedMolang {
                         context: Arc::clone(context),
-                        parsed: parse(&host.decoded),
+                        parsed: parse(&host.decoded, version),
                         embedded: host,
                     });
                 }
@@ -1764,9 +1894,14 @@ fn collect_embedded(
             };
             for embedded in salp_molang::EmbeddedMolang::join_arrays(group) {
                 if activation.matches(&embedded.decoded) {
+                    let version = effective_molang_version(
+                        embedded.version,
+                        document_version,
+                        target_version,
+                    );
                     found.molang.push(ParsedEmbeddedMolang {
                         context: Arc::clone(context),
-                        parsed: parse(&embedded.decoded),
+                        parsed: parse(&embedded.decoded, version),
                         embedded,
                     });
                 }
@@ -1788,10 +1923,20 @@ fn collect_embedded(
 /// a database is at hand), so unchanged strings are not parsed again.
 pub(crate) fn scan_embedded_molang(
     document: &JsonDocument,
+    definition: Option<&str>,
     languages: &salp_bedrock_catalog::EmbeddedLanguages,
-    parse: &dyn Fn(&str) -> Arc<MolangParsed>,
+    target_version: Option<salp_molang::MolangVersion>,
+    parse: ParseMolang<'_>,
 ) -> Vec<ParsedEmbeddedMolang> {
-    scan_embedded(document, languages, Some(parse), None).molang
+    scan_embedded(
+        document,
+        definition,
+        languages,
+        target_version,
+        Some(parse),
+        None,
+    )
+    .molang
 }
 
 fn shared_analysis(
@@ -1852,8 +1997,13 @@ pub(crate) fn project_diagnostic_snapshot(
     let commands = LazyCell::new(|| file_commands(db, input.workspace, file));
     let analyze =
         |node: salp_json::NodeId, source: &str| command_at(commands.as_deref(), node, source);
+    let target_version = input
+        .workspace
+        .and_then(|workspace| workspace.target_version(db).as_deref())
+        .and_then(salp_molang::MolangVersion::from_engine_version_str);
     let parses = crate::queries::EmbeddedParses::after(&[]);
-    let molang = |decoded: &str| parses.parse(decoded);
+    let molang =
+        |decoded: &str, version: Option<salp_molang::MolangVersion>| parses.parse(decoded, version);
     complete_snapshot(
         0,
         "",
@@ -1863,6 +2013,7 @@ pub(crate) fn project_diagnostic_snapshot(
         bedrock,
         parsed,
         |_, _| input.definition(db).map(Cow::Borrowed),
+        target_version,
         &analyze,
         &molang,
     )
@@ -1892,10 +2043,18 @@ pub(crate) fn project_molang_navigation_snapshot(
         let languages = catalog.embedded_languages(definition).ok()?;
         Some((Cow::Borrowed(definition), languages))
     }) {
+        let target_version = input
+            .workspace
+            .and_then(|workspace| workspace.target_version(db).as_deref())
+            .and_then(salp_molang::MolangVersion::from_engine_version_str);
         let parses = crate::queries::EmbeddedParses::after(&[]);
-        let entries = scan_embedded_molang(&parsed.document, &languages, &|decoded| {
-            parses.parse(decoded)
-        });
+        let entries = scan_embedded_molang(
+            &parsed.document,
+            Some(definition.as_ref()),
+            &languages,
+            target_version,
+            &|decoded, version| parses.parse(decoded, version),
+        );
         let json = snapshot.json_mut().expect("JSON navigation snapshot");
         json.schema_context = Some(definition);
         json.embedded_molang = entries.into();
@@ -1914,8 +2073,9 @@ fn complete_snapshot(
     bedrock: &Option<BedrockCatalog>,
     parsed: Option<SharedAnalysis>,
     classify: impl FnOnce(&BedrockCatalog, &DocumentSnapshot) -> Option<Cow<'static, str>>,
+    target_version: Option<salp_molang::MolangVersion>,
     analyze: &dyn Fn(salp_json::NodeId, &str) -> Arc<CommandDocument>,
-    molang: &dyn Fn(&str) -> Arc<MolangParsed>,
+    molang: ParseMolang<'_>,
 ) -> DocumentSnapshot {
     let mut snapshot =
         DocumentSnapshot::new_with_parsed(version, language_id, uri, source, line_index, parsed);
@@ -1927,7 +2087,13 @@ fn complete_snapshot(
             let definition = definition.as_deref()?;
             catalog.embedded_languages(definition).ok()
         });
-        snapshot = snapshot.with_embedded(languages.as_ref(), molang, analyze);
+        snapshot = snapshot.with_embedded(
+            definition.as_deref(),
+            languages.as_ref(),
+            target_version,
+            molang,
+            analyze,
+        );
         snapshot.json_mut().expect("JSON snapshot").schema_context = definition;
     }
     snapshot

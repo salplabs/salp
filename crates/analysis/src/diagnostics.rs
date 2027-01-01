@@ -586,8 +586,24 @@ pub(crate) fn append_embedded_molang_findings(
                 .map(Finding::from),
         );
     } else if let Ok(languages) = catalog.embedded_languages(definition) {
-        let parse = |decoded: &str| std::sync::Arc::new(salp_molang::parse(decoded));
-        let entries = scan_embedded_molang(document, &languages, &parse);
+        let target_version = molang
+            .schema
+            .target_version
+            .as_deref()
+            .and_then(salp_molang::MolangVersion::from_engine_version_str);
+        let parse = |decoded: &str, version: Option<salp_molang::MolangVersion>| {
+            std::sync::Arc::new(match version {
+                Some(version) => salp_molang::parse_with_version(decoded, version),
+                None => salp_molang::parse(decoded),
+            })
+        };
+        let entries = scan_embedded_molang(
+            document,
+            Some(definition),
+            &languages,
+            target_version,
+            &parse,
+        );
         diagnostics.extend(
             molang
                 .document_findings(MolangSource::JsoncParsed {

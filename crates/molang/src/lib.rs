@@ -32,6 +32,7 @@ pub mod program;
 mod rearrange;
 mod semantic_tokens;
 mod value;
+pub mod version;
 pub mod walk;
 
 pub use ast::{
@@ -66,9 +67,11 @@ pub use minifier::{
     try_transform_custom_syntax, MinificationContext, TransformError,
 };
 pub use parser::{
-    parse, parse_expression, parse_shared, parse_strict, MolangError, ParseDiagnostic, Parsed,
-    ParsedEmbeddedMolang, VariableExpression,
+    parse, parse_expression, parse_expression_with_version, parse_shared,
+    parse_shared_with_version, parse_strict, parse_strict_with_version, parse_with_version,
+    MolangError, ParseDiagnostic, Parsed, ParsedEmbeddedMolang, VariableExpression,
 };
+pub use version::MolangVersion;
 
 /// A byte range in a Molang source document.
 pub type Span = Range<usize>;

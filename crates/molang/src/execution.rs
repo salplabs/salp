@@ -431,6 +431,7 @@ impl Plan {
         let mut returned = false;
         let mut steps: u32 = 0;
         let check_budget = range.len > max_steps;
+        let signed_division = ast.version.signed_division_fix();
 
         let mut values: SmallVec<[MolangValue; 16]> = SmallVec::new();
         let mut pc = range.start as usize;
@@ -471,11 +472,12 @@ impl Plan {
                 Binary(op) => {
                     let right = values.pop().unwrap();
                     let left = values.last_mut().unwrap();
-                    *left = crate::evaluator::binary(op, left, &right).into();
+                    *left = crate::evaluator::binary(op, left, &right, signed_division).into();
                 }
                 BinaryNumber(op, right) => {
                     let left = values.last_mut().unwrap();
-                    *left = crate::evaluator::binary(op, left, &right.into()).into();
+                    *left =
+                        crate::evaluator::binary(op, left, &right.into(), signed_division).into();
                 }
                 Math(func, count) => {
                     let start = values.len() - count as usize;
