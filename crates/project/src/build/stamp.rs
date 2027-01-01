@@ -530,7 +530,7 @@ async fn outputs_intact(
         .zip(cache.observed_sorted(outputs))
         .enumerate()
     {
-        if let Some(seen) = seen.filter(|&seen| times.settled(seen)) {
+        if let Some(seen) = seen {
             observed_indices.push((index, seen));
             observed_paths.push(Utf8PathBuf::from(*path));
         } else {
@@ -545,12 +545,7 @@ async fn outputs_intact(
         }
         for ((index, seen), meta) in observed_indices.into_iter().zip(metadata) {
             let (_, expected) = outputs[index];
-            let unchanged = meta.is_some_and(|meta| {
-                !meta.is_dir
-                    && meta.len == expected.length
-                    && meta.modified_ns == Some(u128::from(seen))
-            });
-            if !unchanged {
+            if !meta.is_some_and(|meta| times.unchanged(&meta, expected.length, seen)) {
                 unread_indices.push(index);
                 unread_paths.push(Utf8PathBuf::from(outputs[index].0));
             }

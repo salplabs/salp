@@ -505,17 +505,12 @@ pub(crate) async fn validate_outputs_readonly(
     let absent = listed_absent(fs.as_ref(), outputs, cache).await;
     let mut results = vec![false; outputs.len()];
     let mut times = crate::cache::OutputTimes::start();
-    // Settled outputs observed before are confirmed by one batch of metadata reads.
+    // Outputs observed before are confirmed by one batch of metadata reads.
     let candidates = outputs
         .iter()
         .enumerate()
         .filter(|(index, output)| output.cache_match && !absent[*index])
-        .map(|(index, output)| {
-            let seen = cache
-                .observed(&output.input.target_path)
-                .filter(|&seen| times.settled(seen));
-            (index, seen)
-        })
+        .map(|(index, output)| (index, cache.observed(&output.input.target_path)))
         .collect::<Vec<_>>();
     let observed_paths = candidates
         .iter()
@@ -537,12 +532,8 @@ pub(crate) async fn validate_outputs_readonly(
     for (index, seen) in candidates {
         let output = &outputs[index];
         if let Some(seen) = seen {
-            let unchanged = metadata.next().flatten().is_some_and(|metadata| {
-                !metadata.is_dir
-                    && metadata.len == output.record.length
-                    && metadata.modified_ns == Some(u128::from(seen))
-            });
-            if unchanged {
+            let found = metadata.next().flatten();
+            if found.is_some_and(|found| times.unchanged(&found, output.record.length, seen)) {
                 results[index] = true;
                 continue;
             }

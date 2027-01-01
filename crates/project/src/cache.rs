@@ -108,9 +108,9 @@ impl CachedOutput {
 pub struct BuildCache {
     mode: BuildMode,
     entries: BTreeMap<String, CachedOutput>,
-    /// Modification time of each output when it was last read and found to
-    /// hold its entry's bytes: while size and time are unchanged, a build
-    /// trusts the output without reading it. Dropped when the entry changes.
+    /// When each output had last changed ([`change_time`]) as it was read and
+    /// found to hold its entry's bytes: while size and time are unchanged, a
+    /// build trusts the output without reading it. Dropped when the entry changes.
     observed: BTreeMap<String, u64>,
     /// Entries recorded or removed since the cache was last saved. They hold
     /// even where the saved file says otherwise.
@@ -505,15 +505,15 @@ impl BuildCache {
         }
     }
 
-    /// Record that `output`, modified at `modified_ns`, holds its entry's bytes.
-    pub(crate) fn observe(&mut self, output: &Utf8Path, modified_ns: u64) {
+    /// Record that `output`, last changed at `time`, holds its entry's bytes.
+    pub(crate) fn observe(&mut self, output: &Utf8Path, time: u64) {
         let key = entry_key(output);
         if !self.entries.contains_key(&*key) {
             return;
         }
-        if self.observed.get(&*key) != Some(&modified_ns) {
+        if self.observed.get(&*key) != Some(&time) {
             self.touched.insert(key.to_string());
-            self.observed.insert(key.into_owned(), modified_ns);
+            self.observed.insert(key.into_owned(), time);
             self.dirty = true;
         }
     }
@@ -771,6 +771,20 @@ impl BuildCache {
     }
 }
 
+/// The time that tells whether a file changed. Programs can set a modification
+/// time back, so it only counts where the system keeps no other.
+fn change_time(metadata: &salp_fs::FsMetadata) -> Option<u64> {
+    let time = metadata.changed_ns.or(metadata.modified_ns)?;
+    u64::try_from(time).ok()
+}
+
+fn unchanged(found: &salp_fs::FsMetadata, len: u64, seen: u64, cutoff: u128) -> bool {
+    !found.is_dir
+        && found.len == len
+        && found.modified_ns.is_some_and(|time| time < cutoff)
+        && change_time(found) == Some(seen)
+}
+
 /// A timestamp must already be settled when validation starts. A slow read
 /// must not age a recent write into a trusted timestamp.
 pub(crate) struct OutputTimes<T = usize> {
@@ -792,10 +806,6 @@ impl OutputTimes {
         }
     }
 
-    pub(crate) fn settled(&self, time: u64) -> bool {
-        u128::from(time) < self.cutoff
-    }
-
     pub(crate) fn checked(
         &mut self,
         index: usize,
@@ -803,10 +813,10 @@ impl OutputTimes {
         len: u64,
         metadata: salp_fs::FsMetadata,
     ) {
-        let Some(time) = metadata.modified_ns.and_then(|t| u64::try_from(t).ok()) else {
+        let Some(time) = change_time(&metadata) else {
             return;
         };
-        if self.settled(time) && !metadata.is_dir && metadata.len == len {
+        if self.unchanged(&metadata, len, time) {
             self.paths.push(path.to_owned());
             self.candidates.push((index, len, time));
         }
@@ -838,6 +848,11 @@ impl OutputTimes {
 }
 
 impl<T> OutputTimes<T> {
+    /// Whether an output still has the size and time it was seen with.
+    pub(crate) fn unchanged(&self, found: &salp_fs::FsMetadata, len: u64, seen: u64) -> bool {
+        unchanged(found, len, seen, self.cutoff)
+    }
+
     /// The open file's metadata can predate the read. Keep its time only
     /// if the path still describes the same size and time after the read.
     pub(crate) async fn verified(
@@ -849,14 +864,13 @@ impl<T> OutputTimes<T> {
         } else {
             fs.metadata_batch(&self.paths).await.unwrap_or_default()
         };
+        let cutoff = self.cutoff;
         self.paths
             .into_iter()
             .zip(self.candidates)
             .zip(current)
-            .filter_map(|((path, (value, len, time)), meta)| {
-                let meta = meta?;
-                (!meta.is_dir && meta.len == len && meta.modified_ns == Some(u128::from(time)))
-                    .then_some((path, value, time))
+            .filter_map(move |((path, (value, len, time)), meta)| {
+                unchanged(&meta?, len, time, cutoff).then_some((path, value, time))
             })
     }
 }

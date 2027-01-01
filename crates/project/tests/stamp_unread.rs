@@ -167,21 +167,40 @@ async fn a_stamp_from_before_graph_keying_cannot_skip_a_rebuild() {
     assert!(read.iter().any(|path| path == "BP/entities/a.json"));
 }
 
-#[cfg(unix)]
+/// Write `path` as `cp -p` or an unpacked archive leaves it.
+fn replace_keeping_time(path: &Path, from: &str, to: &str) {
+    let modified = std::fs::metadata(path).unwrap().modified().unwrap();
+    let text = std::fs::read_to_string(path).unwrap();
+    let other = text.replace(from, to);
+    assert!(other != text && other.len() == text.len());
+    std::fs::write(path, &other).unwrap();
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(modified).unwrap();
+}
+
+#[tokio::test]
+async fn a_replaced_output_that_kept_its_size_and_time_is_written_again() {
+    let dir = project(OLD);
+    let output = dir.path().join("out/BP/entities/a.json");
+    build(dir.path()).await;
+    let text = std::fs::read_to_string(&output).unwrap();
+    // Old enough for the next build to trust it without a read.
+    let file = std::fs::File::options().write(true).open(&output).unwrap();
+    file.set_modified(SystemTime::now() - OLD).unwrap();
+    drop(file);
+    build(dir.path()).await;
+
+    replace_keeping_time(&output, "\"a\"", "\"b\"");
+    assert_eq!(build(dir.path()).await.0.files_written, 1);
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), text);
+}
+
 #[tokio::test]
 async fn a_replaced_file_that_kept_its_size_and_time_is_built() {
     let dir = project(OLD);
     let source = dir.path().join("BP/entities/a.json");
     build(dir.path()).await;
-    // As `cp -p` or an unpacked archive leaves it.
-    let modified = std::fs::metadata(&source).unwrap().modified().unwrap();
-    let text = std::fs::read_to_string(&source).unwrap();
-    let other = text.replace("\"a\"", "\"b\"");
-    assert_ne!(other, text);
-    std::fs::write(&source, &other).unwrap();
-    let file = std::fs::File::options().write(true).open(&source).unwrap();
-    file.set_modified(modified).unwrap();
-    drop(file);
+    replace_keeping_time(&source, "\"a\"", "\"b\"");
 
     assert_eq!(build(dir.path()).await.0.files_written, 1);
     // Recorded again, so it is trusted without a read.

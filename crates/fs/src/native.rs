@@ -1202,10 +1202,11 @@ impl ProjectFs for NativeFs {
 
     fn metadata<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, FsMetadata> {
         Box::pin(async move {
-            let metadata = fs::metadata(self.resolve(path)?)
+            let full = self.resolve(path)?;
+            tokio::task::spawn_blocking(move || path_metadata(&full))
                 .await
-                .map_err(|e| FsError::from_io(path.to_owned(), "read", e))?;
-            Ok(fs_metadata(&metadata))
+                .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
+                .map_err(|e| FsError::from_io(path.to_owned(), "read", e))
         })
     }
 
@@ -1216,10 +1217,7 @@ impl ProjectFs for NativeFs {
     ) -> FsFuture<'a, Vec<Option<FsMetadata>>> {
         Box::pin(async move {
             let full = paths.iter().map(|path| self.resolve(path).ok()).collect();
-            in_blocking_tasks(full, |path| {
-                Some(fs_metadata(&std::fs::metadata(path.as_ref()?).ok()?))
-            })
-            .await
+            in_blocking_tasks(full, |path| path_metadata(path.as_ref()?).ok()).await
         })
     }
 
@@ -1326,13 +1324,13 @@ impl ProjectFs for NativeFs {
 fn read_file_with_metadata(full: &Path) -> std::io::Result<(Vec<u8>, FsMetadata)> {
     use std::io::Read;
     let file = std::fs::File::open(full)?;
-    let metadata = file.metadata()?;
+    let metadata = file_metadata(&file)?;
     let mut bytes = Vec::new();
     // Reserve one extra byte so `read_to_end`'s trailing EOF probe never
     // reallocates and copies the entire buffer at `len == capacity`.
-    bytes.try_reserve_exact((metadata.len().min(8 * 1024 * 1024) as usize).saturating_add(1))?;
+    bytes.try_reserve_exact((metadata.len.min(8 * 1024 * 1024) as usize).saturating_add(1))?;
     file.take(u64::MAX).read_to_end(&mut bytes)?;
-    Ok((bytes, fs_metadata(&metadata)))
+    Ok((bytes, metadata))
 }
 
 /// [`std::fs::remove_dir_all`], with the folders below `path` removed on several
@@ -1563,6 +1561,71 @@ fn fs_metadata(metadata: &std::fs::Metadata) -> FsMetadata {
         #[cfg(not(unix))]
         changed_ns: None,
     }
+}
+
+#[cfg(not(windows))]
+fn path_metadata(path: &Path) -> std::io::Result<FsMetadata> {
+    std::fs::metadata(path).map(|metadata| fs_metadata(&metadata))
+}
+
+#[cfg(not(windows))]
+fn file_metadata(file: &std::fs::File) -> std::io::Result<FsMetadata> {
+    file.metadata().map(|metadata| fs_metadata(&metadata))
+}
+
+/// Opens the file as `std::fs::metadata` does, which can't tell `changed_ns`.
+#[cfg(windows)]
+fn path_metadata(path: &Path) -> std::io::Result<FsMetadata> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let mut options = std::fs::OpenOptions::new();
+    let options = options.access_mode(0);
+    file_metadata(
+        &options
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?,
+    )
+}
+
+#[cfg(windows)]
+fn file_metadata(file: &std::fs::File) -> std::io::Result<FsMetadata> {
+    use std::os::windows::io::AsRawHandle;
+
+    /// `FILE_BASIC_INFO`: times in 100 ns since 1601.
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicInfo {
+        created: i64,
+        accessed: i64,
+        written: i64,
+        changed: i64,
+        attributes: u32,
+    }
+    const FILE_BASIC_INFO_CLASS: i32 = 0;
+    const UNIX_EPOCH: i64 = 116_444_736_000_000_000;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandleEx(
+            file: *mut std::ffi::c_void,
+            class: i32,
+            info: *mut BasicInfo,
+            size: u32,
+        ) -> i32;
+    }
+
+    let mut info = BasicInfo::default();
+    let size = std::mem::size_of::<BasicInfo>() as u32;
+    // SAFETY: the handle is open, and `info` has the layout and size of its class.
+    let found = unsafe {
+        GetFileInformationByHandleEx(file.as_raw_handle(), FILE_BASIC_INFO_CLASS, &mut info, size)
+    };
+    // FAT keeps no such time.
+    let changed = (found != 0 && info.changed > UNIX_EPOCH).then(|| info.changed - UNIX_EPOCH);
+    Ok(FsMetadata {
+        changed_ns: changed.map(|time| time as u128 * 100),
+        ..fs_metadata(&file.metadata()?)
+    })
 }
 
 #[cfg(unix)]
