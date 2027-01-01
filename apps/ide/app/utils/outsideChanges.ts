@@ -12,6 +12,7 @@ type OpenText = Pick<
 >
 
 type Readers = {
+  isCurrent(): boolean
   sources: Pick<WorkspaceSources, 'invalidate'>
   assets: Pick<PreviewAssetStore, 'invalidateAsset'> | null
   thumbnails: Pick<FeatureThumbnails, 'invalidate'>
@@ -31,15 +32,17 @@ const lastChange = new WeakMap<OpenText, object>()
  * Show what a file holds now, unless it has unsaved edits: saving those finds
  * the conflict. A file that is gone keeps its text on screen.
  */
-async function reloadText(text: OpenText, read: () => Promise<string>): Promise<void> {
-  const isCurrent = () => lastChange.get(text) === isCurrent
-  lastChange.set(text, isCurrent)
+async function reloadText(
+  text: OpenText,
+  read: () => Promise<string>,
+  isCurrent: () => boolean
+): Promise<void> {
   if (hasUnsavedResourceChanges(text)) return
   const known = text.observedDisk()
   const source = await read().catch(() => known)
   if (!isCurrent() || hasUnsavedResourceChanges(text)) return
   // The editor saved or loaded the file meanwhile, maybe after this read.
-  if (text.observedDisk() !== known) return reloadText(text, read)
+  if (text.observedDisk() !== known) return reloadText(text, read, isCurrent)
   if (source !== null && source !== known)
     await text.applyExternal(source, () => isCurrent() && text.observedDisk() === known)
 }
@@ -50,10 +53,17 @@ export function publishOutsideChanges({ paths, everything }: OutsideChanges, rea
   const kindOf = createAssetKindResolver()
   const emit = (path: string) => readers.emitAssetChange({ path, kind: kindOf(path) })
   // Previews read the text of an open file from its editor, so that goes first.
-  const reload = (path: string, text: OpenText) =>
-    void reloadText(text, () => readers.readText(path))
+  const reload = (path: string, text: OpenText) => {
+    const change = {}
+    lastChange.set(text, change)
+    const isCurrent = () =>
+      lastChange.get(text) === change && readers.isCurrent() && readers.openText(path) === text
+    void reloadText(text, () => readers.readText(path), isCurrent)
       .catch(() => undefined)
-      .then(() => emit(path))
+      .then(() => {
+        if (isCurrent()) emit(path)
+      })
+  }
   if (everything) {
     readers.sources.invalidate('')
     readers.assets?.invalidateAsset()

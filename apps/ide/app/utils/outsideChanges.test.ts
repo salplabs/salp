@@ -4,6 +4,7 @@ import { publishOutsideChanges } from './outsideChanges'
 
 function readers() {
   return {
+    isCurrent: vi.fn(() => true),
     sources: { invalidate: vi.fn() },
     assets: { invalidateAsset: vi.fn() },
     thumbnails: { invalidate: vi.fn() },
@@ -99,7 +100,8 @@ describe('changes of other programs', () => {
     reads[1]!('second')
     await vi.waitFor(() => expect(text.snapshot().source).toBe('second'))
     reads[0]!('first')
-    await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledTimes(2))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(all.emitAssetChange).toHaveBeenCalledOnce()
     expect(text.snapshot().source).toBe('second')
     expect(shown).toHaveBeenCalledOnce()
     text.dispose()
@@ -133,6 +135,31 @@ describe('changes of other programs', () => {
     change()
     await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledOnce())
     expect(text.snapshot()).toMatchObject({ source: 'saved', dirty: false })
+    text.dispose()
+  })
+
+  it('sends no preview to the next project when a cancelled read fails', async () => {
+    const { all, text, change } = await openFile('old')
+    all.readText.mockRejectedValue(new Error('Project operation is stale.'))
+    change()
+    all.isCurrent.mockReturnValue(false)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(all.emitAssetChange).not.toHaveBeenCalled()
+    text.dispose()
+  })
+
+  it('drops the text and preview when the document closes during parsing', async () => {
+    const parse = vi.fn(async (source: string) => source)
+    const { all, text, change } = await openFile('old', parse)
+    parse.mockImplementationOnce(async source => {
+      all.openText.mockReturnValue(undefined)
+      return source
+    })
+    change()
+    await vi.waitFor(() => expect(parse).toHaveBeenCalledTimes(2))
+    await text.flush()
+    expect(text.snapshot().source).toBe('old')
+    expect(all.emitAssetChange).not.toHaveBeenCalled()
     text.dispose()
   })
 

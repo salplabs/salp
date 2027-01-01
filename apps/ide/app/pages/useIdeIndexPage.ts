@@ -250,8 +250,10 @@ export function useIdeIndexPage() {
     subscribeProjectChange: workspace.subscribeProjectChange,
     onOutsideChanges: changes => {
       const operation = captureProjectOperation(workspace.currentProject, documents)
+      if (!operation) return
       publishOutsideChanges(changes, {
-        sources: documents.controller.sources,
+        isCurrent: operation.isCurrent,
+        sources: operation.sources,
         assets: previewServices.previewAssetStore(),
         thumbnails: featureThumbnails,
         openText: documents.getResource,
@@ -260,10 +262,7 @@ export function useIdeIndexPage() {
             .list()
             .flatMap(resource => (resource.kind === 'document' && resource.sourcePaths) || [])
             .filter(path => !isOpenedFilePath(path)),
-        readText: async path => {
-          if (!operation) throw new Error('Project operation is stale.')
-          return operation.fs.readText(path)
-        },
+        readText: operation.fs.readText,
         emitAssetChange,
         markProjectIndexDirty
       })
