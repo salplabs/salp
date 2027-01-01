@@ -105,7 +105,7 @@ export function createThreadPersistence(
   type Save = { threads: readonly AgentThread[]; complete: boolean }
   type Project = {
     saved: Map<string, AgentThread>
-    /** After a storage failure, guard retries and queued changes until the project reopens. */
+    /** Reopening after a storage failure discards uncommitted deletions. */
     recovering: boolean
     conflicts: Map<string, string>
     latest: Save | null
@@ -163,11 +163,8 @@ export function createThreadPersistence(
     // Nothing left to write also ends an earlier failure.
     if (!changed.length && !removed.length) return settled(key, null)
     try {
-      await store.write(
-        key,
-        readThreads(changed),
-        removed,
-        project.recovering ? (id, current) => matches(project, id, current) : undefined
+      await store.write(key, readThreads(changed), removed, (id, current) =>
+        matches(project, id, current)
       )
       for (const id of removed) {
         if (!conflicts.has(id)) saved.delete(id)
@@ -246,8 +243,7 @@ export function createThreadPersistence(
         project.latest = { threads: [...threads, ...others], complete: queued.complete }
       } else project.latest = { threads, complete }
       if (!queued) project.pending = project.pending.then(() => flush(key, project))
-      // Only recovery writes must be checked before an automatic turn can start.
-      return project.recovering ? project.pending : undefined
+      return project.pending
     },
     /** Forget deleted threads with the next save, unless it has them again. */
     remove(key: string, ids: Iterable<string>): void {

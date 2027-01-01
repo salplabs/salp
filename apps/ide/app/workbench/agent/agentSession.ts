@@ -764,8 +764,7 @@ export function createAgentSession(
           await threadPersistence.load(key, threads, 'verify')
       }
       if (generation !== projectGeneration) return
-      const recovery = persistThreads()
-      if (recovery) await recovery
+      await persistThreads()
       if (generation !== projectGeneration) return
       for (const id of Object.keys(visiblePanes)) checkShown(id)
     } catch (error) {
@@ -2485,8 +2484,7 @@ export function createAgentSession(
       if (withPrompt.title !== thread.title) bridge.retitleThreadTab(threadId, withPrompt.title)
       if (!options.hidden && !options.context)
         consumeSubmission(threadId, typed, submittedContext, clearDraft)
-      const recovery = persistThreads()
-      if (recovery) await recovery
+      await persistThreads()
       if (!current()) return
       const capabilities = tools.capabilities ? await tools.capabilities() : undefined
       if (!current()) return

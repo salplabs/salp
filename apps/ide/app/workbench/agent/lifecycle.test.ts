@@ -1807,6 +1807,17 @@ describe('agent changesets', () => {
       expect(agent.queuedEntriesOf(id).map(entry => entry.text)).toEqual(['follow up'])
     })
 
+    it('does not start a turn in a thread another window deleted', async () => {
+      const threads = createMemoryThreadStore()
+      const { agent, id } = setup(undefined, undefined, threads)
+      await flushPromises()
+      await threads.write('first', [], [id])
+      await agent.submit(id, 'Continue')
+      expect(streamAgentTurn).not.toHaveBeenCalled()
+      expect(threads.projects.get('first')!.has(id)).toBe(false)
+      expect(agent.snapshot().reviewStorageError).toMatch(/copy.*reopen/i)
+    })
+
     it('does not undo a deletion over a restored thread after retry', async () => {
       const threads = createMemoryThreadStore()
       threads.load = vi.fn(threads.load).mockRejectedValueOnce(new Error('locked'))
@@ -1818,9 +1829,11 @@ describe('agent changesets', () => {
       await flushPromises()
       const other = setup(undefined, undefined, threads).agent
       await flushPromises()
+      const original = threads.projects.get('first')!.get(id)!
       await agent.deleteThread(id)
       await flushPromises()
       vi.mocked(streamAgentTurn).mockResolvedValue(undefined)
+      await threads.write('first', [original], [])
       await other.submit(id, 'other window')
       await flushPromises()
       await agent.retryStorage()
@@ -1867,10 +1880,12 @@ describe('agent changesets', () => {
         const other = setup(undefined, undefined, threads).agent
         await flushPromises()
         if (fail) vi.spyOn(threads, 'write').mockRejectedValueOnce(new Error('disk full'))
+        const original = threads.projects.get('first')!.get(id)!
         await agent.deleteThread(id)
         await flushPromises()
         if (fail) expect(agent.snapshot().threadStorageError).toContain('disk full')
         vi.mocked(streamAgentTurn).mockResolvedValue(undefined)
+        if (!fail) await threads.write('first', [original], [])
         await other.submit(id, 'other window')
         await flushPromises()
         const saved = threads.projects.get('first')!.get(id)!
