@@ -25,7 +25,7 @@ fn assert_matches_fresh(session: &ProjectIndexSession) {
     let fresh = ProjectIndexSession::from_files(
         session.settings().clone(),
         session.files(),
-        session.roots().clone(),
+        session.workspace.pack_roots(&session.db).clone(),
     );
     assert_eq!(session.index(), fresh.index());
     assert_eq!(
@@ -100,10 +100,6 @@ fn edits_match_a_fresh_session() {
         session.apply_file_change(path, text.map(Revision::from));
         assert_matches_fresh(&session);
     }
-    let wire = serde_json::to_string(&session).unwrap();
-    let restored: ProjectIndexSession = serde_json::from_str(&wire).unwrap();
-    assert_eq!(restored.files(), session.files());
-    assert_eq!(restored.index(), session.index());
 }
 
 #[test]
@@ -528,7 +524,7 @@ fn edit_inside_documents(seed: u32) {
             let fresh = ProjectIndexSession::from_files(
                 session.settings().clone(),
                 session.files(),
-                session.roots().clone(),
+                session.workspace.pack_roots(&session.db).clone(),
             );
             let [held, full] = [&session, &fresh].map(|s| s.facts().store.get(path).cloned());
             assert_eq!(held, full, "{path} step {step}\n{text}\n{edited}");

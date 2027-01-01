@@ -1281,26 +1281,6 @@ fn schema_path_references_open_the_named_project_file() {
 }
 
 #[test]
-fn serialized_sources_restore_the_existing_lightning_index_and_pack_roots() {
-    let index = crate::ProjectIndexSession::from_files(Default::default(),vec![BedrockProjectFile {path:"custom/behavior/entities/demo.json".into(),source:r#"{"format_version":"1.26.50","minecraft:entity":{"description":{"identifier":"demo:restored"},"components":{}}}"#.into()}],PackRoots {behavior_pack:Some("custom/behavior".into()),..Default::default()});
-    let stored = serde_json::to_value(&index).unwrap();
-    assert!(stored.get("identifiers").is_none());
-    let restored: crate::ProjectIndexSession = serde_json::from_value(stored).unwrap();
-    assert_eq!(
-        restored.pack_roots().behavior_pack.as_deref(),
-        Some("custom/behavior")
-    );
-    assert_eq!(
-        restored.schema_context().reference_values(&IndexQuery {
-            kind: "entity".into(),
-            key: "identifier".into(),
-            ..Default::default()
-        }),
-        vec!["demo:restored"]
-    );
-}
-
-#[test]
 fn session_changes_match_a_fresh_snapshot() {
     let settings = BedrockProjectSettings {
         namespace: Some("demo".into()),

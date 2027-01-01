@@ -8,7 +8,6 @@ use crate::index_queries::{self as queries, IndexDatabase, IndexWorkspace, Index
 use crate::{BedrockProjectFile, BedrockProjectIndex, BedrockProjectSettings, PackRoots};
 use salp_revision::Revision;
 use salp_source::SourceInputs;
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub struct ProjectIndexSession {
@@ -74,10 +73,6 @@ impl ProjectIndexSession {
 
     pub fn settings(&self) -> &BedrockProjectSettings {
         self.workspace.settings(&self.db)
-    }
-
-    fn roots(&self) -> &PackRoots {
-        self.workspace.pack_roots(&self.db)
     }
 
     /// Texts by path.
@@ -201,35 +196,6 @@ impl crate::TrackedQueries for ProjectIndexSession {
     }
     fn model_assets(&self, path: &str) -> crate::ModelAssets {
         self.model_assets_for_path(path)
-    }
-}
-
-/// Sessions serialize their inputs; the index is derived again on load.
-#[derive(Serialize, Deserialize)]
-struct StoredSession {
-    settings: BedrockProjectSettings,
-    files: Vec<BedrockProjectFile>,
-    #[serde(default)]
-    pack_roots: PackRoots,
-}
-impl Serialize for ProjectIndexSession {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        StoredSession {
-            settings: self.settings().clone(),
-            files: self.files(),
-            pack_roots: self.roots().clone(),
-        }
-        .serialize(serializer)
-    }
-}
-impl<'de> Deserialize<'de> for ProjectIndexSession {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let stored = StoredSession::deserialize(deserializer)?;
-        Ok(Self::from_files(
-            stored.settings,
-            stored.files,
-            stored.pack_roots,
-        ))
     }
 }
 
