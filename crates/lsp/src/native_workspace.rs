@@ -39,9 +39,6 @@ pub struct NativeWorkspace {
     config: Option<ProjectConfig>,
     /// The project needs another capture, as soon as its config can be parsed.
     outdated: bool,
-    /// Two URI spellings can decode to the same overlay path. In that case
-    /// retain the full map's deterministic URI ordering until one closes.
-    aliased_overlays: bool,
 }
 
 impl NativeWorkspace {
@@ -522,55 +519,27 @@ async fn read_watched_source(
 }
 
 impl NativeWorkspace {
-    /// Capture just the lifecycle data needed after dispatch consumes the message.
+    /// Pass `message` to the dispatcher. If it is a save, also store the text
+    /// of the document as its saved source.
     pub(crate) fn dispatch<T>(
         &mut self,
         server: &mut Dispatcher,
         message: Value,
         send: impl FnOnce(&mut Dispatcher, Value) -> Vec<T>,
     ) -> Vec<T> {
-        let Some(root) = &self.root_uri else {
-            return send(server, message);
-        };
-        let method = message["method"].as_str();
-        let save = method == Some("textDocument/didSave");
-        let edited = match method {
-            Some("textDocument/didSave" | "textDocument/didChange") => message["params"]
-                ["textDocument"]["uri"]
-                .as_str()
-                .map(|uri| crate::dispatcher::escape_non_ascii_uri(uri).into_owned()),
-            Some("textDocument/didOpen" | "textDocument/didClose") => None,
-            _ => return send(server, message),
-        };
+        let saved = (message["method"] == "textDocument/didSave")
+            .then(|| message["params"]["textDocument"]["uri"].as_str())
+            .flatten()
+            .map(|uri| crate::dispatcher::escape_non_ascii_uri(uri).into_owned());
         let responses = send(server, message);
-        if let Some(uri) = edited {
+        if let (Some(root), Some(uri)) = (&self.root_uri, saved) {
             if let Some((path, document)) = relative_path_from_workspace_uri(root, &uri)
                 .zip(server.analysis().document_revision(&uri))
             {
                 let source = SourceContent::Text(document.clone());
-                if save {
-                    self.sources.set_saved(
-                        path.clone().into(),
-                        Some(SourceContent::Text(document.clone())),
-                    );
-                }
-                if !self.aliased_overlays
-                    && self
-                        .sources
-                        .replace_overlay("stdio", Utf8Path::new(&path), source)
-                {
-                    return responses;
-                }
+                self.sources.set_saved(path.into(), Some(source));
             }
         }
-        // Only membership changes (or aliases) need a full reconciliation.
-        let analysis = server.analysis();
-        let documents = analysis.open_documents().filter_map(|(uri, _)| {
-            let path = relative_path_from_workspace_uri(root, uri)?;
-            let document = analysis.document_revision(uri).expect("open document");
-            Some((path.into(), document, None))
-        });
-        self.aliased_overlays = self.sources.sync_documents("stdio", documents);
         responses
     }
 }
@@ -633,65 +602,12 @@ mod tests {
         host.prepare(server, &message, &mut |_| {}).await;
         host.dispatch(server, message, Dispatcher::handle)
     }
-    fn source(host: &NativeWorkspace, owner: Option<&str>, path: &str) -> Option<String> {
+    fn source(host: &NativeWorkspace, path: &str) -> Option<String> {
         host.sources
-            .snapshot(owner)
+            .snapshot(None)
             .content(Utf8Path::new(path))
             .and_then(SourceContent::text)
             .map(str::to_owned)
-    }
-
-    #[tokio::test]
-    async fn incremental_overlays_keep_other_tabs_and_reconcile_uri_aliases() {
-        let fixture = Fixture::new();
-        fixture.write(
-            "config.json",
-            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
-        );
-        fixture.write("BP/a.molang", "0");
-        let mut host = NativeWorkspace::default();
-        let mut server = Dispatcher::try_new().unwrap();
-        let uri = fixture.uri("BP/a.molang");
-        let alias = uri.replace("/a.molang", "/%61.molang");
-        let change = |uri: &str, version: i32, text: &str| json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]}});
-        handle(&mut host, &mut server, open(&uri, "1")).await;
-        handle(
-            &mut host,
-            &mut server,
-            open(&fixture.uri("BP/b.molang"), "2"),
-        )
-        .await;
-        handle(&mut host, &mut server, change(&uri, 2, "3")).await;
-        assert_eq!(
-            source(&host, Some("stdio"), "BP/a.molang").as_deref(),
-            Some("3")
-        );
-        assert_eq!(
-            source(&host, Some("stdio"), "BP/b.molang").as_deref(),
-            Some("2")
-        );
-        let revision = host.sources.snapshot(None).revision;
-        handle(&mut host, &mut server, change(&uri, 1, "stale")).await;
-        assert_eq!(host.sources.snapshot(None).revision, revision);
-        handle(&mut host, &mut server, open(&alias, "4")).await;
-        assert!(host.aliased_overlays);
-        handle(&mut host, &mut server, change(&alias, 2, "5")).await;
-        assert_eq!(
-            source(&host, Some("stdio"), "BP/a.molang").as_deref(),
-            Some("3")
-        );
-        handle(
-            &mut host,
-            &mut server,
-            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
-        )
-        .await;
-        assert!(!host.aliased_overlays);
-        assert_eq!(
-            source(&host, Some("stdio"), "BP/a.molang").as_deref(),
-            Some("5")
-        );
-        assert_eq!(source(&host, None, "BP/a.molang").as_deref(), Some("0"));
     }
 
     #[tokio::test]
@@ -729,11 +645,11 @@ mod tests {
             .iter()
             .any(|item| item["code"] == "std/molang/query-unavailable"));
         assert_eq!(
-            source(&first_host, None, "BP/example.molang").as_deref(),
+            source(&first_host, "BP/example.molang").as_deref(),
             Some("1")
         );
         assert_eq!(
-            source(&second_host, None, "BP/example.molang").as_deref(),
+            source(&second_host, "BP/example.molang").as_deref(),
             Some("2")
         );
         assert!(!second_server
@@ -774,14 +690,10 @@ mod tests {
                 .text(),
             Some("0")
         );
-        let overlay = host.sources.snapshot(Some("stdio"));
         let document = server.analysis().document_info(&uri).unwrap();
-        assert!(overlay
-            .content(Utf8Path::new("BP/nested/example.molang"))
-            .unwrap()
-            .revision()
-            .unwrap()
-            .same(&document.text));
+        let (path, shown) = server.analysis().project_document_revision(&uri).unwrap();
+        assert_eq!(path, "BP/nested/example.molang");
+        assert!(shown.same(&document.text));
     }
 
     /// `initialize` and `initialized` for an editor that opened `folders`.
@@ -821,10 +733,7 @@ mod tests {
             .unwrap()
             .iter()
             .any(|item| item["code"] == "std/molang/query-unavailable"));
-        assert_eq!(
-            source(&host, None, "BP/example.molang").as_deref(),
-            Some("2")
-        );
+        assert_eq!(source(&host, "BP/example.molang").as_deref(), Some("2"));
         handle(
             &mut host,
             &mut server,
@@ -853,11 +762,8 @@ mod tests {
         fixture.write("BP/later.molang", "2");
         let uri = fixture.uri("BP/example.molang");
         handle(&mut host, &mut server, open(&uri, "3")).await;
-        assert_eq!(
-            source(&host, None, "BP/example.molang").as_deref(),
-            Some("1")
-        );
-        assert_eq!(source(&host, None, "BP/later.molang"), None);
+        assert_eq!(source(&host, "BP/example.molang").as_deref(), Some("1"));
+        assert_eq!(source(&host, "BP/later.molang"), None);
     }
 
     #[tokio::test]
@@ -964,7 +870,7 @@ mod tests {
         }
         handle(&mut host, &mut server, deleted("BP/items")).await;
         assert!(gone.iter().all(|path| !held(&server, path)));
-        assert!(source(&host, None, gone[0]).is_none());
+        assert!(source(&host, gone[0]).is_none());
         assert!(kept.iter().all(|path| held(&server, path)));
         // A renamed folder is one more change, the new folder.
         for path in gone {
@@ -1273,7 +1179,7 @@ mod tests {
         assert!(server
             .analysis()
             .contains_project_file(&fixture.uri(nested)));
-        assert_eq!(source(&host, None, "BP/items.json"), None);
+        assert_eq!(source(&host, "BP/items.json"), None);
         assert!(!server
             .analysis()
             .contains_project_file(&fixture.uri("BP/items.json")));
@@ -1300,13 +1206,13 @@ mod tests {
         .await;
         let disk = fixture.0.join(path);
         assert!(server.analysis().contains_project_file(&fixture.uri(path)));
-        assert_eq!(source(&host, None, path).as_deref(), Some("{}"));
+        assert_eq!(source(&host, path).as_deref(), Some("{}"));
         // A symlink loop fails even for processes that can bypass mode bits.
         std::fs::remove_file(&disk).unwrap();
         std::os::unix::fs::symlink("a.json", &disk).unwrap();
         assert!(std::fs::read(&disk).is_err());
         handle(&mut host, &mut server, json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":fixture.uri(path),"type":2}]}})).await;
-        assert_eq!(source(&host, None, path).as_deref(), Some("{}"));
+        assert_eq!(source(&host, path).as_deref(), Some("{}"));
         assert!(server.analysis().contains_project_file(&fixture.uri(path)));
     }
 
@@ -1323,16 +1229,9 @@ mod tests {
         fixture.write("BP/added.molang", "4");
         fixture.write("BP/generated/output.molang", "9");
         handle(&mut host, &mut server, json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":uri,"type":2},{"uri":fixture.uri("BP/added.molang"),"type":1},{"uri":fixture.uri("BP/generated/output.molang"),"type":1}]}})).await;
-        assert_eq!(
-            source(&host, None, "BP/example.molang").as_deref(),
-            Some("3")
-        );
-        assert_eq!(
-            source(&host, Some("stdio"), "BP/example.molang").as_deref(),
-            Some("2")
-        );
-        assert_eq!(source(&host, None, "BP/added.molang").as_deref(), Some("4"));
-        assert!(source(&host, None, "BP/generated/output.molang").is_none());
+        assert_eq!(source(&host, "BP/example.molang").as_deref(), Some("3"));
+        assert_eq!(source(&host, "BP/added.molang").as_deref(), Some("4"));
+        assert!(source(&host, "BP/generated/output.molang").is_none());
         assert!(!server
             .analysis()
             .contains_project_file(&fixture.uri("BP/generated/output.molang")));
@@ -1346,13 +1245,12 @@ mod tests {
             json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
         )
         .await;
-        assert_eq!(
-            source(&host, Some("stdio"), "BP/example.molang").as_deref(),
-            Some("3")
-        );
+        let text = server.lint_sources();
+        let text = text.iter().find(|(path, _)| path == "BP/example.molang");
+        assert_eq!(text.unwrap().1.as_ref(), "3");
         std::fs::remove_file(fixture.0.join("BP/added.molang")).unwrap();
         handle(&mut host, &mut server, json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":fixture.uri("BP/added.molang"),"type":3}]}})).await;
-        assert!(source(&host, None, "BP/added.molang").is_none());
+        assert!(source(&host, "BP/added.molang").is_none());
         assert!(!server
             .analysis()
             .contains_project_file(&fixture.uri("BP/added.molang")));
@@ -1377,10 +1275,7 @@ mod tests {
             json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri}}}),
         )
         .await;
-        assert_eq!(
-            source(&host, None, "BP/example.molang").as_deref(),
-            Some("5")
-        );
+        assert_eq!(source(&host, "BP/example.molang").as_deref(), Some("5"));
         let mut seeded = Dispatcher::with_workspace(salp_analysis::WorkspaceSnapshot {
             root_uri: "file:///virtual/owned".into(),
             config_source: "{}".into(),

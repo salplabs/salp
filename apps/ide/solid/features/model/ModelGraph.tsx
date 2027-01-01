@@ -99,15 +99,15 @@ export function ModelGraph(props: { api: ModelController }) {
           <For each={AXES}>
             {(axis, index) => (
               <ToggleButton
-                pressed={view.visible[0]()[index()] ?? false}
+                pressed={view.visible()[index()] ?? false}
                 label={`Show ${axis.label} curve`}
                 size="xs"
                 variant="ghost"
                 class="font-mono font-semibold"
-                style={{ color: view.visible[0]()[index()] ? axis.color : undefined }}
+                style={{ color: view.visible()[index()] ? axis.color : undefined }}
                 onPressedChange={value => {
-                  view.visible[1](
-                    view.visible[0]().map((entry, i) => (i === index() ? value : entry)) as [
+                  view.setVisible(
+                    view.visible().map((entry, i) => (i === index() ? value : entry)) as [
                       boolean,
                       boolean,
                       boolean

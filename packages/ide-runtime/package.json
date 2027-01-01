@@ -11,6 +11,7 @@
     "./browser/feature-copy": "./src/featureCopy.ts",
     "./browser/json-editor": "./src/jsonEditor.ts",
     "./browser/drafts": "./src/projectDraft.ts",
+    "./browser/world-creation": "./src/worldCreation.ts",
     "./browser/world": "./src/worldPreview.ts",
     "./desktop": "./src/desktop.ts",
     "./desktop/startup": "./src/nativeStartup.ts",

@@ -19,10 +19,9 @@ export type ImageEditPanelProps = {
   lspClient?: IdeLanguageClient | null
 }
 
-/** Events a Texture Studio pane sends to the IDE. */
-export type ImageEditPanelEmits = {
-  'texture-updated': [payload: { path: string; objectUrl: string }]
-  'texture-setup': [payload: TextureSetupPayload]
-  'open-path': [path: string]
-  'state-change': [state: TextureActionState]
+export type ImageEditPanelCallbacks = {
+  onTextureUpdated?(payload: { path: string; objectUrl: string }): void
+  onTextureSetup?(payload: TextureSetupPayload): void
+  onOpenPath?(path: string): void
+  onStateChange?(state: TextureActionState): void
 }

@@ -97,7 +97,7 @@ export function drag(view: EditorView) {
       if (model.selection !== selection || text !== model.text) return stop()
       const { clientX: x, clientY: y } = pointer
       const hit = document.elementFromPoint(x, y)
-      const root = hit?.closest('.salp-code')
+      const root = hit?.closest('.pegea')
       const target = root && editors.get(root)
       if (
         !target ||

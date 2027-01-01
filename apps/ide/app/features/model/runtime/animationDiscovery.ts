@@ -9,9 +9,10 @@ import {
   getOwner,
   onCleanup,
   runWithOwner,
-  until
+  until,
+  type Setter
 } from '@solidjs/signals'
-import type { Accessor, Signal } from '@solidjs/signals'
+import type { Accessor } from '@solidjs/signals'
 import {
   type GeometryDocument,
   inferredAnimationLength,
@@ -43,22 +44,27 @@ type Context = {
     isReady?: () => boolean
   } | null>
 
-  animationDocument: Signal<AnimationDocument | null>
+  animationDocument: Accessor<AnimationDocument | null>
+  setAnimationDocument: Setter<AnimationDocument | null>
   props: ModelAnimationBindingProps
-  animateStatus: Signal<string | null>
+  setAnimateStatus: Setter<string | null>
   stopViewerAnimation: (viewer: AnimationTransportViewer | null, id?: string) => void
-  animatePlaybackSpeed: Signal<number>
+  animatePlaybackSpeed: Accessor<number>
   activeGeometry: Accessor<{ description: { identifier?: string } } | null>
-  sidePanel: Signal<ModelSidePanel> | Signal<ModelSidePanel>
+  sidePanel: Accessor<ModelSidePanel>
   animatePlaying: Accessor<boolean>
-  selectedAnimation: Signal<string | null>
-  playingAnimationIds: Signal<string[]>
+  selectedAnimation: Accessor<string | null>
+  setSelectedAnimation: Setter<string | null>
+  playingAnimationIds: Accessor<string[]>
+  setPlayingAnimationIds: Setter<string[]>
   stopAnimateTransport: () => void
   emitState: () => void
-  animateLength: Signal<number>
+  setAnimateLength: Setter<number>
   clampAnimateTime: (time: number, length?: number) => number
-  animateTime: Signal<number>
-  pausedAnimationIds: Signal<string[]>
+  animateTime: Accessor<number>
+  setAnimateTime: Setter<number>
+  pausedAnimationIds: Accessor<string[]>
+  setPausedAnimationIds: Setter<string[]>
   startAnimateTransport: () => void
   refreshAnimateOverlays: () => void
   animateLoadRequest: number
@@ -70,20 +76,21 @@ type Context = {
     existingPaths: string[]
     isCurrent: () => boolean
   }
-  activeAnimationPath: Signal<string | null>
-  connectedAnimationPaths: Signal<string[]>
+  activeAnimationPath: Accessor<string | null>
+  connectedAnimationPaths: Accessor<string[]>
   resolveConnectedAnimationPathsWithRetry: (isCurrent?: () => boolean) => Promise<string[]>
   resolveConnectedAnimationPaths: (
     resolveOptions?: { force?: boolean },
     isCurrent?: () => boolean
   ) => Promise<string[]>
-  animationIds: Signal<string[]>
+  animationIds: Accessor<string[]>
+  setAnimationIds: Setter<string[]>
   readAnimationSource: (path: string, isCurrent: () => boolean) => Promise<string | null>
   modelResource: Accessor<ModelResource | null | undefined>
-  posedBoneNames: Signal<string[]>
+  setPosedBoneNames: Setter<string[]>
   bindAnimationSource: (next: AnimationDocument, path: string, source: string) => Promise<void>
-  selectedKeyframeTime: Signal<number | null>
-  document: Signal<GeometryDocument | null>
+  setSelectedKeyframeTime: Setter<number | null>
+  document: Accessor<GeometryDocument | null>
 }
 export function createAnimationDiscovery(bindings: Context) {
   const owner = getOwner()
@@ -119,7 +126,7 @@ export function createAnimationDiscovery(bindings: Context) {
       await operation.run(read)
     } catch (cause) {
       if (isOperationRetired(cause) || !operation.isCurrent()) return
-      bindings.animateStatus[1](cause instanceof Error ? cause.message : String(cause))
+      bindings.setAnimateStatus(cause instanceof Error ? cause.message : String(cause))
       bindings.emitState()
     }
   }
@@ -137,7 +144,7 @@ export function createAnimationDiscovery(bindings: Context) {
   )
   createEffect(identity, () => invalidate(), { defer: true })
   function reportSoundError(message: string) {
-    if (!disposed && bindings.sidePanel[0]() === 'animate') bindings.animateStatus[1](message)
+    if (!disposed && bindings.sidePanel() === 'animate') bindings.setAnimateStatus(message)
   }
 
   onCleanup(() => {
@@ -170,7 +177,7 @@ export function createAnimationDiscovery(bindings: Context) {
     play?: boolean
     document?: AnimationDocument
   }) {
-    const doc = options?.document ?? bindings.animationDocument[0]()
+    const doc = options?.document ?? bindings.animationDocument()
     if (!doc) return
     const source = bindings.captureAnimationSource()
     const operation = begin('viewer', source)
@@ -181,7 +188,7 @@ export function createAnimationDiscovery(bindings: Context) {
       const viewer = await waitForPreviewViewer(8000, operation.signal)
       if (!isCurrent()) return
       if (!viewer?.loadAnimations) {
-        bindings.animateStatus[1]('3D preview is not ready yet — try Animate again in a moment.')
+        bindings.setAnimateStatus('3D preview is not ready yet — try Animate again in a moment.')
         return
       }
       const clips = toViewerAnimationClips(doc)
@@ -191,9 +198,9 @@ export function createAnimationDiscovery(bindings: Context) {
         // async owner lookup so old emitters disappear immediately.
         bindings.stopViewerAnimation(viewer)
         viewer.loadAnimations(clips)
-        viewer.setAnimationPlaybackSpeed?.(bindings.animatePlaybackSpeed[0]())
+        viewer.setAnimationPlaybackSpeed?.(bindings.animatePlaybackSpeed())
       } catch (err) {
-        bindings.animateStatus[1](err instanceof Error ? err.message : String(err))
+        bindings.setAnimateStatus(err instanceof Error ? err.message : String(err))
         return
       }
       if (!isCurrent()) return
@@ -225,40 +232,40 @@ export function createAnimationDiscovery(bindings: Context) {
         effects.attach(viewer, 'editor', { onSoundError: reportSoundError })
       }
 
-      let id = bindings.selectedAnimation[0]()
+      let id = bindings.selectedAnimation()
       if (!id || !clipIds.includes(id)) {
         id = clipIds[0] ?? null
-        bindings.selectedAnimation[1](id)
+        bindings.setSelectedAnimation(id)
       }
       if (!id) return
 
       const loadedIds = viewer.listAnimationIds?.() ?? clipIds
-      const playingAnimationIdsValue2 = bindings.playingAnimationIds[0]()
+      const playingAnimationIdsValue2 = bindings.playingAnimationIds()
       if (!loadedIds.includes(id)) {
-        bindings.animateStatus[1](`Animation "${id}" is not available on the current model.`)
-        bindings.playingAnimationIds[1](playingAnimationIdsValue2.filter(pid => pid !== id))
+        bindings.setAnimateStatus(`Animation "${id}" is not available on the current model.`)
+        bindings.setPlayingAnimationIds(playingAnimationIdsValue2.filter(pid => pid !== id))
         bindings.stopAnimateTransport()
         bindings.emitState()
         return
       }
 
-      bindings.animateStatus[1](null)
+      bindings.setAnimateStatus(null)
       const clip = doc.animations[id]
       const inferred = clip ? inferredAnimationLength(clip) : 0
       const viewerLength = viewer.getAnimationState?.()?.length ?? 0
       const length = viewerLength > 0 ? viewerLength : inferred
-      if (length > 0) bindings.animateLength[1](length)
-      const seekTime = bindings.clampAnimateTime(bindings.animateTime[0](), length)
-      bindings.animateTime[1](seekTime)
+      if (length > 0) bindings.setAnimateLength(length)
+      const seekTime = bindings.clampAnimateTime(bindings.animateTime(), length)
+      bindings.setAnimateTime(seekTime)
 
       // Restore the playing set. `play: true` ensures the selected clip is included.
       let playing = playingAnimationIdsValue2.filter(pid => loadedIds.includes(pid))
       if (options?.play && !playing.includes(id)) {
         playing = [...playing, id]
       }
-      bindings.playingAnimationIds[1](playing)
-      const paused = bindings.pausedAnimationIds[0]().filter(pid => playing.includes(pid))
-      bindings.pausedAnimationIds[1](paused)
+      bindings.setPlayingAnimationIds(playing)
+      const paused = bindings.pausedAnimationIds().filter(pid => playing.includes(pid))
+      bindings.setPausedAnimationIds(paused)
       viewer.selectAnimation?.(id)
 
       for (const pid of playing) {
@@ -273,8 +280,8 @@ export function createAnimationDiscovery(bindings: Context) {
       if (playing.includes(id) && !paused.includes(id)) {
         const played = viewer.playAnimation?.(id, { exclusive: false })
         if (played === false) {
-          bindings.animateStatus[1](`Animation "${id}" is not available on the current model.`)
-          bindings.playingAnimationIds[1](playing.filter(pid => pid !== id))
+          bindings.setAnimateStatus(`Animation "${id}" is not available on the current model.`)
+          bindings.setPlayingAnimationIds(playing.filter(pid => pid !== id))
           bindings.stopAnimateTransport()
           bindings.emitState()
           return
@@ -291,14 +298,14 @@ export function createAnimationDiscovery(bindings: Context) {
   }
 
   function onPreviewModelReady() {
-    if (bindings.sidePanel[0]() !== 'animate') return
+    if (bindings.sidePanel() !== 'animate') return
     // setModel remounts clear the animator; re-apply after every ready signal.
     // First open often races ahead of animationDocument — load clips if needed.
     if (bindings.modelReadyReloadTimer) clearTimeout(bindings.modelReadyReloadTimer)
     bindings.modelReadyReloadTimer = setTimeout(() => {
       bindings.modelReadyReloadTimer = null
-      if (bindings.sidePanel[0]() !== 'animate') return
-      if (bindings.animationDocument[0]()) {
+      if (bindings.sidePanel() !== 'animate') return
+      if (bindings.animationDocument()) {
         void reloadViewerAnimations({ play: bindings.animatePlaying() }).then(() =>
           bindings.refreshAnimateOverlays()
         )
@@ -322,22 +329,22 @@ export function createAnimationDiscovery(bindings: Context) {
     if (!ctx) return
     const request = ++bindings.animateLoadRequest
     const source = bindings.captureAnimationSource()
-    const activeAnimationPathValue3 = bindings.activeAnimationPath[0]()
+    const activeAnimationPathValue3 = bindings.activeAnimationPath()
     let expectedPath = activeAnimationPathValue3
     const ownsRequest = () => request === bindings.animateLoadRequest && source.isCurrent()
     const operation = begin(
       'load',
       source,
-      () => ownsRequest() && bindings.activeAnimationPath[0]() === expectedPath
+      () => ownsRequest() && bindings.activeAnimationPath() === expectedPath
     )
     const isCurrent = operation.isCurrent
     return discover(operation, async () => {
-      bindings.animateStatus[1](null)
+      bindings.setAnimateStatus(null)
       const shouldPlay = options?.play === true
 
       const paths =
         options?.paths ??
-        (options?.force || bindings.connectedAnimationPaths[0]().length === 0
+        (options?.force || bindings.connectedAnimationPaths().length === 0
           ? await bindings.resolveConnectedAnimationPathsWithRetry(isCurrent)
           : await bindings.resolveConnectedAnimationPaths(undefined, isCurrent))
       if (!isCurrent()) return
@@ -355,10 +362,10 @@ export function createAnimationDiscovery(bindings: Context) {
         resolvedPath = paths[0] ?? null
       }
       if (!resolvedPath) {
-        bindings.animationDocument[1](null)
-        bindings.animationIds[1]([])
-        bindings.selectedAnimation[1](null)
-        bindings.animateStatus[1](null)
+        bindings.setAnimationDocument(null)
+        bindings.setAnimationIds([])
+        bindings.setSelectedAnimation(null)
+        bindings.setAnimateStatus(null)
         bindings.emitState()
         return
       }
@@ -377,16 +384,16 @@ export function createAnimationDiscovery(bindings: Context) {
       // Re-entering Animate with an in-memory document: sync the viewer, keep dirty/undo.
       // `force` only refreshes path resolution (lightning cache), not the open source
       // unless the shared source changed or the caller explicitly requests it.
-      const animationIdsValue6 = bindings.animationIds[0]()
-      const selectedAnimationValue5 = bindings.selectedAnimation[0]()
-      const animationDocumentValue4 = bindings.animationDocument[0]()
+      const animationIdsValue6 = bindings.animationIds()
+      const selectedAnimationValue5 = bindings.selectedAnimation()
+      const animationDocumentValue4 = bindings.animationDocument()
       if (animationDocumentValue4 && !pathChanged && !options?.reloadSource && !liveSourceChanged) {
-        bindings.animationIds[1](Object.keys(animationDocumentValue4.animations))
+        bindings.setAnimationIds(Object.keys(animationDocumentValue4.animations))
         if (!selectedAnimationValue5 || !animationIdsValue6.includes(selectedAnimationValue5)) {
-          bindings.selectedAnimation[1](animationIdsValue6[0] ?? null)
+          bindings.setSelectedAnimation(animationIdsValue6[0] ?? null)
         }
         if (options?.bindViewer !== false) await reloadViewerAnimations({ play: shouldPlay })
-        bindings.posedBoneNames[1]([])
+        bindings.setPosedBoneNames([])
         bindings.emitState()
         return
       }
@@ -409,30 +416,30 @@ export function createAnimationDiscovery(bindings: Context) {
         await bindings.bindAnimationSource(parsed, resolvedPath, text)
         if (!isCurrent()) return
         const parsedIds = Object.keys(parsed.animations)
-        bindings.animationIds[1](parsedIds)
-        bindings.selectedAnimation[1](
+        bindings.setAnimationIds(parsedIds)
+        bindings.setSelectedAnimation(
           parsedIds.includes(selectedAnimationValue5 ?? '')
             ? selectedAnimationValue5
             : (parsedIds[0] ?? null)
         )
-        bindings.animateTime[1](0)
-        bindings.selectedKeyframeTime[1](null)
-        bindings.posedBoneNames[1]([])
+        bindings.setAnimateTime(0)
+        bindings.setSelectedKeyframeTime(null)
+        bindings.setPosedBoneNames([])
         // Fresh source: don't carry playing toggles from a previous file.
         if (pathChanged) {
-          bindings.playingAnimationIds[1]([])
-          bindings.pausedAnimationIds[1]([])
+          bindings.setPlayingAnimationIds([])
+          bindings.setPausedAnimationIds([])
         }
         if (parsedIds.length === 0) {
-          bindings.animateStatus[1](`No clips found in ${resolvedPath.split('/').pop()}.`)
+          bindings.setAnimateStatus(`No clips found in ${resolvedPath.split('/').pop()}.`)
         }
         if (options?.bindViewer !== false) await reloadViewerAnimations({ play: shouldPlay })
       } catch (err) {
         if (!isCurrent()) return
-        bindings.animateStatus[1](err instanceof Error ? err.message : String(err))
-        bindings.animationDocument[1](null)
-        bindings.animationIds[1]([])
-        bindings.selectedAnimation[1](null)
+        bindings.setAnimateStatus(err instanceof Error ? err.message : String(err))
+        bindings.setAnimationDocument(null)
+        bindings.setAnimationIds([])
+        bindings.setSelectedAnimation(null)
       }
       bindings.emitState()
     })
@@ -443,9 +450,9 @@ export function createAnimationDiscovery(bindings: Context) {
     const operation = begin('preload', source)
     const isCurrent = operation.isCurrent
     return discover(operation, async () => {
-      const animationDocumentValue7 = bindings.animationDocument[0]()
-      if (!bindings.props.context || !bindings.document[0]() || animationDocumentValue7) return
-      let paths = [...(acceptedPaths ?? bindings.connectedAnimationPaths[0]())]
+      const animationDocumentValue7 = bindings.animationDocument()
+      if (!bindings.props.context || !bindings.document() || animationDocumentValue7) return
+      let paths = [...(acceptedPaths ?? bindings.connectedAnimationPaths())]
       if (paths.length === 0 && bindings.props.animationPath) paths = [bindings.props.animationPath]
       if (paths.length === 0) {
         const seedKind = modelPreviewSeedKindForPath(bindings.props.path)
@@ -457,7 +464,7 @@ export function createAnimationDiscovery(bindings: Context) {
         !isCurrent() ||
         paths.length === 0 ||
         animationDocumentValue7 ||
-        bindings.sidePanel[0]() === 'animate'
+        bindings.sidePanel() === 'animate'
       )
         return
       await loadAnimateClips({ play: false, bindViewer: false, paths })

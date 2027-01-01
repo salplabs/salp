@@ -1,7 +1,7 @@
 import { TOKEN_ROLES } from '../language/tokens'
 
 /**
- * CSS variables behind all colors, without their `--salp-code-` prefix. A color is its index here.
+ * CSS variables behind all colors, without their `--pegea-` prefix. A color is its index here.
  * Token roles come first, so a role is a color as well.
  */
 export const PALETTE: string[] = [...TOKEN_ROLES]
@@ -42,7 +42,7 @@ export const paintOf = (color: number, shape = SOLID): number => (shape << SHAPE
 export const paintColor = (paint: number): number => paint & ((1 << SHAPE_SHIFT) - 1)
 export const paintShape = (paint: number): number => paint >> SHAPE_SHIFT
 export const shapeName = (paint: number): string => SHAPES[paintShape(paint)]!
-export const colorVariable = (color: number): string => `--salp-code-${PALETTE[color]!}`
+export const colorVariable = (color: number): string => `--pegea-${PALETTE[color]!}`
 
 /** What the marks of a layer look like. */
 export interface MarkStyle {

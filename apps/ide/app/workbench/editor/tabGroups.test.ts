@@ -285,7 +285,7 @@ describe('first-class workspace tab groups', () => {
         ]
       )
       const resource = workspace.getResource(sharedA.path)!
-      await resource.commitSource('{"unsaved":true}')
+      await resource.commit('{"unsaved":true}', { allowInvalid: true })
       const activate = () =>
         method === 'activatePath'
           ? groups.activatePath(sharedA.path, 'file')
@@ -496,7 +496,7 @@ describe('first-class workspace tab groups', () => {
     const source = groups.groupForTab(a.id)!
     groups.toggleExpanded(source.id)
     const resource = workspace.getResource(a.path)!
-    await resource.commitSource('retained edit')
+    await resource.commit('retained edit', { allowInvalid: true })
     const other = workspace.createGroupBeside(source.paneId, 'after')!
     const c = open('c.json')
     const d = open('d.json')

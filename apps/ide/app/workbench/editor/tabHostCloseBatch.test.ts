@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it, vi } from 'vitest'
 import { createDocumentResource } from '../resources/editorResources'
 import { createResourceCollection } from '../resources/resourceCollection'
@@ -16,7 +17,7 @@ async function setup(outsideView: boolean | 'cold' | 'composite' = false) {
     identity: 'a',
     sourcePath: 'a.json',
     initialSource: '1',
-    parse: async source => source,
+    readValue: readTextDocument,
     save: saveA,
     revert: revertA
   })
@@ -24,7 +25,7 @@ async function setup(outsideView: boolean | 'cold' | 'composite' = false) {
     identity: 'b',
     sourcePath: 'b.json',
     initialSource: '1',
-    parse: async source => source,
+    readValue: readTextDocument,
     save: saveB,
     revert: revertB
   })

@@ -1,5 +1,5 @@
 import { editJsonc, Jsonc } from '@salplabs/json-source'
-import type { Signal } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
 import type { EntityState } from '@salplabs/model-viewer/core'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { blockStates } from '../blockPreview'
@@ -66,8 +66,10 @@ type Bindings = {
   context: () => ModelPreviewContext | null
   geometryId: () => string | undefined
   entityState: () => EntityState | null
-  entityOwnerPath: Signal<string | null>
-  ownerTextureFiles: Signal<string[]>
+  entityOwnerPath: Accessor<string | null>
+  setEntityOwnerPath: Setter<string | null>
+  ownerTextureFiles: Accessor<string[]>
+  setOwnerTextureFiles: Setter<string[]>
   fileHistory: ReturnType<typeof createStudioFileHistory>
   /** The project's own copy of a file, never vanilla's at the same pack path. */
   readOwnText: (context: ModelPreviewContext, path: string) => Promise<string>
@@ -165,7 +167,7 @@ export function createSetupCommands(bindings: Bindings) {
      */
     applyTemplate: async (template: EntityTemplate): Promise<string | null> => {
       const context = bindings.context()
-      const owner = bindings.entityOwnerPath[0]()
+      const owner = bindings.entityOwnerPath()
       if (!context?.writeText || !owner) return 'Nothing to add to here.'
       try {
         const entity = { path: owner, text: await context.readText(owner) }
@@ -210,7 +212,7 @@ export function createSetupCommands(bindings: Bindings) {
     /** The resource pack folder new files for this model go into. */
     resourcePack: () =>
       resourcePackOf(
-        bindings.entityOwnerPath[0]() ?? bindings.path(),
+        bindings.entityOwnerPath() ?? bindings.path(),
         bindings.context()?.packRoots?.().resourcePack
       ),
     /**
@@ -268,8 +270,8 @@ export function createSetupCommands(bindings: Bindings) {
         return { error: cause instanceof Error ? cause.message : String(cause) }
       }
       // The index may not know the new entity yet: it owns this geometry from now on.
-      bindings.entityOwnerPath[1](plan.entityPath)
-      bindings.ownerTextureFiles[1](plan.texturePath ? [plan.texturePath] : [])
+      bindings.setEntityOwnerPath(plan.entityPath)
+      bindings.setOwnerTextureFiles(plan.texturePath ? [plan.texturePath] : [])
       await bindings.reloadEntity()
       return { entityPath: plan.entityPath, texturePath: plan.texturePath }
     },
@@ -334,8 +336,8 @@ export function createSetupCommands(bindings: Bindings) {
         return { error: cause instanceof Error ? cause.message : String(cause) }
       }
       // As for a new entity: the attachable owns this geometry from now on.
-      bindings.entityOwnerPath[1](plan.attachablePath)
-      bindings.ownerTextureFiles[1](plan.texturePath ? [plan.texturePath] : [])
+      bindings.setEntityOwnerPath(plan.attachablePath)
+      bindings.setOwnerTextureFiles(plan.texturePath ? [plan.texturePath] : [])
       await bindings.reloadEntity()
       return {
         attachablePath: plan.attachablePath,
@@ -350,7 +352,7 @@ export function createSetupCommands(bindings: Bindings) {
     /** The geometry a new model for this entity or block is named: the one it names, or one after it. */
     suggestGeometryId: async (): Promise<string> => {
       const context = bindings.context()
-      const owner = bindings.entityOwnerPath[0]() ?? bindings.path()
+      const owner = bindings.entityOwnerPath() ?? bindings.path()
       const text = context ? await context.readText(owner).catch(() => null) : null
       if (!text) return 'geometry.model'
       const file = { path: owner, text }
@@ -430,7 +432,7 @@ export function createSetupCommands(bindings: Bindings) {
       existing = false
     ): Promise<{ geometryPath: string; geometryId: string } | { error: string }> => {
       const context = bindings.context()
-      const owner = bindings.entityOwnerPath[0]() ?? bindings.path()
+      const owner = bindings.entityOwnerPath() ?? bindings.path()
       if (!context?.writeText) return { error: 'This preview cannot change files.' }
       try {
         const entity = { path: owner, text: await context.readText(owner) }
@@ -483,7 +485,7 @@ export function createSetupCommands(bindings: Bindings) {
       const context = bindings.context()
       if (!context?.writeBytes) return { error: 'This preview cannot save textures.' }
       if (commands.isBlockSeed()) return createBlockTexture(bytes)
-      const owner = bindings.entityOwnerPath[0]()
+      const owner = bindings.entityOwnerPath()
       const pack = commands.resourcePack()
       try {
         const ownerText = owner ? await context.readText(owner) : null
@@ -512,7 +514,7 @@ export function createSetupCommands(bindings: Bindings) {
           changes.push({ path: owner, before: ownerText, after: linked.file.source })
         }
         await bindings.fileHistory.writeAll(changes)
-        bindings.ownerTextureFiles[1]([...new Set([...bindings.ownerTextureFiles[0](), path])])
+        bindings.setOwnerTextureFiles([...new Set([...bindings.ownerTextureFiles(), path])])
         if (owner) await bindings.reloadEntity()
         return { path }
       } catch (cause) {
@@ -528,7 +530,7 @@ export function createSetupCommands(bindings: Bindings) {
       kind: NewPartKind
     ): Promise<{ id: string; path: string; name: string | null } | { error: string }> => {
       const context = bindings.context()
-      const owner = bindings.entityOwnerPath[0]()
+      const owner = bindings.entityOwnerPath()
       if (!context?.writeText || !owner) return { error: 'Set up an entity first.' }
       try {
         const entity = { path: owner, text: await context.readText(owner) }

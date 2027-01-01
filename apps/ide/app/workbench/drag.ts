@@ -2,7 +2,6 @@ import { createDragSession } from '@salplabs/ui'
 
 type SalpTabDragPayload = {
   tabId: string
-  fromGroupId: string
   path: string
 }
 

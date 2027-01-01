@@ -152,20 +152,20 @@ describe('editor panel controller', () => {
 
   it('retains dynamic panel dimensions and chooses a valid mobile fallback', async () => {
     const scope = createLifetime()
-    const definitions = createSignal(panels)
-    const layout = scope.run(() => createEditorPanelLayout(definitions[0]))!
+    const [definitions, setDefinitions] = createSignal(panels)
+    const layout = scope.run(() => createEditorPanelLayout(definitions))!
     layout.activate('timeline')
     const command = createEditorPanelActionGroup(panels, null, { controller: layout }).actions.find(
       action => action.id === 'editor.panel.timeline'
     )!
     layout.setSize('timeline', 350)
-    definitions[1](() => panels.filter(panel => panel.id !== 'timeline'))
+    setDefinitions(() => panels.filter(panel => panel.id !== 'timeline'))
     await whenSettled()
     layout.refreshDescriptors()
     expect(layout.snapshot().activeMobileTab).toBe('preview')
     expect(layout.isVisible('timeline')).toBe(false)
     expect(await invokeAction(command, { hasProject: true, dirtyCount: 0 })).toBe(false)
-    definitions[1](() => panels)
+    setDefinitions(() => panels)
     await whenSettled()
     layout.refreshDescriptors()
     expect(layout.snapshot().sizes.timeline).toBe(350)
@@ -175,16 +175,18 @@ describe('editor panel controller', () => {
 
   it('restores saved dimensions when a lazily discovered panel becomes available', async () => {
     const scope = createLifetime()
-    const definitions = createSignal(panels.filter(panel => panel.id !== 'timeline'))
+    const [definitions, setDefinitions] = createSignal(
+      panels.filter(panel => panel.id !== 'timeline')
+    )
     const layout = scope.run(() =>
-      createEditorPanelLayout(definitions[0], {
+      createEditorPanelLayout(definitions, {
         restore: () => ({
           sizes: { timeline: 375 },
           open: { timeline: true, animate: true, texture: false }
         })
       })
     )!
-    definitions[1](() => panels)
+    setDefinitions(() => panels)
     await whenSettled()
     layout.refreshDescriptors()
     expect(layout.snapshot().sizes.timeline).toBe(375)
@@ -199,14 +201,14 @@ describe('editor panel controller', () => {
       ['preview', 'preview']
     ] as const) {
       const scope = createLifetime()
-      const definitions = createSignal(without)
+      const [definitions, setDefinitions] = createSignal(without)
       let saved: Partial<EditorPanelLayoutState> | null = { activeMobileTab: 'timeline' }
       const memory = { load: () => saved, save: (state: EditorPanelLayoutState) => (saved = state) }
-      const layout = scope.run(() => createEditorPanelLayout(definitions[0], { memory }))!
+      const layout = scope.run(() => createEditorPanelLayout(definitions, { memory }))!
       layout.refreshDescriptors()
       expect(layout.snapshot().activeMobileTab).toBe('preview')
       if (chosen) layout.activate(chosen)
-      definitions[1](() => panels)
+      setDefinitions(() => panels)
       await whenSettled()
       layout.refreshDescriptors()
       expect(layout.snapshot().activeMobileTab).toBe(expected)

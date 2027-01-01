@@ -81,7 +81,7 @@ function binaryPreview(): Uint8Array {
 }
 
 function binaryRegion(sectionY?: number, lod?: number): Uint8Array {
-  const bytes: number[] = [0x53, 0x57, 0x52, 0x39]
+  const bytes: number[] = [0x53, 0x57, 0x52, 0x41]
   const { u8, u16, u32, i32, string } = binaryWriter(bytes)
   const i16 = (value: number) => u16(value >>> 0)
   const align = (alignment: number) => {
@@ -114,7 +114,6 @@ function binaryRegion(sectionY?: number, lod?: number): Uint8Array {
   u8(0xff) // unoccluded
   u32(0)
   align(2) // no crosses
-  u32(0) // no vertices
   u32(1)
   align(4)
   u32(0)

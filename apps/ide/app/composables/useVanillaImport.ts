@@ -1,7 +1,6 @@
 import { createEffect, createSignal } from '@solidjs/signals'
 import { isTextFilePath } from '@salplabs/ide-runtime/browser'
 import type { FeatureGroup, VanillaCatalog, VanillaVersion } from '@salplabs/ide-runtime/protocol'
-import type { AssetKind } from '@salplabs/asset-source'
 import type { SidebarVanillaImport, SidebarVanillaImportSnapshot } from '~/shared/sidebarHost'
 import {
   planVanillaImport,
@@ -20,14 +19,10 @@ import {
 import { taskProgress } from '~/shared/taskProgress'
 import { vanillaPacks, type VanillaPacks, type VanillaPacksStatus } from '~/shared/vanillaPacks'
 import { mapConcurrent } from '@salplabs/task-queue'
-import { applyAuthoredFeaturePlan, authoredPublishOptions } from '~/utils/authoredFeaturePlan'
-import { authoredCreateConflicts, createAuthoredPlanCapture } from '~/utils/authoredPlanCapture'
+import { createFilePlan } from '~/utils/filePlan'
+import type { ProjectFilePublisher } from '~/utils/projectFiles'
 import type { NotificationSink } from '~/utils/notifications'
-import {
-  captureProjectOperation,
-  type CaptureFileChangeNotifications,
-  type ProjectOperation
-} from '~/utils/projectOperation'
+import { captureProjectOperation, type ProjectOperation } from '~/utils/projectOperation'
 import type { IdeDocuments } from './useIdeDocuments'
 
 export type VanillaImportSource = {
@@ -38,15 +33,10 @@ export type VanillaImportSource = {
   file(version: VanillaVersion, path: string): Promise<Uint8Array>
 }
 
-export type VanillaImportOptions = {
+export type VanillaImportOptions = ProjectFilePublisher & {
   currentProject(): import('@salplabs/ide-runtime/protocol').OpenedProject | null
   documents: IdeDocuments
   packRoots(): Record<string, string>
-  captureFileChangeNotifications: CaptureFileChangeNotifications
-  emitAssetChange(change: { path: string; kind: AssetKind; content?: Uint8Array }): void
-  scheduleWatchBuild(): void
-  markProjectIndexDirty(): void
-  refreshGitStatus?: () => Promise<unknown>
   toast: NotificationSink
   /** Called with the written paths once the import was published. */
   imported?(paths: readonly string[]): void
@@ -90,7 +80,7 @@ export function useVanillaImport(options: VanillaImportOptions): SidebarVanillaI
     publish(accepted)
   }
   let operation: ProjectOperation | null = null
-  let capture: ReturnType<typeof createAuthoredPlanCapture> | null = null
+  let capture: ReturnType<typeof createFilePlan> | null = null
   let catalog: VanillaCatalog | null = null
   let catalogRequest = 0
   let reviewRequest = 0
@@ -182,6 +172,8 @@ export function useVanillaImport(options: VanillaImportOptions): SidebarVanillaI
     )
       return
     selectedPaths = [...paths]
+    const roots = options.packRoots()
+    capture = null
     const request = ++reviewRequest
     const isCurrent = () => request === reviewRequest && owner === operation && owner.isCurrent()
     update({
@@ -195,19 +187,15 @@ export function useVanillaImport(options: VanillaImportOptions): SidebarVanillaI
       const group =
         accepted.mode === 'group' ? await owner.run(() => source.featureGroup(version, path)) : null
       if (!isCurrent()) return
-      const reviewCapture = createAuthoredPlanCapture(owner, options.documents)
+      const reviewCapture = createFilePlan(owner, options.documents, options)
       const sources = [...new Set(paths.flatMap(path => vanillaImportSources(path, group)))]
-      const roots = options.packRoots()
       const existing = new Set<string>()
       await mapConcurrent(
         planVanillaImport(sources, roots, () => false),
         16,
         async entry => {
           if (!entry.path) return
-          for (const path of await authoredCreateConflicts(reviewCapture, options.documents, [
-            entry.path
-          ]))
-            existing.add(path)
+          if ((await reviewCapture.conflicts([entry.path])).length) existing.add(entry.path)
         }
       )
       if (!isCurrent()) return
@@ -257,12 +245,7 @@ export function useVanillaImport(options: VanillaImportOptions): SidebarVanillaI
       })
       if (!isCurrent()) return
       task.update({ detail: 'Validating project files' })
-      await applyAuthoredFeaturePlan({
-        operation: owner,
-        capture: reviewed,
-        writes: files,
-        documents: options.documents,
-        ...authoredPublishOptions(options),
+      await reviewed.apply(files, {
         isCurrent,
         onProgress: (count, total) =>
           task.update({

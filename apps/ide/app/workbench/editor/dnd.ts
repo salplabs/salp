@@ -9,10 +9,10 @@ export type SalpDropHover = {
   mode: 'open' | 'before' | 'after'
 }
 
-export const salpDropHover = createSignal<SalpDropHover | null>(null)
+export const [salpDropHover, setSalpDropHover] = createSignal<SalpDropHover | null>(null)
 
 function setDropHover(next: SalpDropHover | null) {
-  salpDropHover[1](() => next)
+  setSalpDropHover(() => next)
 }
 
 /** Last non-null hover — survives WebKit firing dragend before drop. */
@@ -20,7 +20,7 @@ let lastDropHover: SalpDropHover | null = null
 
 /** Consumes the open/split target an OS file drop landed on, if the monitor saw one. */
 export function takeDropHover(): SalpDropHover | null {
-  const hover = salpDropHover[0]() ?? lastDropHover
+  const hover = salpDropHover() ?? lastDropHover
   setDropHover(null)
   lastDropHover = null
   return hover
@@ -73,7 +73,7 @@ function sideForPoint(pane: HTMLElement, clientX: number): 'before' | 'after' | 
 }
 
 function rememberHover(next: SalpDropHover | null) {
-  const previous = salpDropHover[0]()
+  const previous = salpDropHover()
   if (previous?.groupId !== next?.groupId || previous?.mode !== next?.mode) setDropHover(next)
   lastDropHover = next
 }

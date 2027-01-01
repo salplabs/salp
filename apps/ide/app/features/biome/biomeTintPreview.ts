@@ -58,23 +58,24 @@ export function createBiomeTintPreview(options: Options) {
     categoryOverride: biomeTintCategoryOverride,
     layerSelection: biomeTintLayerSelection
   } = options.preferences
-  const biomeTints = createSignal(builtInVanillaBiomeTints())
-  const biomeTintUsages = createSignal<BiomeTintUsage[]>([])
-  const inferredBiomeTintCategory = createSignal<BiomeTintCategory | null>(null)
-  const biomeTintLoading = createSignal(false)
-  const biomeTintError = createSignal<string | null>(null)
+  const [biomeTints, setBiomeTints] = createSignal(builtInVanillaBiomeTints())
+  const [biomeTintUsages, setBiomeTintUsages] = createSignal<BiomeTintUsage[]>([])
+  const [inferredBiomeTintCategory, setInferredBiomeTintCategory] =
+    createSignal<BiomeTintCategory | null>(null)
+  const [biomeTintLoading, setBiomeTintLoading] = createSignal(false)
+  const [biomeTintError, setBiomeTintError] = createSignal<string | null>(null)
   const selectedBiomeTint = createMemo(
-    () => biomeTints[0]().find(tint => tint.id === selectedBiomeTintId[0]()) ?? null
+    () => biomeTints().find(tint => tint.id === selectedBiomeTintId[0]()) ?? null
   )
   const effectiveBiomeTintCategory = createMemo(() =>
     effectiveCategory(
-      biomeTintUsages[0](),
+      biomeTintUsages(),
       biomeTintCategoryOverride[0](),
-      inferredBiomeTintCategory[0]()
+      inferredBiomeTintCategory()
     )
   )
   const visibleBiomeTints = createMemo(() =>
-    visibleTints(biomeTints[0](), biomeTintUsages[0](), effectiveBiomeTintCategory())
+    visibleTints(biomeTints(), biomeTintUsages(), effectiveBiomeTintCategory())
   )
   let requestGeneration = 0
 
@@ -85,12 +86,10 @@ export function createBiomeTintPreview(options: Options) {
     }
   }
   function setBiomeTintCategoryOverride(category: BiomeTintCategory | null) {
-    const usages = biomeTintUsages[0]()
+    const usages = biomeTintUsages()
     if (usages.length > 0) return
     biomeTintCategoryOverride[1](category)
-    repairSelection(
-      visibleTints(biomeTints[0](), usages, category ?? inferredBiomeTintCategory[0]())
-    )
+    repairSelection(visibleTints(biomeTints(), usages, category ?? inferredBiomeTintCategory()))
   }
   async function refreshBiomeTints(
     context: PreviewContext | null | undefined,
@@ -100,8 +99,8 @@ export function createBiomeTintPreview(options: Options) {
   ): Promise<boolean> {
     const request = ++requestGeneration
     const isCurrent = () => request === requestGeneration && ownsRequest()
-    biomeTintLoading[1](true)
-    biomeTintError[1](null)
+    setBiomeTintLoading(true)
+    setBiomeTintError(null)
     try {
       // Startup uses the built-in palette and the index; opening the panel
       // admits project palette discovery.
@@ -129,10 +128,10 @@ export function createBiomeTintPreview(options: Options) {
       if (context?.revision?.() !== revision)
         return refreshBiomeTints(context, path, ownsRequest, discoverProjectFiles)
       const inferred = biomeTintCategory(path, tints)
-      biomeTints[1](catalog.tints)
-      biomeTintUsages[1](tints.usages)
-      inferredBiomeTintCategory[1](inferred)
-      biomeTintError[1](catalog.error ?? null)
+      setBiomeTints(catalog.tints)
+      setBiomeTintUsages(tints.usages)
+      setInferredBiomeTintCategory(inferred)
+      setBiomeTintError(catalog.error ?? null)
       // Repair from the answer itself: signal writes publish on settlement.
       repairSelection(
         visibleTints(
@@ -145,18 +144,18 @@ export function createBiomeTintPreview(options: Options) {
       return true
     } catch (cause) {
       if (!isCurrent()) return false
-      biomeTints[1](builtInVanillaBiomeTints())
-      biomeTintUsages[1]([])
+      setBiomeTints(builtInVanillaBiomeTints())
+      setBiomeTintUsages([])
       biomeTintCategoryOverride[1](null)
-      inferredBiomeTintCategory[1](inferBiomeTintCategory(path))
+      setInferredBiomeTintCategory(inferBiomeTintCategory(path))
       selectedBiomeTintId[1](null)
       biomeTintEnabled[1](false)
-      biomeTintError[1](cause instanceof Error ? cause.message : String(cause))
+      setBiomeTintError(cause instanceof Error ? cause.message : String(cause))
       options.fallback?.()
       return true
     } finally {
       if (isCurrent()) {
-        biomeTintLoading[1](false)
+        setBiomeTintLoading(false)
         options.settled?.()
       }
     }

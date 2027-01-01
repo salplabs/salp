@@ -8,10 +8,10 @@ import type { NoticeDependencies } from './serviceContracts'
 
 function fixture() {
   const project = createTestProjectWorkspace<object | null>({ id: 'one' })
-  const retainedPaths = createSignal(['draft.json'])
-  const conflictPaths = createSignal(['file.json'])
-  const conflictChoices = createSignal([{ path: 'file.json', canUseDisk: false }])
-  const choices = createSignal([
+  const [retainedPaths] = createSignal(['draft.json'])
+  const [conflictPaths] = createSignal(['file.json'])
+  const [conflictChoices] = createSignal([{ path: 'file.json', canUseDisk: false }])
+  const [choices] = createSignal([
     { path: '__opened__/one', label: 'one.json', displayPath: '/tmp/one.json' }
   ])
   const [resourceRevision, publishRevision] = createSignal(1)
@@ -25,25 +25,25 @@ function fixture() {
   const revise = () => publishRevision(revision => revision + 1)
   const recovery = {
     retainedPaths,
-    conflictPaths: conflictPaths[0],
-    conflictChoices: conflictChoices[0],
-    busy: createSignal(false),
-    error: createSignal<string | null>(null),
+    conflictPaths,
+    conflictChoices,
+    busy: () => false,
+    error: () => null,
     retry: vi.fn(),
     download: vi.fn(),
     discardRetained: vi.fn(),
     resolveConflict: vi.fn()
   }
   const conflicts = {
-    choices: choices[0],
-    busy: createSignal(false),
-    error: createSignal<string | null>(null),
+    choices,
+    busy: () => false,
+    error: () => null,
     resolve: vi.fn()
   }
   const page = {
     library: { workspace: project, recovery },
     files: { conflicts },
-    shell: { hasProject: true },
+    shell: { hasProject: () => true },
     editor: {
       documents: {
         activationRevision: () => 1,

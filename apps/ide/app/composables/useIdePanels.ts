@@ -63,7 +63,6 @@ export function useIdePanels(
   }
   const current = {
     activePanel: 'library' as ContentPanelId,
-    mobileNavOpen: false,
     layout: restoreShellLayout(savedLayout, defaultViews)
   }
   let layoutBeforeLibrary: typeof current.layout | null = null
@@ -74,7 +73,6 @@ export function useIdePanels(
   }
   const layout = createMemo(() => read().layout)
   const activePanel = createMemo(() => read().activePanel)
-  const mobileNavOpen = createMemo(() => read().mobileNavOpen)
   let previousSide = options.primarySide?.() ?? 'left'
   createEffect(primarySide, side => {
     if (side === previousSide) return
@@ -126,7 +124,6 @@ export function useIdePanels(
   )
   function showPanel(id: ContentPanelId) {
     current.activePanel = id
-    current.mobileNavOpen = false
     commit()
   }
   function showSidebar(id: SidebarContentId) {
@@ -182,15 +179,10 @@ export function useIdePanels(
     sidebarContent,
     regionPanes,
     regionViews,
-    mobileNavOpen,
     snapshot: () => ({ ...current }),
     isPaneVisible: (id: SidebarContentId) => isViewVisible(layout(), id),
     paneRegion: (id: SidebarContentId): ShellRegionId => regionOf(current.layout, id) ?? 'left',
     regionReopenPane,
-    setMobileNavOpen(value: boolean) {
-      current.mobileNavOpen = value
-      commit()
-    },
     showPanel,
     showSidebar,
     hideSidebar,

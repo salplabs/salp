@@ -184,17 +184,18 @@ function fixture(
     geometryOverride: grouped ? undefined : (geometry as ModelPreviewPanelInput['geometryOverride'])
   })
   let api!: ReturnType<typeof useModelPreviewPanel>
-  const emit = vi.fn()
+  const callbacks = { onTextureLoaded: vi.fn(), onSelectionChange: vi.fn() }
   const wrapper = mountOwner(() => {
-    api = useModelPreviewPanel(props, emit, modelStateRuntime(options.viewState))
+    api = useModelPreviewPanel(props, callbacks, modelStateRuntime(options.viewState))
   })
-  api.canvasHostRef[1](document.createElement('div'))
+  const host = document.createElement('div')
+  api.attachCanvasHost(host)
   cleanups.push(() => {
     wrapper.unmount()
     preview.dispose()
     store.dispose()
   })
-  return { props, setProps, preview, api, readBytes, reads, emit, wrapper, changes }
+  return { props, setProps, preview, api, host, readBytes, reads, ...callbacks, wrapper, changes }
 }
 
 async function renameFixture() {
@@ -391,8 +392,8 @@ describe('model texture lifecycle', () => {
       const f = fixture(true, { allowEmptyModel, context: { revision, indexReady } })
       await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalled())
       await flushPromises()
-      expect(f.api.loading[0]()).toBe(true)
-      expect(f.api.error[0]()).toBeNull()
+      expect(f.api.loading()).toBe(true)
+      expect(f.api.error()).toBeNull()
 
       vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
         geometries: [
@@ -401,19 +402,19 @@ describe('model texture lifecycle', () => {
       } as never)
       setIndexReady(true)
       setRevision(1)
-      await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+      await vi.waitFor(() => expect(f.api.loading()).toBe(false))
       expect(viewers.at(-1)!.viewport).toBe('framed geometry.test')
     }
   )
 
   it('says why a preview shows only its overlays', async () => {
     const f = fixture(true, { allowEmptyModel: true })
-    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
-    expect(f.api.undrawnReason[0]()).toBe('No geometry found for this file.')
+    await vi.waitFor(() => expect(f.api.loading()).toBe(false))
+    expect(f.api.undrawnReason()).toBe('No geometry found for this file.')
 
     vi.mocked(resolveGroupedPreviewAssets).mockRejectedValueOnce(new Error('Lookup failed'))
     await f.api.exposed.reload()
-    expect(f.api.undrawnReason[0]()).toBe('Lookup failed')
+    expect(f.api.undrawnReason()).toBe('Lookup failed')
   })
 
   it.each([true, false])(
@@ -425,10 +426,10 @@ describe('model texture lifecycle', () => {
       } as never)
       const [revision, setRevision] = createSignal(0)
       const f = fixture(true, { allowEmptyModel, context: { revision } })
-      await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+      await vi.waitFor(() => expect(f.api.loading()).toBe(false))
       expect(f.api.missingAssets()).toEqual([{ kind: 'geometry', name: 'geometry.test' }])
-      expect(f.api.undrawnReason[0]()).toBeNull()
-      expect(f.api.error[0]()).toBeNull()
+      expect(f.api.undrawnReason()).toBeNull()
+      expect(f.api.error()).toBeNull()
 
       // Installing a vanilla release advances the revision.
       vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
@@ -453,7 +454,7 @@ describe('model texture lifecycle', () => {
       if (!image) throw Object.assign(new Error('Missing'), { code: 'not-found' })
       return image
     })
-    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    await vi.waitFor(() => expect(f.api.loading()).toBe(false))
     expect(f.api.missingAssets()).toEqual([{ kind: 'texture', name: 'textures/entity/pig' }])
     // The model is drawn all the same.
     expect(viewers).toHaveLength(1)
@@ -467,7 +468,7 @@ describe('model texture lifecycle', () => {
   it('reports nothing for a complete model, nor while the index is still read', async () => {
     const complete = fixture(false, { textureOverride: 'RP/textures/entity/pig.png' })
     complete.readBytes.mockResolvedValue(new Uint8Array([1]))
-    await vi.waitFor(() => expect(complete.api.loading[0]()).toBe(false))
+    await vi.waitFor(() => expect(complete.api.loading()).toBe(false))
     expect(complete.api.missingAssets()).toEqual([])
 
     const [indexReady, setIndexReady] = createSignal(false)
@@ -489,25 +490,25 @@ describe('model texture lifecycle', () => {
 
   it('keeps loading without a project and loads once it is there', async () => {
     const f = fixture(true, { allowEmptyModel: true })
-    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    await vi.waitFor(() => expect(f.api.loading()).toBe(false))
     const context = f.props.context
     f.setProps(props => {
       props.context = null as never
     })
-    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(true))
+    await vi.waitFor(() => expect(f.api.loading()).toBe(true))
     await new Promise(resolve => setTimeout(resolve, 50))
-    expect(f.api.loading[0]()).toBe(true)
+    expect(f.api.loading()).toBe(true)
     f.setProps(props => {
       props.context = context
     })
-    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    await vi.waitFor(() => expect(f.api.loading()).toBe(false))
   })
 
   it('says why an edited model cannot be drawn, also while the index is still read', async () => {
     viewerReady = Promise.reject(new Error('No 3D graphics'))
     const f = fixture(false, { context: { indexReady: () => false } })
-    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
-    expect(f.api.error[0]()).toBe('No 3D graphics')
+    await vi.waitFor(() => expect(f.api.loading()).toBe(false))
+    expect(f.api.error()).toBe('No 3D graphics')
   })
 
   it('stops loading when the project cannot be indexed', async () => {
@@ -518,9 +519,9 @@ describe('model texture lifecycle', () => {
     })
     await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalled())
     await flushPromises()
-    expect(f.api.loading[0]()).toBe(true)
+    expect(f.api.loading()).toBe(true)
     setIndexError('Project indexing failed: scan failed')
-    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    await vi.waitFor(() => expect(f.api.loading()).toBe(false))
     expect(viewers.at(-1)!.viewport).toBe('framed geometry.server-entity-overlay')
   })
 
@@ -534,7 +535,7 @@ describe('model texture lifecycle', () => {
     const f = fixture(true, { context: { revision } })
     await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
     setRevision(1)
-    await vi.waitFor(() => expect(f.api.error[0]()).toMatch(/No geometry/))
+    await vi.waitFor(() => expect(f.api.error()).toMatch(/No geometry/))
     expect(f.api.exposed.isReady()).toBe(false)
     expect(viewers[0]!.dispose).toHaveBeenCalledOnce()
   })
@@ -550,7 +551,7 @@ describe('model texture lifecycle', () => {
     await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
     viewers[0]!.setModel.mockRejectedValueOnce(new Error('Invalid model'))
     setRevision(1)
-    await vi.waitFor(() => expect(f.api.error[0]()).toBe('Invalid model'))
+    await vi.waitFor(() => expect(f.api.error()).toBe('Invalid model'))
     expect(f.api.exposed.isReady()).toBe(false)
     expect(viewers[0]!.dispose).toHaveBeenCalledOnce()
   })
@@ -570,7 +571,7 @@ describe('model texture lifecycle', () => {
     expect(viewers).toHaveLength(1)
     viewers[0]!.options.onLost()
     await flushPromises()
-    expect(f.api.error[0]()).toMatch(/graphics card/)
+    expect(f.api.error()).toMatch(/graphics card/)
   })
 
   it('keeps an explicit geometry choice while its index lookup is pending', async () => {
@@ -624,9 +625,7 @@ describe('model texture lifecycle', () => {
     expect(viewers[0]!.setModel.mock.calls.at(-1)?.[0]).toMatchObject({
       description: { identifier: 'geometry.b' }
     })
-    expect(
-      f.emit.mock.calls.filter(call => call[0] === 'texture-loaded').at(-1)?.[1]
-    ).toMatchObject({ path: paths[1] })
+    expect(f.onTextureLoaded.mock.calls.at(-1)?.[0]).toMatchObject({ path: paths[1] })
   })
 
   it('keeps a texture chosen while the index query is still running', async () => {
@@ -653,10 +652,8 @@ describe('model texture lifecycle', () => {
     f.api.exposed.selectTexture(paths[1]!)
     await settledTick()
     pending.resolve(grouped)
-    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
-    expect(
-      f.emit.mock.calls.filter(call => call[0] === 'selection-change').at(-1)?.[1]
-    ).toMatchObject({ selectedTexture: paths[1] })
+    await vi.waitFor(() => expect(f.api.loading()).toBe(false))
+    expect(f.onSelectionChange.mock.calls.at(-1)?.[0]).toMatchObject({ selectedTexture: paths[1] })
   })
 
   it('keeps the alternate texture of a built-in block on refresh', async () => {
@@ -674,13 +671,11 @@ describe('model texture lifecycle', () => {
     await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
     f.api.exposed.selectTexture(paths[1]!)
     await vi.waitFor(() => expect(viewers[0]!.texture).toBe('blob:texture-2'))
-    f.emit.mockClear()
+    f.onSelectionChange.mockClear()
     setRevision(1)
     await vi.waitFor(() => expect(resolveBuiltinBlockPreviewAssets).toHaveBeenCalledTimes(2))
-    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
-    expect(
-      f.emit.mock.calls.filter(call => call[0] === 'selection-change').at(-1)?.[1]
-    ).toMatchObject({ selectedTexture: paths[1] })
+    await vi.waitFor(() => expect(f.api.loading()).toBe(false))
+    expect(f.onSelectionChange.mock.calls.at(-1)?.[0]).toMatchObject({ selectedTexture: paths[1] })
   })
 
   it('keeps the live texture, geometry and viewer when the project index refreshes', async () => {
@@ -707,13 +702,14 @@ describe('model texture lifecycle', () => {
       geometries: [{ ...entry, geometryId: 'geometry.new' }, entry]
     } as never)
     f.readBytes.mockImplementation(async () => new Uint8Array([3]))
-    f.emit.mockClear()
+    f.onSelectionChange.mockClear()
     setRevision(1)
     await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalledTimes(2))
-    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
-    expect(
-      f.emit.mock.calls.filter(call => call[0] === 'selection-change').at(-1)?.[1]
-    ).toMatchObject({ selectedGeometry: 'geometry.test', selectedTexture: paths[1] })
+    await vi.waitFor(() => expect(f.api.loading()).toBe(false))
+    expect(f.onSelectionChange.mock.calls.at(-1)?.[0]).toMatchObject({
+      selectedGeometry: 'geometry.test',
+      selectedTexture: paths[1]
+    })
     expect(viewers).toHaveLength(1)
     expect(viewers[0]!.dispose).not.toHaveBeenCalled()
   })
@@ -734,11 +730,10 @@ describe('model texture lifecycle', () => {
     f.reads.get(path)!.resolve(new Uint8Array([1, 2, 3]))
     await vi.waitFor(() => expect(viewers[0]?.texture).toBe('blob:texture-1'))
     await settledTick()
-    expect(f.emit).toHaveBeenCalledWith(
-      'selection-change',
+    expect(f.onSelectionChange).toHaveBeenCalledWith(
       expect.objectContaining({ textures: [path], selectedTexture: path })
     )
-    expect(f.emit).toHaveBeenCalledWith('texture-loaded', { path, url: 'blob:texture-1' })
+    expect(f.onTextureLoaded).toHaveBeenCalledWith({ path, url: 'blob:texture-1' })
   })
 
   it('applies a linked texture discovered while the initial viewer is still loading', async () => {
@@ -756,7 +751,7 @@ describe('model texture lifecycle', () => {
     f.reads.get('RP/textures/entity/test.png')!.resolve(new Uint8Array([1, 2, 3]))
     await vi.waitFor(() => expect(viewers[0]!.texture).toBe('blob:texture-1'))
     expect(viewers).toHaveLength(1)
-    expect(f.emit).toHaveBeenCalledWith('texture-loaded', {
+    expect(f.onTextureLoaded).toHaveBeenCalledWith({
       path: 'RP/textures/entity/test.png',
       url: 'blob:texture-1'
     })
@@ -809,8 +804,8 @@ describe('model texture lifecycle', () => {
     ]
     expect(applications.filter(url => url === 'blob:texture-1')).toHaveLength(1)
     expect(applications).not.toContain('blob:texture-2')
-    expect(f.emit.mock.calls.filter(call => call[0] === 'texture-loaded')).toEqual([
-      ['texture-loaded', { path: 'RP/textures/entity/new.png', url: 'blob:texture-1' }]
+    expect(f.onTextureLoaded.mock.calls).toEqual([
+      [{ path: 'RP/textures/entity/new.png', url: 'blob:texture-1' }]
     ])
   })
 
@@ -829,11 +824,10 @@ describe('model texture lifecycle', () => {
     f.reads.get('RP/textures/entity/cleared.png')!.resolve(new Uint8Array([4]))
     await flushPromises()
     expect(viewers[0]!.texture).toBe(fallback)
-    expect(f.emit).toHaveBeenCalledWith(
-      'selection-change',
+    expect(f.onSelectionChange).toHaveBeenCalledWith(
       expect.objectContaining({ textures: [], selectedTexture: null })
     )
-    expect(f.emit.mock.calls.filter(call => call[0] === 'texture-loaded')).toEqual([])
+    expect(f.onTextureLoaded.mock.calls).toEqual([])
   })
 
   it('rejects late texture publication after the pane is disposed', async () => {
@@ -849,7 +843,7 @@ describe('model texture lifecycle', () => {
     expect(viewers).toHaveLength(1)
     expect(viewers[0]!.dispose).toHaveBeenCalledOnce()
     expect(viewers[0]!.setTexture).not.toHaveBeenCalled()
-    expect(f.emit.mock.calls.filter(call => call[0] === 'texture-loaded')).toEqual([])
+    expect(f.onTextureLoaded.mock.calls).toEqual([])
   })
 
   async function lampFixture() {
@@ -923,7 +917,7 @@ describe('model texture lifecycle', () => {
     await f.api.exposed.setNeighbourhood('stone')
     expect(passes).toHaveLength(26)
     viewer.setModel.mockClear()
-    f.api.biomeTintOpen[1](true)
+    f.api.setBiomeTintOpen(true)
     await vi.waitFor(() => expect(viewer.setModel).toHaveBeenCalled())
     await flushPromises()
     expect(passes).toHaveLength(26)
@@ -1005,7 +999,7 @@ it.each([true, false])(
     })
     f.api.exposed.setBrush({ color: [255, 0, 0, 255], size: 1 })
     await settledTick()
-    const canvas = f.api.canvasHostRef[0]()!.querySelector('canvas')!
+    const canvas = f.host.querySelector('canvas')!
     f.api.onViewportPointerDown({
       button: 0,
       target: canvas,
@@ -1053,7 +1047,7 @@ it.each(['explicit', 'fallback'])(
     f.reads.get(paths[1]!)!.resolve(new Uint8Array([2]))
     await vi.waitFor(() => expect(viewers[0]!.setModel).toHaveBeenCalled())
     await flushPromises()
-    expect(f.api.error[0]()).toBe('Invalid model')
+    expect(f.api.error()).toBe('Invalid model')
     expect(f.api.exposed.isReady()).toBe(false)
     expect(viewers[0]!.dispose).toHaveBeenCalledOnce()
   }
@@ -1088,7 +1082,7 @@ it.each([false, true])(
       f.reads.get(water)!.resolve(new Uint8Array([2]))
       await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
     }
-    await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory[0]()).toBe('water'))
+    await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory()).toBe('water'))
     const viewer = viewers[0]!
     const material = viewer.setModel.mock.calls.at(-1)?.[2] ?? viewer.options.materialContext
     expect(material?.defaultTintMethod).toBe('water')
@@ -1115,8 +1109,8 @@ it.each(['water_still', 'custom'])(
     first.resolve({ atlasKeys: [{ key: 'grass', texture: textureOverride }], usages: [] })
     f.reads.get(textureOverride)!.resolve(new Uint8Array([1]))
     await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
-    await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory[0]()).toBe('water'))
-    expect(f.api.biomeTintLoading[0]()).toBe(false)
+    await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory()).toBe('water'))
+    expect(f.api.biomeTintLoading()).toBe(false)
   }
 )
 
@@ -1143,7 +1137,7 @@ it('keeps the selected project color in an open picker after a grouped index ref
   f.reads.get(water)!.resolve(new Uint8Array([1]))
   f.readBytes.mockImplementation(async () => new Uint8Array([1]))
   await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
-  f.api.biomeTintOpen[1](true)
+  f.api.setBiomeTintOpen(true)
   const projectTint = () => f.api.visibleBiomeTints().find(tint => tint.biomeId === 'demo')
   await vi.waitFor(() => expect(projectTint()).toBeDefined())
   const id = projectTint()!.id
@@ -1170,12 +1164,12 @@ it('uses the current tint if the index changes after discovery but before the te
       })
     }
   })
-  await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory[0]()).toBe('grass'))
+  await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory()).toBe('grass'))
   setRevision(1)
   await settledTick()
   f.reads.get(textureOverride)!.resolve(new Uint8Array([1]))
   await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
-  await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory[0]()).toBe('water'))
+  await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory()).toBe('water'))
 })
 
 it('observes changed pixels while the initial tint request is pending', async () => {
@@ -1221,7 +1215,7 @@ it.each(['tint', 'pixels'])('keeps the latest %s during a pending material looku
   catalog.resolve([])
   await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
   if (kind === 'tint')
-    await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory[0]()).toBe('water'))
+    await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory()).toBe('water'))
   else await vi.waitFor(() => expect(viewers[0]!.texture).toBe('blob:texture-2'))
 })
 
@@ -1244,9 +1238,7 @@ it('keeps a texture chosen during first viewer setup when the index refreshes', 
   await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalledTimes(2))
   ready.resolve(undefined)
   await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
-  expect(
-    f.emit.mock.calls.filter(call => call[0] === 'selection-change').at(-1)?.[1]
-  ).toMatchObject({ selectedTexture: paths[1] })
+  expect(f.onSelectionChange.mock.calls.at(-1)?.[0]).toMatchObject({ selectedTexture: paths[1] })
 })
 
 it('ignores a previous texture change during a texture selection', async () => {
@@ -1269,9 +1261,7 @@ it('ignores a previous texture change during a texture selection', async () => {
   await flushPromises()
   await settledTick()
   await vi.waitFor(() =>
-    expect(
-      f.emit.mock.calls.filter(call => call[0] === 'texture-loaded').at(-1)?.[1]
-    ).toMatchObject({ path: paths[1] })
+    expect(f.onTextureLoaded.mock.calls.at(-1)?.[0]).toMatchObject({ path: paths[1] })
   )
 })
 
@@ -1319,7 +1309,7 @@ it('keeps new pixels when the picker opens during a grouped material refresh', a
   await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
   setRevision(1)
   await vi.waitFor(() => expect(requestMaterials).toHaveBeenCalledTimes(2))
-  f.api.biomeTintOpen[1](true)
+  f.api.setBiomeTintOpen(true)
   await settledTick()
   await flushPromises()
   f.readBytes.mockImplementation(async () => new Uint8Array([2]))
@@ -1375,7 +1365,7 @@ it('retires a new viewer when reapplying changed pixels fails during startup', a
   f.readBytes.mockImplementation(async () => new Uint8Array([2]))
   f.changes.emit({ path, kind: 'texture', revision: 2 })
   ready.resolve(undefined)
-  await vi.waitFor(() => expect(f.api.error[0]()).toBe('Invalid model'))
+  await vi.waitFor(() => expect(f.api.error()).toBe('Invalid model'))
   expect(f.api.exposed.isReady()).toBe(false)
   expect(viewer.dispose).toHaveBeenCalledOnce()
 })

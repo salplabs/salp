@@ -555,15 +555,23 @@ async fn swapped_folders_with_files_of_the_same_size_and_time_are_read() {
 #[tokio::test]
 async fn a_folder_that_only_looks_changed_is_no_change() {
     const TYPES: &str = "salp/.local/types/@minecraft/server/index.d.ts";
-    let project = Project::open(&[("BP/items/a.json", "{}")]).await;
+    let project = Project::open(&[
+        ("BP/items/a.json", "{}"),
+        ("BP/scripts/main.ts", "export {};"),
+    ])
+    .await;
     let languages = &project.service.state.languages;
     // Types that were acquired are part of the index, but no files on disk.
     let install = languages.call_session(&project.id, "types", |state| {
+        assert!(state.reserve_type_acquisition());
+        let (generation, _) = state.capture_reserved_type_sources().unwrap();
         let types = vec![(TYPES.to_owned(), Some("export {}".into()))];
-        state.install_types(state.type_inputs_generation, types, Vec::new());
+        state.install_types(generation, types, Vec::new());
+        state.finish_type_acquisition();
         Box::pin(async {})
     });
     install.await.unwrap();
+    assert_eq!(project.saved(TYPES).await.as_deref(), Some("export {}"));
     let folders = ["BP", "BP/items", "salp"].map(|path| WatchedPath {
         path: path.into(),
         rescan: true,

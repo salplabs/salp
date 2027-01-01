@@ -497,7 +497,7 @@ describe('Texture Studio resource', () => {
         .forPath(path)
         .find((resource): resource is DocumentResource<unknown> => resource.kind === 'document')!
       await document.flush()
-      await document.commitSource('{"a":1}')
+      await document.commit('{"a":1}', { allowInvalid: true })
       const moved = path.replace('textures/', 'textures/moved_')
       remapPath(path, moved)
       const editor = resources.acquire<DocumentResource<unknown>>(`document:json:${moved}`, () => {
@@ -538,8 +538,9 @@ describe('Texture Studio resource', () => {
     const sidecar = texture.resource.setFlipbookDocument(sidecarPath)
     await sidecar?.flush()
     expect(sidecar?.observedDisk()).toBeNull()
-    await sidecar?.commitSource(
-      '[{"flipbook_texture":"textures/items/cinderpick_depleted","ticks_per_frame":10}]\n'
+    await sidecar?.commit(
+      '[{"flipbook_texture":"textures/items/cinderpick_depleted","ticks_per_frame":10}]\n',
+      { allowInvalid: true }
     )
     expect(texture.resource.dirty.value).toBe(true)
 
@@ -571,7 +572,7 @@ describe('Texture Studio resource', () => {
     const sidecar = texture.resource.setFlipbookDocument(sidecarPath)
     await sidecar?.flush()
     const draft = '[{"flipbook_texture":"textures/items/cinderpick_depleted"}]\n'
-    await sidecar?.commitSource(draft)
+    await sidecar?.commit(draft, { allowInvalid: true })
 
     await expect(texture.resource.revert()).rejects.toThrow()
     expect(sidecar?.dirty.value).toBe(true)
@@ -604,7 +605,7 @@ describe('Texture Studio resource', () => {
     await sidecar?.flush()
     expect(sidecar?.observedDisk()).toBe('[]')
     const draft = '[{"flipbook_texture":"textures/items/cinderpick_depleted"}]\n'
-    await sidecar?.commitSource(draft)
+    await sidecar?.commit(draft, { allowInvalid: true })
     sidecarOnDisk = false
 
     await expect(texture.resource.revert()).rejects.toThrow(/flipbook/)
@@ -895,8 +896,8 @@ describe('Texture Studio resource', () => {
       format_version: '1.21.30',
       'minecraft:texture_set': { color: 'fast_b' }
     })
-    await document.commitSource(sourceA)
-    await document.commitSource(sourceB)
+    await document.commit(sourceA, { allowInvalid: true })
+    await document.commit(sourceB, { allowInvalid: true })
     await new Promise<void>(resolve => setTimeout(resolve, 0))
 
     pendingReferences.get('fast_b')?.({
@@ -1058,7 +1059,7 @@ describe('Texture Studio resource', () => {
       format_version: '1.21.30',
       'minecraft:texture_set': { color: 'stone' }
     })
-    await resource.sourceDocument.value?.commitSource(source)
+    await resource.sourceDocument.value?.commit(source, { allowInvalid: true })
     await resource.sourceDocument.value?.flush()
     await new Promise<void>(resolve => setTimeout(resolve, 0))
     expect(resource.textureSetDocument.value?.layers.color?.value).toBe('stone')

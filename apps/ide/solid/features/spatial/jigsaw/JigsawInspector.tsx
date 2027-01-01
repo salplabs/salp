@@ -53,7 +53,7 @@ function InspectorSelection(
     active &&
     editor === props.editor &&
     editor.selectionKey() === key &&
-    selectionExists(editor, editor.selection[0]())
+    selectionExists(editor, editor.selection())
   const scope: InspectorScope = {
     editor,
     isCurrent,
@@ -63,10 +63,10 @@ function InspectorSelection(
     sections: untrack(() => props.sections),
     blocks: () => props.blocks?.() ?? [],
     write: work => {
-      if (isCurrent() && !editor.busy[0]()) void work()
+      if (isCurrent() && !editor.busy()) void work()
     }
   }
-  const kind = () => editor.selection[0]()?.kind
+  const kind = () => editor.selection()?.kind
   return (
     <Errored
       fallback={error => (
@@ -74,10 +74,10 @@ function InspectorSelection(
       )}
     >
       <Loading fallback={<LoadingState label="Reading Jigsaw properties" />}>
-        <Show when={!selectionExists(editor, editor.selection[0]())}>
+        <Show when={!selectionExists(editor, editor.selection())}>
           <Empty variant="inline" compact title="This item is no longer part of the pack" />
         </Show>
-        <Show when={selectionExists(editor, editor.selection[0]())}>
+        <Show when={selectionExists(editor, editor.selection())}>
           <Show when={kind() === 'structure'}>
             <StructureInspector scope={scope} />
           </Show>

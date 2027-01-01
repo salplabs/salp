@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readTextDocument } from '~/workbench/editor/sourceText'
+import { afterEach, describe, expect, it } from 'vitest'
 import { createDocumentResource, type DocumentResourceOptions } from '../resources/editorResources'
 
 const resources: Array<{ dispose(): void }> = []
@@ -16,8 +17,8 @@ describe('DocumentResource', () => {
     const overlays: Array<{ source: string; dirty: boolean }> = []
     const session = createTestDocumentResource<number>({
       historyLimit: 3,
-      parse: async source => {
-        const value = Number(source)
+      readValue: doc => {
+        const value = Number(doc.text.toString())
         if (!Number.isFinite(value)) throw new Error('invalid number')
         return value
       },
@@ -38,51 +39,39 @@ describe('DocumentResource', () => {
 
   it('rejects invalid commits without changing the parsed document', async () => {
     const session = createTestDocumentResource<number>({
-      parse: async source => {
-        if (!/^\d+$/.test(source)) throw new Error('invalid')
-        return Number(source)
-      }
+      readValue: doc => Number(doc.text.toString())
     })
     await session.load('1', true)
     expect(await session.commit('x')).toBe(false)
     expect(session.source.value).toBe('1')
     expect(session.value.value).toBe(1)
-    expect(session.editError.value).toBe('invalid')
+    expect(session.editError.value).toBe('This file is not valid JSON.')
   })
 
   it('does not apply stale commits', async () => {
-    let resolveParse: ((value: number) => void) | undefined
-    let calls = 0
-    const parse = vi.fn((source: string) => {
-      calls++
-      if (calls === 1) return Promise.resolve(1)
-      return new Promise<number>(resolve => {
-        resolveParse = () => resolve(Number(source))
-      })
+    const session = createTestDocumentResource<number>({
+      readValue: doc => Number(doc.text.toString())
     })
-    const session = createTestDocumentResource<number>({ parse })
     await session.load('1', true)
-    const pending = session.commit('2', { isCurrent: () => false })
-    await vi.waitFor(() => expect(resolveParse).toBeTypeOf('function'))
-    resolveParse?.(2)
+    const reservation = session.reserveTransaction()
+    await reservation.ready
+    let current = true
+    const pending = session.commit('2', { isCurrent: () => current })
+    current = false
+    reservation.release()
     expect(await pending).toBe(false)
     expect(session.source.value).toBe('1')
   })
 
   it('does not apply a commit that finishes after disposal', async () => {
-    let releaseParse: ((value: number) => void) | undefined
     const session = createTestDocumentResource<number>({
-      parse: async source =>
-        new Promise(resolve => {
-          releaseParse = () => resolve(Number(source))
-        })
+      readValue: doc => Number(doc.text.toString())
     })
+    const reservation = session.reserveTransaction()
+    await reservation.ready
     const pending = session.commit('2')
-    await vi.waitFor(() => expect(releaseParse).toBeTypeOf('function'))
-
     session.dispose()
-    releaseParse?.(2)
-
+    reservation.release()
     expect(await pending).toBe(false)
     expect(session.source.value).toBe('')
     expect(session.value.value).toBeNull()
@@ -90,10 +79,7 @@ describe('DocumentResource', () => {
 
   it('serializes rapid edits so history follows editor order', async () => {
     const session = createTestDocumentResource<number>({
-      parse: async source => {
-        await Promise.resolve()
-        return Number(source)
-      }
+      readValue: doc => Number(doc.text.toString())
     })
     await session.load('0', true)
 
@@ -109,7 +95,7 @@ describe('DocumentResource', () => {
 
   it('coalesces adjacent editor input groups into one undo step', async () => {
     const session = createTestDocumentResource<string>({
-      parse: async source => source
+      readValue: readTextDocument
     })
     await session.load('', true)
 
@@ -126,11 +112,11 @@ describe('DocumentResource', () => {
 
   it('keeps raw editor text while its parsed projection is invalid', async () => {
     const session = createTestDocumentResource<{ value: number }>({
-      parse: async source => JSON.parse(source) as { value: number }
+      readValue: doc => JSON.parse(doc.text.toString()) as { value: number }
     })
     await session.load('{"value":1}', true)
 
-    expect(await session.commitSource('{', { historyGroup: 'typing' })).toBe(true)
+    expect(await session.commit('{', { allowInvalid: true, historyGroup: 'typing' })).toBe(true)
     expect(session.source.value).toBe('{')
     // Invalid source keeps the last valid projection available to visual
     // consumers while the resource exposes the current parse error.
@@ -138,7 +124,9 @@ describe('DocumentResource', () => {
     expect(session.sourceError.value).toBeTruthy()
     expect(session.dirty.value).toBe(true)
 
-    expect(await session.commitSource('{"value":2}', { historyGroup: 'typing' })).toBe(true)
+    expect(
+      await session.commit('{"value":2}', { allowInvalid: true, historyGroup: 'typing' })
+    ).toBe(true)
     expect(session.history.position).toBe(1)
     expect(session.value.value).toEqual({ value: 2 })
     expect(await session.undo()).toBe(true)
@@ -147,7 +135,7 @@ describe('DocumentResource', () => {
     expect(session.source.value).toBe('{"value":2}')
     expect(session.value.value).toEqual({ value: 2 })
 
-    await session.commitSource('{', { historyGroup: 'typing' })
+    await session.commit('{', { allowInvalid: true, historyGroup: 'typing' })
     expect(await session.undo()).toBe(true)
     expect(session.value.value).toEqual({ value: 2 })
     expect(await session.redo()).toBe(true)
@@ -156,7 +144,7 @@ describe('DocumentResource', () => {
 
   it('starts a new group after saving', async () => {
     const session = createTestDocumentResource<string>({
-      parse: async source => source
+      readValue: readTextDocument
     })
     await session.load('', true)
 
@@ -173,7 +161,7 @@ describe('DocumentResource', () => {
 
   it('does not move history when an undo becomes stale', async () => {
     const session = createTestDocumentResource<number>({
-      parse: async source => Number(source)
+      readValue: doc => Number(doc.text.toString())
     })
     await session.load('0', true)
     await session.commit('1')
@@ -188,7 +176,7 @@ describe('DocumentResource', () => {
 
   it('resets history and the clean baseline for an authoritative reload', async () => {
     const session = createTestDocumentResource<number>({
-      parse: async source => Number(source)
+      readValue: doc => Number(doc.text.toString())
     })
     await session.load('0', true)
     await session.commit('1')
@@ -200,7 +188,9 @@ describe('DocumentResource', () => {
   })
 
   it('centralizes external document updates and conflict resolution', async () => {
-    const session = createTestDocumentResource<number>({ parse: async source => Number(source) })
+    const session = createTestDocumentResource<number>({
+      readValue: doc => Number(doc.text.toString())
+    })
     await session.load('1', true)
 
     expect(await session.applyExternal('2')).toBe('applied')

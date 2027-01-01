@@ -19,7 +19,7 @@ import {
 } from './runtime/useModelElementCommands'
 
 function createContext() {
-  const document = createCell<GeometryDocument>({
+  const [document, setDocument] = createCell<GeometryDocument>({
     formatVersion: '1.21.0',
     legacy: false,
     extras: {},
@@ -39,40 +39,41 @@ function createContext() {
       }
     ]
   })
-  const selectedBoneName = createCell<string | null>('root')
-  const selectedCubeIndex = createCell<number | null>(0)
-  const selectedLocatorName = createCell<string | null>(null)
-  const lockedElements = createCell<Record<string, boolean>>({})
-  const animationDocument = createShallowCell<AnimationDocument | null>(null)
-  const animateStatus = createCell<string | null>(null)
+  const [selectedBoneName, setSelectedBoneName] = createCell<string | null>('root')
+  const [selectedCubeIndex, setSelectedCubeIndex] = createCell<number | null>(0)
+  const [selectedLocatorName, setSelectedLocatorName] = createCell<string | null>(null)
+  const [lockedElements, setLockedElements] = createCell<Record<string, boolean>>({})
+  const [animationDocument] = createShallowCell<AnimationDocument | null>(null)
+  const [, setAnimateStatus] = createCell<string | null>(null)
   const currentBone = createDerived(
-    () =>
-      document[0]().geometries[0]!.bones.find(bone => bone.name === selectedBoneName[0]()) ?? null
+    () => document().geometries[0]!.bones.find(bone => bone.name === selectedBoneName()) ?? null
   )
   const currentLocator = createDerived(() => {
     const bone = currentBone(),
-      locator = selectedLocatorName[0]()
+      locator = selectedLocatorName()
     return bone && locator ? (bone.locators?.[locator] ?? null) : null
   })
-  const extraCubes = createCell<number[]>([])
+  const [extraCubes, setExtraCubes] = createCell<number[]>([])
   const selectedCubes = createDerived(() => {
     const bone = currentBone()
-    const index = selectedCubeIndex[0]()
+    const index = selectedCubeIndex()
     if (!bone || index === null) return []
-    return [index, ...extraCubes[0]()].flatMap(index =>
+    return [index, ...extraCubes()].flatMap(index =>
       bone.cubes[index] ? [{ bone, index, cube: bone.cubes[index]! }] : []
     )
   })
   const context: ModelElementCommandContext = {
-    activeGeometry: createDerived(() => document[0]().geometries[0] ?? null),
+    activeGeometry: createDerived(() => document().geometries[0] ?? null),
     currentBone,
     currentLocator,
     selectedCubes,
-    selectedBoneName,
+    setSelectedBoneName,
     selectedLocatorName,
+    setSelectedLocatorName,
     lockedElements,
-    animationDocument: animationDocument[0],
-    animateStatus,
+    setLockedElements,
+    animationDocument,
+    setAnimateStatus,
     mutate: action => action(),
     isElementLocked: () => false,
     emitState: vi.fn(),
@@ -82,7 +83,15 @@ function createContext() {
     cubePatch: () => null,
     bonePatch: () => null
   }
-  return { document, selectedCubeIndex, selectedLocatorName, extraCubes, context }
+  return {
+    document,
+    setDocument,
+    setSelectedCubeIndex,
+    selectedLocatorName,
+    setSelectedLocatorName,
+    setExtraCubes,
+    context
+  }
 }
 
 describe('useModelElementCommands', () => {
@@ -92,23 +101,23 @@ describe('useModelElementCommands', () => {
   ])(
     'retains the other bounds coordinates when repairing $offset',
     async ({ offset, axis, value }) => {
-      const { document, context } = createContext()
-      document[1](
+      const { document, setDocument, context } = createContext()
+      setDocument(
         parseGeometryDocument({
           'minecraft:geometry': [{ description: { visible_bounds_offset: offset }, bones: [] }]
         })!
       )
       await whenSettled()
       useModelElementCommands(context).updateVisibleBoundsOffsetAxis(axis, value)
-      const [saved] = JSON.parse(serializeGeometryDocument(document[0]()))['minecraft:geometry']
+      const [saved] = JSON.parse(serializeGeometryDocument(document()))['minecraft:geometry']
       expect(saved.description.visible_bounds_offset).toEqual([5, 6, 7])
     }
   )
 
   it('keeps the selection used by structure commands after renaming a bone', async () => {
     const { document, context } = createContext()
-    const geometry = document[0]().geometries[0]!
-    const model = createCell<GeometryDocument | null>(document[0]())
+    const geometry = document().geometries[0]!
+    const [model, writeModel] = createCell<GeometryDocument | null>(document())
     const selection = useModelSelectionState({
       document: model,
       storedModelView: {},
@@ -129,7 +138,7 @@ describe('useModelElementCommands', () => {
     await whenSettled()
     const commands = useModelElementCommands({ ...context, ...selection })
     commands.renameBone('torso')
-    model[1]({ ...document[0]() })
+    writeModel({ ...document() })
     await whenSettled()
     expect(selection.selectedBoneRoots().map(bone => bone.name)).toEqual(['torso'])
     selection.setOutlinerSelection(
@@ -141,7 +150,7 @@ describe('useModelElementCommands', () => {
     )
     await whenSettled()
     commands.renameBone('body')
-    model[1]({ ...document[0]() })
+    writeModel({ ...document() })
     await whenSettled()
     expect(selection.selectedCubes().map(entry => entry.index)).toEqual([1, 0])
   })
@@ -149,7 +158,7 @@ describe('useModelElementCommands', () => {
   it('terminates inspector reparenting when the file already has a parent cycle', () => {
     const { document, context } = createContext()
     let reads = 0
-    const bones = document[0]().geometries[0]!.bones
+    const bones = document().geometries[0]!.bones
     bones.push(
       {
         name: 'a',
@@ -171,46 +180,47 @@ describe('useModelElementCommands', () => {
 
     updateCubeVector('size', 1, '4')
 
-    expect(document[0]().geometries[0]!.bones[0]!.cubes[0]!.size).toEqual([1, 4, 1])
+    expect(document().geometries[0]!.bones[0]!.cubes[0]!.size).toEqual([1, 4, 1])
   })
 
   it('renames locators without losing their selected element', async () => {
-    const { document, selectedCubeIndex, selectedLocatorName, context } = createContext()
-    selectedLocatorName[1]('hand')
-    selectedCubeIndex[1](null)
+    const { document, setSelectedCubeIndex, selectedLocatorName, setSelectedLocatorName, context } =
+      createContext()
+    setSelectedLocatorName('hand')
+    setSelectedCubeIndex(null)
     await whenSettled()
     const { renameLocator } = useModelElementCommands(context)
 
     renameLocator('main_hand')
     await whenSettled()
 
-    expect(selectedLocatorName[0]()).toBe('main_hand')
-    expect(document[0]().geometries[0]!.bones[0]!.locators).toHaveProperty('main_hand')
-    expect(document[0]().geometries[0]!.bones[0]!.locators).not.toHaveProperty('hand')
+    expect(selectedLocatorName()).toBe('main_hand')
+    expect(document().geometries[0]!.bones[0]!.locators).toHaveProperty('main_hand')
+    expect(document().geometries[0]!.bones[0]!.locators).not.toHaveProperty('hand')
   })
 
   it('applies cube edits to every selected cube', async () => {
-    const { document, extraCubes, context } = createContext()
-    extraCubes[1]([1])
+    const { document, setExtraCubes, context } = createContext()
+    setExtraCubes([1])
     await whenSettled()
     const { updateCubeVector, updateCubeInflate } = useModelElementCommands(context)
 
     updateCubeVector('origin', 1, '3')
     updateCubeInflate('0.5')
 
-    const cubes = document[0]().geometries[0]!.bones[0]!.cubes
+    const cubes = document().geometries[0]!.bones[0]!.cubes
     expect(cubes.map(cube => cube.origin[1])).toEqual([3, 3])
     expect(cubes.map(cube => cube.inflate)).toEqual([0.5, 0.5])
   })
 
   it('centers cube and bone pivots', async () => {
-    const { document, extraCubes, context } = createContext()
-    extraCubes[1]([1])
+    const { document, setExtraCubes, context } = createContext()
+    setExtraCubes([1])
     await whenSettled()
     const { centerCubePivot, centerBonePivot } = useModelElementCommands(context)
 
     centerCubePivot()
-    const bone = document[0]().geometries[0]!.bones[0]!
+    const bone = document().geometries[0]!.bones[0]!
     expect(bone.cubes.map(cube => cube.pivot)).toEqual([
       [0.5, 0.5, 0.5],
       [5, 1, 1]
@@ -221,10 +231,10 @@ describe('useModelElementCommands', () => {
   })
 
   it('keeps untouched pivot axes where the cube turns: its center, not its bone pivot', async () => {
-    const { document, extraCubes, context } = createContext()
-    const bone = document[0]().geometries[0]!.bones[0]!
+    const { document, setExtraCubes, context } = createContext()
+    const bone = document().geometries[0]!.bones[0]!
     bone.pivot = [0, 7, 9]
-    extraCubes[1]([1])
+    setExtraCubes([1])
     bone.cubes[1]!.pivot = [2, 3, 4]
     await whenSettled()
     const center = cubeCenter(bone.cubes[0]!)
@@ -239,6 +249,6 @@ describe('useModelElementCommands', () => {
   it('uses the cube center when neither cube nor bone has a pivot', () => {
     const { document, context } = createContext()
     useModelElementCommands(context).updateCubeVector('pivot', 0, '1')
-    expect(document[0]().geometries[0]!.bones[0]!.cubes[0]!.pivot).toEqual([1, 0.5, 0.5])
+    expect(document().geometries[0]!.bones[0]!.cubes[0]!.pivot).toEqual([1, 0.5, 0.5])
   })
 })

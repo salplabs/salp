@@ -43,7 +43,7 @@ it('aggregates independent sources and filters provider tags', async () => {
       }
     ]
   })
-  const build = createSignal<BuildState>({
+  const [build, setBuild] = createSignal<BuildState>({
     ...initialBuildState(),
     phase: 'error',
     stats: null,
@@ -51,7 +51,7 @@ it('aggregates independent sources and filters provider tags', async () => {
     overwrite: null,
     trigger: 'manual'
   })
-  const minecraft = createSignal(
+  const [minecraft] = createSignal(
     new Map<string, ProblemDiagnostic[]>([
       ['', [{ provider: 'minecraft', severity: 2, message: 'Runtime warning', occurrences: 5 }]]
     ])
@@ -59,9 +59,9 @@ it('aggregates independent sources and filters provider tags', async () => {
   const diagnostics = owner.run(() =>
     useProjectDiagnostics({
       ...language,
-      build: build[0],
-      minecraft: minecraft[0],
-      projectRoot: createSignal('/project' as const)[0]
+      build,
+      minecraft,
+      projectRoot: () => '/project' as const
     })
   )
   expect(diagnostics.counts()).toEqual({ errors: 2, warnings: 1, infos: 0 })
@@ -73,7 +73,7 @@ it('aggregates independent sources and filters provider tags', async () => {
   publish({ 'BP/a.json': [] })
   await whenSettled()
   expect(diagnostics.counts()).toEqual({ errors: 1, warnings: 1, infos: 0 })
-  build[1](emptyBuild)
+  setBuild(emptyBuild)
   await whenSettled()
   expect(diagnostics.counts()).toEqual({ errors: 0, warnings: 1, infos: 0 })
   owner.dispose()
@@ -94,7 +94,7 @@ it('leaves the problems and badges of other files alone when one changes', async
       ...language,
       build: createSignal(emptyBuild())[0],
       minecraft: createSignal(new Map<string, ProblemDiagnostic[]>())[0],
-      projectRoot: createSignal('/project' as const)[0]
+      projectRoot: () => '/project' as const
     })
   )
   const { counts, summary } = diagnostics
@@ -145,7 +145,7 @@ it('shows an unused ignore once when the language server and lint both report it
           ['BP/notes.txt', [lint(0)]]
         ])
       )[0],
-      projectRoot: createSignal('/project' as const)[0]
+      projectRoot: () => '/project' as const
     })
   )
   expect(diagnostics.problems().get('BP/a.mcfunction')).toEqual([at(0), lint(4)])

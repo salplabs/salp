@@ -16,19 +16,20 @@ const SPANS = 0
 const GRADIENT = 1
 const LABELED = 2
 
-const ROLE_CLASSES = TOKEN_ROLES.map(role => `salp-code-${role}`)
-const ROLE_COLORS = TOKEN_ROLES.map((_, role) => `var(${colorVariable(role)})`)
+const ROLE_CLASSES = TOKEN_ROLES.map(role => `pegea-${role}`)
+const ROLE_VARIABLES = TOKEN_ROLES.map((_, role) => colorVariable(role))
+const ROLE_COLORS = ROLE_VARIABLES.map(name => `var(${name})`)
 
-export const TOKEN_CSS = ROLE_CLASSES.map(
+export const TOKEN_CSS = ROLE_VARIABLES.map(
   (name, role) =>
-    `.${name}{color:${ROLE_COLORS[role]!};font-style:var(--${name}-style,normal);font-weight:var(--${name}-weight,normal);letter-spacing:calc(var(--salp-code-cell,1ch) - 1ch)}`
+    `.${ROLE_CLASSES[role]!}{color:var(${name});font-style:var(${name}-style,normal);font-weight:var(${name}-weight,normal);letter-spacing:calc(var(--pegea-cell,1ch) - 1ch)}`
 ).join('')
 
 /** Bits used by both painters. A glyph atlas only needs tables for the faces it sees. */
 export function readFaces(style: CSSStyleDeclaration, faces: Uint8Array): number {
   let styled = 0
-  for (let i = 1; i < ROLE_CLASSES.length; i++) {
-    const name = '--' + ROLE_CLASSES[i]
+  for (let i = 1; i < ROLE_VARIABLES.length; i++) {
+    const name = ROLE_VARIABLES[i]!
     const weight = style.getPropertyValue(name + '-weight').trim()
     faces[i] =
       Number(weight === 'bold' || weight === '700') |
@@ -80,7 +81,7 @@ export class SpanPainter implements Painter {
     if (look !== row.look || look === LABELED) {
       this.clear(row)
       row.look = look
-      element.classList.toggle('salp-code-gradient', look === GRADIENT)
+      element.classList.toggle('pegea-gradient', look === GRADIENT)
       if (look !== GRADIENT) element.style.backgroundImage = ''
     }
     if (look === GRADIENT) paintGradient(row, runs)
@@ -177,5 +178,5 @@ function addLabels({ labels, labelOffsets }: Row, offset: number, span: HTMLElem
   const here = labels.filter((_, index) => labelOffsets[index] === offset)
   span.dataset.label = here.map(({ text }) => text).join('')
   const swatch = here.find(label => label.swatch)?.swatch
-  if (swatch) span.style.setProperty('--salp-code-swatch', swatch)
+  if (swatch) span.style.setProperty('--pegea-swatch', swatch)
 }

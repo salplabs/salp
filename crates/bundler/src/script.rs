@@ -11,7 +11,7 @@ use oxc::{
     parser::Parser,
     span::SourceType,
 };
-use salp_fs::ProjectFs;
+use salp_fs::{ProjectFs, SharedSource};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -27,7 +27,9 @@ pub struct RestrictedScriptPolicy;
 #[derive(Debug)]
 pub struct ScriptBundle {
     pub source: String,
-    pub dependencies: BTreeSet<Utf8PathBuf>,
+    /// The other files the bundle was made from, with the contents that were
+    /// read.
+    pub dependencies: Vec<(Utf8PathBuf, SharedSource)>,
     /// Files that weren't there and would change what an import finds.
     pub absent: BTreeSet<Utf8PathBuf>,
     pub exports: BTreeSet<String>,
@@ -73,7 +75,7 @@ pub async fn bundle_script_with_program(
         ids: BTreeMap::new(),
         pending: BTreeSet::new(),
         order: Vec::new(),
-        imports: BTreeSet::new(),
+        imports: Vec::new(),
         absent: BTreeSet::new(),
         external: SALP_MODULES.iter().map(|name| (*name).to_owned()).collect(),
     };
@@ -85,12 +87,7 @@ pub async fn bundle_script_with_program(
         mapped: true,
     };
     let entry = graph
-        .visit(
-            fs,
-            path.to_owned(),
-            Some(source.as_bytes().to_vec()),
-            &context,
-        )
+        .visit(fs, path.to_owned(), Some(source), &context)
         .await?;
     emit(graph, entry, program)
 }
@@ -527,7 +524,6 @@ fn emit(
     source.push_str(&map.into_sourcemap().to_data_url());
     source.push('\n');
     let exports = plan.surfaces[entry].exports.keys().cloned().collect();
-    let entry_path = Utf8PathBuf::from(graph.modules[entry].path.as_ref());
     let mut absent = graph.absent;
     let probed = graph.resolver.probed().into_iter();
     absent.extend(
@@ -536,8 +532,8 @@ fn emit(
         }),
     );
     let mut dependencies = graph.imports;
-    dependencies.extend(graph.resolver.consulted().into_keys());
-    dependencies.remove(&entry_path);
+    let consulted = graph.resolver.consulted().into_iter();
+    dependencies.extend(consulted.map(|(path, read)| (path, read.into())));
     Ok(ScriptBundle {
         source,
         dependencies,
@@ -550,6 +546,11 @@ fn emit(
 mod tests {
     use super::*;
     use salp_fs::MemFs;
+
+    pub(super) fn names(bundle: &ScriptBundle) -> Vec<&str> {
+        let files = bundle.dependencies.iter();
+        files.map(|(path, _)| path.as_str()).collect()
+    }
 
     #[test]
     fn leaves_external_exactly_the_modules_the_script_host_provides() {
@@ -665,10 +666,7 @@ mod tests {
         ]);
         let a = compile(&fs, "a.ts").await.unwrap();
         let b = compile(&fs, "b.js").await.unwrap();
-        assert_eq!(
-            a.dependencies,
-            BTreeSet::from([Utf8PathBuf::from("shared.ts")])
-        );
+        assert_eq!(names(&a), ["shared.ts"]);
         assert_eq!(a.exports, BTreeSet::from(["load".to_owned()]));
         let mut host = salp_script::JavaScriptHost::new();
         assert_eq!(
@@ -960,15 +958,9 @@ mod tests {
             ),
         ]);
         let bundle = compile(&fs, "main.js").await.unwrap();
-        assert!(bundle
-            .dependencies
-            .contains(Utf8Path::new("node_modules/demo/esm.js")));
-        assert!(bundle
-            .dependencies
-            .contains(Utf8Path::new("node_modules/demo/nested/index.js")));
-        assert!(bundle
-            .dependencies
-            .contains(Utf8Path::new("node_modules/demo/package.json")));
+        assert!(names(&bundle).contains(&"node_modules/demo/esm.js"));
+        assert!(names(&bundle).contains(&"node_modules/demo/nested/index.js"));
+        assert!(names(&bundle).contains(&"node_modules/demo/package.json"));
         assert_eq!(
             call(&mut salp_script::JavaScriptHost::new(), "main.js", &bundle),
             serde_json::json!(40)
@@ -1086,7 +1078,7 @@ mod tests {
         let bundle = compile(&fs, "main.js").await.unwrap();
         assert_eq!(
             bundle.dependencies,
-            BTreeSet::from([Utf8PathBuf::from("value.js")])
+            vec![("value.js".into(), "export default 'js';".into())]
         );
         assert_eq!(
             call(&mut salp_script::JavaScriptHost::new(), "main.js", &bundle),
@@ -1133,7 +1125,7 @@ mod tests {
 
 #[cfg(test)]
 mod projection_tests {
-    use super::*;
+    use super::{tests::names, *};
     use salp_fs::MemFs;
 
     async fn parity(fs: &MemFs, path: &str, program: &RestrictedScriptProgram) -> ScriptBundle {
@@ -1194,15 +1186,15 @@ mod projection_tests {
         ]);
         let program = RestrictedScriptProgram::default();
         let original = parity(&fs, "main.js", &program).await;
-        assert!(original.dependencies.contains(Utf8Path::new("helper.ts")));
+        assert!(names(&original).contains(&"helper.ts"));
 
         // The importer is unchanged, but .js takes precedence over .ts.
         fs.write(Utf8Path::new("helper.js"), b"export default 2;")
             .await
             .unwrap();
         let shadowed = parity(&fs, "main.js", &program).await;
-        assert!(shadowed.dependencies.contains(Utf8Path::new("helper.js")));
-        assert!(!shadowed.dependencies.contains(Utf8Path::new("helper.ts")));
+        assert!(names(&shadowed).contains(&"helper.js"));
+        assert!(!names(&shadowed).contains(&"helper.ts"));
         assert_ne!(original.source, shadowed.source);
 
         fs.remove_file(Utf8Path::new("helper.js")).await.unwrap();

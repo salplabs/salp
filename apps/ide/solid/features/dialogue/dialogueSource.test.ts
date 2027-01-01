@@ -1,13 +1,13 @@
 import { createRoot, flush } from 'solid-js'
 import { expect, it } from 'vitest'
-import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'
-import { useCanonicalFeature } from '../studio/useCanonicalFeature'
+import { documentStudioFixture } from '../../runtime/editor/remainders/documentStudioFixture'
+import { useDocumentStudio } from '../studio/useDocumentStudio'
 import { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
 import { parseDialogueModel, type DialogueScene } from '../../../app/features/dialogue/model'
 import { blankJsoncComments } from '@salplabs/json-source'
 
 async function open(source: string) {
-  const f = await canonicalFeatureFixture(
+  const f = await documentStudioFixture(
     'dialogue',
     source,
     modelValue => ({ modelValue }),
@@ -15,8 +15,8 @@ async function open(source: string) {
     value => JSON.parse(blankJsoncComments(value))
   )
   const [api, stop] = createRoot(dispose => {
-    const feature = useCanonicalFeature(f.model())
-    return [createDialogueStudio(feature.props, feature.runtime), dispose] as const
+    const feature = useDocumentStudio(f.model())
+    return [createDialogueStudio(feature), dispose] as const
   })
   flush()
   return {
@@ -77,7 +77,7 @@ it('matches a plain model through mixed scene operations, undo and redo', async 
     for (let i = 0; i < 240; i++) {
       const index = pick(scenes.length),
         scene = scenes[index]!
-      api.selectedSceneIndex[1](index)
+      api.setSelectedSceneIndex(index)
       flush()
       const before = doc.text.toString()
       switch (pick(7)) {
@@ -152,7 +152,7 @@ it('deletes adjacent lifecycle references together, keeping intervening scenes o
   const { api, resource, dispose } = await open(text)
   try {
     const other = api.scenes()[1]
-    api.selectedSceneIndex[1](2)
+    api.setSelectedSceneIndex(2)
     flush()
     await api.exposed.capabilities.dialogue.deleteScene()
     flush()
@@ -187,7 +187,7 @@ it('says so when somebody typed before a waiting change had its turn', async () 
     await added
     flush()
     expect(api.scenes()).toHaveLength(1)
-    expect(api.sourceError[0]()).toMatch(/changed/)
+    expect(api.sourceError()).toMatch(/changed/)
   } finally {
     dispose()
   }
@@ -221,7 +221,7 @@ it.each(['scene', 'choice'])(
       expect(place === 'scene' ? scene.text : scene.buttons![0]!.name).toEqual({
         rawtext: [{ text: 'b' }, { text: 'c' }]
       })
-      expect(api.referenceStatus[0]()).toMatch(/changed/)
+      expect(api.referenceStatus()).toMatch(/changed/)
     } finally {
       dispose()
     }

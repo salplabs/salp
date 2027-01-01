@@ -31,7 +31,7 @@ export function useBuildSource(options: {
   openSession?: typeof openDraftSession
 }) {
   const open = options.openSession ?? openDraftSession
-  const shown = createSignal<TestedDraft | null>(null)
+  const [shown, setShown] = createSignal<TestedDraft | null>(null)
   let selected: TestedDraft | null = null
   let opened: { root: string; key: string; session: ProjectSession } | null = null
   /** Asked for the next build only, with the profile it was asked for. */
@@ -62,14 +62,14 @@ export function useBuildSource(options: {
 
   return {
     /** The selected draft, for what shows it. */
-    current: shown[0],
+    current: shown,
     /** The selected draft, for commands: the signal follows a moment later. */
     selected: () => selected,
     /** Build `draft` from now on; without one, the project. */
     select(draft: TestedDraft | null) {
       const same = selected?.id === draft?.id
       selected = draft
-      shown[1](() => draft)
+      setShown(() => draft)
       if (!same) closeInTurn()
     },
     /** Resolve the draft's targets again, or let its next build replace packs. */

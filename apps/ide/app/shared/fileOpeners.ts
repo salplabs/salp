@@ -17,7 +17,6 @@ export type FileOpenerHost = {
     locationKey: string
     fs: Pick<OpenedProject['fs'], 'readText' | 'readBytes' | 'exists'>
   } | null
-  languageReady(): boolean
   waitForLanguageIndex(): Promise<void>
   modelPreviewContext(): ModelPreviewContext | null
   textureContext(): ImageEditContext | null

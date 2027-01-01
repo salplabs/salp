@@ -20,7 +20,7 @@ it('preserves the last durable drafts when child teardown races a queued checkpo
   const readText = async () => 'original project source'
   documents.configureDocuments({ readExternalText: readText })
   documents.tabHost.configureServices({ readText, readExternalText: readText })
-  const project = createSignal({
+  const [project] = createSignal({
     id: 'project',
     origin: 'native',
     locationKey: '/project',
@@ -44,7 +44,7 @@ it('preserves the last durable drafts when child teardown races a queued checkpo
   const wrapper = mountOwner(() => {
     recovery = useWorkspaceRecovery({
       documents,
-      project: project[0],
+      project,
       publishBinary: vi.fn(),
       report: vi.fn(),
       store: { load: async () => null, save },
@@ -59,13 +59,13 @@ it('preserves the last durable drafts when child teardown races a queued checkpo
     child.run(() => onCleanup(() => documents.resources.clear()))
   })
   try {
-    await recovery.open(project[0]())
+    await recovery.open(project())
     documents.open({ path: 'source.ts', content: await readText(), preview: false })
     const resource = documents.getResource('source.ts')!
-    await resource.commitSource('durable unsaved draft')
+    await resource.commit('durable unsaved draft', { allowInvalid: true })
     await recovery.checkpoint()
     expect(save).toHaveBeenCalledOnce()
-    await resource.commitSource('new edit awaiting checkpoint')
+    await resource.commit('new edit awaiting checkpoint', { allowInvalid: true })
     blockFlush = true
     const pending = recovery.checkpoint()
     await started

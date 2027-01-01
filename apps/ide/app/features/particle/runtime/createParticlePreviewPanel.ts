@@ -45,25 +45,29 @@ export function createParticlePreviewPanel(
   props: ParticlePreviewPanelProps,
   features: FeatureRuntime
 ) {
-  const canvasHostRef = createSignal<HTMLElement | null>(null)
-  const canvasRef = createSignal<HTMLCanvasElement | null>(null)
-  const loading = createSignal(true)
-  const error = createSignal<string | null>(null)
-  const status = createSignal<string | null>(null)
-  const missing = createSignal<readonly MissingAsset[]>([])
-  const playing = createSignal(props.initialPlaying ?? true)
-  const previewTime = createSignal(0)
-  const previewDuration = createSignal(10)
-  const duration = () => props.effectDuration ?? previewDuration[0]()
-  const cameraView = createSignal<PreviewCameraView>('perspective')
-  const projection = createSignal<'perspective' | 'orthographic'>('perspective')
-  const cameraQuaternion = createSignal<[number, number, number, number]>([0, 0, 0, 1])
+  const [canvasHostRef, setCanvasHostRef] = createSignal<HTMLElement | null>(null)
+  const [canvasRef, setCanvasRef] = createSignal<HTMLCanvasElement | null>(null)
+  const [loading, setLoading] = createSignal(true)
+  const [error, setError] = createSignal<string | null>(null)
+  const [status, setStatus] = createSignal<string | null>(null)
+  const [missing, setMissing] = createSignal<readonly MissingAsset[]>([])
+  const [playing, setPlaying] = createSignal(props.initialPlaying ?? true)
+  const [previewTime, setPreviewTime] = createSignal(0)
+  const [previewDuration, setPreviewDuration] = createSignal(10)
+  const duration = () => props.effectDuration ?? previewDuration()
+  const [cameraView, writeCameraView] = createSignal<PreviewCameraView>('perspective')
+  const [projection, writeProjection] = createSignal<'perspective' | 'orthographic'>('perspective')
+  const [cameraQuaternion, setCameraQuaternion] = createSignal<[number, number, number, number]>([
+    0, 0, 0, 1
+  ])
   const [localSettings, setLocalSettings] = createStore({ ...DEFAULT_PARTICLE_PREVIEW_SETTINGS })
   // What the last frame showed. The runtime's own values change without telling anyone.
-  const elapsed = createSignal(0)
-  const particleCount = createSignal(0)
-  const diagnostics = createSignal<readonly ParticleDiagnostic[]>([], { equals: jsonEquals })
-  const shownTexture = createSignal<string | null>(null)
+  const [elapsed, setElapsed] = createSignal(0)
+  const [particleCount, setParticleCount] = createSignal(0)
+  const [diagnostics, setDiagnostics] = createSignal<readonly ParticleDiagnostic[]>([], {
+    equals: jsonEquals
+  })
+  const [shownTexture, setShownTexture] = createSignal<string | null>(null)
   const previewSettings = createMemo(() =>
     copyParticlePreviewSettings({ ...localSettings, ...props.previewSettings })
   )
@@ -131,8 +135,8 @@ export function createParticlePreviewPanel(
       playbackToken !== playbackGeneration
     )
       return
-    if (!playing[0]()) active.pause()
-    previewTime[1](active.effects.values().next().value?.timeSeconds ?? time)
+    if (!playing()) active.pause()
+    setPreviewTime(active.effects.values().next().value?.timeSeconds ?? time)
     requestFrame()
   })
 
@@ -155,7 +159,7 @@ export function createParticlePreviewPanel(
     three: () => threeModule,
     scene: () => scene,
     camera: () => camera,
-    host: canvasHostRef[0],
+    host: canvasHostRef,
     effect: shownEffect,
     picked: () => props.picked ?? null,
     path: () => props.pickedPath ?? null
@@ -164,12 +168,12 @@ export function createParticlePreviewPanel(
   function publishFrame(active: ParticleRuntime | null) {
     let count = 0
     if (active) for (const effect of active.effects) count += effect.activeParticleCount
-    particleCount[1](count)
+    setParticleCount(count)
     const effect = active?.effects.values().next().value
-    previewTime[1](effect?.timeSeconds ?? 0)
-    elapsed[1](effect?.elapsedTimeSeconds ?? 0)
-    diagnostics[1](active?.diagnostics ?? [])
-    shownTexture[1](texturePath)
+    setPreviewTime(effect?.timeSeconds ?? 0)
+    setElapsed(effect?.elapsedTimeSeconds ?? 0)
+    setDiagnostics(active?.diagnostics ?? [])
+    setShownTexture(texturePath)
   }
 
   function cancelSeek() {
@@ -187,17 +191,17 @@ export function createParticlePreviewPanel(
   }
 
   function replaceCanvas(): HTMLCanvasElement | null {
-    const host = canvasHostRef[0]()
+    const host = canvasHostRef()
     if (!host) return null
     const canvas = document.createElement('canvas')
     canvas.className = 'block h-full w-full min-h-0'
     host.replaceChildren(canvas)
-    canvasRef[1](canvas)
+    setCanvasRef(canvas)
     return canvas
   }
 
   function canvasSize() {
-    const rect = canvasHostRef[0]()?.getBoundingClientRect()
+    const rect = canvasHostRef()?.getBoundingClientRect()
     return {
       width: Math.max(1, Math.floor(rect?.width ?? 480)),
       height: Math.max(1, Math.floor(rect?.height ?? 360))
@@ -272,7 +276,7 @@ export function createParticlePreviewPanel(
     appliedSourceRevision = undefined
     pendingAssetChanges.clear()
     cancelSeek()
-    playing[1](props.initialPlaying ?? true)
+    setPlaying(props.initialPlaying ?? true)
     publishFrame(null)
   }
 
@@ -304,6 +308,7 @@ export function createParticlePreviewPanel(
     },
     props,
     cameraView,
+    writeCameraView,
     get texturePath() {
       return texturePath
     },
@@ -322,6 +327,7 @@ export function createParticlePreviewPanel(
     },
     canvasSize,
     projection,
+    writeProjection,
     get threeModule() {
       return threeModule
     },
@@ -350,7 +356,9 @@ export function createParticlePreviewPanel(
       pendingPlayback = value
     },
     previewTime,
+    setPreviewTime,
     playing,
+    setPlaying,
     captureCameraSnapshot,
     savedCamera: () => (features.viewState()?.camera ?? null) as CameraSnapshot | null,
     get cameraSnapshot() {
@@ -382,9 +390,9 @@ export function createParticlePreviewPanel(
       controls = value
     },
     disposeRuntime,
-    loading,
-    error,
-    status,
+    setLoading,
+    setError,
+    setStatus,
     runtimeSession,
     canvasRef,
     replaceCanvas,
@@ -416,12 +424,13 @@ export function createParticlePreviewPanel(
       attachmentGroup = value
     },
     cameraView,
+    writeCameraView,
     setProjection,
     projection,
     setCameraView,
     resolveTexture,
     readParticleDocument,
-    previewDuration,
+    setPreviewDuration,
     get appliedSourceText() {
       return appliedSourceText
     },
@@ -447,6 +456,7 @@ export function createParticlePreviewPanel(
     pendingAssetChanges,
     onAssetChange,
     cameraQuaternion,
+    setCameraQuaternion,
     get frames() {
       return frames
     },
@@ -475,8 +485,8 @@ export function createParticlePreviewPanel(
   function showTextureStatus(texture: ParticleTextureStatus, linkedPath: string | null) {
     const name = texture.reference ?? linkedPath
     const isMissing = texture.state === 'fallback' && name
-    missing[1](isMissing ? [missingTexture(name, texture.missing === false)] : [])
-    status[1](name ? null : 'No texture is set, so particles render untextured.')
+    setMissing(isMissing ? [missingTexture(name, texture.missing === false)] : [])
+    setStatus(name ? null : 'No texture is set, so particles render untextured.')
   }
 
   let sourceRequest = 0
@@ -535,7 +545,7 @@ export function createParticlePreviewPanel(
       appliedSourceText = typeof content === 'string' ? content : liveText
       appliedSourceRevision = revision
       if (nextContent && typeof nextContent === 'object' && !Array.isArray(nextContent)) {
-        previewDuration[1](
+        setPreviewDuration(
           inferParticleDuration(
             parseParticleDocument({
               path: props.path,
@@ -552,11 +562,11 @@ export function createParticlePreviewPanel(
         }
         showTextureStatus(effect.textureStatus, texturePath)
       }
-      error[1](null)
+      setError(null)
       requestFrame()
     } catch (err) {
       if (request !== sourceRequest || !runtimeSession.isCurrent(generation)) return
-      error[1](err instanceof Error ? err.message : String(err))
+      setError(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -573,14 +583,15 @@ export function createParticlePreviewPanel(
   } = createParticlePreviewPlayback({
     runtime,
     playing,
+    setPlaying,
     cancelSeek,
-    previewTime,
+    setPreviewTime,
     get playbackGeneration() {
       return playbackGeneration
     },
     previewDuration: duration,
     seekController,
-    error,
+    setError,
     requestFrame,
     get pendingPlayback() {
       return pendingPlayback
@@ -660,7 +671,7 @@ export function createParticlePreviewPanel(
 
   let liveReloadFrame: number | null = null
   createEffect(
-    () => ({ path: props.path, context: props.context, host: canvasHostRef[0]() }),
+    () => ({ path: props.path, context: props.context, host: canvasHostRef() }),
     () => {
       void untrack(() => mountPreview())
     }
@@ -720,7 +731,7 @@ export function createParticlePreviewPanel(
   onCleanup(watchPreviewColorMode(() => untrack(syncEmitterGizmo)))
   // Handles are dragged on the canvas host; the guides hold the targets.
   createEffect(
-    () => canvasHostRef[0](),
+    () => canvasHostRef(),
     host => {
       if (!host) return
       return attachParticleStageInput(host, {
@@ -759,7 +770,7 @@ export function createParticlePreviewPanel(
   // What else a frame shows besides the effect itself.
   createEffect(
     () => [
-      playing[0](),
+      playing(),
       props.picked,
       props.pickedPath,
       props.part,
@@ -794,35 +805,35 @@ export function createParticlePreviewPanel(
   /** Getters, so a reader follows the one value it shows. */
   const playbackState = {
     get ready() {
-      return !loading[0]() && runtime() !== null
+      return !loading() && runtime() !== null
     },
     get diagnostics() {
-      return diagnostics[0]()
+      return diagnostics()
     },
     get particleCount() {
-      return particleCount[0]()
+      return particleCount()
     },
     get playing() {
-      return playing[0]()
+      return playing()
     },
     get time() {
-      return previewTime[0]()
+      return previewTime()
     },
     get elapsed() {
-      return elapsed[0]()
+      return elapsed()
     },
     get duration() {
       return duration()
     },
     get cameraView() {
-      return cameraView[0]()
+      return cameraView()
     },
     get projection() {
-      return projection[0]()
+      return projection()
     },
     // A linked effect's texture is looked up when its recipe opens.
     get texturePath() {
-      return props.part ? null : shownTexture[0]()
+      return props.part ? null : shownTexture()
     }
   }
   const exposed = {
@@ -845,6 +856,7 @@ export function createParticlePreviewPanel(
 
   return {
     canvasHostRef,
+    setCanvasHostRef,
     cameraQuaternion,
     projection,
     setCameraView,

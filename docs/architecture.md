@@ -13,7 +13,7 @@ Web app (WASM) ──┘
 `cargo test -p salp_architecture` checks the allowed dependencies.
 
 - Only `apps/desktop` depends on Tauri.
-- Build and language sessions share the source files of `salp_source`. Each session owns its snapshot and derived data.
+- `WorkspaceSources` in `salp_workspace` contains the saved files of a project and the unsaved edits of each session. Builds read a `SourceSnapshot` of it. Opening, editing or closing a document only writes the text of its file. If two open documents have the same file, the last one is used. The editor and the index add file IDs and parses in `salp_source`.
 - `salp_project` without the `build` feature only reads configs. It must not depend on build code, schemas or the project index.
 - `salp_lint` calls `salp_analysis` directly, without a language server.
 - Protocol types are defined in `salp_protocol`. `cargo protocol` generates the TypeScript.
@@ -40,7 +40,7 @@ Snapshots are copy-on-write clones. A write copies only the affected page.
 
 - Tables with one row per file use `Paged` in `salp_bedrock`. Four structures have their own pages: the source database shares columns separately, readers fill in per-file results, saved sources are sorted by path and split and merge pages, and each page of the function index is a combined index over its files.
 - Texts and parses are freed with the last snapshot that uses them.
-- Only open files keep a JSON tree, which the editor and the index share. Builds share texts but not trees. A text records that it is valid JSON, so a debug build copies it without parsing.
+- Only open files keep a JSON tree, which the editor and the index share. A text records that it is valid JSON, so a debug build copies it without parsing.
 - Clones can be edited independently. Stamps come from one process-wide counter and are unique across clones.
 
 ### Invariants
@@ -59,7 +59,11 @@ Snapshots are copy-on-write clones. A write copies only the affected page.
 3. Finalize each pack once. Finalizers see the same files and not each other's results.
 4. Write all changed files together.
 
-A build runs on a snapshot and may only write if the project hasn't changed since. If a write fails, Salp restores the files it already replaced. A crash while writing can leave an incomplete pack, which the next build repairs.
+`BuildRecord` in `salp_project` stores what a build read: the input files and their states, and the import graph of each script and generator. Rebuilds and exports use it to find out what changed. After a failed build, the previous graph is restored, and missing files are checked again in the next build.
+
+A build runs on a snapshot and needs a permit to write. Changed inputs and newer builds of the same session revoke the permit, edits in other sessions don't. If a write fails, Salp restores the files it already replaced. A crash while writing can leave an incomplete pack, which the next build repairs.
+
+A watch build only uses the changes that were reported to the session and doesn't read those files again. A save without an event yet is part of the next build. Dash also runs after changes outside the packs, because plugins can read those files.
 
 The editor also builds unsaved text in memory to find out which files a build would produce. These builds never write.
 
@@ -76,7 +80,7 @@ Use `salp_bedrock::Layers` for this. The paths it returns are final and need no 
 ## App
 
 - `packages/ide-core` contains the workspace without UI. `packages/editor-*` and `packages/ui` don't import the app, `ide-core` or `ide-runtime`. They use wire types from `@salplabs/protocol`.
-- Features are registered in `apps/ide/app/features`. Studios are loaded when they are opened.
+- `apps/ide/solid/features` registers the editors and connects them to their logic in `apps/ide/app/features`. Studios are loaded when they are opened.
 - Each open file has one document with its unsaved changes and undo history, shared by all views. An edit of several files is one undo step.
 - Closing a project cancels its pending work. A write that has started finishes, and its result is discarded.
 - `apps/site` is independent of the app.

@@ -18,14 +18,7 @@ vi.mock('./session/useWorkbenchSession', () => ({
     onCleanup(events.release)
     const [hasEditor, publishHasEditor] = createSignal(false)
     setHasEditor = publishHasEditor
-    const page = {
-      shell: {
-        get hasEditor() {
-          return hasEditor()
-        }
-      }
-    }
-    return { page, showEditor() {} }
+    return { session: { shell: { hasEditor } }, showEditor() {} }
   }
 }))
 vi.mock('./session/workspace', () => ({
@@ -34,7 +27,7 @@ vi.mock('./session/workspace', () => ({
     onCleanup(events.releaseWorkspace)
   }
 }))
-vi.mock('../application', () => ({ useNativeApplication() {} }))
+vi.mock('../application', () => ({ useApplicationTheme() {} }))
 vi.mock('#host/application', () => ({ useHostApplication() {} }))
 afterEach(() => vi.clearAllMocks())
 

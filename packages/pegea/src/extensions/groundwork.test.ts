@@ -159,7 +159,7 @@ it('scrolls the whole multiline suggestion with its row on touch screens', async
       view.dom.scrollTop = top
       view.dom.dispatchEvent(new Event('scroll'))
       view.flush()
-      const block = view.blockLayer.querySelector<HTMLElement>('.salp-code-block')
+      const block = view.blockLayer.querySelector<HTMLElement>('.pegea-block')
       if (top === 1000) expect(block).toBeNull()
       else {
         expect(block?.style.left).toBe('0px')

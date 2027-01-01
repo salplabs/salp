@@ -8,13 +8,10 @@ import { validateEditorPanels, type EditorPanelDescriptor } from '../panels/edit
 import type { EditorDefinition, EditorDefinitionRegistry } from './editorDefinitions'
 import type { EditorRecoveryDraft } from './editorTabRecovery'
 import type { IdeTab } from './ideTabs'
-import {
-  createNativeEditorRegistrations,
-  type NativeEditorContribution
-} from '../../../solid/editor/nativeRegistrations'
+import { createPaneRegistrations, type PaneContribution } from './paneRegistrations'
 
 export type IdeFeatureBody = {
-  native?: NativeEditorContribution
+  panes?: PaneContribution
   editors?: readonly EditorDefinition[]
   panels?: () => readonly EditorPanelDescriptor[]
   agentToolkits?: readonly AgentToolkit[]
@@ -76,7 +73,7 @@ type FeatureEntry = {
 export class IdeFeatureCatalog implements EditorDefinitionRegistry {
   private entries: FeatureEntry[] = []
   private active = true
-  readonly nativeEditors = createNativeEditorRegistrations()
+  readonly paneRegistrations = createPaneRegistrations()
 
   constructor(descriptors: readonly IdeFeatureDescriptor[]) {
     const ids = new Set<string>()
@@ -106,6 +103,7 @@ export class IdeFeatureCatalog implements EditorDefinitionRegistry {
             editorKinds,
             agentToolkitIds: toolkitIds,
             settings: descriptor.settings,
+            editorContext: descriptor.editorContext,
             actionMetadata: descriptor.actionMetadata,
             openers: descriptor.openers?.map(opener => ({
               ...opener,
@@ -133,7 +131,7 @@ export class IdeFeatureCatalog implements EditorDefinitionRegistry {
       // Validate the complete eager catalog before publishing any registration.
       for (const entry of this.entries) if (entry.loaded) this.validateBody(entry, entry.feature)
       for (const entry of this.entries)
-        if (entry.loaded) entry.cleanup = this.nativeEditors.install(entry.feature.native ?? {})
+        if (entry.loaded) entry.cleanup = this.paneRegistrations.install(entry.feature.panes ?? {})
     } catch (cause) {
       try {
         this.dispose()
@@ -163,10 +161,10 @@ export class IdeFeatureCatalog implements EditorDefinitionRegistry {
       throw new Error('Agent toolkits do not match cold identity claims: ' + entry.descriptor.id)
     }
     if (body.panels) validateEditorPanels(body.panels())
-    if (body.native && !matches(entry.editorKinds, Object.keys(body.native.adapters ?? {}))) {
-      throw new Error('Native adapters do not match cold identity claims: ' + entry.descriptor.id)
+    if (body.panes && !matches(entry.editorKinds, Object.keys(body.panes.adapters ?? {}))) {
+      throw new Error('Adapters do not match cold identity claims: ' + entry.descriptor.id)
     }
-    this.nativeEditors.validate(body.native ?? {})
+    this.paneRegistrations.validate(body.panes ?? {})
   }
 
   async loadFeature(id: string): Promise<void> {
@@ -186,7 +184,7 @@ export class IdeFeatureCatalog implements EditorDefinitionRegistry {
         this.validateBody(entry, body)
         const previous = entry.feature
         try {
-          entry.cleanup = this.nativeEditors.install(body.native ?? {}, () => {
+          entry.cleanup = this.paneRegistrations.install(body.panes ?? {}, () => {
             entry.feature = { ...body, ...previous }
             entry.loaded = true
           })
@@ -274,6 +272,6 @@ export class IdeFeatureCatalog implements EditorDefinitionRegistry {
       .reverse()
       .flatMap(entry => (entry.cleanup ? [entry.cleanup] : []))
     this.entries = []
-    releaseAll([...cleanup, () => this.nativeEditors.dispose()])
+    releaseAll([...cleanup, () => this.paneRegistrations.dispose()])
   }
 }

@@ -1,5 +1,5 @@
 import { cleanup, render } from '@solidjs/testing-library'
-import { flush, Loading, type Component } from 'solid-js'
+import { createSignal, flush, Loading, runWithOwner, type Component } from 'solid-js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { WorldPreviewResource } from '../../../app/features/world/worldResource'
 import type { StructureResource } from '../../../app/features/structure/structureResource'
@@ -49,10 +49,6 @@ function renderProbe(Probe: Component) {
 }
 
 function fixture(initialState: Record<string, unknown> = {}) {
-  const listeners = new Set<() => void>(),
-    publish = () => {
-      for (const listener of listeners) listener()
-    }
   const indices = new Int32Array(8).fill(-1)
   const mesh = () => ({
     positions: new Int16Array(),
@@ -89,7 +85,7 @@ function fixture(initialState: Record<string, unknown> = {}) {
     history.undoSize = undo.length
     history.redoSize = redo.length
     preview.sceneGeneration++
-    publish()
+    publish(props)
   }
   const applyEdits = vi.fn(
     async (edits: Array<{ x: number; y: number; z: number; paletteIndex: number }>) => {
@@ -141,15 +137,10 @@ function fixture(initialState: Record<string, unknown> = {}) {
     context: null,
     worldRenderDistance: 8
   }
+  const [readProps, publish] = createSignal(props, { equals: false })
   const model: SpatialPaneModel = {
     createSource: createStructureStudioSource as CreateSpatialSource,
-    getSnapshot: () => props,
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
+    props: readProps,
     commands: {
       isCurrent: () => true,
       clipboard: null,
@@ -190,9 +181,13 @@ function fixture(initialState: Record<string, unknown> = {}) {
     attach,
     resource,
     props,
+    setReadonly(value: boolean) {
+      props.readonly = value
+      publish(props)
+    },
     setResource(next: StructureResource) {
       props.resource = next
-      publish()
+      publish(props)
     },
     runtime: () => runtime,
     handle: () => handle!,
@@ -202,6 +197,24 @@ function fixture(initialState: Record<string, unknown> = {}) {
     applyEdits
   }
 }
+it('changes edit access without replacing the structure source or studio', async () => {
+  const f = fixture()
+  const view = await f.attach()
+  const runtime = f.runtime()
+  const handle = f.handle()
+  expect(runtime.source.editable()).toBe(true)
+  f.setReadonly(true)
+  flush()
+  expect(runtime.source.editable()).toBe(false)
+  expect(f.runtime()).toBe(runtime)
+  expect(f.handle()).toBe(handle)
+  f.setReadonly(false)
+  flush()
+  expect(runtime.source.editable()).toBe(true)
+  expect(catalogLoads).toHaveBeenCalledOnce()
+  view.unmount()
+})
+
 it('routes native block edits, undo/redo and flush through the retained resource and revokes detached handles', async () => {
   const f = fixture(),
     view = await f.attach(),
@@ -291,19 +304,10 @@ it('finishes flush against its admitted resource when ownership changes while wa
   view.unmount()
 })
 
-function worldPane(
-  listeners: Set<() => void>,
-  getSnapshot: SpatialPaneModel['getSnapshot']
-): SpatialPaneModel {
+function worldPane(props: () => SpatialProps): SpatialPaneModel {
   return {
     createSource: createWorldStudioSource as CreateSpatialSource,
-    getSnapshot,
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
+    props,
     commands: {
       isCurrent: () => true,
       clipboard: null,
@@ -332,7 +336,6 @@ it('restarts world streaming for a new canonical owner without remounting the st
     }) as unknown as WorldPreviewResource
   const first = resource(),
     second = resource()
-  const listeners = new Set<() => void>()
   const props: SpatialProps = {
     kind: 'world',
     path: 'worlds/test',
@@ -341,7 +344,8 @@ it('restarts world streaming for a new canonical owner without remounting the st
     resource: first,
     worldRenderDistance: 8
   }
-  const model = worldPane(listeners, () => props)
+  const [readProps, setProps] = createSignal(props)
+  const model = worldPane(readProps)
   let runtime!: SpatialRuntime,
     mounts = 0
   function Probe() {
@@ -354,8 +358,7 @@ it('restarts world streaming for a new canonical owner without remounting the st
     flush()
     expect(first.reloadSummaries).toHaveBeenCalledOnce()
   })
-  props.resource = second
-  for (const listener of listeners) listener()
+  setProps({ ...props, resource: second })
   await vi.waitFor(() => {
     flush()
     expect(second.reloadSummaries).toHaveBeenCalledOnce()
@@ -393,10 +396,6 @@ it('invalidates stable thumbnail owners only after clearing a newly loaded catal
 })
 
 it('settles restored World admission when summary status republishes the same resource owner', async () => {
-  const listeners = new Set<() => void>()
-  const notify = () => {
-    for (const listener of listeners) listener()
-  }
   let finish!: () => void
   const pending = new Promise<void>(resolve => {
     finish = resolve
@@ -428,7 +427,11 @@ it('settles restored World admission when summary status republishes the same re
     worldRenderDistance: 8,
     viewState: {}
   }
-  const model = worldPane(listeners, () => ({ ...props }))
+  const [readProps, setProps] = createSignal(props)
+  // Like the real world resource, update the status outside the memo that requested the summaries.
+  const notify = () => runWithOwner(null, () => setProps({ ...props }))
+  const model = worldPane(readProps)
+  const connect = vi.spyOn(model.commands, 'connect')
   model.commands.panelMemory = { load: () => ({ activeMobileTab: 'inspector' }), save() {} }
   let runtime!: SpatialRuntime
   function Probe() {
@@ -439,7 +442,7 @@ it('settles restored World admission when summary status republishes the same re
   try {
     await vi.waitFor(() => {
       flush()
-      expect(listeners.size).toBe(1)
+      expect(connect).toHaveBeenCalledOnce()
       expect(resource.reloadSummaries).toHaveBeenCalledOnce()
     })
     finish()
@@ -449,6 +452,7 @@ it('settles restored World admission when summary status republishes the same re
       expect(runtime.source.loading()).toBeNull()
     })
     expect(resource.reloadSummaries).toHaveBeenCalledOnce()
+    expect(connect).toHaveBeenCalledOnce()
     expect(runtime.source.error()).toBeNull()
     expect(runtime.layout.snapshot().activeMobileTab).toBe('inspector')
   } finally {
@@ -470,7 +474,6 @@ function worldRevertFixture() {
     takeRecoveredEdits: () => [],
     revert: vi.fn(async () => true)
   }
-  const listeners = new Set<() => void>()
   const props: SpatialProps = {
     kind: 'world',
     path: 'worlds/revert',
@@ -480,15 +483,10 @@ function worldRevertFixture() {
     worldRenderDistance: 8
   }
   let handle: EditorPaneHandle | undefined
+  const [readProps, setProps] = createSignal(props)
   const model: SpatialPaneModel = {
     createSource: createWorldStudioSource as CreateSpatialSource,
-    getSnapshot: () => ({ ...props }),
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
+    props: readProps,
     commands: {
       isCurrent: () => true,
       clipboard: null,
@@ -513,8 +511,7 @@ function worldRevertFixture() {
     view,
     handle: () => handle,
     replace(next: WorldPreviewResource) {
-      props.resource = next
-      for (const listener of listeners) listener()
+      setProps({ ...props, resource: next })
     }
   }
 }

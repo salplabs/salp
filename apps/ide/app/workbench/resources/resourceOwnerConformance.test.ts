@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import {
   resourceOwnershipContract,
   type ResourceOwnershipFixture
@@ -62,7 +63,7 @@ resourceOwnershipContract('Text resource/session conformance', async () => {
         identity: 'document:text:RP/test.txt',
         sourcePath: 'RP/test.txt',
         initialSource: '0',
-        parse: async source => source,
+        readValue: readTextDocument,
         save: async () => {
           writes.push(Number(document.snapshot().source))
         }
@@ -78,7 +79,7 @@ resourceOwnershipContract('Text resource/session conformance', async () => {
     content: () => resource.source.value,
     error: () => resource.error.value,
     setStatus: resource.setEditError,
-    edit: value => resource.commitSource(String(value)),
+    edit: value => resource.commit(String(value), { allowInvalid: true }),
     writes
   } satisfies ResourceOwnershipFixture
 })
@@ -142,7 +143,7 @@ resourceOwnershipContract('Model collection/session conformance', async () => {
         identity: `document:text:${sourcePath}`,
         sourcePath,
         initialSource: '0',
-        parse: async source => source,
+        readValue: readTextDocument,
         save: async () => {
           writes.push(Number(source.snapshot().source))
         }

@@ -13,7 +13,7 @@ class PageObserver {
   #timer: ReturnType<typeof setTimeout> | undefined
   constructor(private readonly report: () => void) {}
   observe(element: Element): void {
-    if (!element.classList.contains('salp-code')) return
+    if (!element.classList.contains('pegea')) return
     this.#timer = setTimeout(() => (element.isConnected ? this.report() : this.observe(element)))
   }
   unobserve(): void {}

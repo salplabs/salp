@@ -98,9 +98,11 @@ function setup() {
     find: vi.fn(async () => [])
   }
   vi.mocked(createProjectSearch).mockResolvedValue(search)
-  const connection = createSignal<{ toFileUri: (path: string) => string } | null>(null)
-  const activeFilePath = createSignal<string | null>(null)
-  const commandBarOpen = createSignal(false)
+  const [connection, setConnection] = createSignal<{ toFileUri: (path: string) => string } | null>(
+    null
+  )
+  const [activeFilePath, setActiveFilePath] = createSignal<string | null>(null)
+  const [commandBarOpen, setCommandBarOpen] = createSignal(false)
   const listProjectFiles = vi.fn(async () => [] as string[])
   const beforeExport = vi.fn(async () => {
     await documents.controller.waitForWrites()
@@ -129,11 +131,11 @@ function setup() {
       } as never,
       documents,
       languageService: { connection } as never,
-      editor: createSignal(null)[0],
+      editor: () => null,
       toast,
       commandBarOpen,
       listProjectFiles,
-      activeFilePath: activeFilePath[0],
+      activeFilePath,
       markProjectIndexDirty: vi.fn(),
       openExplorerFile: vi.fn(),
       beforeExport,
@@ -149,8 +151,9 @@ function setup() {
     scope,
     opened,
     connection,
-    activeFilePath,
-    commandBarOpen,
+    setConnection,
+    setActiveFilePath,
+    setCommandBarOpen,
     listProjectFiles,
     beforeExport,
     toast
@@ -396,7 +399,7 @@ describe('saved-content project export', () => {
       expect(flush).not.toHaveBeenCalled()
       expect(f.documents.getResource('config.json')!.dirty.value).toBe(true)
       expect(f.documents.getResource('RP/a.json')!.dirty.value).toBe(true)
-      expect(f.commands.exportBusy[0]()).toBe(false)
+      expect(f.commands.exportBusy()).toBe(false)
     } finally {
       f.scope.dispose()
     }
@@ -417,7 +420,7 @@ describe('saved-content project export', () => {
           color: 'error'
         })
       )
-      expect(f.commands.exportBusy[0]()).toBe(false)
+      expect(f.commands.exportBusy()).toBe(false)
     } finally {
       f.scope.dispose()
     }
@@ -433,7 +436,7 @@ describe('saved-content project export', () => {
       expect(f.toast.add).toHaveBeenCalledWith(
         expect.objectContaining({ description: 'Could not complete pending save' })
       )
-      expect(f.commands.exportBusy[0]()).toBe(false)
+      expect(f.commands.exportBusy()).toBe(false)
     } finally {
       f.scope.dispose()
     }
@@ -451,7 +454,7 @@ describe('saved-content project export', () => {
       await exporting
       expect(downloadBytes).not.toHaveBeenCalled()
       expect(f.toast.add).not.toHaveBeenCalled()
-      expect(f.commands.exportBusy[0]()).toBe(false)
+      expect(f.commands.exportBusy()).toBe(false)
     } finally {
       f.scope.dispose()
     }
@@ -479,7 +482,7 @@ describe('saved-content project export', () => {
       finish(new Uint8Array([10]))
       await exporting
       expect(downloadBytes).toHaveBeenCalledOnce()
-      expect(f.commands.exportBusy[0]()).toBe(false)
+      expect(f.commands.exportBusy()).toBe(false)
     } finally {
       f.scope.dispose()
     }
@@ -658,7 +661,7 @@ describe('saved-content project export', () => {
       expect(f.toast.add).toHaveBeenCalledWith(
         expect.objectContaining({ description: expect.stringContaining('changed during export') })
       )
-      expect(f.commands.exportBusy[0]()).toBe(false)
+      expect(f.commands.exportBusy()).toBe(false)
     } finally {
       f.scope.dispose()
     }
@@ -861,7 +864,7 @@ describe('saved-content project export', () => {
         new Error('pack `behaviorPack` depends on `resourcePack`')
       )
       await f.commands.exportFromDialog({ format: 'mcaddon', packs: ['behaviorPack'] })
-      expect(f.commands.exportDialogOpen[0]()).toBe(true)
+      expect(f.commands.exportDialogOpen()).toBe(true)
       expect(f.commands.exportError()).toContain('depends on')
       await f.commands.exportFromDialog({
         format: 'mcpack',
@@ -875,7 +878,7 @@ describe('saved-content project export', () => {
           channel: 'beta'
         })
       )
-      expect(f.commands.exportDialogOpen[0]()).toBe(false)
+      expect(f.commands.exportDialogOpen()).toBe(false)
       expect(f.commands.exportError()).toBeNull()
     } finally {
       f.scope.dispose()
@@ -897,11 +900,11 @@ describe('project config persistence', () => {
     try {
       readText.mockResolvedValue('{"namespace":"new","packs":{"resourcePack":"new/RP"}}')
       opened.select(() => ({ ...opened.currentProject(), id: 'next-project' }))
-      await vi.waitFor(() => expect(commands.projectNamespace[0]()).toBe('new'))
+      await vi.waitFor(() => expect(commands.projectNamespace()).toBe('new'))
       finishParse({ namespace: 'old', packs: { behaviorPack: 'old/BP' } })
       await oldRefresh
-      expect(commands.projectNamespace[0]()).toBe('new')
-      expect(commands.packRoots[0]()).toEqual({ resourcePack: 'new/RP' })
+      expect(commands.projectNamespace()).toBe('new')
+      expect(commands.packRoots()).toEqual({ resourcePack: 'new/RP' })
     } finally {
       scope.dispose()
     }
@@ -914,8 +917,8 @@ describe('project config persistence', () => {
         writeFile: (path, operation) => documents.controller.write(path, operation),
         workspace: opened as never,
         documents,
-        editor: createSignal(null)[0],
-        notifyWorkspaceFileChange: vi.fn(async () => {}),
+        editor: () => null,
+        captureFileChangeNotifications: () => vi.fn(async () => {}),
         emitAssetChange: vi.fn(),
         scheduleWatchBuild: vi.fn(),
         markProjectIndexDirty: vi.fn(),
@@ -938,9 +941,9 @@ describe('project config persistence', () => {
       await saving
       expect(writeText).toHaveBeenCalledWith('config.json', source)
       expect(parseIdeProjectConfig).toHaveBeenCalledWith(source)
-      expect(commands.projectNamespace[0]()).toBe('updated')
+      expect(commands.projectNamespace()).toBe('updated')
       expect(commands.indentSpaces()).toBe(2)
-      expect(commands.packRoots[0]()).toEqual({ behaviorPack: 'behavior' })
+      expect(commands.packRoots()).toEqual({ behaviorPack: 'behavior' })
       expect(resource.dirty.value).toBe(false)
       expect(documents.isSaving(file.id)).toBe(false)
     } finally {
@@ -1060,17 +1063,17 @@ it('keeps command file lists owned by the requesting project activation', async 
         finish = resolve
       })
   )
-  f.commandBarOpen[1](() => true)
+  f.setCommandBarOpen(() => true)
   await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
   f.opened.select(() => ({ ...f.opened.currentProject() }))
-  f.commandBarOpen[1](() => false)
-  await vi.waitFor(() => expect(f.commands.commandFilesLoading[0]()).toBe(false))
+  f.setCommandBarOpen(() => false)
+  await vi.waitFor(() => expect(f.commands.commandFilesLoading()).toBe(false))
   f.listProjectFiles.mockResolvedValue(['BP/current.json'])
-  f.commandBarOpen[1](() => true)
-  await vi.waitFor(() => expect(f.commands.commandFiles[0]()).toEqual(['BP/current.json']))
+  f.setCommandBarOpen(() => true)
+  await vi.waitFor(() => expect(f.commands.commandFiles()).toEqual(['BP/current.json']))
   finish(['BP/previous.json'])
   await Promise.resolve()
-  expect(f.commands.commandFiles[0]()).toEqual(['BP/current.json'])
+  expect(f.commands.commandFiles()).toEqual(['BP/current.json'])
   f.scope.dispose()
 })
 
@@ -1451,12 +1454,12 @@ it('reports project file listing failures and clears the error on retry', async 
   f.listProjectFiles.mockRejectedValueOnce(new Error('Project files could not be read'))
   try {
     await f.commands.collectCommandFiles()
-    expect(f.commands.commandFilesError[0]()).toBe('Project files could not be read')
-    expect(f.commands.commandFilesLoading[0]()).toBe(false)
+    expect(f.commands.commandFilesError()).toBe('Project files could not be read')
+    expect(f.commands.commandFilesLoading()).toBe(false)
     f.listProjectFiles.mockResolvedValueOnce(['BP/recovered.json'])
     await f.commands.collectCommandFiles()
-    expect(f.commands.commandFilesError[0]()).toBeNull()
-    expect(f.commands.commandFiles[0]()).toEqual(['BP/recovered.json'])
+    expect(f.commands.commandFilesError()).toBeNull()
+    expect(f.commands.commandFiles()).toEqual(['BP/recovered.json'])
   } finally {
     f.scope.dispose()
   }
@@ -1477,8 +1480,8 @@ it('rejects stale file-list errors after a project activation changes', async ()
     f.opened.select(() => ({ ...f.opened.currentProject(), id: 'next-project' }))
     fail(new Error('Old project failed'))
     await pending
-    expect(f.commands.commandFilesError[0]()).toBeNull()
-    expect(f.commands.commandFilesLoading[0]()).toBe(false)
+    expect(f.commands.commandFilesError()).toBeNull()
+    expect(f.commands.commandFilesLoading()).toBe(false)
   } finally {
     f.scope.dispose()
   }
@@ -1500,28 +1503,28 @@ it.each(['document', 'workspace'])(
     const found = [{ name: 'recovered', path: 'BP/a.json', kind: 1, line: 1, column: 1 }]
     request.mockReturnValueOnce(old.promise).mockResolvedValueOnce(found)
     try {
-      f.connection[1]({ toFileUri: path => 'file:///' + path })
-      if (!workspace) f.activeFilePath[1]('BP/a.json')
-      f.commandBarOpen[1](true)
+      f.setConnection({ toFileUri: path => 'file:///' + path })
+      if (!workspace) f.setActiveFilePath('BP/a.json')
+      f.setCommandBarOpen(true)
       await whenSettled()
       if (workspace) f.commands.searchWorkspaceSymbols('recover')
       await vi.waitFor(() => expect(request).toHaveBeenCalled())
-      expect(loading[0]()).toBe(true)
-      f.connection[1](null)
+      expect(loading()).toBe(true)
+      f.setConnection(null)
       await whenSettled()
-      expect(loading[0]()).toBe(false)
-      expect(symbols[0]()).toEqual([])
+      expect(loading()).toBe(false)
+      expect(symbols()).toEqual([])
       const next = { toFileUri: (path: string) => 'file:///new/' + path }
-      f.connection[1](next)
-      await vi.waitFor(() => expect(symbols[0]()).toEqual(found))
+      f.setConnection(next)
+      await vi.waitFor(() => expect(symbols()).toEqual(found))
       expect(request.mock.calls.at(-1)?.slice(0, 2)).toEqual([
         next,
         workspace ? 'recover' : 'file:///new/BP/a.json'
       ])
       old.resolve([])
       await whenSettled()
-      expect(symbols[0]()).toEqual(found)
-      expect(loading[0]()).toBe(false)
+      expect(symbols()).toEqual(found)
+      expect(loading()).toBe(false)
     } finally {
       old.resolve([])
       request.mockReset()
@@ -1534,15 +1537,15 @@ it('does not repeat a retired symbol query on reconnect', async () => {
   const f = setup()
   const request = vi.mocked(requestWorkspaceSymbols)
   try {
-    f.connection[1]({ toFileUri: path => 'file:///' + path })
-    f.commandBarOpen[1](true)
+    f.setConnection({ toFileUri: path => 'file:///' + path })
+    f.setCommandBarOpen(true)
     await whenSettled()
     const stop = f.commands.searchWorkspaceSymbols('zombie')
     await vi.waitFor(() => expect(request).toHaveBeenCalledOnce())
     stop()
-    f.connection[1]({ toFileUri: path => 'file:///new/' + path })
+    f.setConnection({ toFileUri: path => 'file:///new/' + path })
     await whenSettled()
-    expect(f.commands.workspaceSymbolsLoading[0]()).toBe(false)
+    expect(f.commands.workspaceSymbolsLoading()).toBe(false)
     expect(request.mock.calls[0]![3]?.aborted).toBe(true)
   } finally {
     request.mockReset()

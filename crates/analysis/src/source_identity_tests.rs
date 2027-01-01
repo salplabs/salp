@@ -1,6 +1,6 @@
 //! One input per resource identity.
 //!
-//! An open document inside the project is the overlay lane of the project's
+//! An open document inside the project is the overlay of the project's
 //! own input for its path, so the open view and the project index share one
 //! parse and one fact extraction per revision.
 use crate::{
@@ -323,7 +323,7 @@ fn buffers_overlay_the_project_input_and_closing_reverts_to_disk() {
 }
 
 #[test]
-fn saving_moves_the_disk_lane_without_writing_the_input() {
+fn saving_changes_the_disk_text_without_writing_the_input() {
     let mut probe = Probe::new(&[(PATH, entity("demo:a"))]);
     let uri = probe.uri(PATH);
     probe
@@ -1950,7 +1950,7 @@ fn escaped_script_alias_cannot_receive_another_editors_rename() {
 }
 
 #[test]
-fn sweep_counts_authored_scripts_until_the_last_lane_leaves() {
+fn sweep_counts_authored_scripts_until_both_texts_are_gone() {
     let path = "tools/loose.d.MTS";
     let mut probe = Probe::new(&[(path, String::new()), (PATH, entity("demo:a"))]);
     let uri = probe.uri(path);

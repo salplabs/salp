@@ -74,9 +74,9 @@ export function createParticleTraces(options: {
   /** How another effect starts this one, when it is a linked effect. */
   fired?: Accessor<FiredEffect | null>
 }): ParticleTraces {
-  const effect = createSignal<StageTrace | null>(null)
-  const life = createSignal<ParticlePath | null>(null)
-  const settled = createSignal(false)
+  const [effect, setEffect] = createSignal<StageTrace | null>(null)
+  const [life, setLife] = createSignal<ParticlePath | null>(null)
+  const [settled, setSettled] = createSignal(false)
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -106,10 +106,10 @@ export function createParticleTraces(options: {
     const source = options.source()
     const config = options.config()
     if (!source || !config || !source.particle_effect) {
-      effect[1](null)
-      life[1](null)
+      setEffect(null)
+      setLife(null)
       // Without a source, the effect is still being read.
-      settled[1](!!source)
+      setSettled(!!source)
       return
     }
     const [{ Group }, { traceParticleEffect, traceParticlePath }] = await Promise.all([
@@ -145,15 +145,15 @@ export function createParticleTraces(options: {
         path = await traceParticlePath(input(until), id)
       }
       if (token !== generation) return
-      effect[1]({ ...traced, movement: settings.movement })
-      life[1](path)
-      settled[1](true)
+      setEffect({ ...traced, movement: settings.movement })
+      setLife(path)
+      setSettled(true)
     } catch {
       // The stage reports what is wrong with the effect; there is nothing to draw here.
       if (token !== generation) return
-      effect[1](null)
-      life[1](null)
-      settled[1](true)
+      setEffect(null)
+      setLife(null)
+      setSettled(true)
     }
   }
 
@@ -171,7 +171,7 @@ export function createParticleTraces(options: {
       // Stop the run for the version before.
       generation++
       // Edits wait for a pause. The studio opens with the first run.
-      const delay = untrack(settled[0]) ? 60 : 0
+      const delay = untrack(settled) ? 60 : 0
       timer = setTimeout(() => {
         timer = null
         void untrack(() => run(picked))
@@ -184,7 +184,7 @@ export function createParticleTraces(options: {
   })
 
   const endsAt = () => {
-    const traced = effect[0]()
+    const traced = effect()
     if (!traced?.lives.length || options.config()?.lifetimeMode === 'looping') return null
     if (options.config()?.rateMode === 'manual') return null
     let last = 0
@@ -195,7 +195,7 @@ export function createParticleTraces(options: {
     return last
   }
 
-  return { effect: effect[0], life: life[0], endsAt, settled: settled[0] }
+  return { effect, life, endsAt, settled }
 }
 
 /** How many particles to choose the typical one from. */

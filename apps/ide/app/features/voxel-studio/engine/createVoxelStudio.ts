@@ -105,25 +105,25 @@ export function createVoxelStudio(options: {
   // Accepted region intent is captured by edits before the next UI publication.
   let selectedRegion = initialState.selection
 
-  const canvas = createSignal<HTMLCanvasElement | null>(null)
-  const viewport = createSignal<HTMLElement | null>(null)
-  const ready = createSignal(false)
-  const stats = createSignal<RendererStats | null>(null)
+  const [canvas, setCanvas] = createSignal<HTMLCanvasElement | null>(null)
+  const [viewport, setViewport] = createSignal<HTMLElement | null>(null)
+  const [ready, setReady] = createSignal(false)
+  const [stats, setStats] = createSignal<RendererStats | null>(null)
   /** What the drawn blocks lack, until the pack files change. */
   const missing = createMissingAssets()
-  const hover = createSignal<StudioHover>(null)
-  const hint = createSignal<string | null>(null)
-  const gesture = createSignal<NavigationGesture>(null)
-  const orientation = createSignal({ yaw: -Math.PI / 4, pitch: -0.5 })
-  const touchInput = createSignal(false)
+  const [hover, setHover] = createSignal<StudioHover>(null)
+  const [hint, writeHint] = createSignal<string | null>(null)
+  const [gesture, setGesture] = createSignal<NavigationGesture>(null)
+  const [orientation, setOrientation] = createSignal({ yaw: -Math.PI / 4, pitch: -0.5 })
+  const [touchInput, setTouchInput] = createSignal(false)
   const preferences = options.navigationPrefs ?? createNavigationPreferences()
   const navPrefs = preferences.state,
     updateNavigationPrefs = preferences.update
-  const view = createSignal<CameraView>('perspective')
-  const speed = createSignal(18)
-  const busy = createSignal(false)
-  const placement = createSignal<StudioPlacement | null>(null)
-  const colorRevision = createSignal(0)
+  const [view, writeView] = createSignal<CameraView>('perspective')
+  const [speed, writeSpeed] = createSignal(18)
+  const [busy, writeBusy] = createSignal(false)
+  const [placement, setPlacement] = createSignal<StudioPlacement | null>(null)
+  const [colorRevision, setColorRevision] = createSignal(0)
   const { hasClipboard } = options.clipboard
 
   const textures = createBlockTextureStore({
@@ -142,15 +142,11 @@ export function createVoxelStudio(options: {
   let pointerPhase: PointerPhase = 'idle'
   let dragPointer: number | null = null
   let lastPointer: PointerEvent | null = null
-  const busyCell: typeof busy = [
-    busy[0],
-    (value: boolean | ((previous: boolean) => boolean)) => {
-      if (studioIsDisposed(lifecycle)) return
-      const next = typeof value === 'function' ? value(studioIsBusy(lifecycle)) : value
-      lifecycle = next ? beginStudioBusy(lifecycle) : finishStudioBusy(lifecycle)
-      busy[1](studioIsBusy(lifecycle))
-    }
-  ]
+  function setBusy(next: boolean) {
+    if (studioIsDisposed(lifecycle)) return
+    lifecycle = next ? beginStudioBusy(lifecycle) : finishStudioBusy(lifecycle)
+    writeBusy(studioIsBusy(lifecycle))
+  }
   let hoverFrame: number | null = null
   let saveCameraTimer: ReturnType<typeof setTimeout> | null = null
   let lastUpdate = 0
@@ -250,7 +246,7 @@ export function createVoxelStudio(options: {
     snapshotState,
     updatePersisted,
     editable,
-    busy: busyCell,
+    setBusy,
     notify,
     updateHover
   })
@@ -266,10 +262,10 @@ export function createVoxelStudio(options: {
 
   function ghostColor(block: StudioBlock | null): number {
     if (!block) return ERASE_COLOR
-    void colorRevision[0]()
+    void colorRevision()
     return (
       icons.color(block, () => {
-        colorRevision[1](previous => previous + 1)
+        setColorRevision(previous => previous + 1)
         renderGhost()
       }) ?? 0xd4d4d8
     )
@@ -277,7 +273,7 @@ export function createVoxelStudio(options: {
 
   function renderGhost() {
     if (!overlays) return
-    const current = placement[0]()
+    const current = placement()
     if (current) {
       const includeAir = persisted.options.paste.includeAir
       const cells: Cell[] = []
@@ -298,7 +294,7 @@ export function createVoxelStudio(options: {
           !editableCell ? ERASE_COLOR : isAirBlock(entry.block) ? 0x93c5fd : ghostColor(entry.block)
         )
       }
-      hint[1](
+      writeHint(
         outside
           ? `${outside.toLocaleString()} blocks fall outside the editable area (red) · move or rotate the placement`
           : !current.follow
@@ -357,7 +353,7 @@ export function createVoxelStudio(options: {
     handleAt: (x, y) => overlays?.handleAt(x, y) ?? null,
     setActiveHandle: face => overlays?.setActiveHandle(face),
     setHint: value => {
-      hint[1](value)
+      writeHint(value)
     },
     notify,
     pickBlock,
@@ -380,7 +376,7 @@ export function createVoxelStudio(options: {
     if (persisted.tool === id) return
     tool().deactivate?.()
     tool().cancel?.()
-    hint[1](null)
+    writeHint(null)
     updatePersisted(draft => {
       draft.tool = id
     })
@@ -422,7 +418,8 @@ export function createVoxelStudio(options: {
     snapshotState,
     activeBlock,
     placement,
-    hint,
+    setPlacement,
+    writeHint,
     commit,
     notify,
     setSelection,
@@ -449,7 +446,7 @@ export function createVoxelStudio(options: {
   } = selection
 
   function followPointer(event: { clientX: number; clientY: number; shiftKey: boolean }) {
-    const current = placement[0]()
+    const current = placement()
     if (!current?.follow) return
     const pointer = sample(event)
     const target = pointer ? placeTarget(pointer) : null
@@ -466,7 +463,7 @@ export function createVoxelStudio(options: {
       anchor.z === current.anchor.z
     )
       return
-    placement[1]({ ...current, anchor })
+    setPlacement({ ...current, anchor })
   }
 
   // ---------------------------------------------------------------------------
@@ -481,14 +478,14 @@ export function createVoxelStudio(options: {
     if (!pointer) return
     if (!editable()) options.inspect?.hover?.(pointer)
     const hitCell = pointer.hit?.cell ?? null
-    hover[1](
+    setHover(
       hitCell
         ? { cell: hitCell, face: pointer.hit!.face, block: source.blockAt(hitCell) }
         : pointer.plane
           ? { cell: pointer.plane, face: null, block: null }
           : null
     )
-    if (placement[0]() || gesture[0]()) {
+    if (placement() || gesture()) {
       overlays.setCursor(null, null)
     } else {
       if (!pointerIsDragging(pointerPhase)) tool().pointerMove?.(pointer, false)
@@ -509,14 +506,14 @@ export function createVoxelStudio(options: {
   function onCanvasPointerMove(event: PointerEvent) {
     if (dragPointer !== null && event.pointerId !== dragPointer) return
     lastPointer = event
-    if (placement[0]()) followPointer(event)
+    if (placement()) followPointer(event)
     if (!pointerIsDragging(pointerPhase)) scheduleHover()
   }
 
   function onCanvasPointerLeave() {
     if (pointerIsDragging(pointerPhase)) return
     lastPointer = null
-    hover[1](null)
+    setHover(null)
     options.inspect?.hover?.(null)
     overlays?.setCursor(null, null)
     renderer?.requestRender()
@@ -560,16 +557,16 @@ export function createVoxelStudio(options: {
 
   function onCanvasPointerDown(event: PointerEvent) {
     if (pointerIsDragging(pointerPhase)) return
-    viewport[0]()?.focus({ preventScroll: true })
+    viewport()?.focus({ preventScroll: true })
     lastPointer = event
     if (navigation?.pointerDown(event)) return
     if (event.button !== 0) return
     event.preventDefault()
-    const currentPlacement = placement[0]()
+    const currentPlacement = placement()
     if (currentPlacement) {
       if (!currentPlacement.follow) {
         // A locked placement follows the pointer again on click.
-        placement[1]({ ...currentPlacement, follow: true })
+        setPlacement({ ...currentPlacement, follow: true })
         followPointer(event)
         return
       }
@@ -599,7 +596,7 @@ export function createVoxelStudio(options: {
   }
 
   function onNavigationClick(button: 1 | 2, event: PointerEvent) {
-    if (placement[0]() && button === 2) {
+    if (placement() && button === 2) {
       cancelPlacement()
       return
     }
@@ -633,7 +630,7 @@ export function createVoxelStudio(options: {
     updatePersisted(draft => {
       const brush = draft.options.brush
       brush.radius = Math.max(0, Math.min(16, brush.radius + delta))
-      hint[1](`Brush radius ${brush.radius}`)
+      writeHint(`Brush radius ${brush.radius}`)
     })
     updateHover()
   }
@@ -644,12 +641,12 @@ export function createVoxelStudio(options: {
     const target = event.target as HTMLElement | null
     if (
       target &&
-      target !== viewport[0]() &&
+      target !== viewport() &&
       target.closest('input, textarea, select, [contenteditable="true"]')
     )
       return
     const key = event.key.toLowerCase()
-    if (placement[0]()) {
+    if (placement()) {
       const step = event.shiftKey ? 8 : 1
       const nudges: Record<string, Cell> = {
         arrowleft: { x: -step, y: 0, z: 0 },
@@ -752,7 +749,7 @@ export function createVoxelStudio(options: {
   // ---------------------------------------------------------------------------
   const TOUCH_HINT_KEY = 'salp.voxelStudio.touchHintShown'
   function announceTouchInput() {
-    touchInput[1](true)
+    setTouchInput(true)
     try {
       if (window.localStorage.getItem(TOUCH_HINT_KEY)) return
       window.localStorage.setItem(TOUCH_HINT_KEY, '1')
@@ -776,7 +773,7 @@ export function createVoxelStudio(options: {
   function setView(next: CameraView) {
     if (!navigation) return
     navigation.setView(next)
-    view[1](next)
+    writeView(next)
     updateGrid()
     scheduleHover()
   }
@@ -793,7 +790,7 @@ export function createVoxelStudio(options: {
     if (!navigation) return
     if (persisted.selection) navigation.frameBox(persisted.selection)
     else {
-      const current = hover[0]()
+      const current = hover()
       if (current) navigation.frameBox({ min: current.cell, max: current.cell })
       else frameAll()
     }
@@ -896,7 +893,7 @@ export function createVoxelStudio(options: {
   }
 
   async function mount() {
-    const element = canvas[0]()
+    const element = canvas()
     if (!element) return
     // Vanilla block geometry is served by the language service; without it
     // special blocks render as plain cubes, so a failure is non-fatal.
@@ -909,7 +906,7 @@ export function createVoxelStudio(options: {
       library: () => options.library(),
       onFrame,
       onStats: value => {
-        stats[1](value)
+        setStats(value)
       },
       onMissing: (asset, id) => missing.report(String(id), asset ? [asset] : []),
       onLost: () =>
@@ -930,20 +927,20 @@ export function createVoxelStudio(options: {
       canvas: element,
       pointAt,
       onChange: () => {
-        speed[1](navigation?.speed ?? speed[0]())
+        writeSpeed(navigation?.speed ?? speed())
         if (navigation) {
           const { yaw, pitch } = navigation
-          if (orientation[0]().yaw !== yaw || orientation[0]().pitch !== pitch)
-            orientation[1]({ yaw, pitch })
-          view[1](navigation.view)
-          if (navigation.touchInput && !touchInput[0]()) announceTouchInput()
+          if (orientation().yaw !== yaw || orientation().pitch !== pitch)
+            setOrientation({ yaw, pitch })
+          writeView(navigation.view)
+          if (navigation.touchInput && !touchInput()) announceTouchInput()
         }
         saveCamera()
         renderer?.requestRender()
         if (!pointerIsDragging(pointerPhase) && !navigation?.moving) scheduleHover()
       },
       onGestureChange: value => {
-        gesture[1](value)
+        setGesture(value)
         if (!value) updateGrid()
       },
       onClick: onNavigationClick
@@ -987,7 +984,7 @@ export function createVoxelStudio(options: {
     syncSelectionOverlay()
     updateGrid()
     if (source.kind === 'structure') overlays.setBounds(source.limits())
-    ready[1](true)
+    setReady(true)
     renderer.requestRender()
   }
 
@@ -1026,13 +1023,13 @@ export function createVoxelStudio(options: {
     tool =>
       untrack(() => {
         syncSelectionOverlay()
-        if (tool !== 'brush' && hint[0]()?.startsWith('Brush radius')) hint[1](null)
+        if (tool !== 'brush' && hint()?.startsWith('Brush radius')) writeHint(null)
       }),
     { defer: true }
   )
   // The one place that redraws a placement, so it never shows the one before.
   createEffect(
-    () => [placement[0](), persisted.options.paste.includeAir],
+    () => [placement(), persisted.options.paste.includeAir],
     () => untrack(renderGhost),
     { defer: true }
   )
@@ -1065,7 +1062,7 @@ export function createVoxelStudio(options: {
       icons.clear()
       missing.clear()
       renderer?.refreshMaterials()
-      colorRevision[1](previous => previous + 1)
+      setColorRevision(previous => previous + 1)
     },
     { defer: true }
   )
@@ -1081,7 +1078,7 @@ export function createVoxelStudio(options: {
   }
 
   createEffect(
-    () => ({ canvas: canvas[0](), viewport: viewport[0]() }),
+    () => ({ canvas: canvas(), viewport: viewport() }),
     ({ canvas, viewport }) => {
       if (canvas && viewport)
         void untrack(mount).catch(cause =>
@@ -1120,8 +1117,9 @@ export function createVoxelStudio(options: {
     updateNavigationPrefs,
     beginNavDrag,
     setSpeed,
-    canvas,
+    setCanvas,
     viewport,
+    setViewport,
     ready,
     /** For a view that nobody sees. The next frame takes the memory again. */
     rest: () => renderer?.rest(),
@@ -1134,6 +1132,7 @@ export function createVoxelStudio(options: {
     speed,
     busy,
     placement,
+    setPlacement,
     hasClipboard,
     persisted,
     updatePersisted,

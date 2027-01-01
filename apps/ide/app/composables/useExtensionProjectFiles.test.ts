@@ -7,23 +7,27 @@ let document: { source: string; revision: number } | null = null
 let dirtyAfterCapture: string[] = []
 let captured = false
 vi.mock('~/utils/projectOperation', () => ({
-  captureProjectOperation: () => ({ run: (work: () => unknown) => work(), assertCurrent() {} })
-}))
-vi.mock('~/utils/authoredFeaturePlan', () => ({ applyAuthoredFeaturePlan: applied }))
-vi.mock('~/utils/authoredPlanCapture', async importOriginal => ({
-  ...(await importOriginal<typeof import('~/utils/authoredPlanCapture')>()),
-  createAuthoredPlanCapture: () => ({
-    capture: async () => {
-      captured = true
-      return { disk, document }
+  captureProjectOperation: () => ({
+    run: (work: () => unknown) => work(),
+    assertCurrent() {},
+    project: { fs: {} },
+    sources: { getBytes: () => null },
+    fs: {
+      exists: async () => {
+        captured = true
+        return disk !== null
+      },
+      readBytes: async () => disk
     }
   })
 }))
+vi.mock('@salplabs/ide-core/file-plan', () => ({ executeFilePlan: applied }))
 
 const { useExtensionProjectFiles } = await import('./useExtensionProjectFiles')
 
 function host(dirty: string[]) {
   const documents = {
+    getResource: () => document && { snapshot: () => document, flush() {} },
     resources: {
       forPath: (path: string) => [
         {

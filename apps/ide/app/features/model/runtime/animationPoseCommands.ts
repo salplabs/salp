@@ -1,4 +1,4 @@
-import type { Accessor, Signal } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
 import {
   type EditableBone,
   animationChannelLanes,
@@ -20,22 +20,27 @@ type Context = {
   } | null>
 
   isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
-  selectedKeyframeTime: Signal<number | null>
-  selectedKeyframeChannel: Signal<'position' | 'rotation' | 'scale'>
-  tool: Signal<ModelEditTool>
-  animationDocument: Signal<AnimationDocument | null>
-  selectedAnimation: Signal<string | null>
-  posedBoneNames: Signal<string[]>
-  selectedBoneName: Signal<string | null>
-  animateStatus: Signal<string | null>
+  selectedKeyframeTime: Accessor<number | null>
+  setSelectedKeyframeTime: Setter<number | null>
+  selectedKeyframeChannel: Accessor<'position' | 'rotation' | 'scale'>
+  setSelectedKeyframeChannel: Setter<'position' | 'rotation' | 'scale'>
+  tool: Accessor<ModelEditTool>
+  animationDocument: Accessor<AnimationDocument | null>
+  selectedAnimation: Accessor<string | null>
+  posedBoneNames: Accessor<string[]>
+  setPosedBoneNames: Setter<string[]>
+  selectedBoneName: Accessor<string | null>
+  setAnimateStatus: Setter<string | null>
   applyAnimationDocument: (next: AnimationDocument) => void
-  animateTime: Signal<number>
-  selectedAnimationMarker: Signal<{
+  animateTime: Accessor<number>
+  setAnimateTime: Setter<number>
+  setSelectedAnimationMarker: Setter<{
     channel: AnimationTransformChannel
     time: number
     bones: string[]
   } | null>
-  animateLength: Signal<number>
+  animateLength: Accessor<number>
+  setAnimateLength: Setter<number>
   bones: Accessor<EditableBone[]>
 }
 export function createAnimationPoseCommands(bindings: Context) {
@@ -98,9 +103,9 @@ export function createAnimationPoseCommands(bindings: Context) {
   }
 
   function activeAnimateChannel(): AnimationTransformChannel {
-    const selectedKeyframeChannelValue1 = bindings.selectedKeyframeChannel[0]()
-    if (bindings.selectedKeyframeTime[0]() != null) return selectedKeyframeChannelValue1
-    const toolValue2 = bindings.tool[0]()
+    const selectedKeyframeChannelValue1 = bindings.selectedKeyframeChannel()
+    if (bindings.selectedKeyframeTime() != null) return selectedKeyframeChannelValue1
+    const toolValue2 = bindings.tool()
     if (toolValue2 === 'move') return 'position'
     if (toolValue2 === 'rotate') return 'rotation'
     if (toolValue2 === 'scale') return 'scale'
@@ -108,16 +113,16 @@ export function createAnimationPoseCommands(bindings: Context) {
   }
 
   function addAnimateKeyframeAtTime(time: number) {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
     if (!doc || !id) return
     const clip = doc.animations[id]
     if (!clip) return
     const stamped = Math.max(0, Math.round(time * 100) / 100)
     const channel = activeAnimateChannel()
     // Prefer capture; otherwise fall through to timestamp insert (extends length).
-    const selectedBoneNameValue4 = bindings.selectedBoneName[0]()
-    const posedBoneNamesValue3 = bindings.posedBoneNames[0]()
+    const selectedBoneNameValue4 = bindings.selectedBoneName()
+    const posedBoneNamesValue3 = bindings.posedBoneNames()
     const boneFilter =
       (posedBoneNamesValue3.length > 0
         ? posedBoneNamesValue3
@@ -135,30 +140,27 @@ export function createAnimationPoseCommands(bindings: Context) {
       materializeStart: true
     })
     if (!write.changed) {
-      bindings.animateStatus[1](write.blockedReason ?? 'No editable animation channel changed.')
+      bindings.setAnimateStatus(write.blockedReason ?? 'No editable animation channel changed.')
       return
     }
-    if (write.blockedReason) bindings.animateStatus[1](write.blockedReason)
+    if (write.blockedReason) bindings.setAnimateStatus(write.blockedReason)
     const nextClip = write.clip
     bindings.applyAnimationDocument({
       ...doc,
       animations: { ...doc.animations, [id]: nextClip }
     })
-    bindings.posedBoneNames[1]([])
-    bindings.animateTime[1](stamped)
-    bindings.selectedKeyframeTime[1](stamped)
-    bindings.selectedKeyframeChannel[1](channel)
+    bindings.setPosedBoneNames([])
+    bindings.setAnimateTime(stamped)
+    bindings.setSelectedKeyframeTime(stamped)
+    bindings.setSelectedKeyframeChannel(channel)
     const marker = animationChannelLanes(nextClip)
       .find(lane => lane.channel === channel)
       ?.markers.find(entry => Math.abs(entry.time - stamped) < 1e-6)
-    bindings.selectedAnimationMarker[1](
+    bindings.setSelectedAnimationMarker(
       marker ? { channel, time: stamped, bones: [...marker.bones] } : null
     )
-    if (
-      nextClip.animation_length != null &&
-      nextClip.animation_length > bindings.animateLength[0]()
-    ) {
-      bindings.animateLength[1](nextClip.animation_length)
+    if (nextClip.animation_length != null && nextClip.animation_length > bindings.animateLength()) {
+      bindings.setAnimateLength(nextClip.animation_length)
     }
   }
 
@@ -167,14 +169,14 @@ export function createAnimationPoseCommands(bindings: Context) {
    * Extends animation_length when needed so empty clips become editable.
    */
   function addAnimateTimestamp(rawTime?: number) {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
     if (!doc || !id) return
     const clip = doc.animations[id]
     if (!clip) return
     const channel = activeAnimateChannel()
     const existing = keyframeTimesFromClip(clip)
-    let time = Math.round((rawTime ?? bindings.animateTime[0]()) * 100) / 100
+    let time = Math.round((rawTime ?? bindings.animateTime()) * 100) / 100
     if (time < 0) time = 0
     if (existing.some(t => Math.abs(t - time) < 1e-4)) {
       time = Math.round((time + 0.05) * 100) / 100
@@ -182,7 +184,7 @@ export function createAnimationPoseCommands(bindings: Context) {
     if (existing.length === 0 && time <= 0) {
       time = 0
     }
-    const animateLengthValue5 = bindings.animateLength[0]()
+    const animateLengthValue5 = bindings.animateLength()
     const length = Math.max(
       clip.animation_length ?? 0,
       animateLengthValue5,
@@ -192,8 +194,8 @@ export function createAnimationPoseCommands(bindings: Context) {
     )
 
     const bonesValue8 = bindings.bones()
-    const selectedBoneNameValue7 = bindings.selectedBoneName[0]()
-    const posedBoneNamesValue6 = bindings.posedBoneNames[0]()
+    const selectedBoneNameValue7 = bindings.selectedBoneName()
+    const posedBoneNamesValue6 = bindings.posedBoneNames()
     const boneFilter =
       (posedBoneNamesValue6.length > 0
         ? posedBoneNamesValue6
@@ -208,7 +210,7 @@ export function createAnimationPoseCommands(bindings: Context) {
       boneFilter?.length === 0 ||
       (poses && Object.keys(poses).length === 0 && boneFilter === null)
     ) {
-      bindings.animateStatus[1]('No editable bones are available for this animation keyframe.')
+      bindings.setAnimateStatus('No editable bones are available for this animation keyframe.')
       return
     }
     const rest = boneFilter?.[0]
@@ -222,9 +224,9 @@ export function createAnimationPoseCommands(bindings: Context) {
           : {},
       { channels: [channel], materializeStart: true }
     )
-    if (write.blockedReason) bindings.animateStatus[1](write.blockedReason)
+    if (write.blockedReason) bindings.setAnimateStatus(write.blockedReason)
     if (!write.changed && (write.blockedReason || length === clip.animation_length)) {
-      if (!write.blockedReason) bindings.animateStatus[1]('No editable animation channel changed.')
+      if (!write.blockedReason) bindings.setAnimateStatus('No editable animation channel changed.')
       return
     }
     const nextClip = write.clip
@@ -232,15 +234,15 @@ export function createAnimationPoseCommands(bindings: Context) {
       ...doc,
       animations: { ...doc.animations, [id]: nextClip }
     })
-    bindings.posedBoneNames[1]([])
-    bindings.animateLength[1](Math.max(animateLengthValue5, length))
-    bindings.animateTime[1](time)
-    bindings.selectedKeyframeTime[1](time)
-    bindings.selectedKeyframeChannel[1](channel)
+    bindings.setPosedBoneNames([])
+    bindings.setAnimateLength(Math.max(animateLengthValue5, length))
+    bindings.setAnimateTime(time)
+    bindings.setSelectedKeyframeTime(time)
+    bindings.setSelectedKeyframeChannel(channel)
     const marker = animationChannelLanes(nextClip)
       .find(lane => lane.channel === channel)
       ?.markers.find(entry => Math.abs(entry.time - time) < 1e-6)
-    bindings.selectedAnimationMarker[1](marker ? { channel, time, bones: [...marker.bones] } : null)
+    bindings.setSelectedAnimationMarker(marker ? { channel, time, bones: [...marker.bones] } : null)
   }
 
   return {

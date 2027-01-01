@@ -45,7 +45,7 @@ export class InputField {
 
   constructor(private readonly view: EditorView) {
     const { element } = this
-    element.className = 'salp-code-input'
+    element.className = 'pegea-input'
     element.wrap = 'off'
     element.tabIndex = 0
   }

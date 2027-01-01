@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   createMemo as createDerived,
@@ -19,7 +20,7 @@ import {
   type GeometryDocument
 } from '@salplabs/editor-model'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { readOptionalJsonDocument } from '~/workbench/editor/editorSessionFactories'
+import { readOptionalJsonDocument } from '~/workbench/resources/parsedValue'
 import {
   createDocumentResource,
   type DocumentResource
@@ -93,7 +94,7 @@ async function setup(
         readonly: options.readonly,
         ...(options.inPlace
           ? { readValue: readOptionalJsonDocument }
-          : { parse: async (source: string) => source }),
+          : { readValue: readTextDocument }),
         onOverlay: ({ source, dirty }) => publish(path, source, dirty),
         save: async () => {
           await options.save?.(
@@ -118,7 +119,7 @@ async function setup(
     }),
     { publish: false }
   )
-  const modelResource = createShallowCell(handle.resource)
+  const [modelResource] = createShallowCell(handle.resource)
   const [props, setProps] = createShallowMutable<ModelEditSessionProps>({
     path: geometryPath,
     context: {
@@ -126,39 +127,54 @@ async function setup(
       parseJsonc: async source => JSON.parse(source.replace(/^\s*\/\/.*$/gm, ''))
     } as ModelPreviewContext
   })
-  const document = createShallowCell<GeometryDocument | null>(null)
-  const animationDocument = createShallowCell<AnimationDocument | null>(null)
-  const activeAnimationPath = createCell<string | null>(null)
-  const animationIds = createCell<string[]>([])
-  const selectedAnimation = createCell<string | null>(null)
-  const animateStatus = createCell<string | null>(null)
-  const connectedAnimationPaths = createCell<string[]>([])
-  const loading = createCell(false)
-  const sidePanel = createCell<'none' | 'texture' | 'animate'>('none')
-  const lockedElements = createCell<Record<string, boolean>>({})
+  const [document, setDocument] = createShallowCell<GeometryDocument | null>(null)
+  const [animationDocument, setAnimationDocument] = createShallowCell<AnimationDocument | null>(
+    null
+  )
+  const [activeAnimationPath, setActiveAnimationPath] = createCell<string | null>(null)
+  const [animationIds, setAnimationIds] = createCell<string[]>([])
+  const [selectedAnimation, setSelectedAnimation] = createCell<string | null>(null)
+  const [animateStatus, setAnimateStatus] = createCell<string | null>(null)
+  const [connectedAnimationPaths, setConnectedAnimationPaths] = createCell<string[]>([])
+  const [loading, setLoading] = createCell(false)
+  const [sidePanel, setSidePanel] = createCell<'none' | 'texture' | 'animate'>('none')
+  const [lockedElements, setLockedElements] = createCell<Record<string, boolean>>({})
   const applyPreviewChange = vi.fn()
   const emitError = vi.fn()
   const persistViewState = vi.fn()
   const scope = createOwnerScope()
   scopes.push(scope)
   let binding: ReturnType<typeof useModelAnimationBinding> | undefined
+  const [activeGeometryPath, setActiveGeometryPath] = createCell<string | null>(geometryPath)
+  const [texturePath, setTexturePath] = createCell<string | null>(null)
+  const [texturePaths, setTexturePaths] = createCell<string[]>([])
   const session = scope.run(() =>
     useModelEditSession({
       props,
       document,
+      setDocument,
       loading,
-      modelResource: modelResource[0],
+      setLoading,
+      modelResource,
       animationDocument,
+      setAnimationDocument,
       activeAnimationPath,
-      animationIds,
+      setActiveAnimationPath,
+      setAnimationIds,
       selectedAnimation,
-      animateStatus,
+      setSelectedAnimation,
+      setAnimateStatus,
       connectedAnimationPaths,
-      sidePanel: sidePanel[0],
-      activeGeometryPath: createCell<string | null>(geometryPath),
-      texturePath: createCell<string | null>(null),
-      texturePaths: createCell<string[]>([]),
+      setConnectedAnimationPaths,
+      sidePanel,
+      activeGeometryPath,
+      setActiveGeometryPath,
+      texturePath,
+      setTexturePath,
+      texturePaths,
+      setTexturePaths,
       lockedElements,
+      setLockedElements,
       captureSelection: () => selection,
       restoreSelection: vi.fn(),
       seedSelectionFromGeometry: vi.fn(),
@@ -175,37 +191,50 @@ async function setup(
       persistViewState,
       invalidateAnimationRequests: () => binding?.invalidateAnimationRequests(),
       getAnimatePlaying: () => false,
-      getActiveGeometryIdentifier: () => document[0]()?.geometries[0]?.description.identifier
+      getActiveGeometryIdentifier: () => document()?.geometries[0]?.description.identifier
     })
   )!
-  const activeGeometry = createDerived(() => document[0]()?.geometries[0] ?? null)
+  const activeGeometry = createDerived(() => document()?.geometries[0] ?? null)
   const createBinding = (
     preview: ReturnType<ModelAnimationBindingOptions['getPreviewPanel']> = null
   ) => {
+    const [tool, writeTool] =
+      createCell<import('~/features/model/runtime/useModelSelectionState').ModelEditTool>('select')
+    const [selectedBoneName, setSelectedBoneName] = createCell<string | null>('root')
+    const [, setSelectedBoneGroup] = createCell<string[]>([])
+    const [, setSelectedCubeIndex] = createCell<number | null>(0)
+    const [, setSelectedLocatorName] = createCell<string | null>(null)
     binding = scope.run(() =>
       useModelAnimationBinding({
         props,
         document,
-        modelResource: modelResource[0],
+        modelResource,
         loading,
         sidePanel,
+        setSidePanel,
         connectedAnimationPaths,
+        setConnectedAnimationPaths,
         animationDocument,
+        setAnimationDocument,
         activeAnimationPath,
+        setActiveAnimationPath,
         animationIds,
+        setAnimationIds,
         selectedAnimation,
+        setSelectedAnimation,
         animateStatus,
+        setAnimateStatus,
         storedModelView: {},
-        tool: createCell<import('~/features/model/runtime/useModelSelectionState').ModelEditTool>(
-          'select'
-        ),
+        tool,
+        writeTool,
         bones: createDerived(() => activeGeometry()?.bones ?? []),
         activeGeometry,
-        selectedBoneName: createCell<string | null>('root'),
-        selectedBoneGroup: createCell<string[]>([]),
-        selectedCubeIndex: createCell<number | null>(0),
-        selectedLocatorName: createCell<string | null>(null),
-        currentElementLocked: createCell(false)[0],
+        selectedBoneName,
+        setSelectedBoneName,
+        setSelectedBoneGroup,
+        setSelectedCubeIndex,
+        setSelectedLocatorName,
+        currentElementLocked: () => false,
         selectBoneByName: vi.fn(),
         persistModelEditLayout: vi.fn(),
         emitState: vi.fn(),
@@ -223,23 +252,27 @@ async function setup(
   }
   const setSize = (value: number) =>
     session.mutate(() => {
-      document[0]()!.geometries[0]!.bones[0]!.cubes[0]!.size[0] = value
+      document()!.geometries[0]!.bones[0]!.cubes[0]!.size[0] = value
     })
-  const size = () => document[0]()!.geometries[0]!.bones[0]!.cubes[0]!.size[0]
+  const size = () => document()!.geometries[0]!.bones[0]!.cubes[0]!.size[0]
   return {
     store,
     session,
     modelResource,
     resource: handle.resource,
     lockedElements,
+    setLockedElements,
     document,
+    setDocument,
     props,
     setProps,
     overlay,
     setSize,
     size,
     animationDocument,
+    setAnimationDocument,
     connectedAnimationPaths,
+    setConnectedAnimationPaths,
     createBinding,
     acquireDocument,
     applyPreviewChange,
@@ -261,16 +294,16 @@ it('leaves authored JSONC untouched through mount, flush and ordinary teardown',
 
 it('captures pending locks for undo and redo without adding a view-only history step', async () => {
   const h = await setup()
-  h.session.mutateMetadata(() => h.lockedElements[1]({ root: true }), 'Toggle lock')
+  h.session.mutateMetadata(() => h.setLockedElements({ root: true }), 'Toggle lock')
   h.setSize(2)
   await h.session.flush()
   expect(h.resource.snapshot().value?.locks).toEqual({ root: true })
   expect(h.resource.history.undoSize).toBe(1)
   await h.session.undo()
-  expect(h.lockedElements[0]()).toEqual({ root: true })
+  expect(h.lockedElements()).toEqual({ root: true })
   expect(h.size()).toBe(1)
   await h.session.redo()
-  expect(h.lockedElements[0]()).toEqual({ root: true })
+  expect(h.lockedElements()).toEqual({ root: true })
   expect(h.size()).toBe(2)
 })
 
@@ -419,7 +452,7 @@ it('keeps geometry and animation edits on one chronological resource history', a
   expect(h.resource.history.undoSize).toBe(2)
   await h.session.undo()
   expect(h.size()).toBe(2)
-  expect(h.animationDocument[0]()?.animations['animation.test']?.loop).not.toBe(true)
+  expect(h.animationDocument()?.animations['animation.test']?.loop).not.toBe(true)
   await h.session.undo()
   expect(h.size()).toBe(1)
   expect(h.resource.value.value?.geometrySourceSnapshot).toBe(authored)
@@ -429,12 +462,12 @@ it('binds the unsaved canonical animation source instead of rereading stale stor
   const h = await setup()
   const source = h.acquireDocument(animationPath)
   const edited = animationSource.replace('"bones":{}', '"loop":true,"bones":{}')
-  await source.resource.commitSource(edited)
-  h.connectedAnimationPaths[1]([animationPath])
+  await source.resource.commit(edited, { allowInvalid: true })
+  h.setConnectedAnimationPaths([animationPath])
   const binding = h.createBinding()
   await binding.preloadAnimationData([animationPath])
   await h.session.flush()
-  expect(h.animationDocument[0]()?.animations['animation.test']?.loop).toBe(true)
+  expect(h.animationDocument()?.animations['animation.test']?.loop).toBe(true)
   expect(h.resource.value.value?.animationSourceSnapshot).toBe(edited)
   expect(h.resource.value.value?.geometrySourceSnapshot).toBe(authored)
   source.release()
@@ -603,11 +636,11 @@ it('drops late animation-path candidates when the pane source owner changes', as
     draft.path = 'RP/entity/new.json'
   })
   await settledTick()
-  h.connectedAnimationPaths[1](['new.animation.json'])
+  h.setConnectedAnimationPaths(['new.animation.json'])
   finish({ animationPaths: ['old.animation.json'] } as never)
   await preload
-  expect(h.connectedAnimationPaths[0]()).toEqual(['new.animation.json'])
-  expect(h.animationDocument[0]()).toBeNull()
+  expect(h.connectedAnimationPaths()).toEqual(['new.animation.json'])
+  expect(h.animationDocument()).toBeNull()
 })
 
 it('shares timeline commands and playback state while only persistent edits enter history', async () => {
@@ -687,7 +720,7 @@ async function pickerFixture(firstSource = animationSource) {
       requestLightningCacheData: async () => ({})
     }
   })
-  h.connectedAnimationPaths[1]([animationPath, secondAnimationPath, thirdAnimationPath])
+  h.setConnectedAnimationPaths([animationPath, secondAnimationPath, thirdAnimationPath])
   await settledTick()
   const { viewer, panel } = animationPickerViewer()
   const binding = h.createBinding(panel)
@@ -703,7 +736,7 @@ it('loads the newly selected animation file into the retained Model viewer witho
     expect(h.viewer.loadAnimations).toHaveBeenLastCalledWith(
       expect.objectContaining({ 'animation.second': expect.anything() })
     )
-    expect(Object.keys(h.animationDocument[0]()!.animations)).toEqual(['animation.second'])
+    expect(Object.keys(h.animationDocument()!.animations)).toEqual(['animation.second'])
     expect(h.resource.snapshot().value?.animationPath).toBe(secondAnimationPath)
     expect(h.resource.snapshot().value?.geometrySourceSnapshot).toBe(authored)
     expect(h.resource.history.undoSize).toBe(0)
@@ -754,14 +787,14 @@ it('deletes the active clip, chooses a remaining accepted clip and length, and r
     expect(() => h.binding.clips.deleteAnimationClip()).not.toThrow()
     await h.session.flush()
     await settledTick()
-    expect(Object.keys(h.animationDocument[0]()!.animations)).toEqual(['animation.second'])
+    expect(Object.keys(h.animationDocument()!.animations)).toEqual(['animation.second'])
     expect(h.binding.clips.selectedAnimation).toBe('animation.second')
-    expect(h.binding.animateLength[0]()).toBe(4)
+    expect(h.binding.animateLength()).toBe(4)
     expect(h.resource.history.undoSize).toBe(1)
     await h.binding.undoAnimation()
     await h.session.flush()
     await settledTick()
-    expect(Object.keys(h.animationDocument[0]()!.animations)).toEqual([
+    expect(Object.keys(h.animationDocument()!.animations)).toEqual([
       'animation.first',
       'animation.second'
     ])
@@ -786,7 +819,7 @@ it.each(['declined', 'rejected'] as const)(
         await expect(h.session.flush()).rejects.toThrow('command was not admitted')
       else await h.session.flush()
       await settledTick()
-      expect(Object.keys(h.animationDocument[0]()!.animations)).toEqual(['animation.first'])
+      expect(Object.keys(h.animationDocument()!.animations)).toEqual(['animation.first'])
       expect(h.resource.history.undoSize).toBe(0)
     } finally {
       h.scope.dispose()
@@ -802,7 +835,7 @@ it('restarts a completed clip from the accepted zero playhead before asking the 
   const h = await pickerFixture(source)
   try {
     h.binding.clips.onAnimateClipChange('animation.first')
-    h.binding.animateTime[1](2)
+    h.binding.setAnimateTime(2)
     h.viewer.loadAnimations({ 'animation.first': {} })
     await settledTick()
     h.viewer.seekAnimation.mockClear()
@@ -810,7 +843,7 @@ it('restarts a completed clip from the accepted zero playhead before asking the 
     expect(h.viewer.seekAnimation.mock.calls[0]).toEqual(['animation.first', 0])
     expect(h.viewer.playAnimation).toHaveBeenCalledWith('animation.first', { exclusive: false })
     await settledTick()
-    expect(h.binding.animateTime[0]()).toBe(0)
+    expect(h.binding.animateTime()).toBe(0)
   } finally {
     h.scope.dispose()
     h.store.clear()
@@ -864,7 +897,7 @@ it.each(['{"minecraft:geometry":[]}', '{ /* gone */ }', '', '{"minecraft:geometr
   async source => {
     const h = await setup()
     const geometry = h.resource.sourceDocument(geometryPath)!
-    await geometry.commitSource(source)
+    await geometry.commit(source, { allowInvalid: true })
     await h.resource.flush()
     h.setSize(5)
     await h.session.flush()
@@ -882,7 +915,7 @@ it.each(['{"minecraft:geometry":[]}', '{ /* gone */ }', '', '{"minecraft:geometr
 it('still has no model in its file after an animation was connected', async () => {
   const h = await setup()
   const geometry = h.resource.sourceDocument(geometryPath)!
-  await geometry.commitSource('{}')
+  await geometry.commit('{}', { allowInvalid: true })
   await h.resource.flush()
   const animation = await parseAnimationDocument(animationSource)
   await h.session.bindAnimationSource(animation, 'RP/animations/b.json', animationSource)
@@ -1008,7 +1041,7 @@ it('edits one key of a large animation without work for the others', async () =>
   const walk = () => h.resource.snapshot().value!.animation!.animations.walk!
   const edit = async (value: number) => {
     const edited = setBoneKeyframeChannelValue(walk(), 'b123', 12, 'rotation', [value, 2, 3])
-    h.session.applyAnimationEdit({ ...h.animationDocument[0]()!, animations: { walk: edited } })
+    h.session.applyAnimationEdit({ ...h.animationDocument()!, animations: { walk: edited } })
     await h.session.flush()
   }
   // The first edit reads the structure of the file.
@@ -1044,7 +1077,7 @@ it('stages baked keys and authored curves together without touching neighboring 
   ] as const
   for (const [bone, mode] of edits) {
     const walk = setGraphInterpolation(
-      h.animationDocument[0]()!.animations.walk!,
+      h.animationDocument()!.animations.walk!,
       bone,
       'position',
       0,

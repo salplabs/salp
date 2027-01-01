@@ -1,7 +1,7 @@
 //! JSON-RPC dispatch, request lifecycle, and cancellation.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -18,6 +18,7 @@ use crate::schedulers::{DiagnosticScheduler, SemanticScheduler, WorkspaceDiagnos
 use crate::AnalysisError;
 use salp_analysis::WorkspaceSnapshot;
 use salp_analysis::{Analysis, CompletionOrigin, WorkspaceChanges};
+use salp_workspace::workspace_snapshot::{SnapshotFileDiagnostics, WorkspaceStartupSnapshot};
 
 pub(crate) const MAX_COMPLETION_RESOLVE_REQUESTS: usize = 128;
 
@@ -176,7 +177,7 @@ impl Dispatcher {
         if let Some(root) = previous.filter(|root| self.workspace_root_uri().as_ref() != Some(root))
         {
             self.workspace_diagnostics
-                .retire_root(&root, &mut self.pending_responses);
+                .clear_root(&root, &mut self.pending_responses);
         }
         for uri in self.analysis.open_documents().map(|(uri, _)| uri) {
             let cancelled = self.semantic_tokens.cancel_document(uri);
@@ -268,16 +269,6 @@ impl Dispatcher {
         revision: Option<u64>,
     ) {
         let source = source.map(|text| self.analysis.reuse_saved_text(relative_path, text));
-        self.apply_workspace_file_revision(relative_path, source, revision)
-    }
-
-    /// Publish the host file without copying an existing revision.
-    pub fn apply_workspace_file_revision(
-        &mut self,
-        relative_path: &str,
-        source: Option<salp_revision::Revision>,
-        revision: Option<u64>,
-    ) {
         let mut changes = WorkspaceChanges::default();
         self.write_workspace_file(&mut changes, relative_path, source, revision);
         self.commit_workspace_changes(changes);
@@ -494,19 +485,47 @@ impl Dispatcher {
         self.workspace_diagnostics.enabled()
     }
 
+    /// Whether the client finished `initialize` without enabling workspace
+    /// diagnostics.
+    pub fn workspace_diagnostics_declined(&self) -> bool {
+        self.initialized && !self.workspace_diagnostics.enabled()
+    }
+
     /// Hydrate closed-file diagnostics immediately from a persisted startup snapshot.
     pub fn seed_cached_workspace_diagnostics(
         &mut self,
-        entries: Vec<(String, String, Vec<u8>)>,
-        skip_sweep: bool,
+        entries: Vec<SnapshotFileDiagnostics>,
     ) -> Vec<Outbound> {
-        self.workspace_diagnostics
-            .seed_cached_diagnostics(entries, skip_sweep)
+        self.workspace_diagnostics.seed_cached_diagnostics(entries)
     }
 
-    /// Only a complete sweep can supply closed-file diagnostics for a startup snapshot.
-    pub fn export_workspace_diagnostics(&self) -> Option<Vec<(String, String, Vec<u8>)>> {
-        self.workspace_diagnostics.export_published_diagnostics()
+    /// Skip the first sweep if the saved diagnostics were verified. Call this
+    /// after both `initialize` and the seed.
+    pub fn skip_verified_sweep(&mut self) {
+        self.workspace_diagnostics.skip_verified_sweep();
+    }
+
+    /// The startup state of workspace diagnostics, which the session and the
+    /// scheduler share.
+    pub fn startup_diagnostics(&self) -> &crate::StartupDiagnostics {
+        &self.workspace_diagnostics.startup
+    }
+
+    /// Set the startup state. If a snapshot was being collected, its encoded
+    /// notifications are dropped.
+    pub fn set_startup_diagnostics(&mut self, next: crate::StartupDiagnostics) {
+        self.workspace_diagnostics.set_startup(next);
+    }
+
+    /// The startup snapshot to save, without the files in `open`. Returns
+    /// `None` if no new one is ready.
+    pub fn take_startup_snapshot(
+        &mut self,
+        open: BTreeSet<String>,
+    ) -> Option<WorkspaceStartupSnapshot> {
+        // After a failed check, a file without a result would look free of problems.
+        self.workspace_diagnostics.swept_inputs()?;
+        self.workspace_diagnostics.take_startup_snapshot(open)
     }
 
     pub(crate) fn reschedule_open_diagnostics(&mut self) {

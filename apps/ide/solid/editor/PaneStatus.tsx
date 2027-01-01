@@ -1,9 +1,9 @@
 import { Show } from 'solid-js'
 import { Button, Empty, LoadingState } from '@salplabs/ui'
-import type { NativePane } from './nativePane'
+import type { EditorPane } from '~/workbench/editor/editorPane'
 
 /** Shows that an editor still loads, or why it did not open. */
-export function PaneStatus(props: { pane: NativePane | null }) {
+export function PaneStatus(props: { pane: EditorPane | null }) {
   const failure = () => (props.pane?.type === 'error' ? props.pane : null)
   return (
     <>

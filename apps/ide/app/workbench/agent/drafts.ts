@@ -6,7 +6,7 @@ import type {
   LintDiagnostic
 } from '@salplabs/protocol'
 import type { ProjectDraft } from '@salplabs/ide-runtime/browser/drafts'
-import { AuthoredPlanConflict } from '@salplabs/ide-core/workspace'
+import { FileChangedError } from '@salplabs/ide-core/workspace'
 import type { AgentDiagnostic, AgentProject, AgentWorkspace } from './workspace'
 import { changeEntry, type ChangeEntry } from './changeset'
 
@@ -132,7 +132,7 @@ export function createAgentDraft(options: DraftWorkspaceOptions): AgentDraft {
   const writeBytes = (path: string, bytes: Uint8Array, expected?: Uint8Array | null) =>
     write(async () => {
       if (expected !== undefined && !sameBytes(await draft.readBytes(path), expected))
-        throw new AuthoredPlanConflict(path)
+        throw new FileChangedError(path)
       await apply([{ kind: 'writeBytes', path, contents: bytes }])
     })
   const files: AgentWorkspace = {
@@ -184,7 +184,7 @@ export function createAgentDraft(options: DraftWorkspaceOptions): AgentDraft {
         write(async () => {
           for (const guard of guards ?? [])
             if ((await draft.readText(guard.path)) !== guard.expectedSource)
-              throw new AuthoredPlanConflict(guard.path)
+              throw new FileChangedError(guard.path)
           await apply(
             edits.map(edit => ({
               kind: 'write',

@@ -1,17 +1,9 @@
 import type { AssetKind } from '@salplabs/asset-source'
 import type { ProjectFileSystem, ProjectSession } from '@salplabs/ide-runtime/protocol'
+import { projectFormatter } from './projectFormatting'
 import type { WorkspaceSources } from '@salplabs/ide-core/workspace'
-import {
-  configuredWorldFilter,
-  isBinaryProjectAsset,
-  isIndexedBinaryAsset,
-  isPathIndexedBinaryAsset
-} from './workspaceEvents'
-
-export type WorkspaceFileChangeNotificationOptions = {
-  /** The caller emits a richer asset event, usually with binary content. */
-  emitAssetChange?: boolean
-}
+import { dispatchWorkspaceMutations } from './workspaceEvents'
+import type { FileChangeNotifications } from './projectOperation'
 
 type ProjectAssetWriterOptions = {
   sources: WorkspaceSources
@@ -20,23 +12,16 @@ type ProjectAssetWriterOptions = {
   isCurrent?: () => boolean
   session: ProjectSession
   path: string
-  bytes: Uint8Array
-  kind: AssetKind
-  notifyWorkspaceFileChange: (
-    path: string,
-    source: string | null,
-    options?: WorkspaceFileChangeNotificationOptions
-  ) => Promise<void>
+  content: string | Uint8Array
+  kind?: AssetKind
+  writeFile(path: string, write: () => Promise<void>): Promise<void>
+  beforeWrite?(): void
+  written?(source: string | Uint8Array, created: boolean): void
+  notifyWorkspaceFileChange: FileChangeNotifications
   emitAssetChange?: (change: { path: string; kind: AssetKind; content?: Uint8Array }) => void
   scheduleWatchBuild?: (path?: string) => void
   markProjectIndexDirty?: () => void
   refreshGitStatus?: () => Promise<unknown>
-}
-
-type ProjectTextAssetWriterOptions = Omit<ProjectAssetWriterOptions, 'bytes' | 'kind'> & {
-  source: string
-  /** Omit to let the workspace notification classify and publish the text source. */
-  kind?: AssetKind
 }
 
 /** Create every missing parent directory before writing a project asset. */
@@ -54,63 +39,52 @@ export async function ensureProjectParentDirectories(
 }
 
 /**
- * Persist a generated binary asset and update every project-facing index once.
- * Binary assets have no build-session source body, so the asset event carries
- * the bytes while the language service receives an empty source notification.
+ * Writes a text or binary file and publishes the change. Binary files have no text in the build
+ * session.
  */
-export async function writeProjectAssetBytes(options: ProjectAssetWriterOptions): Promise<void> {
-  const copy = new Uint8Array(options.bytes)
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  await ensureProjectParentDirectories(options.fs, options.path)
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  const isNew = !(await options.fs.exists(options.path))
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  await options.fs.writeBytes(options.path, copy)
-  if (!options.sources.active || options.isCurrent?.() === false) return
-
-  options.sources.setDocument(options.path, copy, false)
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  options.emitAssetChange?.({ path: options.path, kind: options.kind, content: copy })
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  const isWorld = await configuredWorldFilter(options.fs, [options.path])
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  // The language index lists binary assets by path, so it hears about new ones.
-  // It also reads structure bytes (jigsaw connectors, previews) and loads them
-  // itself, so it hears about every saved structure.
-  if (
-    !isBinaryProjectAsset(options.path) ||
-    isIndexedBinaryAsset(options.path, isWorld) ||
-    (isNew && isPathIndexedBinaryAsset(options.path, isWorld))
-  ) {
-    await options.notifyWorkspaceFileChange(options.path, '', { emitAssetChange: false })
-  }
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  options.scheduleWatchBuild?.(options.path)
-  options.markProjectIndexDirty?.()
-  void options.refreshGitStatus?.()
-}
-
-/** Persist a generated text asset and register its canonical source. */
-export async function writeProjectAssetText(options: ProjectTextAssetWriterOptions): Promise<void> {
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  await ensureProjectParentDirectories(options.fs, options.path)
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  await options.fs.writeText(options.path, options.source)
-  if (!options.sources.active || options.isCurrent?.() === false) return
-
-  const content = new TextEncoder().encode(options.source)
-  options.sources.setDocument(options.path, content, false)
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  await options.session.applyChanges([{ path: options.path, kind: 'upsert' }])
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  if (options.kind !== undefined)
-    options.emitAssetChange?.({ path: options.path, kind: options.kind, content })
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  await options.notifyWorkspaceFileChange(options.path, options.source, {
-    emitAssetChange: options.kind === undefined
+export async function writeProjectAsset(options: ProjectAssetWriterOptions): Promise<void> {
+  const { fs, sources, path, kind } = options
+  const current = () => sources.active && options.isCurrent?.() !== false
+  let content =
+    typeof options.content === 'string' ? options.content : new Uint8Array(options.content)
+  return options.writeFile(path, async () => {
+    if (!current()) return
+    await ensureProjectParentDirectories(fs, path)
+    if (!current()) return
+    const created = !(await fs.exists(path))
+    if (!current()) return
+    if (typeof content === 'string' && (created || path.startsWith('salp/')))
+      content = await projectFormatter(fs)(path, content)
+    if (!current()) return
+    options.beforeWrite?.()
+    if (typeof content === 'string') await fs.writeText(path, content)
+    else await fs.writeBytes(path, content)
+    if (!current()) return
+    options.written?.(content, created)
+    const text = typeof content === 'string' ? content : null
+    const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content
+    sources.setDocument(path, bytes, false)
+    if (kind) options.emitAssetChange?.({ path, kind, content: bytes })
+    try {
+      await dispatchWorkspaceMutations(
+        {
+          session: options.session,
+          fs,
+          isCurrent: current,
+          notifyLsp: (path, source) =>
+            options.notifyWorkspaceFileChange(path, source, {
+              emitAssetChange: text !== null && !kind
+            }),
+          scheduleWatch: () => options.scheduleWatchBuild?.(path)
+        },
+        // A new text file is published as `save`, so that the build session reads it from disk.
+        [{ kind: created && text === null ? 'add' : 'save', path, content: text ?? '' }]
+      )
+    } catch (error) {
+      if (current()) throw error
+    }
+    if (!current()) return
+    options.markProjectIndexDirty?.()
+    void options.refreshGitStatus?.()
   })
-  if (!options.sources.active || options.isCurrent?.() === false) return
-  options.scheduleWatchBuild?.(options.path)
-  options.markProjectIndexDirty?.()
-  void options.refreshGitStatus?.()
 }

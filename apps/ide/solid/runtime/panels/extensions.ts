@@ -43,14 +43,14 @@ export type Extensions = ReturnType<typeof createExtensions>
 export function createExtensions(options: PanelDependencies) {
   const { host, uiExtensions: ui } = options
   const owner = usePanelOwner(options)
-  const revision = owner.revision[0]
+  const revision = owner.revision
   const [draft, update] = createPanelDraft(host, 'extensions', { filter: '' })
   const [builtIn, setBuiltIn] = createSignal(ui?.getSnapshot().extensions ?? [])
   if (ui) onCleanup(ui.subscribe(() => setBuiltIn(ui.getSnapshot().extensions)))
   const [busy, setBusy] = createSignal(() => (revision(), false))
   const records = () => host.extensionHost?.records() ?? []
   const resolve = (key: string | null) => records().find(record => keyOf(record) === key)
-  const loading = () => host.extensionHost?.loading[0]() ?? false
+  const loading = () => host.extensionHost?.loading() ?? false
 
   const rows = createMemo(() => {
     const query = draft.filter.toLowerCase()
@@ -210,7 +210,7 @@ export function createExtensions(options: PanelDependencies) {
     available: () => !!host.extensionHost || !!ui,
     installedCount: () => records().length + builtIn().length + bundledBuildExtensions.length,
     loading,
-    error: () => host.extensionHost?.error[0]() ?? null,
+    error: () => host.extensionHost?.error() ?? null,
     busy,
     rows,
     refresh: () => owner.run(() => host.extensionHost?.refresh()),

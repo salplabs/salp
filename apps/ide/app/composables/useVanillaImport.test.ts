@@ -196,6 +196,25 @@ describe('useVanillaImport', () => {
     )
   })
 
+  it('keeps unsaved text and undo even when overwriting a vanilla file is approved', async () => {
+    const path = 'BP/entities/pig.json'
+    const test = harness({ [path]: '{}' })
+    test.documents.open({ path, content: '{}' })
+    const file = test.documents.getResource(path)!
+    await file.commit('{"mine":true}')
+    test.importer.open('file')
+    await until(() => !test.importer.snapshot().catalog.loading)
+    test.importer.select('behavior_pack/entities/pig.json')
+    await until(() => !test.importer.snapshot().review.loading)
+    test.importer.setOverwrite(true)
+    await test.importer.confirm()
+    expect(test.importer.snapshot().error).toContain(path)
+    expect(test.files.get(path)).toEqual(encode('{}'))
+    expect(file.snapshot()).toMatchObject({ source: '{"mine":true}', dirty: true })
+    await file.undo()
+    expect(file.snapshot().source).toBe('{}')
+  })
+
   it('refuses a write when the file changed after review', async () => {
     const test = harness()
     test.importer.open('file')

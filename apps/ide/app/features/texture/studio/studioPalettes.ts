@@ -27,7 +27,7 @@ export function createStudioPalettes(options: {
     setPickedId(next ? (lastPicked.get(next) ?? null) : null)
     next?.load().catch(report)
   })
-  const saved = createMemo<readonly TexturePalette[]>(() => store()?.palettes[0]() ?? [])
+  const saved = createMemo<readonly TexturePalette[]>(() => store()?.palettes() ?? [])
   const active = createMemo(() => saved().find(palette => palette.id === pickedId()) ?? null)
   /**
    * Saved swatches being edited show their new colors before the palette file

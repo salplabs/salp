@@ -56,7 +56,7 @@ async fn a_draft_reads_its_changes_over_the_project() {
     let base = project();
     let draft = draft(&base, "a").await;
     draft
-        .apply([
+        .apply(vec![
             ("BP/entities/pig.json".into(), Some(b"changed\n".to_vec())),
             ("BP/blocks/new.json".into(), Some(b"new\n".to_vec())),
             ("BP/items/sword.json".into(), None),
@@ -238,7 +238,10 @@ async fn paths_outside_the_project_files_are_refused() {
         );
     }
     assert!(draft
-        .apply([("ok".into(), Some(vec![])), ("../no".into(), Some(vec![]))])
+        .apply(vec![
+            ("ok".into(), Some(vec![])),
+            ("../no".into(), Some(vec![]))
+        ])
         .await
         .is_err());
     assert!(draft.changes().await.unwrap().is_empty());
@@ -249,7 +252,7 @@ async fn keep_merges_and_leaves_conflicts_in_the_draft() {
     let base = project();
     let draft = draft(&base, "a").await;
     draft
-        .apply([
+        .apply(vec![
             (
                 "BP/entities/pig.json".into(),
                 Some(b"ONE\ntwo\nthree\nfour\n".to_vec()),
@@ -338,7 +341,10 @@ async fn discard_drops_named_files_or_everything() {
     let base = project();
     let draft = draft(&base, "a").await;
     draft
-        .apply([("a".into(), Some(vec![1])), ("b".into(), Some(vec![2]))])
+        .apply(vec![
+            ("a".into(), Some(vec![1])),
+            ("b".into(), Some(vec![2])),
+        ])
         .await
         .unwrap();
     draft.discard(Some(&["a".into()])).await.unwrap();
@@ -395,7 +401,7 @@ async fn a_folder_follows_the_draft_and_gives_back_changes() {
     }
     let draft = draft(&base, "a").await;
     draft
-        .apply([
+        .apply(vec![
             ("BP/a.json".into(), Some(b"draft a".to_vec())),
             ("BP/b.json".into(), None),
         ])
@@ -581,7 +587,7 @@ async fn a_failed_write_keeps_only_its_own_change_in_the_draft() {
     }
     let draft = draft(&base, "a").await;
     draft
-        .apply([
+        .apply(vec![
             ("BP/a.txt".into(), Some(b"new".to_vec())),
             ("BP/gone.txt".into(), None),
             ("BP/locked/c.txt".into(), Some(b"new".to_vec())),
@@ -722,7 +728,8 @@ async fn keeping_on_a_full_disk_empties_no_file() {
     let draft = draft(&base, "a").await;
     let edits = paths
         .iter()
-        .map(|path| (path.into(), Some(b"longer".to_vec())));
+        .map(|path| (path.into(), Some(b"longer".to_vec())))
+        .collect();
     draft.apply(edits).await.unwrap();
     assert!(draft.keep(None, None).await.is_err());
 
@@ -791,8 +798,8 @@ async fn overlapping_writes(base: Arc<dyn ProjectFs>, other: Arc<dyn ProjectFs>)
     let first = draft(&base, "a").await;
     let second = DraftFs::new(other, "a");
     let writing = first.begin_write().await.unwrap();
-    let edit = || [("b.txt".into(), Some(b"two".to_vec()))];
-    let save_first = writing.apply([("a.txt".into(), Some(b"one".to_vec()))]);
+    let edit = || vec![("b.txt".into(), Some(b"two".to_vec()))];
+    let save_first = writing.apply(vec![("a.txt".into(), Some(b"one".to_vec()))]);
     if base.native_root().is_some() {
         let concurrent = second.apply(edit()).await;
         save_first.await.unwrap();
@@ -2159,7 +2166,10 @@ async fn check_added_sibling(name: &str, reverse: bool, only_added: bool, extra:
         edits.reverse();
     }
     let filler = (0..extra).map(|i| (source.join(format!("q{i}.json")), Some(vec![1])));
-    child.apply(edits.into_iter().chain(filler)).await.unwrap();
+    child
+        .apply(edits.into_iter().chain(filler).collect())
+        .await
+        .unwrap();
     base.write(&added, b"project-only").await.unwrap();
     let kept = child.keep(None, None).await.unwrap();
     assert!(kept.conflicts.is_empty());
@@ -2276,7 +2286,7 @@ async fn a_directory_move_uses_the_files_another_handle_saved() {
     let draft = draft(&base, "a").await;
     let other = DraftFs::new(base.clone(), "a");
     other
-        .apply([
+        .apply(vec![
             ("BP/entities/pig.json".into(), Some(b"updated".to_vec())),
             ("BP/entities/new.json".into(), Some(b"added".to_vec())),
         ])

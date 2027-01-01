@@ -156,7 +156,7 @@ export function inspectorFixture(openSet = false, isStale = false) {
   const notify = vi.fn()
   const owner = createRoot(dispose => {
     disposeRoot = dispose
-    const value = createSignal({
+    const [value, setValue] = createSignal({
       jigsaw: {
         seed: 0,
         maxDepth: null,
@@ -168,7 +168,7 @@ export function inspectorFixture(openSet = false, isStale = false) {
       }
     })
     const refresh = () => {
-      value[1]({ jigsaw: { ...value[0]().jigsaw, graph: graph() } })
+      setValue({ jigsaw: { ...value().jigsaw, graph: graph() } })
     }
     createEffect(
       () => files.linkedRevision(),
@@ -179,7 +179,7 @@ export function inspectorFixture(openSet = false, isStale = false) {
     const resource = {
       value: {
         get value() {
-          return value[0]()
+          return value()
         }
       },
       jigsawFiles: {

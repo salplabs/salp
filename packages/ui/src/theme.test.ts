@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { createThemeScope, nativeThemeValue, themeRoleReferences, themeVariables } from './theme'
+import { createThemeScope, themeRoleReferences, themeVariables } from './theme'
 
 describe('native theme ownership', () => {
   it('inherits semantic defaults without creating self-referential overrides', () => {
@@ -95,24 +95,12 @@ describe('native theme ownership', () => {
     expect(root.style.getPropertyValue('--salp-surface')).toBe('#010101')
     expect(root.classList.contains('dark')).toBe(false)
   })
-
-  it('admits old persisted color expressions through native tokens without writing aliases', () => {
-    expect(
-      nativeThemeValue('color-mix(in srgb, var(--ui-bg) 90%, var(--ui-color-primary-500))')
-    ).toBe('color-mix(in srgb, var(--salp-surface) 90%, var(--salp-color-primary-500))')
-    const variables = themeVariables({
-      mode: 'light',
-      colors: { background: 'var(--ui-bg-muted)', error: '#f00' }
-    })
-    expect(variables['--salp-surface']).toBe('var(--salp-surface-muted)')
-    expect(Object.keys(variables).some(name => name.startsWith('--ui-'))).toBe(false)
-  })
 })
 
 it('keeps the inherited primary shade available to a mixed accent', () => {
   const variables = themeVariables({
     mode: 'dark',
-    colors: { primary: 'color-mix(in srgb, var(--ui-color-primary-500) 90%, white)' }
+    colors: { primary: 'color-mix(in srgb, var(--salp-color-primary-500) 90%, white)' }
   })
   expect(variables['--salp-accent']).toBe(
     'color-mix(in srgb, var(--salp-color-primary-500) 90%, white)'

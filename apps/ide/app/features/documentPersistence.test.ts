@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { trackLifetimes } from '../../test/lifetimes'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createSignal } from '@solidjs/signals'
@@ -6,7 +7,7 @@ import {
   createProjectDocumentResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
-import { HostFailure } from '@salplabs/ide-runtime/protocol'
+import { HostFailure, type DraftSource } from '@salplabs/ide-runtime/protocol'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -26,7 +27,7 @@ vi.mock('~/composables/useToast', () => ({ useToast: () => ({ add: toastAdd }) }
 
 const newLifetime = trackLifetimes()
 type HostCallbacks =
-  | 'notifyWorkspaceFileChange'
+  | 'captureFileChangeNotifications'
   | 'emitAssetChange'
   | 'scheduleWatchBuild'
   | 'markProjectIndexDirty'
@@ -50,7 +51,7 @@ function useIdeDocumentPersistence(
     Object.assign(docs, { activationRevision: () => docs.controller.revision })
   return owner.run(() =>
     createPersistence({
-      notifyWorkspaceFileChange: vi.fn(async () => {}),
+      captureFileChangeNotifications: () => vi.fn(async () => {}),
       emitAssetChange: vi.fn(),
       scheduleWatchBuild: vi.fn(),
       markProjectIndexDirty: vi.fn(),
@@ -138,7 +139,7 @@ describe('useIdeDocumentPersistence', () => {
         writeFile: (_path, operation) => operation(),
         workspace: project as never,
         documents: documents as never,
-        editor: createSignal(null)[0]
+        editor: () => null
       })
       persistence.onRequestCloseMany(
         closing.map(tab => ({ id: tab.id, path: tab.path, dirty: false }))
@@ -194,14 +195,14 @@ describe('useIdeDocumentPersistence', () => {
       path: 'BP/structures/recovered.mcstructure',
       dirty: true
     })
-    await vi.waitFor(() => expect(persistence.closeConfirmOpen[0]()).toBe(true))
+    await vi.waitFor(() => expect(persistence.closeConfirmOpen()).toBe(true))
     const discarding = persistence.discardAndCloseConfirm()
     await vi.waitFor(() => expect(closeFile).toHaveBeenCalledOnce())
     expect(persisted).toEqual({ openTabs: 0, drafts: 0 })
-    expect(persistence.closeConfirmOpen[0]()).toBe(true)
+    expect(persistence.closeConfirmOpen()).toBe(true)
     finishCheckpoint()
     await discarding
-    expect(persistence.closeConfirmOpen[0]()).toBe(false)
+    expect(persistence.closeConfirmOpen()).toBe(false)
   })
 
   it.each([false, true])(
@@ -215,7 +216,9 @@ describe('useIdeDocumentPersistence', () => {
       const writeText = vi.fn(async (_path: string, source: string) => {
         disk = source
       })
-      const notifyWorkspaceFileChange = vi.fn(async (_path: string, _source: string | null) => {})
+      const notifyWorkspaceFileChange = vi.fn(
+        async (_path: string, _source: DraftSource | null) => {}
+      )
       const persistence = useIdeDocumentPersistence({
         writeFile: (path, operation) => documents.controller.write(path, operation),
         workspace: createTestProjectWorkspace({
@@ -224,8 +227,8 @@ describe('useIdeDocumentPersistence', () => {
           fs: { exists: async () => true, readText: async () => disk, writeText }
         }) as never,
         documents: documents as never,
-        editor: createSignal(null)[0],
-        notifyWorkspaceFileChange
+        editor: () => null,
+        captureFileChangeNotifications: () => notifyWorkspaceFileChange
       })
       documents.configureDocuments({
         saveText: (path, content) => persistence.onSave({ path, content }),
@@ -246,7 +249,8 @@ describe('useIdeDocumentPersistence', () => {
         expect(document.dirty.value).toBe(true)
         expect(disk).toBe(original)
         expect(writeText).not.toHaveBeenCalled()
-        expect(notifyWorkspaceFileChange.mock.calls.at(-1)?.slice(0, 2)).toEqual([path, next])
+        const last = notifyWorkspaceFileChange.mock.calls.at(-1)!
+        expect([last[0], last[1]?.toString()]).toEqual([path, next])
         await handle.resource.save()
         expect(notifyWorkspaceFileChange).toHaveBeenLastCalledWith(path, next, { revision: 42 })
         expect(disk).toBe(next)
@@ -286,7 +290,7 @@ describe('useIdeDocumentPersistence', () => {
         writeFile: (path, operation) => documents.controller.write(path, operation),
         workspace: project as never,
         documents: documents as never,
-        editor: createSignal(null)[0],
+        editor: () => null,
         scheduleWatchBuild
       })
       // Open first, then bind persistence, as the application does.
@@ -365,8 +369,8 @@ describe('useIdeDocumentPersistence', () => {
           session: { applyChanges }
         }) as never,
         documents: { controller: useIdeWorkspace().controller, tabs: createSignal([])[0] } as never,
-        editor: createSignal(null)[0],
-        notifyWorkspaceFileChange
+        editor: () => null,
+        captureFileChangeNotifications: () => notifyWorkspaceFileChange
       })
       persistence.onOverlay({ path: 'BP/example.json', source: 'first' })
       await expect(persistence.flushOverlays()).rejects.toBe(error)
@@ -383,7 +387,9 @@ describe('useIdeDocumentPersistence', () => {
       expect(notifyWorkspaceFileChange).not.toHaveBeenCalled()
       persistence.onOverlay({ path: 'BP/example.json', source: 'retry' })
       await persistence.flushOverlays()
-      expect(notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/example.json', 'retry')
+      expect(notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/example.json', 'retry', {
+        overlay: true
+      })
     }
   )
 
@@ -422,8 +428,8 @@ describe('useIdeDocumentPersistence', () => {
       writeFile: (_path, operation) => operation(),
       workspace: workspace as never,
       documents: { controller: useIdeWorkspace().controller, tabs: createSignal([])[0] } as never,
-      editor: createSignal(null)[0],
-      notifyWorkspaceFileChange
+      editor: () => null,
+      captureFileChangeNotifications: () => notifyWorkspaceFileChange
     })
 
     persistence.onOverlay({ path: 'BP/example.json', source: 'old-1' })
@@ -444,7 +450,9 @@ describe('useIdeDocumentPersistence', () => {
     expect(nextSession.applyChanges.mock.calls.map(([changes]) => changes[0]?.source)).toEqual([
       'next-1'
     ])
-    expect(notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/example.json', 'next-1')
+    expect(notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/example.json', 'next-1', {
+      overlay: true
+    })
   })
 
   it('clears the build-session overlay when a dirty text tab is discarded', async () => {
@@ -485,7 +493,7 @@ describe('useIdeDocumentPersistence', () => {
         hasExclusiveDirtyResources: vi.fn(() => true),
         closeFile
       })[0],
-      notifyWorkspaceFileChange
+      captureFileChangeNotifications: () => notifyWorkspaceFileChange
     })
 
     persistence.onRequestClose({ id: 'tab-1', path: 'BP/example.json', dirty: true })
@@ -494,7 +502,11 @@ describe('useIdeDocumentPersistence', () => {
     expect(resource.load).not.toHaveBeenCalled()
     expect(project.currentProject().fs.readText).not.toHaveBeenCalled()
     expect(applyChanges).toHaveBeenCalledWith([{ path: 'BP/example.json', kind: 'upsert' }])
-    expect(notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/example.json', '{"canonical":true}')
+    expect(notifyWorkspaceFileChange).toHaveBeenCalledWith(
+      'BP/example.json',
+      '{"canonical":true}',
+      { overlay: true }
+    )
     expect(closeFile).toHaveBeenCalledWith('tab-1')
   })
 
@@ -526,7 +538,7 @@ describe('useIdeDocumentPersistence', () => {
     const resource: DocumentResource<string> = createProjectDocumentResource({
       identity: 'a.json',
       path: () => 'a.json',
-      parse: async source => source,
+      readValue: readTextDocument,
       initialSource: '1',
       services: {
         readExternalText: readText,
@@ -539,7 +551,7 @@ describe('useIdeDocumentPersistence', () => {
     await persistence.discardAndCloseConfirm()
     expect(closeFile).not.toHaveBeenCalled()
     expect(resource.dirty.value).toBe(true)
-    expect(persistence.closeConfirmOpen[0]()).toBe(true)
+    expect(persistence.closeConfirmOpen()).toBe(true)
     await persistence.discardAndCloseConfirm()
     expect(closeFile).toHaveBeenCalledOnce()
     expect(resource.dirty.value).toBe(false)
@@ -579,8 +591,8 @@ describe('useIdeDocumentPersistence', () => {
       finish(true)
       await closing
       expect(closeFile).not.toHaveBeenCalled()
-      expect(persistence.closeConfirmPayload[0]()).toBeNull()
-      expect(persistence.closeConfirmOpen[0]()).toBe(false)
+      expect(persistence.closeConfirmPayload()).toBeNull()
+      expect(persistence.closeConfirmOpen()).toBe(false)
     }
   )
 
@@ -615,7 +627,7 @@ describe('useIdeDocumentPersistence', () => {
       await persistence.saveAndCloseConfirm()
       expect(saveTab).toHaveBeenCalledOnce()
       expect(closeFile).toHaveBeenCalledTimes(dirty ? 0 : 1)
-      expect(persistence.closeConfirmOpen[0]()).toBe(dirty)
+      expect(persistence.closeConfirmOpen()).toBe(dirty)
     }
   )
 
@@ -653,7 +665,7 @@ describe('useIdeDocumentPersistence', () => {
     persistence.onRequestClose({ id: 'tab-1', path: 'BP/shared.json', dirty: true })
     await vi.waitFor(() => expect(closeFile).toHaveBeenCalledWith('tab-1'))
 
-    expect(persistence.closeConfirmOpen[0]()).toBe(false)
+    expect(persistence.closeConfirmOpen()).toBe(false)
     expect(discardTab).not.toHaveBeenCalled()
     expect(resource.load).not.toHaveBeenCalled()
     expect(resource.snapshot().dirty).toBe(true)
@@ -689,7 +701,7 @@ describe('useIdeDocumentPersistence', () => {
     await persistence.discardAndCloseConfirm()
 
     expect(closeFile).not.toHaveBeenCalled()
-    expect(persistence.closeConfirmPayload[0]()).toEqual({ id: 'tab-1', path: 'BP/new.json' })
+    expect(persistence.closeConfirmPayload()).toEqual({ id: 'tab-1', path: 'BP/new.json' })
   })
 
   it('flushes debounced visual edits before deciding a tab is clean', async () => {
@@ -718,7 +730,7 @@ describe('useIdeDocumentPersistence', () => {
       dirty: false
     })
     await vi.waitFor(() =>
-      expect(persistence.closeConfirmPayload[0]()).toEqual({
+      expect(persistence.closeConfirmPayload()).toEqual({
         id: 'tab-1',
         path: 'BP/structures/house.mcstructure'
       })
@@ -744,7 +756,7 @@ describe('useIdeDocumentPersistence', () => {
 
     persistence.onRequestClose({ id: 'flow-tab', path: 'BP/entities/demo.json', dirty: true })
     await vi.waitFor(() =>
-      expect(persistence.closeConfirmPayload[0]()).toEqual({
+      expect(persistence.closeConfirmPayload()).toEqual({
         id: 'flow-tab',
         path: 'BP/entities/demo.json'
       })
@@ -770,7 +782,7 @@ describe('useIdeDocumentPersistence', () => {
 
     persistence.onRequestClose({ id: 'flow-tab', path: 'BP/entities/demo.json', dirty: false })
     await vi.waitFor(() =>
-      expect(persistence.closeConfirmPayload[0]()).toEqual({
+      expect(persistence.closeConfirmPayload()).toEqual({
         id: 'flow-tab',
         path: 'BP/entities/demo.json'
       })
@@ -828,7 +840,7 @@ describe('useIdeDocumentPersistence', () => {
       writeFile: (_path, operation) => operation(),
       workspace: createTestProjectWorkspace({ id: 'project', session: { applyChanges } }) as never,
       documents: { controller: useIdeWorkspace().controller, tabs: createSignal([])[0] } as never,
-      editor: createSignal(null)[0]
+      editor: () => null
     })
 
     persistence.onOverlay({ path: 'BP/example.json', source: '{"clean":true}', dirty: false })
@@ -865,7 +877,7 @@ describe('useIdeDocumentPersistence', () => {
         fs: { exists: async () => true, writeText: vi.fn(async () => undefined) }
       }) as never,
       documents: exampleDocuments(resource),
-      editor: createSignal(null)[0]
+      editor: () => null
     })
 
     persistence.onOverlay({ path: 'BP/example.json', source: '{"edited":true}' })
@@ -901,7 +913,7 @@ describe('useIdeDocumentPersistence', () => {
         fs: { exists: async () => true, writeText: vi.fn(async () => undefined) }
       }) as never,
       documents: exampleDocuments(resource),
-      editor: createSignal(null)[0]
+      editor: () => null
     })
 
     await expect(
@@ -945,7 +957,7 @@ describe('retired binary save completion', () => {
           fs: { exists: async () => true, writeBytes }
         }) as never,
         documents: documents as never,
-        editor: createSignal(null)[0],
+        editor: () => null,
         emitAssetChange
       })
       try {
@@ -1006,17 +1018,17 @@ describe('save completion ownership', () => {
         }
       }) as never,
       documents: documents as never,
-      editor: createSignal(null)[0]
+      editor: () => null
     })
     documents.configureDocuments({
       saveText: (path, content) => persistence.onSave({ path, content })
     })
     documents.openInBackground({ path, content: disk })
     const document = documents.getResource(path)!
-    await document.commitSource('written')
+    await document.commit('written', { allowInvalid: true })
     const save = document.save()
     await started.promise
-    await document.commitSource('edited')
+    await document.commit('edited', { allowInvalid: true })
     finish.resolve()
     await expect(save).rejects.toThrow('Could not save example.txt')
     expect(disk).toBe('written')
@@ -1060,8 +1072,8 @@ describe('save completion ownership', () => {
           setSaving: vi.fn(),
           tabs: createSignal([])[0]
         } as never,
-        editor: createSignal(null)[0],
-        notifyWorkspaceFileChange
+        editor: () => null,
+        captureFileChangeNotifications: () => notifyWorkspaceFileChange
       })
       const save = persistence.onSave({ path: 'file.json', content: 'saved' })
       await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
@@ -1123,7 +1135,7 @@ it('saves a binary transaction admitted before its native publication settles', 
       }
     }) as never,
     documents: documents as never,
-    editor: createSignal(null)[0]
+    editor: () => null
   })
   const bytes = new Uint8Array([2])
   const previousRevision = resource.snapshot().revision
@@ -1146,7 +1158,7 @@ it('publishes copied binary overlays to the build session and clears them on dis
     writeFile: (_path, operation) => operation(),
     workspace: createTestProjectWorkspace({ id: 'binary', session: { applyChanges } }) as never,
     documents: { controller: useIdeWorkspace().controller, tabs: createSignal([])[0] } as never,
-    editor: createSignal(null)[0]
+    editor: () => null
   })
   const bytes = new Uint8Array([255, 1])
   persistence.onImageOverlay({ path: 'RP/a.png', bytes, dirty: true })
@@ -1205,7 +1217,7 @@ describe('Flow first sidecar persistence', () => {
           setSaving: vi.fn(),
           tabs: createSignal([])[0]
         } as never,
-        editor: createSignal(null)[0]
+        editor: () => null
       })
       const edit =
         '{"version":3,"layouts":{"BP/entities/demo.json":{"cards":{"/events/alert":[12,34]}}}}'
@@ -1273,7 +1285,7 @@ describe('save disk verification', () => {
           setSaving: vi.fn(),
           tabs: createSignal([])[0]
         } as never,
-        editor: createSignal(null)[0]
+        editor: () => null
       })
       expect(await persistence.onSave({ path: 'file.json', content: 'new' })).toBe(allowed)
       expect(writeText).toHaveBeenCalledTimes(allowed ? 1 : 0)
@@ -1301,7 +1313,7 @@ it('does not start a save write after its preflight read loses the project owner
     writeFile: (_path, operation) => operation(),
     workspace: project as never,
     documents: documents as never,
-    editor: createSignal(null)[0]
+    editor: () => null
   })
   documents.openInBackground({ path: 'config.json', content: '{}' })
   await documents.getResource('config.json')!.flush()
@@ -1327,24 +1339,21 @@ it('captures overlay notifications before a pending build mutation and preserves
   const originalNotify = vi.fn(async () => {})
   const replacementNotify = vi.fn(async () => {})
   let notify = originalNotify
-  const lateNotify = vi.fn(async () => {
-    await replacementNotify()
-  })
+  const captureFileChangeNotifications = vi.fn(() => notify)
   const persistence = useIdeDocumentPersistence({
     writeFile: (_path, operation) => operation(),
     workspace: project as never,
     documents: documents as never,
-    editor: createSignal(null)[0],
-    notifyWorkspaceFileChange: lateNotify,
-    captureFileChangeNotifications: () => notify
+    editor: () => null,
+    captureFileChangeNotifications
   })
   const pending = persistence.onOverlay({ path: 'BP/a.json', source: '{}', dirty: true })
   await vi.waitFor(() => expect(finishBuild).toBeTypeOf('function'))
   notify = replacementNotify
   finishBuild()
   await pending
-  expect(originalNotify).toHaveBeenCalledWith('BP/a.json', '{}', { overlay: true })
-  expect(lateNotify).not.toHaveBeenCalled()
+  expect(captureFileChangeNotifications).toHaveBeenCalledOnce()
+  expect(originalNotify).toHaveBeenCalledExactlyOnceWith('BP/a.json', '{}', { overlay: true })
   expect(replacementNotify).not.toHaveBeenCalled()
   await documents.controller.sources.setDocument('RP/a.png', new Uint8Array([1, 2]), true)
   const before = documents.controller.sources.capture()

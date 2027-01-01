@@ -32,7 +32,7 @@ import { loadWorkspaceWasm } from './wasmArtifacts'
 import { reportWorkerPanics } from './workerPanic'
 import { fromWorkerRoot, type WorkerRoot } from './workerRoots'
 import { trackDrafts, type DraftEdit } from './sessionChanges'
-import type { BuildStats, CommitPermit, SessionChange } from '@salplabs/protocol'
+import type { BuildStats, SessionChange } from '@salplabs/protocol'
 
 reportWorkerPanics()
 
@@ -85,7 +85,8 @@ let publicationInvalidated = false
 let requestQueue = Promise.resolve()
 let authorization: {
   requestId: number
-  permit: CommitPermit
+  session: string
+  revision: number
   resolve: (granted: boolean) => void
 } | null = null
 
@@ -175,9 +176,9 @@ async function runPreparedBuild(
   requestId: number,
   options: { tracked?: boolean; full?: boolean },
   progress: (phase: string) => void
-): Promise<{ stats: BuildStats; permit: CommitPermit }> {
+): Promise<BuildStats> {
   const assertCurrent = () => {
-    if (cancelled || closed || publicationInvalidated) {
+    if (cancelled || closed || publicationInvalidated || prepared.permit.revision !== revision) {
       throw Object.assign(
         new Error(
           `stale commit permit for session \`${activeSession}\` revision ${prepared.permit.revision}`
@@ -197,8 +198,9 @@ async function runPreparedBuild(
     assertCurrent()
     phase = beginAuthorize(phase)
     const granted = await new Promise<boolean>(resolve => {
-      authorization = { requestId, permit: prepared.permit, resolve }
-      post({ type: 'prepared', requestId, permit: prepared.permit })
+      // The page can reject this request. Rust checks the original permit when it commits.
+      authorization = { requestId, session: activeSession, revision, resolve }
+      post({ type: 'prepared', requestId, session: activeSession, revision })
     })
     if (!granted)
       throw Object.assign(new Error('Publication was superseded'), { code: 'stale-revision' })
@@ -214,7 +216,7 @@ async function runPreparedBuild(
     request: { type: 'commitSession', sessionId: activeSession, permit: prepared.permit }
   })
   revision = stats.inputRevision
-  return { stats, permit: prepared.permit }
+  return stats
 }
 
 async function dispatch(request: Incoming): Promise<void> {
@@ -325,7 +327,7 @@ async function dispatch(request: Incoming): Promise<void> {
         }
         phase = beginCompute(phase)
         try {
-          const { stats, permit } = await runPreparedBuild(
+          const stats = await runPreparedBuild(
             active,
             requestId,
             { tracked: request.tracked, full: request.full },
@@ -333,7 +335,7 @@ async function dispatch(request: Incoming): Promise<void> {
               post({ type: 'progress', requestId, progress: { phase: progressPhase } })
             }
           )
-          post({ type: 'built', requestId, stats, permit })
+          post({ type: 'built', requestId, stats })
         } finally {
           phase = 'idle'
         }
@@ -467,8 +469,8 @@ self.onmessage = (event: MessageEvent<Incoming>) => {
     if (
       pending &&
       pending.requestId === request.requestId &&
-      pending.permit.session === request.session &&
-      pending.permit.revision === request.revision
+      pending.session === request.session &&
+      pending.revision === request.revision
     ) {
       authorization = null
       pending.resolve(request.granted)

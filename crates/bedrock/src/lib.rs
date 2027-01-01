@@ -73,7 +73,7 @@ pub use reference_graph::{
 pub use script_query::computed::{ScriptConstantUse, ScriptText, ScriptTextPart, ScriptTextUse};
 pub use script_query::{
     renamed_script_import, script_command_literals, script_format_literals, ScriptCommandLiteral,
-    ScriptLanguage, ScriptQueryHit,
+    ScriptLanguage,
 };
 pub use unused_files::UnusedFile;
 pub use world_blocks::{

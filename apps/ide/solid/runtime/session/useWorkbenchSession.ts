@@ -6,7 +6,7 @@ import { useUiExtensions } from '../extensions/useUiExtensions'
 import { createFeatureStudioModel } from '../featureStudio'
 
 import { createLatePart } from '~/runtime/latePart'
-import { useIdeIndexPage } from '~/pages/useIdeIndexPage'
+import { createSession } from '~/session/createSession'
 import { useColorMode } from '~/composables/useColorMode'
 import { ideContributions } from '~/workbench/editor/ideCompositionStore'
 import { useToast } from '~/composables/useToast'
@@ -18,65 +18,72 @@ import { createOutput } from '../output'
 import type { EditorWorkspace } from '../editor/group'
 import type { WorkbenchHostController } from '../host'
 import { attachSessionCommands } from './commands'
-import { loadRest, loadShown } from './loadShown'
+import { loadShown } from './loadShown'
 import { loadRestorePlan } from './restorePlan'
 import { createSessionState } from './state'
 
 export function useWorkbenchSession(host: WorkbenchHostController) {
   // One session owns every island, including their provide/inject ancestry.
-  const page = useIdeIndexPage()
-  useUiExtensions(page, host.getUiExtensions?.())
-  const { files, shell, sidebar, editor, output, dialogs } = page
-  const commandBar = createCommandBar(page, reportError)
-  const notices = createNotices(page, reportError)
+  const session = createSession()
+  useUiExtensions(session, host.getUiExtensions?.())
+  const { files, shell, sidebar, sidebarLayout, editor, output, guard, persistence } = session
+  const { folderSetup } = session.project
+  const commandBar = createCommandBar(session, reportError)
+  const notices = createNotices(session, reportError)
   const agent = createLatePart(async () => {
     const [controller, { createAgentView }] = await Promise.all([
-      shell.agent.load(),
+      session.agent.load(),
       import('../agent/agentView')
     ])
     return () => createAgentView(controller, reportError)
   })
   setContext(AgentViewKey, agent)
-  createEffect(shell.agent, loaded => {
+  createEffect(session.agent, loaded => {
     if (loaded) agent.load().catch(reportError)
   })
   // The Create Feature tab borrows this model through context.
-  createFeatureStudioModel(page)
+  createFeatureStudioModel(session)
   const colorMode = useColorMode()
   const toast = useToast()
   const notifications = createNotifications(toast, reportError)
   const workflows = useWorkbenchWorkflows({
-    dirty: () => dialogs.dirtyRequest,
-    setup: () => dialogs.setupRequest,
-    close: () =>
-      dialogs.open && dialogs.payload
-        ? {
-            token: dialogs.currentCloseRequest()?.token ?? dialogs.payload,
-            busy: dialogs.busy,
-            count: dialogs.count,
-            files: dialogs.files.map(path => files.intake.displayPath(path))
-          }
-        : null,
+    dirty: guard.request,
+    setup: folderSetup.request,
+    close: () => {
+      if (!persistence.closeConfirmOpen()) return null
+      const payload = persistence.closeConfirmPayload()
+      if (!payload) return null
+      return {
+        token: persistence.currentCloseRequest()?.token ?? payload,
+        busy: persistence.closeConfirmBusy(),
+        count: persistence.closeConfirmCount(),
+        files: persistence.closeConfirmFiles().map(path => files.intake.displayPath(path))
+      }
+    },
     current: () => ({
-      dirty: dialogs.currentDirtyRequest(),
-      close: dialogs.currentCloseRequest(),
-      setup: dialogs.currentSetupRequest()
+      dirty: guard.currentRequest(),
+      close: persistence.currentCloseRequest(),
+      setup: folderSetup.current()
     }),
-    resolveDirty: choice => dialogs.resolveDirty(choice),
+    resolveDirty: guard.resolveDirty,
     resolveClose: choice =>
       choice === 'save'
-        ? dialogs.save()
+        ? persistence.saveAndCloseConfirm()
         : choice === 'discard'
-          ? dialogs.discard()
-          : dialogs.cancel()
+          ? persistence.discardAndCloseConfirm()
+          : persistence.cancelCloseConfirm()
   })
-  const visiblePanes = () => [sidebar.desktopPane, sidebar.secondaryPane, sidebar.mobilePane]
+  const visiblePanes = () => [
+    sidebarLayout.desktopSidebarPaneId(),
+    sidebarLayout.desktopSecondaryPaneId(),
+    sidebarLayout.mobileSidebarPaneId()
+  ]
   const explorer = createExplorer({
     host: sidebar.host,
     toast,
     clipboardStore: editor.documents.explorerClipboard,
     savedGroups: sidebar.savedGroups,
-    touchedPaths: () => shell.agent()?.touchedPaths() ?? [],
+    touchedPaths: () => session.agent()?.touchedPaths() ?? [],
     shown: () => visiblePanes().includes('explorer'),
     ownerRevision: () => editor.documents.activationRevision()
   })
@@ -101,7 +108,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     uiExtensions: host.getUiExtensions?.(),
     host: sidebar.host,
     toast,
-    agent: shell.agent,
+    agent: session.agent,
     ownerRevision: () => editor.documents.activationRevision(),
     visible: visiblePanes
   })
@@ -113,29 +120,28 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     agent,
     threads: panels.agent
   })
-  loadRest(() => (shell.restorePhase ?? 'idle') === 'idle', [...page.laterParts, panels.worlds])
   const [editorWorkspace, showEditor] = createSignal<EditorWorkspace | null>(null)
-  const { liveReload } = page
+  const { liveReload } = session
   const outputContent = createOutput({
     host: output.host,
     debugger: output.debugger,
     minecraft: {
       link: () => liveReload.status()?.link ?? null,
       setup: liveReload.setup,
-      games: page.shell.minecraftSync.games,
+      games: session.shell.minecraftSync.games,
       connected: liveReload.connected,
       reloadWaits: () => liveReload.status()?.reloadWaits ?? false,
       error: liveReload.error,
       setUp: () => liveReload.setUp(),
       unlock: liveReload.unlock
     },
-    project: page.library.workspace.project,
-    currentProject: page.library.workspace.currentProject,
+    project: session.library.workspace.project,
+    currentProject: session.library.workspace.currentProject,
     reportError
   })
-  const windows = { page, commands: host.commands, colorMode }
+  const windows = { session, commands: host.commands, colorMode }
   const context = {
-    page,
+    session,
     host,
     notices,
     agent,
@@ -154,5 +160,5 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   host.show(createSessionState(context))
   onCleanup(attachSessionCommands(context))
 
-  return { page, showEditor: (editor: EditorWorkspace | null) => void showEditor(editor) }
+  return { session, showEditor: (editor: EditorWorkspace | null) => void showEditor(editor) }
 }

@@ -61,7 +61,9 @@ pub use analysis::{
     reads_script_inputs, Analysis, DocumentInfo, SweepFingerprint, SweepInputs, WorkspaceChanges,
 };
 pub use batch::{LintJobs, ProjectDiagnostics};
-pub use completion::{CompletionItems, CompletionOrigin, PropertyMenu, TRIGGER_SUGGEST};
+pub use completion::{
+    CompletionItems, CompletionOrigin, PropertyMenu, PropertySuggestion, TRIGGER_SUGGEST,
+};
 pub use documents::{file_uri, file_uri_path, DocumentSnapshot, Language};
 pub use editor_models::{JsonEditorModelError, JsonEditorModelJob, JsonEditorModels};
 pub use findings::{

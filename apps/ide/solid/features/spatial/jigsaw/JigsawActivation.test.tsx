@@ -135,7 +135,7 @@ it.each([400, 1200])(
       // The browser settles selection between physical clicks. The second click
       // must still hit the viewport rather than a newly activated inspector tab.
       flush()
-      expect(f.runtime.editor.selection[0]()?.kind).toBe('connector')
+      expect(f.runtime.editor.selection()?.kind).toBe('connector')
       expect(f.layout.snapshot().open.inspector).toBe(true)
       expect(view.getByRole('img', { name: 'Jigsaw viewport' })).toBe(canvas)
       if (width > 768) expect(view.getByRole('region', { name: 'Inspector' })).toBeTruthy()

@@ -879,10 +879,10 @@ describe('explicit action control state', () => {
 describe('action tree traversal', () => {
   it('asks a source once, whatever is looked up, pressed or opened, until its actions change', async () => {
     const registry = createTestActionRegistry()
-    const names = createSignal(['F1'])
+    const [names, setNames] = createSignal(['F1'])
     const run = vi.fn()
     const actions = vi.fn((): IdeAction[] =>
-      names[0]().map(title => ({
+      names().map(title => ({
         id: title,
         title,
         menuGroup: 'File',
@@ -902,7 +902,7 @@ describe('action tree traversal', () => {
     }
     expect(run).toHaveBeenCalledTimes(5)
     expect(actions).toHaveBeenCalledOnce()
-    names[1](['F1', 'F2'])
+    setNames(['F1', 'F2'])
     flush()
     expect(actions).toHaveBeenCalledTimes(2)
     await press('F2')

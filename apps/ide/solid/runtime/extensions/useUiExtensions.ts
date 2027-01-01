@@ -11,14 +11,13 @@ import { withVanillaPacks } from '../../vanillaPacks/extensionResources'
 /** Only adapts notifications and canonical services; extension state stays native. */
 export function useUiExtensions(page: UiExtensionDependencies, runtime?: UiExtensionHost | null) {
   if (!runtime) return
-  const revision = createSignal(runtime.getSnapshot().revision)
+  const [revision, setRevision] = createSignal(runtime.getSnapshot().revision)
   const unsubscribe = runtime.subscribe(() => {
-    revision[1](() => runtime.getSnapshot().revision)
+    setRevision(() => runtime.getSnapshot().revision)
   })
   const openSettings = (target: { section: string; setting?: string }) => {
     if (!IDE_SETTINGS_SECTIONS.some(section => section.id === target.section)) return false
-    page.shell.settingsSection = target.section + (target.setting ? `#${target.setting}` : '')
-    page.shell.settingsOpen = true
+    page.shell.dialogs.showSettings(target.section + (target.setting ? `#${target.setting}` : ''))
     return true
   }
   const resources = page.editor?.readonlyResources
@@ -35,7 +34,7 @@ export function useUiExtensions(page: UiExtensionDependencies, runtime?: UiExten
     progress: { start: task => taskProgress.start({ ...task, icon: task.icon ?? 'download' }) },
     openSettings,
     showSidebar(id) {
-      if (!page.shell.hasProject || !isSidebarPaneId(id)) return false
+      if (!page.shell.hasProject() || !isSidebarPaneId(id)) return false
       page.sidebar.host.showPane(id)
       return true
     },
@@ -46,7 +45,7 @@ export function useUiExtensions(page: UiExtensionDependencies, runtime?: UiExten
   const unbindFiles = bindUiFileContributions(runtime)
   const unregister = page.shell.ideActions.registry.registerSource('bundled-ui-extensions', {
     actions: () => {
-      void revision[0]()
+      void revision()
       return runtime.getSnapshot().commands.map(command => {
         const run = runtime.commandRunner(command.id)
         return {

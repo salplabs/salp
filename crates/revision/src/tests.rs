@@ -96,6 +96,25 @@ fn borrowed_ranges_survive_a_concurrent_flat_read() {
 }
 
 #[test]
+fn a_range_can_be_read_from_either_end_without_joining() {
+    let text = Revision::from("a雪".repeat(4096))
+        .replace(4..4, "😀")
+        .unwrap();
+    let read = |range| text.with_chunks_in(range, |pieces| pieces.rev().collect::<String>());
+    assert_eq!(read(1..9).as_deref(), Some("a😀雪"));
+    assert_eq!(read(4..8).as_deref(), Some("😀"));
+    assert_eq!(read(4..4).as_deref(), Some(""));
+    assert_eq!(read(text.len()..text.len()).as_deref(), Some(""));
+    assert_eq!(read(2..8), None);
+    assert_eq!(read(1..6), None);
+    assert_eq!(read(0..text.len() + 1), None);
+    assert!(text.contains_str_in(1..9, "雪😀a"));
+    assert!(!text.contains_str_in(1..8, "雪😀a"));
+    assert!(!text.contains_str_in(4..9, "雪😀a"));
+    assert!(text.contiguous().is_none());
+}
+
+#[test]
 fn markers_and_prefixes_span_several_pieces() {
     let rev = Revision::from("a雪\r\n😀".repeat(9000))
         .replace(4..4, "use")

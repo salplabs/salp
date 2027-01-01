@@ -12,12 +12,10 @@ mod molang;
 mod semantic_tokens;
 mod validation;
 
-pub(crate) use file_kind::analysis_file_kind;
-pub use file_kind::AnalysisFileKind;
+pub(crate) use file_kind::{analysis_file_kind, AnalysisFileKind};
 pub use functions::{FunctionIndex, FunctionPages, FunctionReferences};
 pub use json::{
-    json_diagnostics, json_index, json_parse, JsonAnalysisView, JsonDiagnosticEntry, JsonIndexView,
-    JsonParseView,
+    json_diagnostics, json_index, json_parse, JsonDiagnosticEntry, JsonIndexView, JsonParseView,
 };
 #[cfg(test)]
 pub(crate) use json_editor::pointer_path;
@@ -35,9 +33,9 @@ pub use salp_bedrock::index_queries::{
 };
 pub use salp_source::SourceFile;
 pub(crate) use semantic_tokens::lang_tokens;
-pub(crate) use validation::built_document;
-pub use validation::validation_context;
-pub(crate) use validation::{active_schema, validation_context_of};
+pub(crate) use validation::{
+    active_schema, built_document, validation_context, validation_context_of,
+};
 
 /// The file type of `file` by its place in the project's packs.
 pub(crate) fn file_definition(

@@ -101,14 +101,7 @@ export function useExplorerTrash(options: {
             // Publish admitted disk effects through the captured project before
             // releasing its recovery copy, even if publication itself fails.
             if (hasDestinationEditor()) throw new Error(draftMessage)
-            await owner.run(() =>
-              host.notifyMutation({
-                kind: 'copy',
-                path: entry.path,
-                to: restored,
-                requirePublication: true
-              })
-            )
+            await owner.run(() => host.applyMutation({ kind: 'rescan', path: restored }))
             await owner.run(() => tree.refreshDirectories([parentPath(restored)]))
           }
         })

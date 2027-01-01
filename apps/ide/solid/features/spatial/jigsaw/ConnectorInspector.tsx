@@ -38,7 +38,7 @@ export function ConnectorInspector(props: { scope: InspectorScope }) {
     e = scope.editor
   const connector = () => selectedConnector(e)!
   const selection = () => {
-    const current = e.selection[0]()
+    const current = e.selection()
     return current?.kind === 'connector' ? current : null
   }
   const vertical = () => connector().facing === 'up' || connector().facing === 'down'
@@ -118,7 +118,7 @@ export function ConnectorInspector(props: { scope: InspectorScope }) {
           placeholder="None (receive only)"
           clearable
           value={connector().data.targetPool}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onPick={value => {
             const offered = value ? (e.model()?.offeredNames(value) ?? []) : []
             const { target } = connector().data
@@ -145,7 +145,7 @@ export function ConnectorInspector(props: { scope: InspectorScope }) {
               : []
           }
           description="The connector on the new piece that joins this one."
-          disabled={e.busy[0]() || !connector().data.targetPool}
+          disabled={e.busy() || !connector().data.targetPool}
           onCommit={value => update({ target: connectorName(e, value) }, 'target name')}
         />
       </JigsawSection>
@@ -163,7 +163,7 @@ export function ConnectorInspector(props: { scope: InspectorScope }) {
           label="Connector direction"
           value={connector().facing}
           options={FACINGS}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onValueChange={value => update({ facing: value }, 'connector direction')}
         />
         <Show when={vertical()}>
@@ -175,7 +175,7 @@ export function ConnectorInspector(props: { scope: InspectorScope }) {
             label="Connector rotation"
             value={String(connector().rotation)}
             options={[0, 1, 2, 3].map(turn => ({ label: `${turn * 90}°`, value: String(turn) }))}
-            disabled={e.busy[0]()}
+            disabled={e.busy()}
             onValueChange={value => update({ rotation: Number(value) }, 'connector rotation')}
           />
         </Show>
@@ -186,13 +186,13 @@ export function ConnectorInspector(props: { scope: InspectorScope }) {
           value={connector().data.name}
           options={e.model()?.wantedNames() ?? []}
           description="Other connectors attach here when they target this name."
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onCommit={value => update({ name: connectorName(e, value) }, 'connector name')}
         />
         <TurnsIntoField
           scope={scope}
           value={connector().data.finalState}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onCommit={value => update({ finalState: value }, 'turns into')}
         />
         <Show when={vertical()}>
@@ -204,7 +204,7 @@ export function ConnectorInspector(props: { scope: InspectorScope }) {
               { label: 'Rollable', value: 'rollable' },
               { label: 'Aligned', value: 'aligned' }
             ]}
-            disabled={e.busy[0]()}
+            disabled={e.busy()}
             onValueChange={value => {
               if (value) update({ joint: value }, 'joint')
             }}
@@ -214,7 +214,7 @@ export function ConnectorInspector(props: { scope: InspectorScope }) {
           label="Selection priority"
           value={connector().data.selectionPriority}
           description="Higher runs first"
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onCommit={value => {
             if (value !== null) update({ selectionPriority: value }, 'selection priority')
           }}
@@ -223,7 +223,7 @@ export function ConnectorInspector(props: { scope: InspectorScope }) {
           label="Placement priority"
           value={connector().data.placementPriority}
           description="Higher is tried first"
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onCommit={value => {
             if (value !== null) update({ placementPriority: value }, 'placement priority')
           }}
@@ -235,7 +235,7 @@ export function ConnectorInspector(props: { scope: InspectorScope }) {
             size="xs"
             variant="soft"
             icon="copy"
-            disabled={e.busy[0]()}
+            disabled={e.busy()}
             onClick={() => {
               const selected = selection()
               const { name, target, targetPool, finalState } = connector().data

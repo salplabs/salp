@@ -705,6 +705,37 @@ async fn incremental_scripts_leave_unrelated_entries_and_assets_out_of_the_delta
 
 #[tokio::test]
 #[cfg(feature = "native-quickjs")]
+async fn reverting_a_failed_script_edit_restores_its_original_imports() {
+    let fs = source();
+    let (output, pipeline, mut session) = debug_session(&fs).await;
+    let entry = Utf8Path::new("BP/scripts/main.ts");
+    let original = fs.read(entry).await.unwrap();
+    let target = Utf8Path::new("out/BP/scripts/main.js");
+    let previous = output.read(target).await.unwrap();
+    fs.write(entry, b"import './missing.js';").await.unwrap();
+    assert!(session.rebuild(&[entry.into()], &pipeline).await.is_err());
+    assert_eq!(output.read(target).await.unwrap(), previous);
+
+    fs.write(entry, &original).await.unwrap();
+    session.rebuild(&[entry.into()], &pipeline).await.unwrap();
+    assert_eq!(output.read(target).await.unwrap(), previous);
+    let dependency = Utf8Path::new("node_modules/demo/index.js");
+    fs.write(dependency, b"export const value = 99;")
+        .await
+        .unwrap();
+    let result = session
+        .rebuild(&[dependency.into()], &pipeline)
+        .await
+        .unwrap();
+    assert!(result.delta.changed.contains_path(entry));
+    assert_eq!(
+        run(&output.read_to_string(target).await.unwrap()),
+        serde_json::json!(99)
+    );
+}
+
+#[tokio::test]
+#[cfg(feature = "native-quickjs")]
 async fn failed_missing_import_recovers_from_only_the_added_file_event() {
     let fs = source();
     let (output, pipeline, mut session) = debug_session(&fs).await;

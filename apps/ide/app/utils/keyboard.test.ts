@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   isContentEditableTarget,
-  isNativeInputTag,
+  isInputTag,
   isUiInputRole,
   isUiInputTarget,
   keyFromKeyboardCode,
@@ -40,7 +40,7 @@ class FakeElement extends EventTarget {
   }
 
   closest(selector: string): FakeElement | null {
-    if (selector === '.salp-code' && this.isCodeEditor) return this
+    if (selector === '.pegea' && this.isCodeEditor) return this
     if (selector === 'input, textarea' && (this.tagName === 'INPUT' || this.tagName === 'TEXTAREA'))
       return this
     return this.parentElement?.closest(selector) ?? null
@@ -57,10 +57,10 @@ afterEach(() => {
 
 describe('keyboard shortcut normalization', () => {
   it('classifies native input controls without excluding contenteditable', () => {
-    expect(isNativeInputTag('INPUT')).toBe(true)
-    expect(isNativeInputTag('TEXTAREA')).toBe(true)
-    expect(isNativeInputTag('SELECT')).toBe(true)
-    expect(isNativeInputTag('DIV')).toBe(false)
+    expect(isInputTag('INPUT')).toBe(true)
+    expect(isInputTag('TEXTAREA')).toBe(true)
+    expect(isInputTag('SELECT')).toBe(true)
+    expect(isInputTag('DIV')).toBe(false)
   })
 
   it('classifies composite control roles without treating contenteditable as a UI input', () => {

@@ -129,7 +129,7 @@ function fixture() {
       readBytes: vi.fn(async () => new Uint8Array())
     } as unknown as ProjectFileSystem
   })
-  const search = createSignal({
+  const [search, setSearch] = createSignal({
     loading: false,
     error: null as string | null,
     seed: null as string | null,
@@ -189,8 +189,8 @@ function fixture() {
         errors: []
       }
     ],
-    loading: createSignal(false),
-    error: createSignal(null),
+    loading: () => false,
+    error: () => null,
     setEnabled: vi.fn(async () => {}),
     deleteExtension: vi.fn(async () => {}),
     refresh: vi.fn(async () => {}),
@@ -212,7 +212,7 @@ function fixture() {
     packRoots: {},
     refreshRevision: 0,
     get search() {
-      return search[0]()
+      return search()
     },
     focusRequest: null,
     get gitStatus() {
@@ -265,7 +265,7 @@ function fixture() {
 
     return { model: scope.run(factory)!, scope }
   }
-  return { host, options, setup, workspace, search, git, status, extensions, toast }
+  return { host, options, setup, workspace, setSearch, git, status, extensions, toast }
 }
 
 describe('sidebar panels', () => {
@@ -294,7 +294,7 @@ describe('sidebar panels', () => {
       const fullLine = `${'prefix'.repeat(500)}😀needle tail`
       const readText = vi.fn(async () => `first\r\n${fullLine}\r\nlast`)
       test.host.readText = readText
-      test.search[1](previous => ({
+      test.setSearch(previous => ({
         ...previous,
         matches: [
           {
@@ -575,7 +575,7 @@ describe('sidebar panels', () => {
     model.update({ query: 'new' })
     await whenSettled()
     model.search()
-    test.search[1](previous => ({ ...previous, loading: true }))
+    test.setSearch(previous => ({ ...previous, loading: true }))
     await whenSettled()
     model.replaceFile('a.json')
     await whenSettled()
@@ -588,13 +588,13 @@ describe('sidebar panels', () => {
     model.update({ query: 'new query', replacement: 'replacement' })
     await whenSettled()
     model.search()
-    test.search[1](previous => ({ ...previous, loading: true }))
+    test.setSearch(previous => ({ ...previous, loading: true }))
     await whenSettled()
     model.requestReplaceAll()
     await whenSettled()
     expect(model.confirmation()).toBeNull()
     expect(test.host.replace).not.toHaveBeenCalled()
-    test.search[1](previous => ({ ...previous, loading: false }))
+    test.setSearch(previous => ({ ...previous, loading: false }))
     await whenSettled()
     model.requestReplaceAll()
     await whenSettled()
@@ -922,7 +922,7 @@ describe('sidebar panels', () => {
 
   it('projects the existing Agent owner and cancels rename when project activation changes', async () => {
     const test = fixture()
-    const renamingId = createSignal<string | null>(null)
+    const [renamingId, setRenamingId] = createSignal<string | null>(null)
     const threads = [
       {
         id: 'one',
@@ -950,7 +950,7 @@ describe('sidebar panels', () => {
       question: null,
       undoText: null,
       sections: {},
-      renamingId: renamingId[0](),
+      renamingId: renamingId(),
       renameDraft: ''
     })
     const controller = {
@@ -971,7 +971,7 @@ describe('sidebar panels', () => {
       pending: () => null,
       question: () => null,
       undoText: () => null,
-      renamingId: renamingId[0],
+      renamingId,
       renameDraft: () => '',
       read: state,
       state: splitPublication(state),
@@ -980,11 +980,11 @@ describe('sidebar panels', () => {
       changesetFor: vi.fn(() => null),
       openThread: vi.fn(),
       beginRename: vi.fn((id: string) => {
-        renamingId[1](id)
+        setRenamingId(id)
       }),
       commitRename: vi.fn(),
       cancelRename: vi.fn(() => {
-        renamingId[1](null)
+        setRenamingId(null)
       }),
       acceptChanges: vi.fn(),
       rejectChanges: vi.fn(),
@@ -998,7 +998,7 @@ describe('sidebar panels', () => {
     controller.beginRename('one')
     test.workspace.select(previous => ({ ...previous, revision: previous.revision + 1 }))
     await whenSettled()
-    expect(renamingId[0]()).toBeNull()
+    expect(renamingId()).toBeNull()
 
     model.setFilter('claude')
     await whenSettled()
@@ -1311,7 +1311,7 @@ it('folds and dismisses files without making the rows of the others again', asyn
     endColumn: 4,
     preview: 'old value'
   })
-  test.search[1](search => ({
+  test.setSearch(search => ({
     ...search,
     matches: [at('a.json', 1), at('b.json', 1), at('b.json', 2)]
   }))

@@ -146,7 +146,7 @@ function CurvesSection() {
         horizontal_range: 'v.particle_lifetime',
         nodes: [0, 1]
       })
-      .then(added => added && studio.curvesOpen[1](true))
+      .then(added => added && studio.setCurvesOpen(true))
   }
   return (
     <InspectorSection
@@ -155,8 +155,8 @@ function CurvesSection() {
       meta={names().join(', ') || 'None'}
       density="dense"
       collapsible
-      open={studio.curvesOpen[0]()}
-      onOpenChange={open => studio.curvesOpen[1](open)}
+      open={studio.curvesOpen()}
+      onOpenChange={open => studio.setCurvesOpen(open)}
       actions={
         <ToolbarButton
           label="Add curve"

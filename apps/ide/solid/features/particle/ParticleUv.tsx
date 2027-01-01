@@ -23,7 +23,7 @@ export function ParticleUv() {
         <div class="flex justify-center rounded bg-[repeating-conic-gradient(#8882_0%_25%,transparent_0%_50%)] bg-[size:16px_16px] p-2">
           <div
             ref={element => {
-              c.surfaceRef[1](element)
+              c.setSurfaceRef(element)
             }}
             class="relative w-full max-w-64 touch-none select-none outline-none"
             onPointerDown={event => {
@@ -61,7 +61,7 @@ export function ParticleUv() {
         </div>
       </Show>
       <p class="font-mono text-3xs text-[var(--salp-text-muted)]">
-        {c.imageSize[0]() ? `${c.imageSize[0]()!.join('×')}px` : ''}{' '}
+        {c.imageSize() ? `${c.imageSize()!.join('×')}px` : ''}{' '}
         {c.mode() === 'animated' ? `${c.regions().frames.length} frames` : c.mode()}
       </p>
     </ParticleGroup>

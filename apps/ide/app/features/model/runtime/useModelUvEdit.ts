@@ -1,5 +1,5 @@
-import type { Accessor, Signal } from '@solidjs/signals'
-import { createMemo as computed, createSignal as ref } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
+import { createMemo, createSignal } from '@solidjs/signals'
 import {
   boxUvSpan,
   FACE_NAMES,
@@ -72,20 +72,22 @@ type UvFaceBox = {
 type SelectedCube = { bone: EditableBone; index: number; cube: EditableCube }
 
 type UseModelUvEditOptions = {
-  document: Signal<GeometryDocument | null>
+  document: Accessor<GeometryDocument | null>
   activeGeometry: Accessor<EditableGeometry | null>
-  selectedGeometryIndex: Signal<number>
+  selectedGeometryIndex: Accessor<number>
   currentBone: Accessor<EditableBone | null>
   currentCube: Accessor<EditableCube | null>
   currentElementLocked: Accessor<boolean>
   /** Every selected cube, primary first; the UV edits change all of them. */
   selectedCubes?: Accessor<SelectedCube[]>
   isElementLocked?: (bone: string, cube: number) => boolean
-  selectedFace: Signal<FaceName>
+  selectedFace: Accessor<FaceName>
+  setSelectedFace: Setter<FaceName>
   textureWidth: Accessor<number>
   textureHeight: Accessor<number>
   /** Owned by the panel so view-state persistence can read it pre-instantiation. */
-  uvPxPerTexel: Signal<number>
+  uvPxPerTexel: Accessor<number>
+  setUvPxPerTexel: Setter<number>
   /** Resolves the scrollable UV viewport element for zoom/pant interactions. */
   getViewport: () => HTMLElement | null
   emitState: () => void
@@ -103,14 +105,15 @@ type UseModelUvEditOptions = {
  */
 export function useModelUvEdit(options: UseModelUvEditOptions) {
   const uvPxPerTexel = options.uvPxPerTexel
+  const setUvPxPerTexel = options.setUvPxPerTexel
   /** Texel step a drag snaps to. */
-  const uvSnap = ref<number>(1)
+  const [uvSnap, setUvSnap] = createSignal<number>(1)
   /** Whether faces of unselected cubes show, dimmed. */
-  const showAllUvs = ref(false)
+  const [showAllUvs, setShowAllUvs] = createSignal(false)
   /** A face mapping copied for pasting onto others. */
-  const copiedUv = ref<FaceUvRect | null>(null)
+  const [copiedUv, setCopiedUv] = createSignal<FaceUvRect | null>(null)
   /** Whether dragging faces carries their paint along. */
-  const moveTextureWithUv = ref(false)
+  const [moveTextureWithUv, setMoveTextureWithUv] = createSignal(false)
   /** Told the texels a drag moved, to move the paint with them. */
   let onFacesMoved: ((moves: UvMove[]) => void) | null = null
   /** The texels each dragged face covered when the drag began. */
@@ -122,13 +125,13 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
    * Faces picked together with the primary face (`selectedFace`). Picking a
    * face anywhere else (the viewport, the face switch) starts over with it.
    */
-  const faceSet = ref<{ primary: FaceName; faces: FaceName[] }>({
-    primary: options.selectedFace[0](),
-    faces: [options.selectedFace[0]()]
+  const [faceSet, setFaceSet] = createSignal<{ primary: FaceName; faces: FaceName[] }>({
+    primary: options.selectedFace(),
+    faces: [options.selectedFace()]
   })
-  const selectedFaces = computed<FaceName[]>(() => {
-    const set = faceSet[0]()
-    const primary = options.selectedFace[0]()
+  const selectedFaces = createMemo<FaceName[]>(() => {
+    const set = faceSet()
+    const primary = options.selectedFace()
     return set.primary === primary ? set.faces : [primary]
   })
 
@@ -141,8 +144,8 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
       : [face]
     if (!faces.length) faces = [face]
     const primary = faces.includes(face) ? face : faces.at(-1)!
-    faceSet[1]({ primary, faces })
-    options.selectedFace[1](primary)
+    setFaceSet({ primary, faces })
+    options.setSelectedFace(primary)
     // Signals show the pick after the tick settles; a drag starting now uses this.
     return faces
   }
@@ -163,10 +166,10 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
   }
 
   /** The selected face as drawn, in per-face terms, whatever the cube authored. */
-  const selectedRect = computed(() => {
+  const selectedRect = createMemo(() => {
     const cube = options.currentCube()
     const bone = options.currentBone()
-    return cube && bone ? (cubeUvRects(cube, bone)[options.selectedFace[0]()] ?? null) : null
+    return cube && bone ? (cubeUvRects(cube, bone)[options.selectedFace()] ?? null) : null
   })
   /** The cube the fields change, with its bone. */
   const owner = () => {
@@ -177,7 +180,7 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
   const selected = () => {
     const target = owner()
     return target
-      ? { ...target, faces: [options.selectedFace[0]()], face: options.selectedFace[0]() }
+      ? { ...target, faces: [options.selectedFace()], face: options.selectedFace() }
       : null
   }
   /** The selected face read now, not as last settled: commands may follow one another in a tick. */
@@ -186,32 +189,32 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
     return target ? (cubeUvRects(target.cube, target.bone)[target.face] ?? null) : null
   }
 
-  const currentUvOrigin = computed<[number, number]>(() => {
+  const currentUvOrigin = createMemo<[number, number]>(() => {
     const cube = options.currentCube()
     if (!cube) return [0, 0] as [number, number]
     if (!isFaceUv(cube.uv)) return cube.uv
     return selectedRect()?.uv ?? [0, 0]
   })
-  const currentUvSize = computed<[number, number]>(() => {
+  const currentUvSize = createMemo<[number, number]>(() => {
     const cube = options.currentCube()
     if (!cube) return [1, 1] as [number, number]
     // Box UV: outline the full unwrap (2w+2d × d+h), not a single face.
     if (!isFaceUv(cube.uv)) return boxUvSpan(cube.size)
-    return selectedRect()?.size ?? faceUvSize(cube.size, options.selectedFace[0]())
+    return selectedRect()?.size ?? faceUvSize(cube.size, options.selectedFace())
   })
-  const currentFaceUv = computed(() => {
+  const currentFaceUv = createMemo(() => {
     const cube = options.currentCube()
-    return cube && isFaceUv(cube.uv) ? (cube.uv[options.selectedFace[0]()] ?? null) : null
+    return cube && isFaceUv(cube.uv) ? (cube.uv[options.selectedFace()] ?? null) : null
   })
 
   // ── Drawing ───────────────────────────────────────────────────────────
 
-  const uvWorkspaceStyle = computed<CSSProperties>(() => ({
-    width: `${Math.max(1, options.textureWidth()) * uvPxPerTexel[0]()}px`,
-    height: `${Math.max(1, options.textureHeight()) * uvPxPerTexel[0]()}px`
+  const uvWorkspaceStyle = createMemo<CSSProperties>(() => ({
+    width: `${Math.max(1, options.textureWidth()) * uvPxPerTexel()}px`,
+    height: `${Math.max(1, options.textureHeight()) * uvPxPerTexel()}px`
   }))
-  const uvGridStyle = computed<CSSProperties>(() => {
-    const cell = uvPxPerTexel[0]()
+  const uvGridStyle = createMemo<CSSProperties>(() => {
+    const cell = uvPxPerTexel()
     return {
       backgroundSize: `${cell}px ${cell}px`,
       backgroundImage:
@@ -234,7 +237,7 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
    * UVs" the faces of the rest of the model, dimmed. Selected faces come last
    * so they draw on top, the primary face last of all.
    */
-  const uvFaceBoxes = computed<UvFaceBox[]>(
+  const uvFaceBoxes = createMemo<UvFaceBox[]>(
     () => {
       const geometry = options.activeGeometry()
       if (!geometry) return []
@@ -242,7 +245,7 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
       const pickedKeys = new Set(picked.map(entry => `${entry.bone.name}\u0000${entry.index}`))
       const primaryCube = options.currentCube()
       const faces = selectedFaces()
-      const primaryFace = options.selectedFace[0]()
+      const primaryFace = options.selectedFace()
       const boxes: UvFaceBox[] = []
       const add = (bone: EditableBone, index: number, cube: EditableCube, dim: boolean) => {
         for (const [face, rect] of Object.entries(cubeUvRects(cube, bone)) as [
@@ -265,7 +268,7 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
           })
         }
       }
-      if (showAllUvs[0]())
+      if (showAllUvs())
         for (const bone of geometry.bones)
           bone.cubes.forEach((cube, index) => {
             if (!pickedKeys.has(`${bone.name}\u0000${index}`)) add(bone, index, cube, true)
@@ -281,12 +284,12 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
 
   function setUvZoom(next: number) {
     const accepted = Math.min(UV_PX_PER_TEXEL_MAX, Math.max(UV_PX_PER_TEXEL_MIN, Math.round(next)))
-    uvPxPerTexel[1](accepted)
+    setUvPxPerTexel(accepted)
     return accepted
   }
 
   function zoomUv(delta: number) {
-    setUvZoom(uvPxPerTexel[0]() + delta)
+    setUvZoom(uvPxPerTexel() + delta)
   }
 
   function resetUvZoom() {
@@ -310,7 +313,7 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
     if (!viewport || !options.currentCube()) return
     const [originU, originV] = currentUvOrigin()
     const [sizeU, sizeV] = currentUvSize()
-    const scale = uvPxPerTexel[0]()
+    const scale = uvPxPerTexel()
     const left = Math.min(originU, originU + sizeU) * scale
     const top = Math.min(originV, originV + sizeV) * scale
     const width = Math.max(Math.abs(sizeU) * scale, scale)
@@ -328,7 +331,7 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
     const viewport = options.getViewport()
     if (!(event.metaKey || event.ctrlKey)) return
     event.preventDefault()
-    const before = uvPxPerTexel[0]()
+    const before = uvPxPerTexel()
     // A pinch is many small steps, and a notch of a wheel is a single large one.
     if (uvWheel * event.deltaY < 0) uvWheel = 0
     uvWheel += event.deltaY
@@ -396,7 +399,7 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
     )
     return true
   }
-  const document = () => options.document[0]() ?? undefined
+  const document = () => options.document() ?? undefined
   const textureSize = (): Vec2 => [options.textureWidth(), options.textureHeight()]
 
   const fitFaces = () => editTargets('Fit UV', fitUv)
@@ -406,17 +409,17 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
   const rotateFaces = (turns: number) =>
     editTargets('Rotate UV', target => rotateUv(target, turns, document()))
   const resetFaces = () => editTargets('Reset UV', resetUv)
-  const snapFaces = () => editTargets('Snap UV', target => snapUv(target, uvSnap[0]()))
+  const snapFaces = () => editTargets('Snap UV', target => snapUv(target, uvSnap()))
   const hideFaces = () => editTargets('Hide faces', hideUv)
   /** Cut every face of the selected cubes from a 16×16 block texture where it sits in the block. */
   const projectBlockFaces = () => editTargets('Map as a block', projectBlockUv, [...FACE_NAMES])
   const showFaces = () => editTargets('Show faces', showUv)
   const copyFace = () => {
     const rect = rectNow()
-    if (rect) copiedUv[1]({ ...rect, uv: [...rect.uv], size: [...rect.size] })
+    if (rect) setCopiedUv({ ...rect, uv: [...rect.uv], size: [...rect.size] })
   }
   const pasteFaces = () => {
-    const copied = copiedUv[0]()
+    const copied = copiedUv()
     if (copied) editTargets('Paste UV', target => pasteUv(target, copied, document()))
   }
 
@@ -484,7 +487,7 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
     ]
   }
   const snapped = (value: number, event: PointerEvent) => {
-    const step = event.shiftKey ? FREE_STEP : uvSnap[0]()
+    const step = event.shiftKey ? FREE_STEP : uvSnap()
     return Math.round(value / step) * step
   }
 
@@ -604,7 +607,7 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
         hit || !primary
           ? point
           : (() => {
-              const region = faceUvRegion(primary, options.selectedFace[0]())
+              const region = faceUvRegion(primary, options.selectedFace())
               const cube = options.currentCube()!
               // A box-UV cube moves by its unwrap's origin.
               return isFaceUv(cube.uv) ? [region.x, region.y] : [...cube.uv]
@@ -626,7 +629,7 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
     options.endGesture(uvDragMode === 'resize' ? 'Resize UV' : 'Move UV')
     options.emitState()
     const [dx, dy] = dragApplied
-    if (uvDragMode === 'move' && (dx || dy) && moveTextureWithUv[0]() && onFacesMoved)
+    if (uvDragMode === 'move' && (dx || dy) && moveTextureWithUv() && onFacesMoved)
       onFacesMoved(
         dragRegions.map(region => ({
           from: { x: region.x, y: region.y, width: region.width, height: region.height },
@@ -646,11 +649,11 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
    */
   function generateUvTemplate(templateOptions: UvTemplateOptions = {}): UvTemplate | null {
     const geometry = options.activeGeometry()
-    if (!geometry || !options.document[0]() || options.currentElementLocked()) return null
+    if (!geometry || !options.document() || options.currentElementLocked()) return null
     const result = layoutUvTemplate(geometry, { padding: 1, ...templateOptions })
     if (!result) return null
     options.mutate(() => {
-      options.document[0]()!.geometries[options.selectedGeometryIndex[0]()] = result.geometry
+      options.document()!.geometries[options.selectedGeometryIndex()] = result.geometry
     }, 'Generate UV template')
     return result
   }
@@ -658,9 +661,12 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
   return {
     uvPxPerTexel,
     uvSnap,
+    setUvSnap,
     showAllUvs,
+    setShowAllUvs,
     copiedUv,
     moveTextureWithUv,
+    setMoveTextureWithUv,
     setFacesMovedListener,
     selectedFaces,
     selectFace,

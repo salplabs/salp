@@ -96,28 +96,28 @@ function createWindowChrome(options: WindowChromeOptions = {}) {
   const native = createMemo(
     () => !!(typeof options.native === 'function' ? options.native() : options.native)
   )
-  const mac = createSignal(false)
-  const mobile = createSignal(false)
-  const overlayVisible = createSignal(false)
-  const geometry = createSignal<WindowChromeGeometry | null>(null)
+  const [mac, setMac] = createSignal(false)
+  const [mobile, setMobile] = createSignal(false)
+  const [overlayVisible, setOverlayVisible] = createSignal(false)
+  const [geometry, setGeometry] = createSignal<WindowChromeGeometry | null>(null)
   let mediaQuery: MediaQueryList | undefined
   let overlay: WindowControlsOverlayLike | undefined
 
   function updateMobile() {
-    mobile[1](() => mediaQuery?.matches ?? false)
+    setMobile(() => mediaQuery?.matches ?? false)
     if (overlay) updateOverlay()
   }
 
   function updateOverlay(event?: WindowControlsOverlayEvent) {
-    if (!overlay || native() || mobile[0]()) {
-      overlayVisible[1](() => false)
-      geometry[1](() => null)
+    if (!overlay || native() || mobile()) {
+      setOverlayVisible(() => false)
+      setGeometry(() => null)
       return
     }
     const current = overlay
     const visible = event?.visible ?? current.visible
-    overlayVisible[1](() => visible)
-    geometry[1](() =>
+    setOverlayVisible(() => visible)
+    setGeometry(() =>
       visible ? toGeometry(event?.titlebarAreaRect ?? current.getTitlebarAreaRect()) : null
     )
   }
@@ -128,7 +128,7 @@ function createWindowChrome(options: WindowChromeOptions = {}) {
 
   onSettled(() => {
     if (typeof window === 'undefined') return
-    mac[1](() => isMacPlatform())
+    setMac(() => isMacPlatform())
     mediaQuery = window.matchMedia('(max-width: 767px)')
     updateMobile()
     mediaQuery.addEventListener?.('change', updateMobile)
@@ -147,10 +147,10 @@ function createWindowChrome(options: WindowChromeOptions = {}) {
   const metrics = createMemo(() =>
     windowChromeMetrics({
       native: native(),
-      mac: mac[0](),
-      mobile: mobile[0](),
-      overlayVisible: overlayVisible[0](),
-      geometry: geometry[0]()
+      mac: mac(),
+      mobile: mobile(),
+      overlayVisible: overlayVisible(),
+      geometry: geometry()
     })
   )
 
@@ -159,7 +159,7 @@ function createWindowChrome(options: WindowChromeOptions = {}) {
   const style = createMemo(() => ({
     '--salp-app-toolbar-height': metrics().heightCss,
     '--salp-native-mac-inset': metrics().nativeMacInsetCss,
-    ...windowChromeGeometryStyle(geometry[0]())
+    ...windowChromeGeometryStyle(geometry())
   }))
 
   return {

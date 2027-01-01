@@ -4,7 +4,7 @@ import {
   type IdeFeatureBody,
   type IdeFeatureDescriptor
 } from './ideFeatureCatalog'
-import * as registrations from '../../../solid/editor/nativeRegistrations'
+import * as registrations from './paneRegistrations'
 import type { EditorDefinition } from './editorDefinitions'
 import type { FileOpenerHost } from '~/shared/fileOpeners'
 import type { TextureToolkit } from '../agent/textureToolkit'
@@ -206,11 +206,11 @@ describe('static IDE feature catalog', () => {
   })
 })
 
-const nativeAdapter = () => ({ pane: () => null, handle: () => null })
-const nativeRenderer = () => null
+const paneAdapter = () => ({ pane: () => null, handle: () => null })
+const paneRenderer = () => null
 const imageBody = (): IdeFeatureBody => ({
   editors: [definition('image')],
-  native: { adapters: { image: nativeAdapter }, renderers: { texture: nativeRenderer } }
+  panes: { adapters: { image: paneAdapter }, renderers: { texture: paneRenderer } }
 })
 
 describe('scoped native feature activation', () => {
@@ -222,20 +222,20 @@ describe('scoped native feature activation', () => {
     const second = new IdeFeatureCatalog([
       { id: 'texture', editorKinds: ['image'], load: async () => imageBody() }
     ])
-    expect(first.nativeEditors.hasAdapter('image')).toBe(false)
+    expect(first.paneRegistrations.hasAdapter('image')).toBe(false)
     const check = vi.fn(() => {
-      if (first.nativeEditors.hasAdapter('image')) expect(first.get('image').type).toBe('image')
+      if (first.paneRegistrations.hasAdapter('image')) expect(first.get('image').type).toBe('image')
     })
-    first.nativeEditors.subscribe(check)
+    first.paneRegistrations.subscribe(check)
     await Promise.all([first.loadFeature('texture'), first.loadFeature('texture')])
     expect(firstLoad).toHaveBeenCalledOnce()
     expect(check).toHaveBeenCalledOnce()
-    expect(second.nativeEditors.hasAdapter('image')).toBe(false)
+    expect(second.paneRegistrations.hasAdapter('image')).toBe(false)
     await second.loadFeature('texture')
     first.dispose()
     first.dispose()
-    expect(first.nativeEditors.renderer('texture')).toBeUndefined()
-    expect(second.nativeEditors.renderer('texture')).toBe(nativeRenderer)
+    expect(first.paneRegistrations.renderer('texture')).toBeUndefined()
+    expect(second.paneRegistrations.renderer('texture')).toBe(paneRenderer)
     second.dispose()
   })
 
@@ -245,16 +245,16 @@ describe('scoped native feature activation', () => {
     const listener = vi.fn().mockImplementationOnce(() => {
       throw new Error('Feature activation failed')
     })
-    catalog.nativeEditors.subscribe(listener)
+    catalog.paneRegistrations.subscribe(listener)
     await expect(catalog.loadEditor('image')).rejects.toThrow('Feature activation failed')
-    expect(catalog.nativeEditors.adapter('image')).toBeUndefined()
+    expect(catalog.paneRegistrations.adapter('image')).toBeUndefined()
     expect(catalog.listEditors()).toEqual([])
     await catalog.loadEditor('image')
     expect(load).toHaveBeenCalledTimes(2)
     expect(listener).toHaveBeenCalledTimes(2)
-    expect(catalog.nativeEditors.adapter('image')).toBe(nativeAdapter)
+    expect(catalog.paneRegistrations.adapter('image')).toBe(paneAdapter)
     catalog.dispose()
-    expect(catalog.nativeEditors.adapter('image')).toBeUndefined()
+    expect(catalog.paneRegistrations.adapter('image')).toBeUndefined()
   })
 
   it('rejects native identity mismatches before activation and leaves no registrations', async () => {
@@ -264,12 +264,12 @@ describe('scoped native feature activation', () => {
         editorKinds: ['image'],
         load: async () => ({
           ...imageBody(),
-          native: { adapters: { file: nativeAdapter } }
+          panes: { adapters: { file: paneAdapter } }
         })
       }
     ])
-    await expect(catalog.loadEditor('image')).rejects.toThrow(/Native adapters.*cold identity/)
-    expect(catalog.nativeEditors.adapter('file')).toBeUndefined()
+    await expect(catalog.loadEditor('image')).rejects.toThrow(/Adapters.*cold identity/)
+    expect(catalog.paneRegistrations.adapter('file')).toBeUndefined()
     expect(catalog.listEditors()).toEqual([])
     catalog.dispose()
   })
@@ -284,17 +284,15 @@ describe('scoped native feature activation', () => {
     catalog.dispose()
     resolve(imageBody())
     await expect(pending).rejects.toThrow(/no longer active/)
-    expect(catalog.nativeEditors.adapter('image')).toBeUndefined()
+    expect(catalog.paneRegistrations.adapter('image')).toBeUndefined()
   })
 
   it.each([false, true])(
     'rolls back earlier eager registrations on conflict (cleanup throws: %s)',
     throws => {
-      const native = registrations.createNativeEditorRegistrations()
+      const native = registrations.createPaneRegistrations()
       const cleanupFailure = new Error('Earlier feature cleanup failed')
-      const factory = vi
-        .spyOn(registrations, 'createNativeEditorRegistrations')
-        .mockReturnValueOnce(native)
+      const factory = vi.spyOn(registrations, 'createPaneRegistrations').mockReturnValueOnce(native)
       const released = vi.fn(() => {
         if (throws) throw cleanupFailure
       })
@@ -304,13 +302,13 @@ describe('scoped native feature activation', () => {
       try {
         new IdeFeatureCatalog([
           { id: 'texture', ...imageBody() },
-          { id: 'conflict', native: { renderers: { texture: () => null } } }
+          { id: 'conflict', panes: { renderers: { texture: () => null } } }
         ])
       } catch (cause) {
         expect(released).toHaveBeenCalledOnce()
         expect(native.renderer('texture')).toBeUndefined()
         const conflict = expect.objectContaining({
-          message: 'Native renderer already owned: texture'
+          message: 'The renderer is already registered: texture'
         })
         if (throws) expect((cause as AggregateError).errors).toEqual([conflict, cleanupFailure])
         else expect(cause).toEqual(conflict)
@@ -325,20 +323,20 @@ describe('scoped native feature activation', () => {
 
 it('releases every feature and native registration when an application cleanup fails', () => {
   const catalog = new IdeFeatureCatalog([
-    { id: 'first', native: { renderers: { first: nativeRenderer } } },
+    { id: 'first', panes: { renderers: { first: paneRenderer } } },
     { id: 'last', ...imageBody() }
   ])
-  catalog.nativeEditors.registerAdapter('test-disposal', nativeAdapter)
+  catalog.paneRegistrations.registerAdapter('test-disposal', paneAdapter)
   const released: string[] = []
-  catalog.nativeEditors.subscribe(() => {
-    if (catalog.nativeEditors.renderer('first')) {
+  catalog.paneRegistrations.subscribe(() => {
+    if (catalog.paneRegistrations.renderer('first')) {
       released.push('last')
       throw new Error('cleanup failure')
     }
-    released.push(catalog.nativeEditors.hasAdapter('test-disposal') ? 'first' : 'registry')
+    released.push(catalog.paneRegistrations.hasAdapter('test-disposal') ? 'first' : 'registry')
   })
   expect(() => catalog.dispose()).toThrow('cleanup failure')
   expect(released).toEqual(['last', 'first', 'registry'])
-  expect(catalog.nativeEditors.adapter('test-disposal')).toBeUndefined()
+  expect(catalog.paneRegistrations.adapter('test-disposal')).toBeUndefined()
   expect(() => catalog.dispose()).not.toThrow()
 })

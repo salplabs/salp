@@ -71,7 +71,7 @@ export function SpatialDetails(props: { runtime: SpatialRuntime }) {
           size="xs"
           variant="soft"
           icon="rotate-ccw"
-          disabled={!r.resource()?.dirty.value || r.studio.busy[0]()}
+          disabled={!r.resource()?.dirty.value || r.studio.busy()}
           onClick={() => void r.revert()}
         >
           Revert staged edits

@@ -1,13 +1,5 @@
-import {
-  createMemo,
-  createSignal,
-  merge,
-  onCleanup,
-  onSettled,
-  runWithOwner,
-  untrack,
-  useContext
-} from 'solid-js'
+import { createMemo, merge, onCleanup, onSettled, untrack, useContext } from 'solid-js'
+import { shallowEqual } from '~/utils/shallowEqual'
 import { ViewShown } from '@salplabs/ui'
 import { createEditorPanelLayout } from '../../../app/workbench/panels/createEditorPanelLayout'
 import { useFooterHintBinding } from '../../../app/workbench/panels/useFooterHintBinding'
@@ -26,68 +18,25 @@ export type ModelPreviewController = ReturnType<typeof useModelPreviewPanel>
 export function useModelRuntime(source: ModelPaneModel) {
   return untrack(() => createModelRuntime(source))
 }
+/** Creates one memo per property, so that changing the tool doesn't reload the model. */
+function eachProp<T extends object>(read: () => T): T {
+  const entries: PropertyDescriptorMap = {}
+  for (const key of Object.keys(read()) as (keyof T & string)[])
+    entries[key] = { get: createMemo(() => read()[key]), enumerable: true }
+  // `guard` explains why this has no prototype.
+  return Object.defineProperties(Object.create(null), entries) as T
+}
 function createModelRuntime(source: ModelPaneModel) {
-  const capture = () => ({
-    snapshot: source.getSnapshot(),
-    resource: source.commands.resource(),
-    viewState: source.commands.viewState(),
-    codeOptions: source.commands.codeOptions?.() ?? {}
+  const codeOptions = createMemo(() => source.commands.codeOptions?.() ?? {}, {
+    equals: shallowEqual
   })
-  const [publication, publish] = createSignal(capture())
-  const stop = source.subscribe(() => runWithOwner(null, () => publish(capture())))
-  onCleanup(stop)
-  const readPath = createMemo(() => publication().snapshot.props.path)
-  const readReadonly = createMemo(() => publication().snapshot.props.readonly === true)
-  const readSeedIdentifier = createMemo(() => publication().snapshot.props.seedIdentifier)
-  const readContext = createMemo(() => publication().snapshot.props.context)
-  const readFiles = createMemo(() => publication().snapshot.props.files)
-  const readPreviewResource = createMemo(() => publication().snapshot.props.previewResource)
-  const readAnimationPath = createMemo(() => publication().snapshot.props.animationPath)
-  const readInitialTool = createMemo(() => publication().snapshot.props.initialTool)
-  const readFocusPart = createMemo(() => publication().snapshot.props.focusPart)
-  const readAnimateLaunchId = createMemo(() => publication().snapshot.props.animateLaunchId)
-  const readFooterHints = createMemo(() => publication().snapshot.props.footerHints)
-  const props = {
-    get readonly() {
-      return readReadonly()
-    },
-    get path() {
-      return readPath()
-    },
-    get seedIdentifier() {
-      return readSeedIdentifier()
-    },
-    get context() {
-      return readContext()
-    },
-    get files() {
-      return readFiles()
-    },
-    get previewResource() {
-      return readPreviewResource()
-    },
-    get animationPath() {
-      return readAnimationPath()
-    },
-    get initialTool() {
-      return readInitialTool()
-    },
-    get animateLaunchId() {
-      return readAnimateLaunchId()
-    },
-    get focusPart() {
-      return readFocusPart()
-    },
-    get footerHints() {
-      return readFooterHints()
-    }
-  }
+  const props = eachProp(source.props)
   let disposed = false
   const current = () => !disposed && source.commands.isCurrent()
   const ports: ModelRuntime = {
     isShown: useContext(ViewShown),
-    resource: createMemo(() => publication().resource),
-    viewState: createMemo(() => publication().viewState),
+    resource: source.commands.resource,
+    viewState: source.commands.viewState,
     // The pane saves its last state while its tab is already in the background.
     updateViewState: source.commands.updateViewState,
     panels: (descriptors, options) =>
@@ -99,32 +48,21 @@ function createModelRuntime(source: ModelPaneModel) {
     biomeTint: useBiomeTintPreviewState,
     preview: usePreviewResourceBinding
   }
-  const kind = source.getSnapshot().kind
+  const callbacks = () => (disposed ? undefined : source.callbacks())
   const api =
-    kind === 'model-edit'
-      ? untrack(() =>
-          useModelEditPanel(
-            props,
-            (event, ...args) => {
-              if (!current()) return
-              Reflect.apply(source.commands.emit, source.commands, [event, ...args])
-            },
-            ports
-          )
-        )
-      : null
+    source.kind === 'model-edit' ? untrack(() => useModelEditPanel(props, callbacks, ports)) : null
   const previewProps = merge(props, {
     get geometryOverride() {
-      return api?.previewGeometryOverride[0]()
+      return api?.previewGeometryOverride()
     },
     get geometryFormat() {
-      return api?.document[0]()?.formatVersion ?? null
+      return api?.document()?.formatVersion ?? null
     },
     get textureOverride() {
-      return api?.texturePath[0]()
+      return api?.texturePath()
     },
     get attachableContext() {
-      return api?.attachableContext[0]()
+      return api?.attachableContext()
     },
     get editTool() {
       return props.readonly ? undefined : api?.viewportEditTool()
@@ -136,10 +74,10 @@ function createModelRuntime(source: ModelPaneModel) {
       return api?.editExtraSelections()
     },
     get editSnap() {
-      return api?.snap[0]()
+      return api?.snap()
     },
     get viewportSettings() {
-      return api?.viewport[0]()
+      return api?.viewport()
     },
     get hiddenBones() {
       return api?.hiddenBoneNames()
@@ -148,29 +86,29 @@ function createModelRuntime(source: ModelPaneModel) {
   const preview = untrack(() =>
     useModelPreviewPanel(
       previewProps,
-      (event, ...args) => {
-        if (!current()) return
-        if (event === 'selection-change')
-          source.commands.emit(
-            'selection-change',
-            args[0] as import('../../../app/features/model/types').ModelPreviewSelection | null
-          )
-        const callbacks = api && {
-          'viewport-select': api.onViewportSelect,
-          'viewport-hover': api.onViewportHover,
-          'camera-change': api.onCameraChange,
-          'viewport-transform': api.onViewportTransform,
-          'viewport-transform-live': api.onViewportTransformLive,
-          'texture-loaded': api.onPreviewTextureLoaded,
-          'model-ready': api.onPreviewModelReady
+      {
+        onSelectionChange: selection => callbacks()?.onSelectionChange?.(selection),
+        onViewportSelect(selection, options) {
+          if (current()) api?.onViewportSelect(selection, options)
+        },
+        onViewportHover(hit) {
+          if (current()) api?.onViewportHover(hit)
+        },
+        onCameraChange(state) {
+          if (current()) api?.onCameraChange(state)
+        },
+        onViewportTransform(transform) {
+          if (current() && !props.readonly) api?.onViewportTransform(transform)
+        },
+        onViewportTransformLive(transform) {
+          if (current() && !props.readonly) api?.onViewportTransformLive(transform)
+        },
+        onTextureLoaded(asset) {
+          if (current()) api?.onPreviewTextureLoaded(asset)
+        },
+        onModelReady() {
+          if (current()) api?.onPreviewModelReady()
         }
-        const callback = callbacks && Reflect.get(callbacks, event)
-        if (
-          props.readonly &&
-          (event === 'viewport-transform' || event === 'viewport-transform-live')
-        )
-          return
-        if (typeof callback === 'function') Reflect.apply(callback, api, args)
       },
       ports
     )
@@ -222,7 +160,7 @@ function createModelRuntime(source: ModelPaneModel) {
     persistTransientState: () => (disposed ? undefined : untrack(preview.persistSession))
   })
   onSettled(() => {
-    if (api) api.previewRef[1](preview.exposed)
+    if (api) api.setPreviewRef(preview.exposed)
     const disconnect = source.commands.connect(handle, api?.modelPanelLayout)
     return () => {
       disposed = true
@@ -232,5 +170,5 @@ function createModelRuntime(source: ModelPaneModel) {
   onCleanup(() => {
     disposed = true
   })
-  return { api, preview, props, current, codeOptions: () => publication().codeOptions }
+  return { api, preview, props, current, codeOptions }
 }

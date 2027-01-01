@@ -160,7 +160,7 @@ describe('Spatial feature ownership', () => {
     )
     await whenSettled()
     expect(workspace.activeTab()?.path).toBe('BP/test.mcstructure')
-    expect(workspace.getActive()?.path).toBe('BP/a.json')
+    expect(workspace.groupStore.getActiveDocument()?.path).toBe('BP/a.json')
     workspace.openInBackground({ path: 'BP/hidden.json', content: '{}' })
     await whenSettled()
     expect(workspace.activeTab()?.id).toBe(visual.tab.id)

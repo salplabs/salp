@@ -41,7 +41,7 @@ let knownPlatform = ''
 let isKnownMac = false
 
 /** Native controls own their keyboard behavior instead of app shortcuts. */
-export function isNativeInputTag(tagName: string): boolean {
+export function isInputTag(tagName: string): boolean {
   const normalized = tagName.toUpperCase()
   return normalized === 'INPUT' || normalized === 'TEXTAREA' || normalized === 'SELECT'
 }
@@ -56,7 +56,7 @@ export function isContentEditableTarget(target: EventTarget | null): boolean {
   return (
     typeof HTMLElement !== 'undefined' &&
     target instanceof HTMLElement &&
-    (target.isContentEditable || !!target.closest('.salp-code-input'))
+    (target.isContentEditable || !!target.closest('.pegea-input'))
   )
 }
 
@@ -69,11 +69,11 @@ export function isUiInputTarget(target: EventTarget | null): boolean {
   if (typeof Element === 'undefined' || !(target instanceof Element)) return false
   if (isContentEditableTarget(target)) return false
   // The code editor edits text by itself, so shortcuts of editors apply to it.
-  if (target.closest('.salp-code')) return false
+  if (target.closest('.pegea')) return false
 
   let element: Element | null = target
   while (element) {
-    if (isNativeInputTag(element.tagName) || isUiInputRole(element.getAttribute('role'))) {
+    if (isInputTag(element.tagName) || isUiInputRole(element.getAttribute('role'))) {
       return true
     }
     element = element.parentElement
@@ -165,9 +165,9 @@ export function normalizedKeyboardEvent(
   })
 }
 
-type NativeEditCommand = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
+type BrowserEditCommand = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
 
-export type NativeEditTarget = {
+export type BrowserEditTarget = {
   element: HTMLElement
   canCopy: boolean
   canCut: boolean
@@ -175,13 +175,13 @@ export type NativeEditTarget = {
 }
 
 /** Form text and generic rich text use the browser/native responder, not a studio. */
-export function nativeEditTarget(
+export function browserEditTarget(
   target: EventTarget | null = typeof document === 'undefined' ? null : document.activeElement
-): NativeEditTarget | null {
+): BrowserEditTarget | null {
   if (
     typeof HTMLElement === 'undefined' ||
     !(target instanceof HTMLElement) ||
-    target.closest('.salp-code')
+    target.closest('.pegea')
   )
     return null
   const control = target.closest('input, textarea') as HTMLInputElement | HTMLTextAreaElement | null
@@ -212,9 +212,9 @@ function selectionElement(node: Node | null): Element | null {
  * Selected form/UI text owns Copy, including that in the popups of the code editor.
  * The code editor copies its own text by itself.
  */
-export function nativeCopyTarget(): Document | null {
+export function browserCopyTarget(): Document | null {
   if (typeof document === 'undefined') return null
-  const input = nativeEditTarget()
+  const input = browserEditTarget()
   if (input) return input.canCopy ? input.element.ownerDocument : null
   const selection = document.getSelection()
   // `isCollapsed` and `toString()` wait for the layout, which every key and focus change would pay.
@@ -231,25 +231,25 @@ export function nativeCopyTarget(): Document | null {
 
 function isUiText(node: Node | null) {
   const element = selectionElement(node)
-  return !!element?.isConnected && !element.closest('.salp-code-content')
+  return !!element?.isConnected && !element.closest('.pegea-content')
 }
 
 /**
  * The focused code editor pastes through the native paste event.
  * Reading the clipboard from script makes WebKit show a Paste prompt instead.
  */
-export function nativePasteTarget(): boolean {
+export function browserPasteTarget(): boolean {
   if (typeof document === 'undefined' || typeof HTMLElement === 'undefined') return false
-  const input = nativeEditTarget()
+  const input = browserEditTarget()
   if (input) return input.canPaste
   const active = document.activeElement
-  return active instanceof HTMLElement && !!active.closest('.salp-code-content')
+  return active instanceof HTMLElement && !!active.closest('.pegea-content')
 }
 
 /** Native-menu callbacks do not produce a DOM keydown; route their text action explicitly. */
-export function runNativeEditCommand(command: NativeEditCommand): boolean {
+export function runBrowserEditCommand(command: BrowserEditCommand): boolean {
   if (command === 'copy') {
-    const document = nativeCopyTarget()
+    const document = browserCopyTarget()
     if (document) {
       try {
         document.execCommand('copy')
@@ -259,7 +259,7 @@ export function runNativeEditCommand(command: NativeEditCommand): boolean {
       return true
     }
   }
-  const target = nativeEditTarget()
+  const target = browserEditTarget()
   if (!target) return false
   if (command === 'selectAll' && selectAllUiInput(target.element)) return true
   try {

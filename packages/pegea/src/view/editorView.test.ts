@@ -42,7 +42,7 @@ describe('another document in the same view', () => {
     expect(view.model).toBe(next)
     expect(rows()).toEqual(['first', 'second'])
     expect(view.rows.all.every(({ element }) => elements.includes(element))).toBe(true)
-    expect(view.canvas.querySelectorAll('.salp-code-box:not(:empty)')).toHaveLength(0)
+    expect(view.canvas.querySelectorAll('.pegea-box:not(:empty)')).toHaveLength(0)
     expect(view.scrollPosition).toEqual({ line: 0, offset: 0 })
     expect(view.hasFocus).toBe(true)
 
@@ -172,11 +172,11 @@ it('wraps at the width of narrow fields, and keeps the rows while it is hidden',
 it('keeps the number of the active line apart when numbers come back', () => {
   const { view } = create('a\nb')
   view.setOptions({ lineNumbers: false })
-  expect(view.dom.querySelector('.salp-code-line-numbers > *')).toBeNull()
+  expect(view.dom.querySelector('.pegea-line-numbers > *')).toBeNull()
   view.setOptions({ lineNumbers: true })
   view.flush()
   expect(lineNumbers(view)).toEqual(['1', '2'])
-  expect(view.dom.querySelector('.salp-code-line-number-active')?.textContent).toBe('1')
+  expect(view.dom.querySelector('.pegea-line-number-active')?.textContent).toBe('1')
   view.dispose()
 })
 
@@ -258,8 +258,8 @@ it('folds what is between two brackets and opens it for an edit', () => {
 it('draws marks, colors and labels that move with the text', () => {
   const { model, view, rows } = create('{ "key": 12 }')
   const boxes = (color: string) =>
-    [...view.canvas.querySelectorAll<HTMLElement>('.salp-code-box')]
-      .filter(box => box.style.getPropertyValue('--salp-code-paint').includes(color))
+    [...view.canvas.querySelectorAll<HTMLElement>('.pegea-box')]
+      .filter(box => box.style.getPropertyValue('--pegea-paint').includes(color))
       .map(({ style }) => [
         parseFloat(style.left) / view.charWidth,
         parseFloat(style.width) / view.charWidth
@@ -296,8 +296,8 @@ it('draws marks again after they changed, in every editor', () => {
   const marks = new MarkSet()
   const style = markValue(defineMark({ paint: defineColor('error'), place: 'text' }), 0)
   const count = ({ canvas }: EditorView) =>
-    [...canvas.querySelectorAll<HTMLElement>('.salp-code-box')].filter(box =>
-      box.style.getPropertyValue('--salp-code-paint').includes('error')
+    [...canvas.querySelectorAll<HTMLElement>('.pegea-box')].filter(box =>
+      box.style.getPropertyValue('--pegea-paint').includes('error')
     ).length
   const hide = view.showMarks(marks)
   other.showMarks(marks)
@@ -356,7 +356,7 @@ it('runs commands for keys, but not in a read-only editor', () => {
 
 it('points out characters that cannot be seen', () => {
   const { view } = create('{\u200b}')
-  expect(view.canvas.querySelectorAll('.salp-code-outline')).toHaveLength(1)
+  expect(view.canvas.querySelectorAll('.pegea-outline')).toHaveLength(1)
   view.dispose()
 })
 
@@ -366,7 +366,7 @@ it('shows white space, and the guide of the block around the caret', () => {
   })
   model.select(singleSelection(20))
   view.flush()
-  const boxes = [...view.dom.querySelectorAll<HTMLElement>('.salp-code-box')]
+  const boxes = [...view.dom.querySelectorAll<HTMLElement>('.pegea-box')]
   expect(boxes.some(box => box.textContent === '····')).toBe(true)
   const active = boxes.find(box => box.style.cssText.includes('guide-active'))!
   expect(active.style.top).toBe('40px')
@@ -380,7 +380,7 @@ it.each([true, false])('reads far brackets bit by bit, with colors: %s', async b
   const { model, view } = create(`{\n${row.repeat(200_000)}  "z": 1\n}`, { bracketColors })
   const sticky = new StickyLines(view)
   const shows = (part: string) =>
-    [...view.dom.querySelectorAll<HTMLElement>('.salp-code-box')].some(box =>
+    [...view.dom.querySelectorAll<HTMLElement>('.pegea-box')].some(box =>
       box.style.cssText.includes(part)
     )
   view.focus()
@@ -466,7 +466,7 @@ it('numbers the lines that come back after an undo', () => {
 it('takes line numbers along while it scrolls', () => {
   const { view } = create(Array.from({ length: 500 }, () => 'a').join('\n'))
   const texts = () =>
-    view.canvas.querySelectorAll('.salp-code-line-numbers > :not(.salp-code-line-number-active)')
+    view.canvas.querySelectorAll('.pegea-line-numbers > :not(.pegea-line-number-active)')
   const checkAll = () => {
     const shown = view.rows.all.map(row => String(row.line + 1))
     expect(lineNumbers(view)).toEqual(shown)
@@ -592,8 +592,7 @@ it('makes no more room for a line with tabs than it takes up', () => {
 })
 
 const rowOf = (view: EditorView, line: number) =>
-  view.domNode(view.model.text.lineStart(line))?.parentElement?.closest('.salp-code-row')
-    ?.textContent
+  view.domNode(view.model.text.lineStart(line))?.parentElement?.closest('.pegea-row')?.textContent
 
 it('adds rows in batches while it scrolls, and always has those on the screen', () => {
   const { view } = create(Array.from({ length: 2000 }, (_, line) => `line ${line}`).join('\n'))

@@ -1,9 +1,10 @@
-import { createMemo, type Accessor, type Signal } from '@solidjs/signals'
+import { createMemo, type Accessor, type Setter } from '@solidjs/signals'
 import { type EditableBone, bonesUnderLocks, toggleLockState } from '@salplabs/editor-model'
 
 type Context = {
   bones: Accessor<EditableBone[]>
-  lockedElements: Signal<Record<string, boolean>>
+  lockedElements: Accessor<Record<string, boolean>>
+  setLockedElements: Setter<Record<string, boolean>>
   mutateMetadata: (action: () => void, label: string) => void
   persistModelViewState: () => void
   emitState: () => void
@@ -17,7 +18,7 @@ export function createModelLocks(bindings: Context) {
 
   /** Usually empty, and every row and lane asks it. */
   const lockedByAncestor = createMemo(() =>
-    bonesUnderLocks(bindings.bones(), bindings.lockedElements[0]())
+    bonesUnderLocks(bindings.bones(), bindings.lockedElements())
   )
 
   function isElementLocked(
@@ -25,7 +26,7 @@ export function createModelLocks(bindings: Context) {
     cube: number | null = null,
     locator: string | null = null
   ) {
-    const lockedElementsValue1 = bindings.lockedElements[0]()
+    const lockedElementsValue1 = bindings.lockedElements()
     return (
       lockedByAncestor().has(bone) ||
       lockedElementsValue1[elementLockKey(bone)] === true ||
@@ -44,7 +45,7 @@ export function createModelLocks(bindings: Context) {
     if (lockedByAncestor().has(bone)) return
     bindings.mutateMetadata(() => {
       const key = elementLockKey(bone, cube, locator)
-      bindings.lockedElements[1](current => toggleLockState(current, key))
+      bindings.setLockedElements(current => toggleLockState(current, key))
     }, 'Toggle lock')
     bindings.persistModelViewState()
     bindings.emitState()

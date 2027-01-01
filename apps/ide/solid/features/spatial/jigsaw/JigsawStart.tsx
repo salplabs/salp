@@ -80,7 +80,7 @@ function StructureStart(props: StartProps) {
   const [location, setLocation] = createSignal('surface')
   const [template, setTemplate] = createSignal<string | null>(null)
   const [rarity, setRarity] = createSignal('uncommon')
-  const disabled = () => props.readonly || e.busy[0]()
+  const disabled = () => props.readonly || e.busy()
   const create = async () => {
     const made = await e.setUpStructure({
       location: LOCATION_PRESETS.find(preset => preset.id === location())!,
@@ -144,7 +144,7 @@ function StructureStart(props: StartProps) {
           tone="primary"
           size="sm"
           class="w-full"
-          loading={e.busy[0]()}
+          loading={e.busy()}
           disabled={disabled()}
           onClick={() => void create()}
         >
@@ -160,7 +160,7 @@ function SetStart(props: StartProps) {
   const structures = () => e.model()?.graph.structures ?? []
   const [chosen, setChosen] = createSignal<readonly string[]>([])
   const [rarity, setRarity] = createSignal('uncommon')
-  const disabled = () => props.readonly || e.busy[0]()
+  const disabled = () => props.readonly || e.busy()
   const create = async () => {
     const made = await e.setUpSet({
       structures: chosen(),
@@ -210,7 +210,7 @@ function SetStart(props: StartProps) {
           tone="primary"
           size="sm"
           class="w-full"
-          loading={e.busy[0]()}
+          loading={e.busy()}
           disabled={disabled() || (!!structures().length && !chosen().length)}
           onClick={() => void create()}
         >

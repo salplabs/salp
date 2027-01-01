@@ -105,7 +105,7 @@ it('shows a file again with its colors in the first frame', async () => {
   }
   /** What has the color of keywords on the screen. */
   const colored = () =>
-    Array.from(view.content.querySelectorAll('.salp-code-keyword'), part => part.textContent)
+    Array.from(view.content.querySelectorAll('.pegea-keyword'), part => part.textContent)
   await framesOf(COLORS, { data: [0, 4, 3, 0, 0] })
   expect(colored()).toEqual(['two'])
   // The project keeps a file open while it has a tab.

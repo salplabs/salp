@@ -198,7 +198,7 @@ pub(crate) fn transformer_hover_in(
 }
 
 pub(crate) fn completions(
-    source: &str,
+    source: &salp_revision::Revision,
     offset: usize,
     analysis: &crate::Analysis,
     line_index: &LineIndex,
@@ -208,13 +208,17 @@ pub(crate) fn completions(
         Option<&salp_bedrock_catalog::BedrockValidationContext>,
     )>,
 ) -> Option<Vec<CompletionItem>> {
+    let comment = TransformerComment::discover_revision(source)?;
+    if !(comment.body.start..=comment.body.end).contains(&offset) {
+        return None;
+    }
     completions_in(
         source,
         offset,
         analysis,
         line_index,
         include_documentation,
-        TransformerComment::discover(source)?,
+        comment,
         schema_context,
     )
 }
@@ -963,7 +967,7 @@ fn transformer_name_filters_by_prefix_and_replaces_the_suffix() {
     let source = "/* @omzzz */{}";
     let analysis = crate::Analysis::try_new().unwrap();
     let items = completions(
-        source,
+        &salp_revision::Revision::from(source),
         source.find("zzz").unwrap(),
         &analysis,
         &LineIndex::new(source),

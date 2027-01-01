@@ -221,10 +221,10 @@ fn generic_lookup_and_unbounded_faces_are_stable() {
 }
 
 /// `(rendered geometry, storage)` digests.
-const CHECKERBOARD: (u64, u64) = (5_049_033_981_668_457_922, 12_204_339_415_283_035_235);
-const SOLID: (u64, u64) = (4_176_247_351_065_571_918, 7_273_642_598_845_098_562);
-const MIXED: (u64, u64) = (18_220_008_394_624_385_995, 986_687_891_861_240_632);
-const GENERIC: (u64, u64) = (13_422_398_573_868_291_136, 10_772_766_916_699_929_163);
+const CHECKERBOARD: (u64, u64) = (5_049_033_981_668_457_922, 17_767_540_172_010_954_683);
+const SOLID: (u64, u64) = (4_176_247_351_065_571_918, 10_768_199_496_992_376_702);
+const MIXED: (u64, u64) = (18_220_008_394_624_385_995, 1_690_751_997_848_401_380);
+const GENERIC: (u64, u64) = (13_422_398_573_868_291_136, 8_975_861_419_557_367_511);
 
 /// Per-vertex attributes as the renderer sees them, independent of how the
 /// mesh stores them.

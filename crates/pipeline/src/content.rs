@@ -22,7 +22,8 @@ pub enum ContentKind {
 pub enum ModuleContent {
     /// Lang text as shared segments: the source and any imports, by reference.
     Lang(Arc<LangText>),
-    JavaScript(Arc<[u8]>),
+    /// The bytes of a generated script or the source of an authored one.
+    JavaScript(SharedSource),
     /// Bytes no loader looks into, shared with the source they were read as.
     Bytes(SharedSource),
     /// Loaded JSON as its text, whose syntax the loader accepted. A reader
@@ -162,8 +163,7 @@ impl ModuleContent {
                 Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
                 Cow::Owned(text) => Cow::Owned(text.into_bytes()),
             },
-            Self::JavaScript(value) => Cow::Borrowed(value.as_ref()),
-            Self::Bytes(bytes) => Cow::Borrowed(bytes.bytes()),
+            Self::JavaScript(bytes) | Self::Bytes(bytes) => Cow::Borrowed(bytes.bytes()),
             Self::Source { text, .. } => Cow::Borrowed(text.as_bytes()),
             Self::Document { document, .. } => Cow::Borrowed(document.source().as_bytes()),
             Self::Edited(value) => Cow::Owned(
@@ -181,8 +181,9 @@ impl ModuleContent {
         }
         match (self, other) {
             (Self::Edited(a), Self::Edited(b)) => Arc::ptr_eq(a, b),
-            (Self::Bytes(a), Self::Bytes(b)) => a.same(b),
-            (Self::JavaScript(a), Self::JavaScript(b)) => Arc::ptr_eq(a, b),
+            (Self::Bytes(a), Self::Bytes(b)) | (Self::JavaScript(a), Self::JavaScript(b)) => {
+                a.same(b)
+            }
             (Self::Lang(a), Self::Lang(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
@@ -229,7 +230,18 @@ impl ModuleContent {
     }
 
     pub fn javascript(value: impl Into<String>) -> Self {
-        Self::JavaScript(Arc::from(value.into().into_bytes()))
+        Self::JavaScript(SharedSource::Binary(value.into().into_bytes().into()))
+    }
+
+    /// JavaScript that shares the memory of `source`, unless invalid UTF-8 has
+    /// to be replaced.
+    pub fn shared_javascript(source: SharedSource) -> Self {
+        if let SharedSource::Binary(bytes) = &source {
+            if let Cow::Owned(text) = String::from_utf8_lossy(bytes) {
+                return Self::javascript(text);
+            }
+        }
+        Self::JavaScript(source)
     }
 
     pub fn bytes(value: impl Into<Vec<u8>>) -> Self {

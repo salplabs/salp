@@ -48,15 +48,15 @@ export function createParticleCurveGraph(options: {
   readOnly(): boolean
 }) {
   const { document, transport, traces } = options
-  const open = createSignal(false)
-  const chosen = createSignal<string | null>(null)
-  const selectedTime = createSignal<number | null>(null)
+  const [open, writeOpen] = createSignal(false)
+  const [chosen, setChosen] = createSignal<string | null>(null)
+  const [selectedTime, setSelectedTime] = createSignal<number | null>(null)
   /** The key whose handles turn apart although their slopes are still equal. */
-  const parted = createSignal<number | null>(null)
+  const [parted, setParted] = createSignal<number | null>(null)
 
   const targets = createMemo(() => particleCurveTargets(document.normalized()))
   const target = createMemo(
-    () => targets().find(entry => entry.id === chosen[0]()) ?? targets()[0] ?? null
+    () => targets().find(entry => entry.id === chosen()) ?? targets()[0] ?? null
   )
   const curve = createMemo(() => {
     const current = target()
@@ -68,16 +68,16 @@ export function createParticleCurveGraph(options: {
   })
   const indexAt = (time: number) => curve()?.keys.findIndex(key => key.time === time) ?? -1
   const selected = createMemo(() => {
-    const index = selectedCurveKeyIndex(curve()?.keys ?? [], selectedTime[0]())
+    const index = selectedCurveKeyIndex(curve()?.keys ?? [], selectedTime())
     return index < 0 ? null : { index, key: curve()!.keys[index]! }
   })
-  const linked = (key: ParticleGraphKey) => particleGraphKeyLinked(key) && parted[0]() !== key.time
+  const linked = (key: ParticleGraphKey) => particleGraphKeyLinked(key) && parted() !== key.time
   const locked = () => options.readOnly() || !curve()
 
   function select(id: string) {
-    chosen[1](id)
-    selectedTime[1](null)
-    parted[1](null)
+    setChosen(id)
+    setSelectedTime(null)
+    setParted(null)
   }
   /** Show the value a lane or a curve stands for, when it has a shape to edit. */
   function reveal(match: { lane?: string; curve?: string }) {
@@ -89,13 +89,13 @@ export function createParticleCurveGraph(options: {
   }
 
   /** Write a shape; the selection follows the key to where it went. */
-  async function commit(next: ParticleGraphCurve, time: number | null = selectedTime[0]()) {
+  async function commit(next: ParticleGraphCurve, time: number | null = selectedTime()) {
     const current = target()
     if (!current || locked() || next === curve()) return false
     const written = await document.edit(
       particleTargetCurveEdit(document.normalized(), current, next)
     )
-    if (written) selectedTime[1](time)
+    if (written) setSelectedTime(time)
     return written
   }
 
@@ -106,7 +106,7 @@ export function createParticleCurveGraph(options: {
       time: change.to === change.from ? undefined : change.to,
       value: change.value
     })
-    if (parted[0]() === change.from) parted[1](next.keys[index]!.time)
+    if (parted() === change.from) setParted(next.keys[index]!.time)
     void commit(next, next.keys[index]!.time)
   }
   function removeKey(time: number) {
@@ -165,8 +165,8 @@ export function createParticleCurveGraph(options: {
       return life && target()?.overLife ? transport.age() / life.lifetime : null
     },
     selectKey(time) {
-      if (parted[0]() !== time) parted[1](null)
-      selectedTime[1](time)
+      if (parted() !== time) setParted(null)
+      setSelectedTime(time)
     },
     commitKey,
     commitHandle(time, _axis, side, offset) {
@@ -214,6 +214,7 @@ export function createParticleCurveGraph(options: {
 
   return {
     open,
+    writeOpen,
     targets,
     target,
     curve,
@@ -231,7 +232,7 @@ export function createParticleCurveGraph(options: {
     setLinked(value: boolean) {
       const pick = selected()
       if (!pick) return
-      parted[1](value ? null : pick.key.time)
+      setParted(value ? null : pick.key.time)
       if (value && !particleGraphKeyLinked(pick.key))
         void commit(linkParticleGraphKey(curve()!, pick.index))
     },

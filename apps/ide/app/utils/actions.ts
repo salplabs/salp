@@ -32,14 +32,13 @@ export type ActionContext<Target = unknown> = {
   /** True when the keyboard/native invocation originated in the focused editor group. */
   editorFocused?: boolean
   /** A form or generic rich-text input owns standard native Edit commands. */
-  nativeInputFocused?: boolean
+  inputFocused?: boolean
   /** Selected form/UI text owns Copy independently of editor focus. */
-  nativeCopyAvailable?: boolean
+  browserCopyAvailable?: boolean
   /** The focused text editor pastes through the native paste event. */
-  nativePasteAvailable?: boolean
+  browserPasteAvailable?: boolean
   /** Optional target supplied by contextual surfaces such as tabs or explorer rows. */
   target?: Target
-  editorGroupId?: string
 }
 
 /** Context is supplied by the owning editor group, never the last focused pane. */
@@ -325,9 +324,9 @@ function normalizeStroke(value: unknown): KeybindStroke | undefined {
   return bind
 }
 
-const keybindRevision = createSignal(0, { ownedWrite: true })
+const [keybindRevision, setKeybindRevision] = createSignal(0, { ownedWrite: true })
 if (typeof window !== 'undefined') {
-  window.addEventListener(KEYBIND_CHANGE_EVENT, () => keybindRevision[1](count => count + 1))
+  window.addEventListener(KEYBIND_CHANGE_EVENT, () => setKeybindRevision(count => count + 1))
   // Another window changed a shortcut, or cleared the storage.
   window.addEventListener('storage', ({ key }) => {
     if (key !== null && !key.startsWith(KEYBIND_STORAGE_PREFIX)) return
@@ -338,7 +337,7 @@ if (typeof window !== 'undefined') {
 
 /** Makes the reactive scope that calls it follow the user's shortcuts. */
 export function trackKeybinds() {
-  void keybindRevision[0]()
+  void keybindRevision()
 }
 
 export function onKeybindChange(listener: () => void) {
@@ -656,11 +655,11 @@ function indexStrokes(commands: readonly IdeAction[]) {
 
 export function createActionRegistry() {
   const sources = new Map<string, IdeActionSource>()
-  const revision = createSignal(0)
-  const publishRevision = () => runWithOwner(null, () => revision[1](previous => previous + 1))
+  const [revision, setRevision] = createSignal(0)
+  const publishRevision = () => runWithOwner(null, () => setRevision(previous => previous + 1))
 
   const index = createMemo((): CommandIndex => {
-    void revision[0]()
+    void revision()
     trackKeybinds()
     const byId = new Map<string, IdeAction>()
     const commands: IdeAction[] = []

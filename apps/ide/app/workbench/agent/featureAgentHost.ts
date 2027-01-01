@@ -10,7 +10,7 @@ import type {
   FeaturePlanner,
   FeaturePlanResult
 } from '~/shared/featurePlanning'
-import { unsavedDocumentPaths } from '~/utils/authoredPlanCapture'
+import { unsavedDocumentPaths } from '~/utils/projectFiles'
 import { unsavedMessage } from './featureTools'
 import type { ProjectOperation } from '~/utils/projectOperation'
 

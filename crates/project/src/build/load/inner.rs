@@ -110,7 +110,8 @@ impl OneShotRead {
             .zip(self.reads)
             .zip(self.states)
             .map(|((path, input), state)| (PathKey::from(path), input.into_content(), state));
-        let (capture, snapshot) = SourceCapture::from_disk_batch(revision, entries);
+        let capture = SourceCapture::from_disk_batch(revision, entries);
+        let snapshot = capture.snapshot();
         (
             capture,
             CapturedSources {
@@ -208,13 +209,17 @@ pub(crate) async fn capture_sources(
                 })
         })
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        sources.read_started_ns = Some(super::super::stamp::now_ns());
+    }
     let (snapshot, files, read_started) = capture_build_snapshot(
         source_fs.clone(),
         config,
         sources,
         &exclusions,
         scope,
-        unread,
+        &unread,
     )
     .await?;
     Ok(CapturedSources {
@@ -323,9 +328,8 @@ pub(super) async fn prepare_captured(
         warmed: true,
         output_session_id,
         pending_output: None,
-        capture: std::mem::take(capture),
+        record: crate::queries::BuildRecord::new(std::mem::take(capture)),
         exclusions,
-        rolled_back_sources: false,
     };
     let result = async {
         let mut dirty: BTreeSet<_> = host.graph.live_ids().collect();
@@ -370,14 +374,7 @@ pub(super) async fn prepare_captured(
                 .collect(),
         };
         let mut pending = host
-            .prepare_output_batch(
-                inputs,
-                prunable,
-                early,
-                stats.input_revision,
-                pipeline,
-                &mut stats,
-            )
+            .prepare_output_batch(inputs, prunable, early, false, pipeline, &mut stats)
             .await?;
         // Only an unscoped build evaluated every module.
         pending.complete = scope.is_none();
@@ -390,10 +387,13 @@ pub(super) async fn prepare_captured(
         }
         pending.stats = stats.clone();
         host.pending_output = Some(pending);
+        host.record.issue_permit(&host.output_session_id);
         Ok(stats)
     }
     .await;
-    *capture = std::mem::take(&mut host.capture);
+    if result.is_err() {
+        *capture = std::mem::take(host.record.change_inputs());
+    }
     result.map(|stats| (stats, host))
 }
 

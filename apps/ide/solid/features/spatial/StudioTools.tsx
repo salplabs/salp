@@ -323,9 +323,7 @@ export function StudioPlacementBar(props: { runtime: SpatialRuntime }) {
   const s = props.runtime.studio
   return (
     <ViewportBar ariaLabel="Placement" role="group" class="gap-1.5 px-1.5">
-      <ViewportBarLabel icon="clipboard-paste">
-        {s.placement[0]()?.label ?? 'Place'}
-      </ViewportBarLabel>
+      <ViewportBarLabel icon="clipboard-paste">{s.placement()?.label ?? 'Place'}</ViewportBarLabel>
       <ViewportBarDivider />
       <ToolbarButton
         label="Rotate 90°"

@@ -15,7 +15,7 @@ it('suspends departure immediately and blocks presentation reconciliation until 
   >()
   const refresh = owner.run(() =>
     useWorkbenchEditorActivation({
-      documents: () => documents,
+      documents,
       synchronize,
       suspend,
       subscribeProjectChange(listener) {

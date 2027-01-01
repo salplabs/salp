@@ -1,13 +1,12 @@
-//! Source identity shared by the build, index and language engines.
+//! The source files of the index and language engines, and build outputs that
+//! the editor can use.
 //!
-//! [`SourceFile`] is the one handle per resource identity in a [`Database`].
-//! [`SourceInputs`] owns those identities for one host: the saved (disk) and
-//! overlay lanes of every path, resolved into the input's effective text
-//! through one update path; [`GeneratedInputs`] owns those of generated
-//! text. [`json_parse`] is the one parse of an open JSON file, which the
-//! editor and the index share. Builds share the texts, not the parses. The
-//! crate has no Bedrock, build, filesystem, or transport dependency, so any
-//! engine database can compose it.
+//! A [`SourceFile`] identifies one file in a [`Database`]. [`SourceInputs`]
+//! contains the files of one host. It stores the saved text and the overlay of
+//! every path and updates the effective text of the file from them.
+//! [`json_parse`] parses an open JSON file once for both the editor and the
+//! index. Builds read revisions directly from a workspace snapshot and store
+//! generated text separately.
 
 mod artifacts;
 mod database;
@@ -53,7 +52,7 @@ impl SourceUpdate {
     }
 }
 
-/// Which lanes of a path have text.
+/// Which texts a path has: the saved one, the overlay of an editor, or both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Held {
     Neither,
@@ -69,7 +68,7 @@ struct Entry {
     file: SourceFile,
     held: Held,
     /// The effective text, published into `file`: the overlay, else the disk
-    /// text. Empty when neither lane has any.
+    /// text. Empty if there is neither.
     text: Revision,
 }
 
@@ -97,7 +96,7 @@ impl Entry {
         matches!(self.held, Held::Overlay | Held::Both).then_some(&self.text)
     }
 
-    /// Hold these lanes and return the effective text.
+    /// Store both texts and return the effective one.
     fn set(
         &mut self,
         covered: &mut Covered,
@@ -119,21 +118,20 @@ impl Entry {
 
 /// The inputs of one file in a complete snapshot.
 #[derive(Default)]
-pub struct SourceLanes {
+pub struct FileSources {
     pub disk: Option<Revision>,
     pub overlay: Option<Revision>,
     pub bytes: Option<Arc<[u8]>>,
 }
 
-/// One [`SourceFile`] per path, with its disk and overlay lanes.
+/// One [`SourceFile`] per path, with its disk and overlay text.
 ///
-/// A path is a member while either lane has text; its input then holds the
-/// overlay, else the disk text. A path whose lanes both clear keeps its input
-/// (and last text) as a retained identity, so re-adding it, or a reader that
-/// still holds the handle, reuses the same input. Text is shared by `Arc`;
-/// a lane update equal to the current text keeps the existing allocation, so
-/// unchanged sources keep one backing per heap. Setters run only for an
-/// actual change, so equal updates never start a generation.
+/// A path is a member while it has either text; its input then holds the
+/// overlay, else the disk text. A path that loses both keeps its input (and
+/// last text), so re-adding it, or a reader that still holds the handle, reuses
+/// the same input. Text is shared by `Arc`; an update equal to the current text
+/// keeps the existing allocation, so unchanged sources are stored once. Setters
+/// run only for an actual change, so equal updates never start a generation.
 #[derive(Debug, Default)]
 pub struct SourceInputs {
     entries: BTreeMap<SourcePath, Entry>,
@@ -246,32 +244,6 @@ impl SourceInputs {
         }
     }
 
-    /// Set both lanes of `path` at once.
-    pub fn set_lanes(
-        &mut self,
-        db: &mut Database,
-        path: &str,
-        disk: Option<Revision>,
-        overlay: Option<Revision>,
-    ) -> SourceUpdate {
-        if disk.is_none() && overlay.is_none() {
-            return self.remove(db, path);
-        }
-        self.update(db, path, |lane_disk, lane_overlay| {
-            *lane_disk = disk;
-            *lane_overlay = overlay;
-        })
-    }
-
-    /// Every path with text in either lane, as `(path, disk, overlay)`, in
-    /// path order.
-    pub fn lanes(&self) -> impl Iterator<Item = (&str, Option<&Revision>, Option<&Revision>)> + '_ {
-        self.entries
-            .iter()
-            .filter(|(_, entry)| entry.member())
-            .map(|(path, entry)| (path.as_str(), entry.disk(&self.covered), entry.overlay()))
-    }
-
     /// Set or clear the editor overlay of `path`.
     pub fn set_overlay(
         &mut self,
@@ -318,7 +290,7 @@ impl SourceInputs {
         update
     }
 
-    /// Drop both lanes of `path`; its input stays retained for reuse.
+    /// Drop both texts of `path`. Its input is kept for reuse.
     pub fn remove(&mut self, db: &mut Database, path: &str) -> SourceUpdate {
         if !self.entries.contains_key(path) {
             return SourceUpdate::default();
@@ -362,7 +334,7 @@ impl SourceInputs {
                 Some((text, false)) => (Some(text), None),
                 None => (None, None),
             };
-            SourceLanes {
+            FileSources {
                 disk,
                 overlay,
                 bytes: None,
@@ -380,12 +352,13 @@ impl SourceInputs {
         update
     }
 
-    /// Install unique, path-ordered snapshot rows. Absent paths lose both
-    /// lanes but retain their identity. Binary data follows the same merge.
-    pub fn sync_lanes(
+    /// Replace all files with `rows`, which are unique and in path order. Other
+    /// paths lose both texts but keep their input. Binary data is handled the
+    /// same way.
+    pub fn sync_files(
         &mut self,
         db: &mut Database,
-        rows: impl IntoIterator<Item = (String, SourceLanes)>,
+        rows: impl IntoIterator<Item = (String, FileSources)>,
     ) -> SourceUpdate {
         self.merge(db, rows, true, |_, row| row.unwrap_or_default())
     }
@@ -395,7 +368,7 @@ impl SourceInputs {
         db: &mut Database,
         rows: impl IntoIterator<Item = (String, R)>,
         sync_bytes: bool,
-        resolve: impl Fn(Option<&Revision>, Option<R>) -> SourceLanes,
+        resolve: impl Fn(Option<&Revision>, Option<R>) -> FileSources,
     ) -> SourceUpdate {
         let mut update = SourceUpdate::default();
         let mut rows = rows.into_iter().peekable();
@@ -405,25 +378,25 @@ impl SourceInputs {
                 added.push(row);
             }
             let row = rows.next_if(|row| row.0 == path.as_str());
-            let lanes = resolve(entry.disk(&self.covered), row.map(|(_, row)| row));
+            let sources = resolve(entry.disk(&self.covered), row.map(|(_, row)| row));
             update.merge(apply(
                 db,
                 &mut self.members,
                 &mut self.covered,
                 entry,
-                lanes.disk,
-                lanes.overlay,
+                sources.disk,
+                sources.overlay,
             ));
             if sync_bytes && entry.member() {
-                update.content |= write_bytes(db, entry.file, lanes.bytes);
+                update.content |= write_bytes(db, entry.file, sources.bytes);
             }
         }
         // Cold installation can bulk-load the ordered map, consuming each
         // path once without looking it up in a tree that starts empty.
         let new = added.into_iter().chain(rows).filter_map(|(path, row)| {
-            let lanes = resolve(None, Some(row));
+            let sources = resolve(None, Some(row));
             let path = SourcePath::from(path);
-            let entry = Self::new_entry(db, &mut self.free, &mut self.covered, &path, lanes)?;
+            let entry = Self::new_entry(db, &mut self.free, &mut self.covered, &path, sources)?;
             Some((path, entry))
         });
         if self.entries.is_empty() {
@@ -461,7 +434,7 @@ impl SourceInputs {
             &mut self.free,
             &mut self.covered,
             &path,
-            SourceLanes {
+            FileSources {
                 disk,
                 overlay,
                 bytes: None,
@@ -482,13 +455,13 @@ impl SourceInputs {
         free: &mut Vec<SourceFile>,
         covered: &mut Covered,
         path: &SourcePath,
-        lanes: SourceLanes,
+        sources: FileSources,
     ) -> Option<Entry> {
-        let SourceLanes {
+        let FileSources {
             disk,
             overlay,
             bytes,
-        } = lanes;
+        } = sources;
         let text = overlay.as_ref().or(disk.as_ref())?;
         let file = match free.pop() {
             Some(file) => {
@@ -511,55 +484,6 @@ impl SourceInputs {
         };
         entry.set(covered, disk, overlay);
         Some(entry)
-    }
-}
-
-/// One input per path a hook currently generates, kept across builds so an
-/// unchanged file keeps its identity and loaded result. A database never
-/// drops a file, so one released by a path no hook emits any more is emptied and
-/// taken by the next new path. Emptying frees the text and its parse.
-/// Release runs after a pass, so a set that
-/// renames every file each pass holds about twice its size.
-#[derive(Default)]
-pub struct GeneratedInputs {
-    live: std::collections::HashMap<SourcePath, SourceFile>,
-    free: Vec<SourceFile>,
-}
-
-impl GeneratedInputs {
-    /// The input holding `text` at `path`; the same text again keeps its
-    /// identity and starts no generation.
-    pub fn source(&mut self, db: &mut Database, path: &str, text: &str) -> SourceFile {
-        if let Some(&file) = self.live.get(path) {
-            if !file.revision(db).equals(text) {
-                file.set_revision(db, text.into());
-            }
-            return file;
-        }
-        let path = SourcePath::from(path.to_owned());
-        let file = match self.free.pop() {
-            Some(file) => {
-                reuse(db, file, &path, text.into());
-                file
-            }
-            None => SourceFile::with_path(db, path.clone(), text.into(), false),
-        };
-        self.live.insert(path, file);
-        file
-    }
-
-    /// Free the inputs of paths `live` rejects for the next new paths.
-    pub fn release(&mut self, db: &mut Database, live: impl Fn(&str) -> bool) {
-        let free = &mut self.free;
-        self.live.retain(|path, file| {
-            if live(path.as_str()) {
-                return true;
-            }
-            // Drop the text; the next path sets its own.
-            file.set_revision(db, Revision::default());
-            free.push(*file);
-            false
-        });
     }
 }
 
@@ -596,8 +520,9 @@ fn unsaved(disk: &Option<Revision>, overlay: &Option<Revision>) -> bool {
     }
 }
 
-/// The one place lanes resolve into the input. Equal text keeps the existing
-/// allocation (pointer first, then bytes), so neither a setter nor a copy runs.
+/// Write the effective text into the input. All updates go through here. Equal
+/// text keeps the existing allocation (pointer first, then bytes), so neither a
+/// setter nor a copy runs.
 fn apply(
     db: &mut Database,
     members: &mut usize,
@@ -665,7 +590,8 @@ mod tests {
     fn closing_a_saved_file_releases_its_parse_but_not_the_snapshots() {
         let mut db = Database::new();
         let mut inputs = SourceInputs::new();
-        inputs.set_lanes(&mut db, "a.json", text("[]"), text("[]"));
+        inputs.set_disk(&mut db, "a.json", text("[]"));
+        inputs.set_overlay(&mut db, "a.json", text("[]"));
         let file = inputs.file("a.json").unwrap();
         let parse = Arc::downgrade(json_parse(&db, file).document());
         let snapshot = db.clone();
@@ -735,20 +661,15 @@ mod tests {
         inputs.sync_effective(&mut db, rows);
         // `d` takes the input `a` released.
         inputs.sync_effective(&mut db, [("d".to_owned(), "[]".into(), false)]);
-        let mut generated = GeneratedInputs::default();
-        let file = generated.source(&mut db, "g", "{}");
-        assert_eq!(generated.live["g"], file);
-        let generated = generated.live.keys().map(SourcePath::as_str);
-        for path in inputs.members().map(|(path, _)| path).chain(generated) {
-            let file = inputs.file(path).unwrap_or(file);
+        for (path, file) in inputs.members() {
             assert_eq!(file.path(&db).as_ptr(), path.as_ptr());
         }
         assert!(inputs.covered.is_empty());
     }
 
-    /// The compact entries against plain lanes, with snapshots held.
+    /// Compares the compact entries with a plain map while snapshots are held.
     #[test]
-    fn random_lane_changes_match_plain_lanes_and_keep_snapshots() {
+    fn random_changes_match_a_plain_map_and_keep_snapshots() {
         type Plain = BTreeMap<String, (Option<Revision>, Option<Revision>)>;
         let mut db = Database::new();
         let mut inputs = SourceInputs::new();
@@ -765,28 +686,31 @@ mod tests {
         for step in 0..6000 {
             let path = format!("BP/{}", next(150));
             let value = (next(4) != 0).then(|| Revision::from(format!("{}", next(3))));
-            let lanes = plain.entry(path.clone()).or_default();
-            let before = lanes.clone();
+            let sources = plain.entry(path.clone()).or_default();
+            let before = sources.clone();
             let update = match next(5) {
                 0 | 1 => {
-                    lanes.0 = value.clone();
+                    sources.0 = value.clone();
                     inputs.set_disk(&mut db, &path, value)
                 }
                 2 | 3 => {
-                    lanes.1 = value.clone();
+                    sources.1 = value.clone();
                     inputs.set_overlay(&mut db, &path, value)
                 }
                 _ => {
                     let disk = (next(2) == 0).then(|| Revision::from("0"));
-                    *lanes = (disk.clone(), value.clone());
-                    inputs.set_lanes(&mut db, &path, disk, value)
+                    *sources = (disk.clone(), value.clone());
+                    inputs.update(&mut db, &path, |saved, edit| {
+                        *saved = disk;
+                        *edit = value;
+                    })
                 }
             };
-            let member = |lanes: &(Option<Revision>, Option<Revision>)| {
-                lanes.0.is_some() || lanes.1.is_some()
+            let member = |sources: &(Option<Revision>, Option<Revision>)| {
+                sources.0.is_some() || sources.1.is_some()
             };
-            assert_eq!(update.membership, member(&before) != member(lanes));
-            if member(lanes) {
+            assert_eq!(update.membership, member(&before) != member(sources));
+            if member(sources) {
                 let file = inputs.file(&path).unwrap();
                 // A path keeps its input through removal and return.
                 assert_eq!(*files.entry(path.clone()).or_insert(file), file);
@@ -796,9 +720,12 @@ mod tests {
             }
             let live = plain
                 .iter()
-                .filter(|(_, lanes)| member(lanes))
+                .filter(|(_, sources)| member(sources))
                 .map(|(path, (disk, overlay))| (path.as_str(), disk.as_ref(), overlay.as_ref()));
-            assert!(inputs.lanes().eq(live));
+            let actual = inputs
+                .members()
+                .map(|(path, _)| (path, inputs.disk(path), inputs.overlay(path)));
+            assert!(actual.eq(live));
             assert_eq!(inputs.len(), inputs.members().count());
             for (path, (disk, overlay)) in &plain {
                 assert_eq!(inputs.disk(path), disk.as_ref());
@@ -835,7 +762,7 @@ mod tests {
             ["BP/a", "BP/a/b", "BP/a/b/c", "BP/aa/d"].map(|p| {
                 (
                     p.to_string(),
-                    SourceLanes {
+                    FileSources {
                         disk: text(""),
                         overlay: None,
                         bytes: bytes.clone(),
@@ -843,14 +770,14 @@ mod tests {
                 )
             })
         };
-        inputs.sync_lanes(&mut db, rows(Some(Arc::from([1u8]))));
+        inputs.sync_files(&mut db, rows(Some(Arc::from([1u8]))));
         assert_eq!(inputs.members_under("BP/a"), ["BP/a/b", "BP/a/b/c"]);
         let file = inputs.file("BP/a/b").unwrap();
         assert_eq!(file.bytes(&db).as_deref(), Some(&[1u8][..]));
         assert!(!inputs
-            .sync_lanes(&mut db, rows(Some(Arc::from([1u8]))))
+            .sync_files(&mut db, rows(Some(Arc::from([1u8]))))
             .changed());
-        assert!(inputs.sync_lanes(&mut db, rows(None)).content);
+        assert!(inputs.sync_files(&mut db, rows(None)).content);
         assert!(file.bytes(&db).is_none());
         assert_eq!(inputs.file("BP/a/b"), Some(file));
     }
@@ -902,7 +829,7 @@ mod tests {
         assert_eq!(file.revision(&db).as_ref(), "draft");
         assert!(*file.overlay(&db));
 
-        // Saving the draft moves the disk lane and clears only the flag.
+        // Saving the draft changes the disk text and clears only the flag.
         let saved = file.revision(&db).clone();
         let update = inputs.set_disk(&mut db, "BP/a.json", Some(saved));
         assert!(!update.changed() && update.unsaved);
@@ -1005,26 +932,6 @@ mod tests {
         assert_eq!(inputs.free.len(), 99);
         assert_eq!(later.path(&db), "later");
         assert_eq!(later.revision(&db).as_ref(), "[]");
-    }
-
-    #[test]
-    fn generated_inputs_grow_with_the_files_generated_at_once() {
-        let mut db = Database::new();
-        let mut inputs = GeneratedInputs::default();
-        let first = inputs.source(&mut db, "BP/a.json", "{}");
-        assert_eq!(inputs.source(&mut db, "BP/a.json", "{}"), first);
-        for round in 0..10 {
-            let path = format!("BP/gen-{round}.json");
-            let file = inputs.source(&mut db, &path, "{\"v\":1}");
-            inputs.release(&mut db, |live| live == path);
-            // The first round frees `BP/a.json`'s input; later rounds reuse it.
-            assert_eq!((inputs.live.len(), inputs.free.len()), (1, 1), "{round}");
-            assert_eq!(file.path(&db), &path);
-        }
-        let reused = inputs.source(&mut db, "BP/b.json", "[]");
-        assert_eq!(reused.path(&db), "BP/b.json");
-        assert_eq!(reused.revision(&db).as_ref(), "[]");
-        assert_eq!((inputs.live.len(), inputs.free.len()), (2, 0));
     }
 
     #[test]

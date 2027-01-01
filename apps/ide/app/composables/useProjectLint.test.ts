@@ -270,12 +270,12 @@ describe('useProjectLint', () => {
           finishes.push(resolve)
         })
     )
-    const project = createSignal<OpenedProject | null>({
+    const [project] = createSignal<OpenedProject | null>({
       session: { lint }
     } as unknown as OpenedProject)
     const scope = createLifetime()
     const service = scope.run(() =>
-      useProjectLint({ project: project[0], overlays: () => [], applyPlan: async () => 0 })
+      useProjectLint({ project, overlays: () => [], applyPlan: async () => 0 })
     )!
     let done = false
     const waiting = service.settle().then(value => {
@@ -295,7 +295,7 @@ describe('useProjectLint', () => {
     const fresh = report([diagnostic({ message: 'Missing manifest' })])
     finishes[2]!(fresh)
     expect(await waiting).toBe(fresh)
-    expect(service.report[0]()).toBe(fresh)
+    expect(service.report()).toBe(fresh)
     scope.dispose()
   })
   it('does not lint a retired project with the new project overlays', async () => {
@@ -304,20 +304,20 @@ describe('useProjectLint', () => {
       finish = resolve
     })
     const lint = vi.fn()
-    const project = createSignal<OpenedProject | null>({
+    const [project, setProject] = createSignal<OpenedProject | null>({
       session: { lint }
     } as unknown as OpenedProject)
     const scope = createLifetime()
     const service = scope.run(() =>
       useProjectLint({
-        project: project[0],
+        project,
         beforeLint: () => gate,
         overlays: () => [],
         applyPlan: async () => 0
       })
     )!
     const waiting = service.settle()
-    project[1](() => null)
+    setProject(() => null)
     await whenSettled()
     finish()
     expect(await waiting).toBeNull()
@@ -329,7 +329,7 @@ describe('useProjectLint', () => {
     const source = 'é😀 TODO here'
     const fix = todoFix(4, 8, 'DONE', [7, 11])
     const lint = vi.fn(async () => report([diagnostic({ fixes: [fix] })]))
-    const project = createSignal<OpenedProject | null>({
+    const [project, setProject] = createSignal<OpenedProject | null>({
       session: { lint }
     } as unknown as OpenedProject)
     const applyPlan = vi.fn(
@@ -347,7 +347,7 @@ describe('useProjectLint', () => {
     const scope = createLifetime()
     const state = scope.run(() =>
       useProjectLint({
-        project: project[0],
+        project,
         overlays: () => [{ path: 'BP/notes.txt', text: source }],
         applyPlan
       })
@@ -363,7 +363,7 @@ describe('useProjectLint', () => {
     expect(await state.fixAll()).toBe(1)
     expect(applyPlan).toHaveBeenCalledOnce()
 
-    project[1](() => null)
+    setProject(() => null)
     await whenSettled()
     expect(state.problems().size).toBe(0)
     scope.dispose()
@@ -399,7 +399,7 @@ describe('useProjectLint', () => {
             project,
             overlays: () => [{ path, text: resource.source.value }],
             captureOwner: () => captureProjectOperation(project, documents),
-            applyPlan: createProjectLintPlanApplier({ project, documents, created: vi.fn() })
+            applyPlan: createProjectLintPlanApplier({ project, documents, create: vi.fn() })
           })
         )!
         const fixing = command === 'fixAll' ? state.fixAll() : state.applyFix(finding, 'Replace')
@@ -457,14 +457,12 @@ describe('useProjectLint', () => {
       await gate
       return report([diagnostic({ fixes: [todoFix(2, 6)] })])
     })
-    const project = createSignal<OpenedProject | null>({
+    const [project] = createSignal<OpenedProject | null>({
       session: { lint }
     } as unknown as OpenedProject)
     const applyPlan = vi.fn(async () => 1)
     const scope = createLifetime()
-    const state = scope.run(() =>
-      useProjectLint({ project: project[0], overlays: () => [], applyPlan })
-    )!
+    const state = scope.run(() => useProjectLint({ project, overlays: () => [], applyPlan }))!
     const fixing = state.fixAll()
     const newer = state.run()
     release()
@@ -485,7 +483,7 @@ describe('useProjectLint', () => {
       fixes: [todoFix(4, 8)]
     })
     const lint = vi.fn(async () => report([fresh]))
-    const project = createSignal<OpenedProject | null>({
+    const [project] = createSignal<OpenedProject | null>({
       session: { lint }
     } as unknown as OpenedProject)
     let planned: unknown
@@ -499,9 +497,7 @@ describe('useProjectLint', () => {
       }
     )
     const scope = createLifetime()
-    const state = scope.run(() =>
-      useProjectLint({ project: project[0], overlays: () => [], applyPlan })
-    )!
+    const state = scope.run(() => useProjectLint({ project, overlays: () => [], applyPlan }))!
     expect(await state.applyFix(stale, 'Replace')).toBe('applied')
     expect(planned).toEqual([
       { path: 'BP/notes.txt', before: 'a b TODO', after: 'a b DONE', replacements: 1 }
@@ -522,16 +518,16 @@ it('does not read replacement overlays or start lint after a same-project docume
     finish = resolve
   })
   const lint = vi.fn(async () => report([]))
-  const project = createSignal({ id: 'same', session: { lint } } as unknown as OpenedProject)
+  const [project] = createSignal({ id: 'same', session: { lint } } as unknown as OpenedProject)
   const overlays = vi.fn(() => [])
   const scope = createLifetime()
   const state = scope.run(() =>
     useProjectLint({
-      project: project[0],
+      project,
       overlays,
       beforeLint: () => ready,
       applyPlan: vi.fn(async () => 0),
-      captureOwner: () => captureProjectOperation(() => project[0](), documents),
+      captureOwner: () => captureProjectOperation(() => project(), documents),
       ownerRevision: () => documents.activationRevision()
     })
   )!
@@ -542,9 +538,9 @@ it('does not read replacement overlays or start lint after a same-project docume
     expect(await pending).toBeNull()
     expect(lint).not.toHaveBeenCalled()
     expect(overlays).not.toHaveBeenCalled()
-    expect(state.report[0]()).toBeNull()
-    expect(state.running[0]()).toBe(false)
-    expect(state.error[0]()).toBeNull()
+    expect(state.report()).toBeNull()
+    expect(state.running()).toBe(false)
+    expect(state.error()).toBeNull()
   } finally {
     scope.dispose()
     vi.useRealTimers()
@@ -580,7 +576,7 @@ it('does not apply a report resolved by a retired controller owner', async () =>
     expect(await fixing).toBe(0)
     expect(applyPlan).not.toHaveBeenCalled()
     expect(project.id).toBe('same')
-    expect(state.error[0]()).toBeNull()
+    expect(state.error()).toBeNull()
   } finally {
     scope.dispose()
     await documents.clear()

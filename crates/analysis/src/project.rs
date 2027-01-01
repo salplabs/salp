@@ -2,7 +2,7 @@
 //!
 //! Workspace files are [`SourceFile`] inputs keyed by project-relative
 //! path in one [`SourceInputs`] owner. An open editor buffer is the overlay
-//! lane of the same input, so the open view and the project index read one
+//! of the same input, so the open view and the project index read one
 //! input (and one parse) per revision. Editing one file sets only that input;
 //! the file list on [`ProjectWorkspaceInput`] changes only when files appear
 //! or disappear. Buffer text is written at once; what stays debounced is its
@@ -20,7 +20,7 @@ use salp_fs::normalize_slashes;
 use salp_json::Indent;
 use salp_project_config::{parse_project_config, RequiresContext, RuleSet, StandardProjectConfig};
 use salp_revision::Revision;
-use salp_source::{OutputProvenance, OutputState, SourceChanges, SourceInputs, SourceLanes};
+use salp_source::{FileSources, OutputProvenance, OutputState, SourceChanges, SourceInputs};
 use salp_workspace::{
     classify_workspace_path_in, ExtensionFiles, ProjectLoaders, WorkspacePathKind,
 };
@@ -46,6 +46,31 @@ pub(crate) struct ProjectConfig {
 }
 
 impl ProjectConfig {
+    fn apply(&self, inputs: &mut ProjectWorkspaceInputs, custom_sources: bool) {
+        let settings = &self.settings;
+        inputs.namespace.clone_from(&settings.namespace);
+        inputs.target_version.clone_from(&settings.target_version);
+        inputs.experimental_gameplay = settings
+            .experimental_gameplay
+            .iter()
+            .map(|(name, enabled)| (name.clone(), *enabled))
+            .collect();
+        inputs.bds_project = settings.bds_project;
+        inputs.declared.clone_from(&settings.declared);
+        inputs.keep.clone_from(&self.keep);
+        inputs
+            .behavior_pack
+            .clone_from(&self.pack_roots.behavior_pack);
+        inputs
+            .resource_pack
+            .clone_from(&self.pack_roots.resource_pack);
+        inputs.skin_pack.clone_from(&self.pack_roots.skin_pack);
+        inputs
+            .world_template
+            .clone_from(&self.pack_roots.world_template);
+        inputs.custom_sources = custom_sources;
+    }
+
     /// Parse a full Salp config, falling back to the language-tooling subset
     /// (`targetVersion`, `experimentalGameplay`, …) used by non-build projects.
     pub(crate) fn parse(source: &str, extensions: &ExtensionFiles) -> Result<Self, AnalysisError> {
@@ -204,7 +229,7 @@ pub(crate) struct Project {
     /// How `config.json` wants JSON indented.
     pub(crate) indent: Indent,
     pub(crate) input: ProjectWorkspaceInput,
-    /// Disk and overlay lanes with one input per project-relative path.
+    /// Disk and overlay texts with one input per project-relative path.
     sources: SourceInputs,
     // Count authored members, including loose scripts and declarations outside
     // packs. The effective workspace can substitute generated files.
@@ -382,7 +407,7 @@ impl Project {
             }
             true
         });
-        // Only open buffers need a second lane. Merge that sparse set with
+        // Only open buffers have a second text. Merge that sparse set with
         // the sorted disk stream; never build a path map of all disk files.
         let mut edits = BTreeMap::new();
         let mut shared_editors = BTreeMap::new();
@@ -415,7 +440,7 @@ impl Project {
             .into_iter()
             .map(|(path, (_, text))| (path, text))
             .peekable();
-        sources.sync_lanes(
+        sources.sync_files(
             db,
             std::iter::from_fn(|| {
                 if edits
@@ -425,7 +450,7 @@ impl Project {
                     let (path, text) = edits.next()?;
                     return Some((
                         path,
-                        SourceLanes {
+                        FileSources {
                             overlay: Some(text),
                             ..Default::default()
                         },
@@ -437,7 +462,7 @@ impl Project {
                     .map(|(_, text)| text);
                 Some((
                     file.path,
-                    SourceLanes {
+                    FileSources {
                         disk: Some(file.source),
                         overlay,
                         bytes: file.bytes,
@@ -445,34 +470,21 @@ impl Project {
                 ))
             }),
         );
-        let settings = &config.settings;
-        let pack_roots = config.pack_roots.clone();
+        let mut custom = false;
         let mut script_members = 0;
         let mut files = Vec::with_capacity(sources.len());
         for (path, file) in sources.members() {
             script_members += usize::from(salp_typescript::is_script(path));
+            custom = custom || config.loaders.reads(path.into());
             files.push(file);
         }
-        let inputs = ProjectWorkspaceInputs {
+        let mut inputs = ProjectWorkspaceInputs {
             root_uri: snapshot.root_uri.clone(),
-            namespace: settings.namespace.clone(),
-            target_version: settings.target_version.clone(),
-            experimental_gameplay: settings
-                .experimental_gameplay
-                .iter()
-                .map(|(name, enabled)| (name.clone(), *enabled))
-                .collect(),
-            bds_project: settings.bds_project,
-            declared: settings.declared.clone(),
-            behavior_pack: pack_roots.behavior_pack,
-            resource_pack: pack_roots.resource_pack,
-            skin_pack: pack_roots.skin_pack,
-            world_template: pack_roots.world_template,
             files,
             config_only,
-            keep: config.keep.clone(),
             ..Default::default()
         };
+        config.apply(&mut inputs, custom);
         let input = match input {
             Some(input) => {
                 input.replace(db, inputs);
@@ -505,7 +517,6 @@ impl Project {
         project.effective.edits_changed = true;
         project.effective.relisted = true;
         project.observe_config_source(db, Some(&snapshot.config_source));
-        project.publish_custom_sources(db);
         // A reinstall of the same config keeps its adopted outputs.
         if !project.effective.built_from.is_empty() {
             project.publish_files(db);
@@ -1089,28 +1100,16 @@ impl Project {
     pub(crate) fn set_config(&mut self, db: &mut IndexInputs, config: &ProjectConfig) {
         self.loader_names.clone_from(&config.loader_names);
         self.loaders = config.loaders.clone();
-        self.publish_custom_sources(db);
         self.indent = config.indent;
-        let settings = &config.settings;
-        let roots = &config.pack_roots;
+        let custom = self.custom_sources().next().is_some();
         let input = self.input;
-        input.set_namespace(db, settings.namespace.clone());
-        input.set_target_version(db, settings.target_version.clone());
-        input.set_experimental_gameplay(
-            db,
-            settings
-                .experimental_gameplay
-                .iter()
-                .map(|(name, enabled)| (name.clone(), *enabled))
-                .collect(),
-        );
-        input.set_bds_project(db, settings.bds_project);
-        input.set_declared(db, settings.declared.clone());
-        input.set_keep(db, config.keep.clone());
-        input.set_behavior_pack(db, roots.behavior_pack.clone());
-        input.set_resource_pack(db, roots.resource_pack.clone());
-        input.set_skin_pack(db, roots.skin_pack.clone());
-        input.set_world_template(db, roots.world_template.clone());
+        if input.settings(db) != &config.settings
+            || input.pack_roots(db) != &config.pack_roots
+            || input.keep(db) != &config.keep
+            || *input.custom_sources(db) != custom
+        {
+            input.update(db, |inputs| config.apply(inputs, custom));
+        }
     }
 
     pub(crate) fn root_uri(&self) -> &str {

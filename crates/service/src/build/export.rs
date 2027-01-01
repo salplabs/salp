@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8Path;
 use salp_fs::{MemFs, PathKey, ProjectFsExt};
 use salp_project::{
     build_stats_wire, mctemplate_files, mcworld_files, world_zip_options, BuildChange,
@@ -900,17 +900,9 @@ async fn build<H: Host + ?Sized>(
                     if unsaved {
                         let changes = overlays
                             .into_iter()
-                            .map(|(path, content)| {
-                                let path = Utf8PathBuf::from(path.as_str());
-                                match content {
-                                    SourceContent::Text(source) => {
-                                        BuildChange::SharedOverlay { path, source }
-                                    }
-                                    SourceContent::Binary(bytes) => BuildChange::BinaryOverlay {
-                                        path,
-                                        bytes: bytes.to_vec(),
-                                    },
-                                }
+                            .map(|(path, source)| BuildChange::SharedOverlay {
+                                path: path.into_path_buf(),
+                                source,
                             })
                             .collect::<Vec<_>>();
                         session
@@ -918,15 +910,13 @@ async fn build<H: Host + ?Sized>(
                             .await
                             .map_err(error::build)?;
                     }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let read_started = salp_project::now_ns();
                     let mut stats = session.build(&pipeline).await.map_err(error::build)?;
                     if let Some(dash) = &dash {
                         dash.add_warnings(&mut stats.warnings);
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     if !unsaved && dash.is_none() {
-                        inputs = session.trusted_sources(&pipeline, read_started).await;
+                        inputs = session.trusted_sources(&pipeline).await;
                     }
                     let files = session
                         .built_files()

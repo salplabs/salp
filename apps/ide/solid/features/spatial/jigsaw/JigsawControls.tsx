@@ -64,7 +64,7 @@ export function JigsawControls(props: { runtime: JigsawRuntime }) {
           label="Try another layout"
           icon="dices"
           size="xs"
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onClick={() => void e.reroll()}
         />
       </form>
@@ -134,7 +134,7 @@ export function JigsawControls(props: { runtime: JigsawRuntime }) {
         tooltip={e.canUndo() ? 'Undo' : 'Nothing to undo'}
         icon="undo-2"
         shortcuts={['Meta', 'Z']}
-        disabled={!e.canUndo() || e.busy[0]()}
+        disabled={!e.canUndo() || e.busy()}
         size="xs"
         onClick={() => void e.undo()}
       />
@@ -142,7 +142,7 @@ export function JigsawControls(props: { runtime: JigsawRuntime }) {
         label="Redo"
         icon="redo-2"
         shortcuts={['Meta', 'Shift', 'Z']}
-        disabled={!e.canRedo() || e.busy[0]()}
+        disabled={!e.canRedo() || e.busy()}
         size="xs"
         onClick={() => void e.redo()}
       />

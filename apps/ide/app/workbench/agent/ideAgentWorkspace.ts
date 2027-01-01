@@ -67,7 +67,7 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
     return {
       readText: path => reader.readText!(path),
       requestLightningFind: async params => {
-        const connection = languageService.connection[0]()
+        const connection = languageService.connection()
         return connection
           ? requestLightningFind(connection, { ...params, vanilla: await releaseFor(undefined) })
           : []
@@ -84,8 +84,8 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
       const contributions = ideContributions()
       const operation = captureAgentOperation(() => ideContributions() === contributions)
       const error = languageService.indexError?.()
-      const connected = !!languageService.connection[0]()
-      const ready = connected && (languageService.indexReady?.[0]() ?? true)
+      const connected = !!languageService.connection()
+      const ready = connected && (languageService.indexReady?.() ?? true)
       return operation.run(() =>
         captureProjectCapabilities({
           toolkitIds: contributions.listAgentToolkitIds(),
@@ -171,7 +171,7 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
               ? {
                   // The layered index's library; the release's alone before it is ready.
                   requestWorldBlocks: async () => {
-                    const connection = languageService.connection[0]()
+                    const connection = languageService.connection()
                     const vanilla = await releaseFor(undefined)
                     if (!connection && !vanilla) throw new Error('No block library is available.')
                     return operation.run(() =>
@@ -249,9 +249,9 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
        * format_version. It is opened and closed around the query and never touches disk or Problems.
        */
       async schemaModels(path, source, pointers, recursive) {
-        const lsp = languageService.connection[0]()
+        const lsp = languageService.connection()
         if (!lsp) throw new Error('Language analysis is not running yet. Retry in a moment.')
-        const operation = captureAgentOperation(() => languageService.connection[0]() === lsp)
+        const operation = captureAgentOperation(() => languageService.connection() === lsp)
         await operation.run(() => lsp.ready)
         return operation.run(() =>
           requestDraftJsonEditorModels(lsp, path, source, pointers, {

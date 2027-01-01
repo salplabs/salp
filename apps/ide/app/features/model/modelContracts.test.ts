@@ -28,7 +28,7 @@ describe('Model feature tab ownership', () => {
     expect(workspace.groupStore.getActiveTab(groupId)?.kind).toBe('model-edit')
     expect(workspace.snapshot().tabs).toHaveLength(1)
     expect(workspace.getResource('RP/models/entity/test.geo.json')?.snapshot().dirty).toBe(true)
-    expect(workspace.getActive()?.path).toBe('RP/models/entity/test.geo.json')
+    expect(workspace.groupStore.getActiveDocument()?.path).toBe('RP/models/entity/test.geo.json')
   })
 
   it('retires background documents when the last model-edit tab for a path closes', () => {

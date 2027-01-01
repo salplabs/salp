@@ -266,7 +266,7 @@ test('the world artifact creates and saves worlds through File System Access han
       dimension: 0
     })
     const bytes = loaded.meshes
-    assert.equal(new TextDecoder().decode(bytes.subarray(0, 4)), 'SWR9')
+    assert.equal(new TextDecoder().decode(bytes.subarray(0, 4)), 'SWRA')
     assert.equal(
       new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4, true),
       3

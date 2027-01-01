@@ -1,5 +1,4 @@
-import type { EditorDocument } from '@salplabs/pegea/document'
-import { valueOf } from '@salplabs/json-source/tape'
+import { readJsonDocument, readOptionalJsonDocument } from '../resources/parsedValue'
 import {
   createProjectDocumentResource,
   createPreviewResource,
@@ -9,12 +8,9 @@ import {
 import type { EditorSessionFactoryContext, EditorSessionSetup } from './editorDefinitions'
 import { documentPathSuffix, normalizeDocumentPath } from './documentIdentity'
 import { isJsonDocumentPath } from '../lsp/documentPathKinds'
+import { readTextDocument } from './sourceText'
 
 let previewResourceSequence = 0
-
-export const readJsonDocument = (document: EditorDocument): unknown => valueOf(document, document)
-export const readOptionalJsonDocument = (document: EditorDocument): unknown =>
-  document.text.length ? valueOf(document, document) : null
 
 // A shared history can keep a document alive after its last tab closes.
 export function documentLocation(path: string, kind: 'text' | 'json') {
@@ -72,9 +68,8 @@ export function createSessionTools(
         const resource = createProjectDocumentResource<unknown>({
           identity: location.identity,
           path: location.path,
-          parse: async source => source,
           get readValue() {
-            return location.isJson() ? readJson : undefined
+            return location.isJson() ? readJson : readTextDocument
           },
           load: () => (load ?? readExternalText)(location.path()),
           revert: () => (revert ?? readExternalText)(location.path()),

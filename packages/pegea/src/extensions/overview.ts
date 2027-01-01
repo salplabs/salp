@@ -167,7 +167,7 @@ function mount(view: EditorView, map?: MapModule) {
     const reset = pixels.length !== height * 3 || !colors.length
     if (reset) {
       const style = getComputedStyle(dom)
-      PALETTE.forEach((name, i) => (colors[i] = style.getPropertyValue('--salp-code-' + name)))
+      PALETTE.forEach((name, i) => (colors[i] = style.getPropertyValue('--pegea-' + name)))
       pixels = new Uint8Array(height * 3)
       ruler.height = height
     }

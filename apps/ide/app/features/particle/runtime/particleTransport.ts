@@ -31,8 +31,8 @@ const FRAME = 1 / 60
  * timeline and action bar, and keeps preview-only settings out of the file.
  */
 export function createParticleTransport(options: Options) {
-  const preview = createSignal<ParticlePreviewHandle | null>(null)
-  const state = () => preview[0]()?.getParticlePlaybackState?.()
+  const [preview, setPreview] = createSignal<ParticlePreviewHandle | null>(null)
+  const state = () => preview()?.getParticlePlaybackState?.()
   const ready = createMemo(() => !!state()?.ready)
   /**
    * Follows a value of the preview once it is ready, and keeps the last one without it. Restoring
@@ -40,13 +40,13 @@ export function createParticleTransport(options: Options) {
    */
   const follow = <T>(initial: T, read: (state: PlaybackState) => T | undefined | null) =>
     createSignal<T>((last = initial) => (ready() ? (read(state()!) ?? last) : last))
-  const playing = follow(options.initial.playing, state => state.playing)
-  const time = follow(options.initial.time, state => state.time)
+  const [playing, writePlaying] = follow(options.initial.playing, state => state.playing)
+  const [time, writeTime] = follow(options.initial.time, state => state.time)
   /** Seconds since the effect started, which keeps counting across loops. */
-  const elapsed = follow(options.initial.time, state => state.elapsed)
+  const [elapsed, setElapsed] = follow(options.initial.time, state => state.elapsed)
   const duration = createMemo<number>((last = 10) => (ready() ? state()!.duration : last))
-  const projection = follow<PlaybackState['projection']>('perspective', state => state.projection)
-  const cameraView = follow<ParticleEditorActionState['cameraView']>(
+  const [projection] = follow<PlaybackState['projection']>('perspective', state => state.projection)
+  const [cameraView, writeCameraView] = follow<ParticleEditorActionState['cameraView']>(
     'perspective',
     state => state.cameraView
   )
@@ -54,11 +54,8 @@ export function createParticleTransport(options: Options) {
     ready() ? state()!.diagnostics : last
   )
   /** What the project's index says, for as long as the preview has not decoded a texture. */
-  const [indexedTexture, setTexturePath] = createSignal<string | null>(null)
-  const texturePath = [
-    createMemo(() => (ready() ? state()!.texturePath : null) ?? indexedTexture()),
-    setTexturePath
-  ] as const
+  const [indexedTexture, setIndexedTexture] = createSignal<string | null>(null)
+  const texturePath = createMemo(() => (ready() ? state()!.texturePath : null) ?? indexedTexture())
   let scrubWasPlaying = false
 
   createEffect(
@@ -72,19 +69,19 @@ export function createParticleTransport(options: Options) {
   )
 
   createEffect(
-    () => [ready(), playing[0]()],
+    () => [ready(), playing()],
     () => untrack(() => options.emitState()),
     { defer: true }
   )
 
   /** For actions that move the clock: the effect above only hears of playing and pausing. */
   async function run(action: (handle: ParticlePreviewHandle) => unknown) {
-    const handle = preview[0]()
+    const handle = preview()
     if (handle) await action(handle)
     options.emitState()
   }
 
-  const toggle = async () => void (await preview[0]()?.toggleParticlePlayback?.())
+  const toggle = async () => void (await preview()?.toggleParticlePlayback?.())
   const reset = () => run(handle => handle.resetParticlePlayback?.())
   const stop = () => run(handle => handle.stopParticlePlayback?.())
   const step = () => run(handle => handle.stepParticlePlayback?.())
@@ -93,15 +90,15 @@ export function createParticleTransport(options: Options) {
     if (!Number.isFinite(value)) return
     const frame = Math.round(value / FRAME) * FRAME
     const target = Math.max(0, Math.min(duration(), frame))
-    time[1](target)
-    elapsed[1](target)
+    writeTime(target)
+    setElapsed(target)
     await run(handle => handle.seekParticle?.(target))
   }
 
   /** Go to a moment that may lie past the open file's own length. */
   async function seekElapsed(target: number) {
     if (!Number.isFinite(target)) return
-    elapsed[1](target)
+    setElapsed(target)
     await run(handle => handle.seekParticle?.(target, false))
   }
 
@@ -109,13 +106,10 @@ export function createParticleTransport(options: Options) {
   const clock = {
     at() {
       const part = options.part()
-      if (!part) return time[0]()
+      if (!part) return time()
       // Its first run can outlast a loop of the open file, whose own time then starts over.
-      const first = elapsed[0]() - part.start
-      return Math.max(
-        0,
-        first <= part.length ? first : Math.min(part.length, time[0]() - part.start)
-      )
+      const first = elapsed() - part.start
+      return Math.max(0, first <= part.length ? first : Math.min(part.length, time() - part.start))
     },
     length: () => options.part()?.length ?? duration(),
     seek(value: number) {
@@ -134,7 +128,7 @@ export function createParticleTransport(options: Options) {
   function age() {
     const life = options.life()
     if (!life || life.lifetime <= 0) return 0
-    const since = elapsed[0]() - partStart() - life.bornAt
+    const since = elapsed() - partStart() - life.bornAt
     if (options.picked() || (since >= 0 && since <= life.lifetime))
       return Math.max(0, Math.min(life.lifetime, since))
     return ((since % life.lifetime) + life.lifetime) % life.lifetime
@@ -150,12 +144,12 @@ export function createParticleTransport(options: Options) {
   }
 
   async function startScrub() {
-    scrubWasPlaying = playing[0]()
-    if (scrubWasPlaying) await preview[0]()?.pauseParticlePlayback?.()
+    scrubWasPlaying = playing()
+    if (scrubWasPlaying) await preview()?.pauseParticlePlayback?.()
   }
 
   async function finishScrub() {
-    if (scrubWasPlaying) await preview[0]()?.resumeParticlePlayback?.()
+    if (scrubWasPlaying) await preview()?.resumeParticlePlayback?.()
     else options.emitState()
     scrubWasPlaying = false
   }
@@ -171,16 +165,21 @@ export function createParticleTransport(options: Options) {
 
   return {
     preview,
+    setPreview,
     ready,
     playing,
+    writePlaying,
     time,
+    writeTime,
     clock,
     age,
     duration,
     projection,
     cameraView,
+    writeCameraView,
     diagnostics,
     texturePath,
+    setTexturePath: setIndexedTexture,
     toggle,
     reset,
     stop,

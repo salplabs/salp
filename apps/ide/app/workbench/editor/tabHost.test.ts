@@ -1,5 +1,6 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it, vi } from 'vitest'
-import { createSignal, createMemo, createEffect, onCleanup } from '@solidjs/signals'
+import { createSignal, createMemo, createEffect, onCleanup, type Setter } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 
@@ -45,8 +46,8 @@ describe('TabHost', () => {
       ...registry.get('file'),
       createSession: () => {
         onCleanup(released)
-        const value = createSignal(0)
-        return { resources: [], context: { value, label: createMemo(() => `Value ${value[0]()}`) } }
+        const [value, setValue] = createSignal(0)
+        return { resources: [], context: { setValue, label: createMemo(() => `Value ${value()}`) } }
       }
     })
     const host = new TabHost({ registry })
@@ -58,7 +59,7 @@ describe('TabHost', () => {
     expect(released).not.toHaveBeenCalled()
     const reopened = reopenedPane.run(() => host.acquire(tab))!
     const context = reopened.context as {
-      value: import('@solidjs/signals').Signal<number>
+      setValue: Setter<number>
       label: () => string
     }
     const seen: string[] = []
@@ -68,7 +69,7 @@ describe('TabHost', () => {
       })
     )
     await whenSettled()
-    context.value[1](1)
+    context.setValue(1)
     await whenSettled()
     expect(reopened).toBe(first)
     expect(seen).toEqual(['Value 0', 'Value 1'])
@@ -255,7 +256,7 @@ describe('TabHost', () => {
             createDocumentResource({
               identity: 'document:json:BP/shared.json',
               initialSource: '{"ok":true}',
-              parse: async source => JSON.parse(source),
+              readValue: doc => JSON.parse(doc.text.toString()),
               sourcePath: 'BP/shared.json',
               ...(revert && { revert })
             })
@@ -360,7 +361,7 @@ describe('TabHost', () => {
       createDocumentResource({
         identity,
         initialSource: '{"ok":true}',
-        parse: async source => JSON.parse(source),
+        readValue: doc => JSON.parse(doc.text.toString()),
         sourcePath: 'BP/retained.json',
         revert: async () => '{"ok":true}'
       })
@@ -397,13 +398,13 @@ describe('TabHost', () => {
       const first = createDocumentResource({
         identity: 'first',
         initialSource: '1',
-        parse: async source => source,
+        readValue: readTextDocument,
         revert: async () => '1'
       })
       const missing = createDocumentResource({
         identity: 'missing',
         initialSource: '1',
-        parse: async source => source,
+        readValue: readTextDocument,
         revert: async () => undefined
       })
       await first.commit('2')
@@ -438,7 +439,7 @@ describe('TabHost', () => {
             createDocumentResource({
               identity: `document:json:${tab.path}`,
               initialSource: '{}',
-              parse: async source => JSON.parse(source),
+              readValue: doc => JSON.parse(doc.text.toString()),
               sourcePath: tab.path
             })
           )
@@ -472,7 +473,7 @@ describe('TabHost', () => {
             createDocumentResource({
               identity: 'document:json:BP/alone.json',
               initialSource: '{}',
-              parse: async source => JSON.parse(source),
+              readValue: doc => JSON.parse(doc.text.toString()),
               sourcePath: 'BP/alone.json'
             })
           )
@@ -503,7 +504,7 @@ describe('TabHost', () => {
               createDocumentResource({
                 identity: `document:${tab.id}`,
                 initialSource: '{}',
-                parse: async source => JSON.parse(source),
+                readValue: doc => JSON.parse(doc.text.toString()),
                 sourcePath: tab.path
               })
             )
@@ -563,7 +564,7 @@ describe('TabHost', () => {
       createDocumentResource({
         identity: 'document:json:BP/demo.json',
         initialSource: 'before',
-        parse: async source => source,
+        readValue: readTextDocument,
         sourcePath: 'BP/demo.json'
       })
     )

@@ -270,13 +270,13 @@ describe('jigsaw edits', () => {
   ) {
     const sessions = connectorSessions()
     const project = linkedFilesFixture(contents, { openMcstructureSession: sessions.open })
-    const state = createSignal<unknown>({ jigsaw: { graph: snapshot } })
+    const [state, writeState] = createSignal<unknown>({ jigsaw: { graph: snapshot } })
     const notify = vi.fn()
     let remap: (from: string, to: string) => void = () => {}
     const resource = {
       value: {
         get value() {
-          return state[0]()
+          return state()
         }
       },
       subscribePathRemap: (listener: typeof remap) => {
@@ -298,7 +298,7 @@ describe('jigsaw edits', () => {
       resource,
       notify,
       make,
-      setState: state[1],
+      setState: writeState,
       remap: (from: string, to: string) => remap(from, to)
     }
   }
@@ -327,8 +327,8 @@ describe('jigsaw edits', () => {
     const editor = make(PATH)
     await editor.updateStructure(['max_depth'], 4)
     const document = files.open(PATH)
-    await document.transform(source =>
-      setStructureField(source, ['step'], 'underground_structures')
+    await document.edit(({ text }) =>
+      setStructureField(text.toString(), ['step'], 'underground_structures')
     )
     await editor.undo()
     expect(JSON.parse(await live(PATH))['minecraft:jigsaw']).toEqual({ max_depth: 4 })
@@ -342,13 +342,13 @@ describe('jigsaw edits', () => {
     const path = poolPathFor('BP', 'demo:wings')
     expect(await editor.createPool('demo:wings')).toBe(path)
     expect(disk.get(path)).toBe(newPoolSource('demo:wings', []))
-    expect(editor.selection[0]()).toEqual({ kind: 'pool', identifier: 'demo:wings' })
+    expect(editor.selection()).toEqual({ kind: 'pool', identifier: 'demo:wings' })
 
     const taken = poolPathFor('BP', 'demo:yard')
     disk.set(taken, '{}')
     expect(await editor.createPool('demo:yard')).toBeUndefined()
     expect(notify).toHaveBeenLastCalledWith(`${taken} already exists.`, 'error')
-    expect(editor.selection[0]()).toEqual({ kind: 'pool', identifier: 'demo:wings' })
+    expect(editor.selection()).toEqual({ kind: 'pool', identifier: 'demo:wings' })
     expect(files.hasUnsavedChanges()).toBe(false)
   })
 
@@ -400,7 +400,7 @@ describe('jigsaw edits', () => {
       placement: { spacing: 64, separation: 24 },
       structures: [{ structure: 'pack:tower', weight: 1 }]
     })
-    expect(editor.selection[0]()).toEqual({ kind: 'pool', identifier: 'pack:tower/start' })
+    expect(editor.selection()).toEqual({ kind: 'pool', identifier: 'pack:tower/start' })
     // The definition is one step, the two new files another.
     await editor.undo()
     expect(await live(path)).toBe('{}')
@@ -454,7 +454,7 @@ describe('jigsaw edits', () => {
     const empty = make(path)
     await settledTick()
     expect(empty.undefinedKind()).toBeNull()
-    expect(empty.selection[0]()).toEqual({ kind: 'set', path })
+    expect(empty.selection()).toEqual({ kind: 'set', path })
     snapshot.structureSets[0]!.path = 'BP/worldgen/structure_sets/other.json'
     await make(path).setUpSet({ structures: [], rarity: RARITY_PRESETS[0]! })
     expect(notify).toHaveBeenLastCalledWith(
@@ -480,7 +480,7 @@ describe('jigsaw edits', () => {
     expect(JSON.parse(disk.get(path!) as string)['minecraft:structure_set'].structures).toEqual([
       { structure: 'demo:dungeon', weight: 1 }
     ])
-    expect(editor.selection[0]()).toEqual({ kind: 'set', path })
+    expect(editor.selection()).toEqual({ kind: 'set', path })
   })
 
   it('joins a set that already has the identifier under another path', async () => {
@@ -602,8 +602,8 @@ describe('jigsaw edits', () => {
       const { editor, files, pieces } = await stale(['a', 1], ['b', 1])
       const text = files.open(HALLS)
       await text.flush()
-      await text.transform(source =>
-        applyJigsawEdit(source, draft =>
+      await text.edit(doc =>
+        applyJigsawEdit(doc.text.toString(), draft =>
           (draft['minecraft:template_pool'] as { elements: unknown[] }).elements.unshift(
             poolElement('demo/new')
           )
@@ -618,8 +618,8 @@ describe('jigsaw edits', () => {
       const { editor, files, pieces } = await stale(['a', 3], ['b', 1], ['a', 1])
       const text = files.open(HALLS)
       await text.flush()
-      await text.transform(source =>
-        applyJigsawEdit(source, draft =>
+      await text.edit(doc =>
+        applyJigsawEdit(doc.text.toString(), draft =>
           (draft['minecraft:template_pool'] as { elements: unknown[] }).elements.reverse()
         )
       )
@@ -722,7 +722,7 @@ describe('jigsaw edits', () => {
     setState({ jigsaw: { ...assembly, structurePath: first.path } })
     await settledTick()
     expect(editor.structure()?.identifier).toBe(first.identifier)
-    expect(editor.selection[0]()).toEqual({ kind: 'structure', path: first.path })
+    expect(editor.selection()).toEqual({ kind: 'structure', path: first.path })
   })
 
   it('edits connectors in the shared structure session until Save, undoing across files', async () => {

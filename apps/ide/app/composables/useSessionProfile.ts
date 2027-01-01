@@ -89,7 +89,7 @@ function createPick(
  */
 export function useSessionProfile(options: SessionProfileOptions) {
   // Profiles chosen in this window, by project; others come from storage.
-  const picks = createSignal<ReadonlyMap<string, Pick>>(new Map())
+  const [picks, setPicks] = createSignal<ReadonlyMap<string, Pick>>(new Map())
 
   /** What `project` should build with when `picked`; null until that can be told. */
   function resolve(
@@ -134,7 +134,7 @@ export function useSessionProfile(options: SessionProfileOptions) {
   const wanted = createMemo(() => {
     const project = options.project()
     if (!project) return null
-    const pick = picks[0]().get(project.id)
+    const pick = picks().get(project.id)
     if (!pick) return unpicked(project)
     // While a pick waits for config.json, the profile before it still gets
     // server and target changes.
@@ -222,7 +222,7 @@ export function useSessionProfile(options: SessionProfileOptions) {
     if (pick) {
       pick.settle(done)
       if (want.fallback)
-        picks[1](map => {
+        setPicks(map => {
           if (map.get(want.project.id) !== pick) return map
           const next = new Map(map)
           next.delete(want.project.id)
@@ -257,7 +257,7 @@ export function useSessionProfile(options: SessionProfileOptions) {
     choose(profile: string): Promise<void> {
       const project = untrack(options.project)
       if (!project) return Promise.resolve()
-      const replaced = untrack(picks[0]).get(project.id)
+      const replaced = untrack(picks).get(project.id)
       const before = untrack(wanted)?.name ?? untrack(options.current)?.buildProfile
       const pick = createPick(
         profile,
@@ -265,7 +265,7 @@ export function useSessionProfile(options: SessionProfileOptions) {
         before ?? DEFAULT_PROFILE,
         untrack(() => options.stored.read(project.id))
       )
-      picks[1](map => new Map(map).set(project.id, pick))
+      setPicks(map => new Map(map).set(project.id, pick))
       replaced?.settle(Promise.resolve())
       // Applied now when its mode is known, else once config.json is read
       // again; the effect then finds it done.

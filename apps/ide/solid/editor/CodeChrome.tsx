@@ -1,6 +1,6 @@
 import { createEffect, Errored, lazy, Loading, onSettled, Show } from 'solid-js'
 import { Alert, Button } from '@salplabs/ui'
-import type { EditorCode } from '../runtime/editor/group'
+import type { EditorCode } from '~/workbench/editor/paneInput'
 
 const CodeChromePanels = lazy(() =>
   import('./CodeChromePanels').then(m => ({ default: m.CodeChromePanels }))

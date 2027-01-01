@@ -22,12 +22,12 @@ function mark(base: string, text: string) {
   const markers = new ChangeMarkers(view, changes)
   view.flush()
   const paints = () =>
-    [...view.dom.querySelectorAll<HTMLElement>('.salp-code-gutter .salp-code-box')]
-      .map(box => [/code-(\w+)\)/.exec(box.style.cssText)?.[1], box.style.top])
+    [...view.dom.querySelectorAll<HTMLElement>('.pegea-gutter .pegea-box')]
+      .map(box => [/pegea-(\w+)\)/.exec(box.style.cssText)?.[1], box.style.top])
       .filter(([paint]) => ['added', 'modified', 'deleted'].includes(paint!))
   const card = () => {
     view.flush()
-    return view.dom.querySelector<HTMLElement>('.salp-code-panel')
+    return view.dom.querySelector<HTMLElement>('.pegea-panel')
   }
   return { model, view, changes, markers, paints, card }
 }
@@ -78,7 +78,7 @@ it('shows what a change replaced, and takes it back', () => {
   model.select(singleSelection(4))
   expect(markers.toggle()).toBe(true)
   expect(card()?.textContent).toContain('Modified1 of 1+1−1')
-  expect(card()?.querySelector('.salp-code-removed-line')?.textContent).toContain('"a": 10,')
+  expect(card()?.querySelector('.pegea-removed-line')?.textContent).toContain('"a": 10,')
   expect(card()?.querySelector('mark')?.textContent).toBe('10')
   // Typing inside of the change keeps it open.
   model.edit({ changes: [{ from: 11, to: 11, insert: Text.of('7') }] })
@@ -107,7 +107,7 @@ it('has marks that are easy to hit, and say so', () => {
   at('pointermove', 1, 30)
   view.flush()
   const widths = () =>
-    [...view.dom.querySelectorAll<HTMLElement>('.salp-code-gutter .salp-code-box')]
+    [...view.dom.querySelectorAll<HTMLElement>('.pegea-gutter .pegea-box')]
       .filter(box => box.style.cssText.includes('modified'))
       .map(box => box.style.width)
   expect(widths()).toEqual(['3px', '6px'])
@@ -116,7 +116,7 @@ it('has marks that are easy to hit, and say so', () => {
   expect(widths()).toEqual(['3px'])
   // That of removed lines is wide already, and gets higher.
   const heights = () =>
-    [...view.dom.querySelectorAll<HTMLElement>('.salp-code-gutter .salp-code-box')]
+    [...view.dom.querySelectorAll<HTMLElement>('.pegea-gutter .pegea-box')]
       .filter(box => box.style.cssText.includes('deleted'))
       .map(box => box.style.height)
   expect(heights()).toEqual(['3px'])
@@ -147,9 +147,9 @@ function compare(old: string, next: string, onComment?: (line: number, text: str
     diff,
     rows: flushed(() => view.rows.all.map(({ element }) => element.textContent)),
     removed: flushed(() =>
-      [...view.dom.querySelectorAll('.salp-code-removed-line')].map(row => row.textContent)
+      [...view.dom.querySelectorAll('.pegea-removed-line')].map(row => row.textContent)
     ),
-    divider: flushed(() => view.dom.querySelector<HTMLElement>('.salp-code-divider'))
+    divider: flushed(() => view.dom.querySelector<HTMLElement>('.pegea-divider'))
   }
 }
 

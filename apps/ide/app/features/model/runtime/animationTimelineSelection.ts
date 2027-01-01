@@ -1,4 +1,4 @@
-import type { Accessor, Signal } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
 import {
   type AnimationChannelLane,
   type EditableBone,
@@ -30,25 +30,33 @@ type Context = {
     getViewer?: () => ModelAnimationPreviewViewer | null
     isReady?: () => boolean
   } | null>
-  selectedAnimation: Signal<string | null>
+  selectedAnimation: Accessor<string | null>
   refreshAnimateOverlays: () => void
   clampAnimateTime: (time: number, length?: number) => number
-  animateTime: Signal<number>
-  posedBoneNames: Signal<string[]>
-  selectedKeyframeTime: Signal<number | null>
+  animateTime: Accessor<number>
+  setAnimateTime: Setter<number>
+  setPosedBoneNames: Setter<string[]>
+  selectedKeyframeTime: Accessor<number | null>
+  setSelectedKeyframeTime: Setter<number | null>
   emitState: () => void
   clearSelectedAnimateEvent: () => void
-  selectedAnimationMarker: Signal<{
+  selectedAnimationMarker: Accessor<{
     channel: AnimationTransformChannel
     time: number
     bones: string[]
   } | null>
-  selectedKeyframeChannel: Signal<'position' | 'rotation' | 'scale'>
+  setSelectedAnimationMarker: Setter<{
+    channel: AnimationTransformChannel
+    time: number
+    bones: string[]
+  } | null>
+  selectedKeyframeChannel: Accessor<'position' | 'rotation' | 'scale'>
+  setSelectedKeyframeChannel: Setter<'position' | 'rotation' | 'scale'>
   animateChannelLanes: Accessor<AnimationChannelLane[]>
-  animationDocument: Signal<AnimationDocument | null>
+  animationDocument: Accessor<AnimationDocument | null>
   bones: Accessor<EditableBone[]>
   isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
-  animateStatus: Signal<string | null>
+  setAnimateStatus: Setter<string | null>
   captureAnimationPoses: (onlyBones?: string[] | null) => Record<
     string,
     {
@@ -58,13 +66,15 @@ type Context = {
     }
   > | null
   applyAnimationDocument: (next: AnimationDocument) => void
-  selectedBoneName: Signal<string | null>
-  animateLength: Signal<number>
-  selectedKeyframeSide: Signal<AnimationKeyframeSide>
+  selectedBoneName: Accessor<string | null>
+  setSelectedBoneName: Setter<string | null>
+  animateLength: Accessor<number>
+  setAnimateLength: Setter<number>
+  setSelectedKeyframeSide: Setter<AnimationKeyframeSide>
   selectBone: (bone: EditableBone) => void
-  selectedBoneGroup: Signal<string[]>
-  selectedCubeIndex: Signal<number | null>
-  selectedLocatorName: Signal<string | null>
+  setSelectedBoneGroup: Setter<string[]>
+  setSelectedCubeIndex: Setter<number | null>
+  setSelectedLocatorName: Setter<string | null>
   animateKeyframeTimes: Accessor<number[]>
   scrubResumePlayback: boolean
   animatePlaying: Accessor<boolean>
@@ -88,18 +98,18 @@ export function createAnimationTimelineSelection(bindings: Context) {
 
   function applyViewerSeek(time: number) {
     const viewer = bindings.previewRef()?.getViewer?.() as ModelAnimationPreviewViewer | null
-    const id = bindings.selectedAnimation[0]()
+    const id = bindings.selectedAnimation()
     if (viewer && id) viewer.seekAnimation?.(id, time)
     bindings.refreshAnimateOverlays()
   }
 
   function onAnimateSeek(time: number, options?: { select?: boolean; emit?: boolean }) {
     const clamped = bindings.clampAnimateTime(time)
-    bindings.animateTime[1](clamped)
-    bindings.posedBoneNames[1]([])
+    bindings.setAnimateTime(clamped)
+    bindings.setPosedBoneNames([])
     if (options?.select) {
       bindings.setEditTarget({ ...bindings.snapshotEditTarget(), time: clamped })
-      bindings.selectedKeyframeTime[1](clamped)
+      bindings.setSelectedKeyframeTime(clamped)
     }
     bindings.scrubSeekPending = clamped
     if (bindings.scrubSeekRaf == null) {
@@ -118,29 +128,29 @@ export function createAnimationTimelineSelection(bindings: Context) {
     if (time == null) {
       void (
         bindings.setEditTarget({ ...bindings.snapshotEditTarget(), time: null }),
-        bindings.selectedKeyframeTime[1](null)
+        bindings.setSelectedKeyframeTime(null)
       )
-      bindings.selectedAnimationMarker[1](null)
+      bindings.setSelectedAnimationMarker(null)
       bindings.refreshAnimateOverlays()
       bindings.emitState()
       return
     }
     // Clicking the active stamp again deselects it.
-    const selectedKeyframeTimeValue1 = bindings.selectedKeyframeTime[0]()
+    const selectedKeyframeTimeValue1 = bindings.selectedKeyframeTime()
     if (selectedKeyframeTimeValue1 != null && Math.abs(selectedKeyframeTimeValue1 - time) < 1e-6) {
       void (
         bindings.setEditTarget({ ...bindings.snapshotEditTarget(), time: null }),
-        bindings.selectedKeyframeTime[1](null)
+        bindings.setSelectedKeyframeTime(null)
       )
-      bindings.selectedAnimationMarker[1](null)
+      bindings.setSelectedAnimationMarker(null)
       bindings.refreshAnimateOverlays()
       bindings.emitState()
       return
     }
-    bindings.selectedAnimationMarker[1](null)
+    bindings.setSelectedAnimationMarker(null)
     void (
-      bindings.setEditTarget({ ...bindings.snapshotEditTarget(), time: time }),
-      bindings.selectedKeyframeTime[1](time)
+      bindings.setEditTarget({ ...bindings.snapshotEditTarget(), time }),
+      bindings.setSelectedKeyframeTime(time)
     )
     onAnimateSeek(time, { emit: true })
   }
@@ -148,8 +158,8 @@ export function createAnimationTimelineSelection(bindings: Context) {
   function onAnimateFocusKeyframe(time: number) {
     bindings.clearSelectedAnimateEvent()
     void (
-      bindings.setEditTarget({ ...bindings.snapshotEditTarget(), time: time }),
-      bindings.selectedKeyframeTime[1](time)
+      bindings.setEditTarget({ ...bindings.snapshotEditTarget(), time }),
+      bindings.setSelectedKeyframeTime(time)
     )
     onAnimateSeek(time, { emit: true })
   }
@@ -162,18 +172,18 @@ export function createAnimationTimelineSelection(bindings: Context) {
     bindings.clearSelectedAnimateEvent()
     void (
       bindings.setEditTarget({ ...bindings.snapshotEditTarget(), time: payload.time }),
-      bindings.selectedKeyframeTime[1](payload.time)
+      bindings.setSelectedKeyframeTime(payload.time)
     )
     if (payload.channel) {
       bindings.setEditTarget({ ...bindings.snapshotEditTarget(), channel: payload.channel })
-      bindings.selectedKeyframeChannel[1](payload.channel)
+      bindings.setSelectedKeyframeChannel(payload.channel)
     }
-    if (payload.channel && !bindings.selectedAnimationMarker[0]()) {
+    if (payload.channel && !bindings.selectedAnimationMarker()) {
       const marker = bindings
         .animateChannelLanes()
         .find(lane => lane.channel === payload.channel)
         ?.markers.find(entry => Math.abs(entry.time - payload.time) < 1e-6)
-      bindings.selectedAnimationMarker[1](
+      bindings.setSelectedAnimationMarker(
         marker
           ? { channel: payload.channel, time: payload.time, bones: [...marker.bones] }
           : { channel: payload.channel, time: payload.time, bones: [payload.bone] }
@@ -186,31 +196,31 @@ export function createAnimationTimelineSelection(bindings: Context) {
   function onAnimateSelectMarker(
     marker: { channel: AnimationTransformChannel; time: number; bones: string[] } | null
   ) {
-    bindings.selectedAnimationMarker[1](
+    bindings.setSelectedAnimationMarker(
       marker ? { channel: marker.channel, time: marker.time, bones: [...marker.bones] } : null
     )
     if (marker) {
       bindings.clearSelectedAnimateEvent()
       void (
         bindings.setEditTarget({ ...bindings.snapshotEditTarget(), time: marker.time }),
-        bindings.selectedKeyframeTime[1](marker.time)
+        bindings.setSelectedKeyframeTime(marker.time)
       )
     }
   }
 
   function onAnimateAddBone(bone: string) {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
-    const time = bindings.selectedKeyframeTime[0]()
-    const channel = bindings.selectedKeyframeChannel[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
+    const time = bindings.selectedKeyframeTime()
+    const channel = bindings.selectedKeyframeChannel()
     if (!doc || !id || time == null || !bindings.bones().some(entry => entry.name === bone)) return
     if (bindings.isElementLocked(bone)) {
-      bindings.animateStatus[1](`${bone} is locked and cannot be added to the animation key.`)
+      bindings.setAnimateStatus(`${bone} is locked and cannot be added to the animation key.`)
       return
     }
     const clip = doc.animations[id]
     if (!clip || !canMaterializeBoneKeyframeChannel(clip, bone, time, channel, false)) {
-      bindings.animateStatus[1](
+      bindings.setAnimateStatus(
         `${bone} already has unsupported or authored ${channel} data at this timestamp.`
       )
       return
@@ -232,7 +242,7 @@ export function createAnimationTimelineSelection(bindings: Context) {
     const marker = animationChannelLanes(nextClip)
       .find(lane => lane.channel === channel)
       ?.markers.find(entry => Math.abs(entry.time - time) < 1e-6)
-    bindings.selectedAnimationMarker[1](
+    bindings.setSelectedAnimationMarker(
       marker ? { channel, time, bones: [...marker.bones] } : { channel, time, bones: [bone] }
     )
     selectAnimationChannel(bone)
@@ -241,19 +251,19 @@ export function createAnimationTimelineSelection(bindings: Context) {
   }
 
   function onAnimateRemoveAnimationBone(bone: string) {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
-    const time = bindings.selectedKeyframeTime[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
+    const time = bindings.selectedKeyframeTime()
     if (!doc || !id || time == null) return
     if (bindings.isElementLocked(bone)) {
-      bindings.animateStatus[1](`${bone} is locked and cannot be removed from the animation.`)
+      bindings.setAnimateStatus(`${bone} is locked and cannot be removed from the animation.`)
       return
     }
     const clip = doc.animations[id]
     if (!clip) return
     const nextClip = removeAnimationBoneData(clip, bone)
     if (nextClip === clip) {
-      bindings.animateStatus[1](`${bone} has unsupported animation data and was left unchanged.`)
+      bindings.setAnimateStatus(`${bone} has unsupported animation data and was left unchanged.`)
       return
     }
 
@@ -263,9 +273,9 @@ export function createAnimationTimelineSelection(bindings: Context) {
     })
 
     const preferredChannels: AnimationTransformChannel[] = [
-      bindings.selectedKeyframeChannel[0](),
+      bindings.selectedKeyframeChannel(),
       ...(['position', 'rotation', 'scale'] as AnimationTransformChannel[]).filter(
-        channel => channel !== bindings.selectedKeyframeChannel[0]()
+        channel => channel !== bindings.selectedKeyframeChannel()
       )
     ]
     let replacement: { channel: AnimationTransformChannel; time: number; bones: string[] } | null =
@@ -285,30 +295,30 @@ export function createAnimationTimelineSelection(bindings: Context) {
           ...bindings.snapshotEditTarget(),
           channel: replacement.channel
         }),
-        bindings.selectedKeyframeChannel[1](replacement.channel)
+        bindings.setSelectedKeyframeChannel(replacement.channel)
       )
-      bindings.selectedAnimationMarker[1](replacement)
+      bindings.setSelectedAnimationMarker(replacement)
       void (
         bindings.setEditTarget({ ...bindings.snapshotEditTarget(), time: replacement.time }),
-        bindings.selectedKeyframeTime[1](replacement.time)
+        bindings.setSelectedKeyframeTime(replacement.time)
       )
       selectAnimationChannel(replacement.bones[0]!)
       onAnimateSeek(replacement.time, { emit: true })
     } else {
-      bindings.selectedAnimationMarker[1](null)
+      bindings.setSelectedAnimationMarker(null)
       void (
         bindings.setEditTarget({ ...bindings.snapshotEditTarget(), time: null }),
-        bindings.selectedKeyframeTime[1](null)
+        bindings.setSelectedKeyframeTime(null)
       )
     }
     bindings.emitState()
   }
 
   function onAnimateSelectKeyframeChannel(channel: AnimationTransformChannel) {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
-    const bone = bindings.selectedBoneName[0]()
-    const time = bindings.selectedKeyframeTime[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
+    const bone = bindings.selectedBoneName()
+    const time = bindings.selectedKeyframeTime()
     const clip = doc && id ? doc.animations[id] : undefined
     const canMaterialize = !!doc && !!id && !!bone && time != null && !!clip
     const channelCanBeMaterialized =
@@ -323,14 +333,14 @@ export function createAnimationTimelineSelection(bindings: Context) {
         : false
 
     void (
-      bindings.setEditTarget({ ...bindings.snapshotEditTarget(), channel: channel }),
-      bindings.selectedKeyframeChannel[1](channel)
+      bindings.setEditTarget({ ...bindings.snapshotEditTarget(), channel }),
+      bindings.setSelectedKeyframeChannel(channel)
     )
     if (bone && time != null) {
       const marker = animationChannelLanes(clip ?? null)
         .find(lane => lane.channel === channel)
         ?.markers.find(entry => Math.abs(entry.time - time) < 1e-6)
-      bindings.selectedAnimationMarker[1](
+      bindings.setSelectedAnimationMarker(
         marker ? { channel, time, bones: [...marker.bones] } : { channel, time, bones: [bone] }
       )
     }
@@ -365,11 +375,11 @@ export function createAnimationTimelineSelection(bindings: Context) {
       ...doc,
       animations: { ...doc.animations, [id]: nextClip }
     })
-    bindings.animateLength[1](Math.max(bindings.animateLength[0](), nextClip.animation_length ?? 0))
+    bindings.setAnimateLength(Math.max(bindings.animateLength(), nextClip.animation_length ?? 0))
     const marker = animationChannelLanes(nextClip)
       .find(lane => lane.channel === channel)
       ?.markers.find(entry => Math.abs(entry.time - time) < 1e-6)
-    bindings.selectedAnimationMarker[1](
+    bindings.setSelectedAnimationMarker(
       marker ? { channel, time, bones: [...marker.bones] } : { channel, time, bones: [bone] }
     )
     onAnimateSeek(time)
@@ -377,7 +387,7 @@ export function createAnimationTimelineSelection(bindings: Context) {
   }
 
   function onAnimateSelectKeyframeSide(side: AnimationKeyframeSide) {
-    bindings.selectedKeyframeSide[1](side)
+    bindings.setSelectedKeyframeSide(side)
     bindings.emitState()
   }
 
@@ -388,10 +398,10 @@ export function createAnimationTimelineSelection(bindings: Context) {
     else {
       // Keep orphaned animation channels inspectable after a geometry bone is
       // deleted; the channel remains editable as raw animation data.
-      bindings.selectedBoneName[1](name)
-      bindings.selectedBoneGroup[1]([name])
-      bindings.selectedCubeIndex[1](null)
-      bindings.selectedLocatorName[1](null)
+      bindings.setSelectedBoneName(name)
+      bindings.setSelectedBoneGroup([name])
+      bindings.setSelectedCubeIndex(null)
+      bindings.setSelectedLocatorName(null)
       bindings.emitState()
     }
   }
@@ -403,7 +413,7 @@ export function createAnimationTimelineSelection(bindings: Context) {
   function navigateAnimateKeyframe(direction: 'previous' | 'next') {
     const times = bindings.animateKeyframeTimes()
     if (times.length === 0) return
-    const focus = bindings.selectedKeyframeTime[0]() ?? bindings.animateTime[0]()
+    const focus = bindings.selectedKeyframeTime() ?? bindings.animateTime()
     const target = adjacentStudioTime(times, focus, direction)
     if (target === null) return
     onAnimateSelectKeyframe(target)
@@ -413,7 +423,7 @@ export function createAnimationTimelineSelection(bindings: Context) {
     const animatePlayingValue2 = bindings.animatePlaying()
     bindings.scrubResumePlayback = animatePlayingValue2
     if (animatePlayingValue2) {
-      const id = bindings.selectedAnimation[0]()
+      const id = bindings.selectedAnimation()
       const viewer = bindings.previewRef()?.getViewer?.() as ModelAnimationPreviewViewer | null
       // Freeze for scrub without clearing the clip's play toggle.
       bindings.stopAnimateTransport()
@@ -423,11 +433,11 @@ export function createAnimationTimelineSelection(bindings: Context) {
 
   function onAnimateScrubEnd() {
     flushScrubSeekRaf()
-    applyViewerSeek(bindings.animateTime[0]())
+    applyViewerSeek(bindings.animateTime())
     bindings.emitState()
     if (bindings.scrubResumePlayback) {
       bindings.scrubResumePlayback = false
-      const id = bindings.selectedAnimation[0]()
+      const id = bindings.selectedAnimation()
       const viewer = bindings.previewRef()?.getViewer?.() as ModelAnimationPreviewViewer | null
       if (id) {
         viewer?.playAnimation?.(id, { exclusive: false })

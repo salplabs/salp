@@ -1,10 +1,5 @@
 import { createSignal, onCleanup, type Accessor } from '@solidjs/signals'
-import type { AssetKind } from '@salplabs/asset-source'
-import {
-  identifierSlug,
-  isTextFilePath,
-  requestVanillaFeatureCatalog
-} from '@salplabs/ide-runtime/browser'
+import { identifierSlug, requestVanillaFeatureCatalog } from '@salplabs/ide-runtime/browser'
 import type {
   FeatureCatalogEntry,
   FeatureGroup,
@@ -12,9 +7,8 @@ import type {
 } from '@salplabs/ide-runtime/protocol'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 import { readVanillaFile, vanillaFeatureGroup } from '~/shared/vanillaSource'
-import type { NotificationSink } from '~/utils/notifications'
-import type { CaptureFileChangeNotifications } from '~/utils/projectOperation'
-import { useDialogTask } from '~/composables/useDialogTask'
+import type { ProjectFilePublisher } from '~/utils/projectFiles'
+import { Cell } from '~/utils/cell'
 import type { useIdeDocuments } from '~/composables/useIdeDocuments'
 import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
 import type {
@@ -36,15 +30,9 @@ type Workspace = ReturnType<typeof useProjectWorkspace>
 export type FeatureStudioOptions = {
   workspace: Workspace
   documents: Documents
-  build: { scheduleWatchBuild: () => void }
-  captureFileChangeNotifications: CaptureFileChangeNotifications
-  emitAssetChange: (change: { path: string; kind: AssetKind; content?: Uint8Array }) => void
-  markProjectIndexDirty: () => void
-  refreshGitStatus?: () => Promise<unknown>
+  publisher: ProjectFilePublisher
   packRoots: Accessor<Record<string, string>>
   projectNamespace: Accessor<string | null>
-  openExplorerFile: (path: string) => Promise<void> | void
-  toast: NotificationSink
   /** Files connected to a project path by the project index. */
   projectFeatureGroup(path: string): Promise<FeatureGroup>
   /** Bases of a kind in the project index. */
@@ -72,12 +60,15 @@ function settingsVanillaSource(): FeatureVanillaSource {
 }
 
 /**
- * Create Feature for the workbench: the planner, plus what the tab shows
- * around it (one create at a time, toasts, opening the new definition,
- * previews). Explorer Duplicate goes through the same planner.
+ * Plans and writes new features for the Create Feature tab and the Explorer's "Duplicate". Only one
+ * feature is written at a time.
  */
 export function useFeatureStudio(options: FeatureStudioOptions) {
-  const task = useDialogTask()
+  const creating = new Cell(false)
+  function assertIdle() {
+    if (creating.now)
+      throw new Error('Another feature is being created. Try again when it finishes.')
+  }
   const [thumbnailRevision, setThumbnailRevision] = createSignal(0)
   const stopThumbnails = options.thumbnails?.onInvalidate?.(() =>
     setThumbnailRevision(revision => revision + 1)
@@ -96,71 +87,27 @@ export function useFeatureStudio(options: FeatureStudioOptions) {
     projectCatalog: options.projectFeatureCatalog,
     projectFeatureGroup: options.projectFeatureGroup,
     vanilla,
-    publish: {
-      captureFileChangeNotifications: options.captureFileChangeNotifications,
-      emitAssetChange: options.emitAssetChange,
-      scheduleWatchBuild: options.build.scheduleWatchBuild,
-      markProjectIndexDirty: options.markProjectIndexDirty,
-      refreshGitStatus: options.refreshGitStatus
-    },
+    publish: options.publisher,
     generators: options.generators
   })
 
-  /**
-   * Write a plan, open its definition and report the result; null when it
-   * was not written (the toast and `error` say why).
-   */
-  async function create(
-    plan: FeaturePlan,
-    commit: { overwrite?: boolean } = {}
-  ): Promise<CreatedFeature | null> {
-    try {
-      const created = await write(plan, commit)
-      if (isTextFilePath(created.primaryPath)) await options.openExplorerFile(created.primaryPath)
-      options.toast.add({
-        title: 'Feature created',
-        description: `${created.displayName} (${created.identifier}): wrote ${created.files.length} file${created.files.length === 1 ? '' : 's'}.`,
-        color: 'success',
-        icon: 'i-lucide-file-plus'
-      })
-      return created
-    } catch (cause) {
-      if (!plan.isCurrent()) return null
-      options.toast.add({
-        title: 'Feature creation failed',
-        description: cause instanceof Error ? cause.message : String(cause),
-        color: 'error',
-        icon: 'i-lucide-circle-alert'
-      })
-      return null
-    }
-  }
-
-  /**
-   * Write a plan, one at a time. Rejects with why nothing was written; the
-   * Create Feature tab shows the result itself, so nothing opens or toasts.
-   */
+  /** Writes a plan. Rejects with the reason if nothing was written. */
   async function write(
     plan: FeaturePlan,
     commit: { overwrite?: boolean } = {}
   ): Promise<CreatedFeature> {
-    if (task.snapshot().pending)
-      throw new Error('Another feature is being created. Try again when it finishes.')
+    assertIdle()
     if (!plan.isCurrent())
       throw new Error('The project changed since this feature was planned. Plan it again.')
-    let created: CreatedFeature | null = null
-    let failure: string | null = null
-    await task.run(
-      async () => {
-        created = await plan.commit({ overwrite: commit.overwrite === true })
-      },
-      message => {
-        failure = message
-      },
-      plan.isCurrent
-    )
-    if (!created) throw new Error(failure ?? 'The project changed while the feature was written.')
-    return created
+    creating.set(true)
+    try {
+      return await plan.commit({ overwrite: commit.overwrite === true })
+    } catch (cause) {
+      if (!plan.isCurrent()) throw new Error('The project changed while the feature was written.')
+      throw cause
+    } finally {
+      creating.set(false)
+    }
   }
 
   /**
@@ -168,8 +115,7 @@ export function useFeatureStudio(options: FeatureStudioOptions) {
    * original through the same planner and write path.
    */
   async function duplicate(kind: string, path: string, input: FeatureDuplicate) {
-    if (task.snapshot().pending)
-      throw new Error('Another feature is being created. Try again when it finishes.')
+    assertIdle()
     const result = await planner.plan({
       kind,
       source: 'project',
@@ -181,7 +127,7 @@ export function useFeatureStudio(options: FeatureStudioOptions) {
     if (!result.ok) throw new Error(result.issues.map(issue => issue.message).join('\n'))
     if (result.plan.conflicts.length)
       throw new Error(`Already in the project: ${result.plan.conflicts.join(', ')}`)
-    return create(result.plan)
+    return write(result.plan)
   }
 
   /**
@@ -199,10 +145,8 @@ export function useFeatureStudio(options: FeatureStudioOptions) {
 
   return {
     planner,
-    creating: task.pending,
-    error: task.error,
+    creating: () => creating.value,
     kinds: planner.kinds,
-    create,
     write,
     duplicate,
     thumbnail,

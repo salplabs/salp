@@ -36,7 +36,8 @@ import {
 import { useExplorerCommands } from '../../app/components/sidebar/views/explorer/useExplorerCommands'
 import type { useExplorerTree } from '../../app/components/sidebar/views/explorer/useExplorerTree'
 import type {
-  SidebarFeatureDuplicateSnapshot,
+  FeatureDuplicateRequest,
+  SidebarFeatureDuplicate,
   SidebarFeatureGroups,
   SidebarHost,
   SidebarProjectOperation,
@@ -64,7 +65,11 @@ type TestState = ExplorerValues & {
   /** What the services behind the dialogs show. */
   features?: ReturnType<SidebarFeatureGroups['snapshot']>
   vanilla?: SidebarVanillaImportSnapshot
-  duplicate?: SidebarFeatureDuplicateSnapshot
+  duplicate?: {
+    request: FeatureDuplicateRequest
+    original: ReturnType<SidebarFeatureDuplicate['original']>
+    error?: string
+  }
 }
 function initialState(count = 5): TestState & { rows: ExplorerEntryRow[] } {
   return { rows: Array.from({ length: count }, (_, index) => fileRow(index)) }
@@ -117,7 +122,7 @@ function commands() {
       setOverwrite: vi.fn(),
       confirm: vi.fn()
     },
-    duplicateFeature: { close: vi.fn(), confirm: vi.fn() }
+    duplicateFeature: { close: vi.fn(), create: vi.fn() }
   }
 }
 function setup(value: TestState) {
@@ -133,7 +138,11 @@ function setup(value: TestState) {
         value.vanilla && latePart({ ...vanillaImport, snapshot: () => state().vanilla }),
       duplicateFeature: value.duplicate && {
         ...duplicateFeature,
-        snapshot: () => state().duplicate
+        request: () => state().duplicate?.request,
+        original: () => state().duplicate?.original,
+        error: () => state().duplicate?.error ?? null,
+        isOpen: () => true,
+        busy: () => false
       }
     }
     const explorer = testExplorer(() => ({ ...services, ...state() }), rest as object)
@@ -238,10 +247,16 @@ describe('native Solid Explorer', () => {
     await fs.writeBytes('BP/old/image.bin', Uint8Array.from([0, 255, 128]))
     const publish = vi.fn(async (_mutation: unknown) => {})
     const mount = () => {
+      const [pendingCreate, setPendingCreate] = createSignal(null)
+      const [renamingPath, setRenamingPath] = createSignal(null)
+      const [filterInput, setFilterInput] = createSignal('')
       const tree = {
-        pendingCreate: createSignal(null),
-        renamingPath: createSignal(null),
-        filterInput: createSignal(''),
+        pendingCreate,
+        setPendingCreate,
+        renamingPath,
+        setRenamingPath,
+        filterInput,
+        setFilterInput,
         refreshDirectories: vi.fn(async () => {}),
         siblingNames: () => []
       } as unknown as ReturnType<typeof useExplorerTree>
@@ -273,10 +288,11 @@ describe('native Solid Explorer', () => {
             }
           }
         },
-        applyMutation: async ({ path, isCurrent }: { path: string; isCurrent?: () => boolean }) => {
-          await trashProjectPath(fs, path, { isCurrent })
+        applyMutation: async (change: Parameters<SidebarHost['applyMutation']>[0]) => {
+          if (change.kind === 'delete')
+            await trashProjectPath(fs, change.path, { isCurrent: change.isCurrent })
+          else await publish(change)
         },
-        notifyMutation: publish,
         withDirtyGuard: async (work: () => Promise<void>) => {
           await work()
           return true
@@ -294,7 +310,7 @@ describe('native Solid Explorer', () => {
         const explorer = testExplorer(
           () => ({
             ...initialState(),
-            pending: actions.pending[0](),
+            pending: actions.pending(),
             deletion: { dialog: actions.deleteDialog() },
             trash: {
               open: actions.trashOpen(),
@@ -367,12 +383,7 @@ describe('native Solid Explorer', () => {
     expect(await fs.readText('recovered/nested/old/saved.json')).toBe('saved')
     expect([...(await fs.readBytes('recovered/nested/old/image.bin'))]).toEqual([0, 255, 128])
     expect(await fs.exists('recovered/nested/old/empty')).toBe(true)
-    expect(publish).toHaveBeenCalledWith({
-      kind: 'copy',
-      path: 'BP/old',
-      to: 'recovered/nested/old',
-      requirePublication: true
-    })
+    expect(publish).toHaveBeenCalledWith({ kind: 'rescan', path: 'recovered/nested/old' })
     expect(await fs.readText('BP/old/newer.json')).toBe('newer')
     await trashProjectPath(fs, 'recovered/nested/old')
     fireEvent.click(dialog.getByRole('button', { name: 'Refresh Trash', exact: true }))
@@ -1278,14 +1289,12 @@ it('virtualizes bulk import review and lets an active import minimize into the f
 it('duplicates an entity under the suggested or an edited identifier', async () => {
   const state = initialState()
   state.duplicate = {
-    path: 'BP/entities/pig.json',
-    label: 'Entity',
-    baseIdentifier: 'demo:pig',
-    suggested: { identifier: 'demo:pig_2', name: 'Pig' },
-    named: true,
-    loading: false,
-    pending: false,
-    error: null
+    request: { path: 'BP/entities/pig.json', kind: 'entity', label: 'Entity' },
+    original: {
+      base: { identifier: 'demo:pig' },
+      suggested: { identifier: 'demo:pig_2', name: 'Pig' },
+      named: true
+    }
   }
   const view = setup(state)
   const dialog = await within(document.body).findByRole('dialog', { name: 'Duplicate Entity' })
@@ -1311,7 +1320,7 @@ it('duplicates an entity under the suggested or an edited identifier', async () 
   fireEvent.click(copyLinked)
   flush()
   fireEvent.click(within(dialog).getByRole('button', { name: 'Duplicate' }))
-  expect(view.actions.duplicateFeature.confirm).toHaveBeenCalledWith({
+  expect(view.actions.duplicateFeature.create).toHaveBeenCalledWith({
     identifier: 'demo:mud_pig',
     name: 'Mud Pig',
     copyLinkedFiles: true
@@ -1330,14 +1339,12 @@ it('duplicates an entity under the suggested or an edited identifier', async () 
 it('asks no name for a feature the game does not name', async () => {
   const state = initialState()
   state.duplicate = {
-    path: 'RP/particles/spark.json',
-    label: 'Particle',
-    baseIdentifier: 'demo:spark',
-    suggested: { identifier: 'demo:spark_2', name: 'Spark' },
-    named: false,
-    loading: false,
-    pending: false,
-    error: null
+    request: { path: 'RP/particles/spark.json', kind: 'particle', label: 'Particle' },
+    original: {
+      base: { identifier: 'demo:spark' },
+      suggested: { identifier: 'demo:spark_2', name: 'Spark' },
+      named: false
+    }
   }
   const view = setup(state)
   const dialog = await within(document.body).findByRole('dialog', { name: 'Duplicate Particle' })
@@ -1346,7 +1353,7 @@ it('asks no name for a feature the game does not name', async () => {
   expect(within(dialog).queryByRole('textbox', { name: 'Name' })).toBeNull()
   // The planner refuses a name for a kind without one, so none is sent.
   fireEvent.click(within(dialog).getByRole('button', { name: 'Duplicate' }))
-  expect(view.actions.duplicateFeature.confirm).toHaveBeenCalledWith({
+  expect(view.actions.duplicateFeature.create).toHaveBeenCalledWith({
     identifier: 'demo:spark_2',
     copyLinkedFiles: false
   })

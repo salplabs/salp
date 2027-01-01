@@ -2,9 +2,11 @@ import { onCleanup, onSettled } from '@solidjs/signals'
 
 import { classifyBedrockFile } from '@salplabs/ide-runtime/browser'
 import { fileImportDirectory } from '@salplabs/ide-runtime/browser/shell'
-import { captureProjectOperation } from '~/utils/projectOperation'
-import { ensureProjectParentDirectories } from '~/utils/projectAssetWriter'
-import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
+import {
+  captureProjectOperation,
+  type CaptureFileChangeNotifications
+} from '~/utils/projectOperation'
+import { fileEvents, writeEntries } from '~/utils/projectFiles'
 import { nextAvailableCopyPath } from '~/utils/explorerClipboard'
 import { PROJECT_ARCHIVE, type OpenedFile, type OpenedFileStore } from '~/utils/openedFiles'
 import { takeDropHover, type SalpDropHover } from '~/workbench/editor/dnd'
@@ -25,6 +27,7 @@ type DropZone = 'editor' | 'library'
 type Placement = Pick<SalpDropHover, 'groupId' | 'mode'>
 type IntakeContext = {
   isCurrent(): boolean
+  roots?: Record<string, string>
   placement?: Placement
   /** Imported copies replace this external tab instead of opening a new one. */
   adoptFrom?: string
@@ -40,7 +43,7 @@ export function useIdeFileIntake(options: {
   packRoots(): Record<string, string>
   open(path: string, placement?: Placement): Promise<void>
   withDirtyGuard(action: () => Promise<void>): Promise<boolean>
-  changed(path: string, source: string | null): Promise<void>
+  captureFileChangeNotifications: CaptureFileChangeNotifications
   refresh(): Promise<void>
 }) {
   const { workspace, documents, files } = options
@@ -56,12 +59,14 @@ export function useIdeFileIntake(options: {
       })
   }
 
-  function captureContext(): IntakeContext {
+  function captureContext(intent: IntakeIntent, destination?: string): IntakeContext {
     const project = workspace.currentProject()
     const controller = documents.controller
-    return controller.captureOperation(
+    const context: IntakeContext = controller.captureOperation(
       () => active && workspace.currentProject() === project && documents.controller === controller
     )
+    if (intent === 'import' && destination === undefined) context.roots = options.packRoots()
+    return context
   }
   /** Only the first dropped file splits; the rest open as tabs in that group. */
   function takePlacement(context: IntakeContext): Placement | undefined {
@@ -97,7 +102,7 @@ export function useIdeFileIntake(options: {
         if (!context.isCurrent()) return
         const activated = await workspace.importArchive(file.name, bytes)
         if (active && activated && workspace.currentProject() === activated)
-          handoff = captureContext()
+          handoff = captureContext(intent, destination)
       })
       return handoff
     }
@@ -123,31 +128,33 @@ export function useIdeFileIntake(options: {
       await openOriginal(file, context)
       return
     }
+    const { publish } = fileEvents(operation, options.captureFileChangeNotifications)
     const bytes = await operation.run(file.read)
     const source = /\.(?:jsonc?|mcfunction|[cm]?js|ts|molang|lang|txt)$/i.test(file.name)
       ? new TextDecoder().decode(bytes)
       : ''
-    const fileType = await operation.run(() => classifyBedrockFile(file.name, source))
-    const directory = destination ?? fileImportDirectory(fileType, file.name, options.packRoots())
+    const directory =
+      destination ??
+      fileImportDirectory(
+        await operation.run(() => classifyBedrockFile(file.name, source)),
+        file.name,
+        context.roots!
+      )
     const name = file.name.split(/[\\/]/).pop() || 'Untitled'
     const path = await operation.run(() =>
       nextAvailableCopyPath(name, directory, 'file', operation.fs.exists)
     )
-    await operation.run(() => ensureProjectParentDirectories(operation.fs, path))
-    await operation.controller.write(path, async () => {
-      operation.assertCurrent()
-      await operation.fs.writeBytes(path, bytes)
-      await dispatchWorkspaceMutations(
-        {
-          session: operation.project.session,
-          fs: operation.fs,
-          isCurrent: operation.isCurrent,
-          notifyLsp: options.changed
-        },
-        [{ kind: 'add', path, content: source || undefined }]
-      )
-    })
-    operation.assertCurrent()
+    await writeEntries(
+      operation,
+      documents,
+      {
+        kind: 'import',
+        path,
+        bytes,
+        content: source || undefined
+      },
+      publish
+    )
     await operation.run(options.refresh)
     // Like vanilla imports, the external tab follows its copy; unsaved edits stay unsaved there.
     // A tab closed while the import ran has nothing to adopt, so the copy opens instead.
@@ -182,14 +189,14 @@ export function useIdeFileIntake(options: {
     destination?: string,
     intent: IntakeIntent = 'open'
   ): Promise<void> {
-    return acceptInContext(entries, destination, intent, captureContext())
+    return acceptInContext(entries, destination, intent, captureContext(intent, destination))
   }
   async function pick(destination?: string, intent: IntakeIntent = 'open') {
     // Deliberate imports stay tied to the project that opened the picker.
     // Open-files rebinds after the dialog so empty-library restores cannot skip archives.
     const pinContext = destination !== undefined || intent === 'import'
     const projectAtClick = pinContext ? workspace.currentProject() : undefined
-    const pinned = pinContext ? captureContext() : undefined
+    const pinned = pinContext ? captureContext(intent, destination) : undefined
     let entries: OpenedFile[] = []
     try {
       // Open the picker on the click's user activation; restore can finish while it is open.
@@ -206,7 +213,7 @@ export function useIdeFileIntake(options: {
       }
       // Controller rebinds during restore keep the same project; project switches cancel.
       if (workspace.currentProject() === projectAtClick) {
-        await acceptInContext(entries, destination, intent, captureContext())
+        await acceptInContext(entries, destination, intent, captureContext(intent, destination))
       }
     } catch (error) {
       report(error)
@@ -221,7 +228,7 @@ export function useIdeFileIntake(options: {
   function hasFiles(event: DragEvent) {
     return !internalDrag && [...(event.dataTransfer?.types ?? [])].includes('Files')
   }
-  const dropZones = '[data-salp-drop-zone], [data-salp-editor-group], .salp-code'
+  const dropZones = '[data-salp-drop-zone], [data-salp-editor-group], .pegea'
   /** The element a drop belongs to: onboarding is not a target, so the page beneath it is. */
   function dropElement(event: DragEvent): Element | null {
     if (!(event.target instanceof Element)) return null
@@ -244,7 +251,7 @@ export function useIdeFileIntake(options: {
     if (!dropped || dropped.closest('[data-salp-drop-zone="composer"]')) return null
     const library = dropped.closest('[data-salp-drop-zone="library"]')
     if (library) return { element: library, zone: 'library' }
-    const editor = dropped.closest('[data-salp-editor-group], .salp-code')
+    const editor = dropped.closest('[data-salp-editor-group], .pegea')
     return editor ? { element: editor, zone: 'editor' } : null
   }
   function inExplorer(event: DragEvent) {
@@ -294,13 +301,10 @@ export function useIdeFileIntake(options: {
   }
   function acceptDrop(event: DragEvent, intent: IntakeIntent) {
     event.preventDefault()
-    const base = captureContext()
+    const context = captureContext(intent)
     // The split monitor's hover is only valid for this drop event.
     const hover = intent === 'open' ? takeDropHover() : null
-    const context: IntakeContext = {
-      isCurrent: () => base.isCurrent(),
-      placement: hover ? { groupId: hover.groupId, mode: hover.mode } : undefined
-    }
+    if (hover) context.placement = { groupId: hover.groupId, mode: hover.mode }
     // Reading DataTransfer must start while the drop event still owns its data.
     void filesFromDrop(event)
       .then(entries => acceptInContext(entries, undefined, intent, context))
@@ -378,11 +382,9 @@ export function useIdeFileIntake(options: {
       if (!file) return Promise.reject(new Error(`File is not open: ${path}`))
       if (!workspace.currentProject())
         return Promise.reject(new Error('Open a project before importing files'))
-      const base = captureContext()
-      return acceptInContext([file], undefined, 'import', {
-        isCurrent: () => base.isCurrent(),
-        adoptFrom: path
-      })
+      const context = captureContext('import')
+      context.adoptFrom = path
+      return acceptInContext([file], undefined, 'import', context)
     },
     pickImport: (destination?: string) => pick(destination, 'import'),
     importFiles: (entries: readonly File[], destination?: string) =>

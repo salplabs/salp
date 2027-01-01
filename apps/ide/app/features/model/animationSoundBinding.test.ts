@@ -28,7 +28,7 @@ const withSound = (effect: string): AnimationDocument => ({
 
 function setup() {
   const scope = createOwnerScope()
-  const animationDocument = createShallowCell(empty)
+  const [animationDocument, setAnimationDocument] = createShallowCell(empty)
   const viewer = {
     loadAnimations: vi.fn(),
     upsertAnimation: vi.fn(),
@@ -66,38 +66,56 @@ function setup() {
   let effects: EntityEffectSet | null = null
   const getEffects = () =>
     effects?.isCurrent() ? effects : (effects = createEntityEffectSet(context as never))
-  const sidePanel = createCell<'animate' | 'none' | 'texture'>('animate')
+  const [sidePanel, setSidePanel] = createCell<'animate' | 'none' | 'texture'>('animate')
+  const [tool, writeTool] =
+    createCell<import('~/features/model/runtime/useModelSelectionState').ModelEditTool>('select')
+  const [selectedBoneName, setSelectedBoneName] = createCell<string | null>(null)
+  const [, setSelectedBoneGroup] = createCell<string[]>([])
+  const [, setSelectedCubeIndex] = createCell<number | null>(null)
+  const [, setSelectedLocatorName] = createCell<string | null>(null)
+  const [connectedAnimationPaths, setConnectedAnimationPaths] = createCell<string[]>([])
+  const [activeAnimationPath, setActiveAnimationPath] = createCell<string | null>(null)
+  const [animationIds, setAnimationIds] = createCell<string[]>(['walk'])
+  const [selectedAnimation, setSelectedAnimation] = createCell<string | null>('walk')
+  const [animateStatus, setAnimateStatus] = createCell<string | null>(null)
   const options = {
     props: { path: 'RP/entity/hero.json', context },
     storedModelView: {},
     modelResource: createShallowCell(null)[0],
-    document: createShallowCell<import('@salplabs/editor-model').GeometryDocument | null>(null),
-    loading: createCell<boolean>(false),
+    document: () => null,
+    loading: () => false,
     sidePanel,
-    tool: createCell<import('~/features/model/runtime/useModelSelectionState').ModelEditTool>(
-      'select'
-    ),
+    setSidePanel,
+    tool,
+    writeTool,
     bones: createDerived(() => []),
-    selectedBoneName: createCell<string | null>(null),
-    selectedBoneGroup: createCell<string[]>([]),
-    selectedCubeIndex: createCell<number | null>(null),
-    selectedLocatorName: createCell<string | null>(null),
-    currentElementLocked: createCell(false)[0],
+    selectedBoneName,
+    setSelectedBoneName,
+    setSelectedBoneGroup,
+    setSelectedCubeIndex,
+    setSelectedLocatorName,
+    currentElementLocked: () => false,
     selectBoneByName: vi.fn(),
     activeGeometry: createDerived(() => null),
-    connectedAnimationPaths: createCell<string[]>([]),
+    connectedAnimationPaths,
+    setConnectedAnimationPaths,
     animationDocument,
-    activeAnimationPath: createCell<string | null>(null),
-    animationIds: createCell<string[]>(['walk']),
-    selectedAnimation: createCell<string | null>('walk'),
-    animateStatus: createCell<string | null>(null),
+    setAnimationDocument,
+    activeAnimationPath,
+    setActiveAnimationPath,
+    animationIds,
+    setAnimationIds,
+    selectedAnimation,
+    setSelectedAnimation,
+    animateStatus,
+    setAnimateStatus,
     persistModelEditLayout: vi.fn(),
     emitState: vi.fn(),
     getPreviewPanel: () => ({ getViewer: () => viewer, getEffects }),
     isElementLocked: () => false,
     selectBone: vi.fn(),
     applyAnimationEdit: (document: AnimationDocument) => {
-      animationDocument[1](document)
+      setAnimationDocument(document)
     },
     bindAnimationSource: vi.fn(),
     readAnimationSource: vi.fn(),
@@ -110,6 +128,7 @@ function setup() {
     context,
     viewer,
     sidePanel,
+    setSidePanel,
     options,
     getEffects,
     dispose: () => {
@@ -185,7 +204,7 @@ describe('Animate audio binding', () => {
     try {
       state.binding.applyAnimationDocument(withSound('step'))
       await vi.waitFor(() => expect(state.viewer.setEffectLayer).toHaveBeenCalledOnce())
-      state.sidePanel[1]('none')
+      state.setSidePanel('none')
       await settledTick()
       state.viewer.setEffectLayer.mockClear()
       await state.binding.reloadViewerAnimations({ play: true })

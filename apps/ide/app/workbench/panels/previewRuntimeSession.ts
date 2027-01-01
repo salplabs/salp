@@ -1,4 +1,4 @@
-import type { Signal } from '@solidjs/signals'
+import type { Signal, Accessor } from '@solidjs/signals'
 
 type PreviewRuntimeSession<T> = {
   current: Signal<T | null>
@@ -11,8 +11,8 @@ type PreviewRuntimeSession<T> = {
 }
 
 export type PreviewRuntimeHost<T> = PreviewRuntimeSession<T> & {
-  readonly loading: Signal<boolean>
-  readonly error: Signal<string | null>
+  readonly loading: Accessor<boolean>
+  readonly error: Accessor<string | null>
   /** Run a complete generation-owned load and attach its result if current. */
   run(loader: (generation: number) => Promise<T>): Promise<boolean>
 }

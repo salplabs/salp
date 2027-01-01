@@ -199,12 +199,12 @@ function createWorldStudioSourceController(
 } {
   const renderDistance = createMemo(options.renderDistance)
   const farDistance = createMemo(() => options.farDistance?.() ?? 0)
-  const revision = createSignal(0)
-  const historyGeneration = createSignal(0)
-  const loadError = createSignal<string | null>(null)
+  const [revision, setRevision] = createSignal(0)
+  const [historyGeneration, setHistoryGeneration] = createSignal(0)
+  const [loadError, setLoadError] = createSignal<string | null>(null)
   let staleSections: [number, number, number][] = []
-  const editRefreshError = createSignal<string | null>(null)
-  const stats = createSignal({ regions: 0, coarse: 0, loading: 0, dormantMegabytes: 0 })
+  const [editRefreshError, setEditRefreshError] = createSignal<string | null>(null)
+  const [stats, setStats] = createSignal({ regions: 0, coarse: 0, loading: 0, dormantMegabytes: 0 })
   const tables = new Map<number, Map<number, Map<number | undefined, PickEntry>>>()
   const loaded = new Map<string, RegionMeshes>()
   const loading = new Set<string>()
@@ -289,15 +289,15 @@ function createWorldStudioSourceController(
     const resource = options.resource(),
       state = metadata()
     if (!resource) return 'Opening world…'
-    if (resource.error.value || state?.error || loadError[0]() || editRefreshError[0]()) return null
+    if (resource.error.value || state?.error || loadError() || editRefreshError()) return null
     return state?.resource === resource && state.dimension === options.dimension()
       ? null
       : 'Loading world…'
   })
   const error = createMemo(
     () =>
-      editRefreshError[0]() ??
-      loadError[0]() ??
+      editRefreshError() ??
+      loadError() ??
       metadata()?.error ??
       options.resource()?.error.value ??
       null
@@ -573,7 +573,7 @@ function createWorldStudioSourceController(
       // An earlier stream response must never overwrite a more recent edit.
       const versionKey = uploadKey(key, outcome.sectionY ?? outcome.mesh?.sectionY)
       if (visibleOnly && (sectionVersions.get(versionKey) ?? 0) > requestVersion) continue
-      if (outcome.error) loadError[1](outcome.error)
+      if (outcome.error) setLoadError(outcome.error)
       const previous = dormant.get(key)
       if (previous) {
         dormantBytes -= regionBytes(previous)
@@ -603,7 +603,7 @@ function createWorldStudioSourceController(
     for (const key of coarseToRemove) removeCoarse(key, visibleOnly)
     if (changed) {
       boundsDirty = true
-      revision[1](previous => previous + 1)
+      setRevision(previous => previous + 1)
       notifyHistory()
     }
     updateStats()
@@ -619,7 +619,7 @@ function createWorldStudioSourceController(
       if (level === undefined || level !== outcome.lod) continue
       if (!outcome.mesh) {
         // Settled without geometry: report errors and stop asking for it.
-        if (outcome.error) loadError[1](outcome.error)
+        if (outcome.error) setLoadError(outcome.error)
         coarseMissing.set(key, level)
         continue
       }
@@ -634,13 +634,13 @@ function createWorldStudioSourceController(
     // Coarse meshes carry no picks; only removed full detail changes them.
     if (changed) {
       boundsDirty = true
-      revision[1](previous => previous + 1)
+      setRevision(previous => previous + 1)
     }
     updateStats()
   }
 
   function updateStats() {
-    stats[1]({
+    setStats({
       regions: loaded.size,
       coarse: coarse.size,
       loading: loading.size + coarseLoading.size,
@@ -829,7 +829,7 @@ function createWorldStudioSourceController(
       }
       if (changed) {
         boundsDirty = true
-        revision[1](previous => previous + 1)
+        setRevision(previous => previous + 1)
         notifyHistory()
       }
       const toLoad = pending.filter(([key]) => !loaded.has(key))
@@ -850,7 +850,7 @@ function createWorldStudioSourceController(
           .catch(cause => {
             if (!worldStreamIsCurrent(streamState, requestGeneration)) return
             if (!isCancellation(cause) && !String(cause).includes('superseded'))
-              loadError[1](cause instanceof Error ? cause.message : String(cause))
+              setLoadError(cause instanceof Error ? cause.message : String(cause))
           })
           .finally(() => {
             if (!worldStreamIsCurrent(streamState, requestGeneration)) return
@@ -904,7 +904,7 @@ function createWorldStudioSourceController(
           .catch(cause => {
             if (!worldStreamIsCurrent(streamState, requestGeneration)) return
             if (!isCancellation(cause) && !String(cause).includes('superseded')) {
-              loadError[1](cause instanceof Error ? cause.message : String(cause))
+              setLoadError(cause instanceof Error ? cause.message : String(cause))
               // Do not retry a failing batch on every frame.
               for (const [key] of batch) coarseMissing.set(key, level)
             }
@@ -921,7 +921,7 @@ function createWorldStudioSourceController(
       updateStats()
     } catch (cause) {
       if (worldStreamIsCurrent(streamState, requestGeneration) && !isCancellation(cause))
-        loadError[1](cause instanceof Error ? cause.message : String(cause))
+        setLoadError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       if (finishWorldStream(streamState)) queueStream()
     }
@@ -947,7 +947,7 @@ function createWorldStudioSourceController(
         )
       ) {
         boundsDirty = true
-        revision[1](previous => previous + 1)
+        setRevision(previous => previous + 1)
         notifyHistory()
         updateStats()
       }
@@ -964,10 +964,10 @@ function createWorldStudioSourceController(
     streamState.loads.bump()
     undoStack.length = 0
     redoStack.length = 0
-    historyGeneration[1](previous => previous + 1)
+    setHistoryGeneration(previous => previous + 1)
     notifyHistory()
-    loadError[1](null)
-    editRefreshError[1](null)
+    setLoadError(null)
+    setEditRefreshError(null)
     staleSections = []
     for (const key of [...loaded.keys()]) uninstallRegion(key, false)
     loaded.clear()
@@ -1006,7 +1006,7 @@ function createWorldStudioSourceController(
         inverse: recovered.map(cell => toEdit(cell.before))
       })
     }
-    revision[1](previous => previous + 1)
+    setRevision(previous => previous + 1)
     notifyHistory()
     queueStream()
   }
@@ -1167,11 +1167,11 @@ function createWorldStudioSourceController(
       await refreshEdits(staleSections, context)
       if (isCurrent(context)) {
         staleSections = []
-        editRefreshError[1](null)
+        setEditRefreshError(null)
       }
     } catch (cause) {
       if (isCurrent(context))
-        editRefreshError[1](cause instanceof Error ? cause.message : String(cause))
+        setEditRefreshError(cause instanceof Error ? cause.message : String(cause))
     }
     if (failure) throw failure
     return changed
@@ -1390,10 +1390,10 @@ function createWorldStudioSourceController(
     loading: loadingMessage,
     error,
     damage,
-    revision: revision[0],
-    historyGeneration: historyGeneration[0],
+    revision,
+    historyGeneration,
     historyEpoch: generation,
-    stats: stats[0],
+    stats,
     reset,
     limits,
     contentBounds,

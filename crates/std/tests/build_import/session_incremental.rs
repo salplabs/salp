@@ -422,15 +422,17 @@ async fn incremental_rebuild_detects_output_collision_with_unchanged_module() {
         Err(salp_project::BuildError::OutputCollision { .. })
     ));
 
-    // Rollback must leave the session usable for a non-colliding rebuild.
+    // The change stays pending, so the next build fails until it is undone.
+    source
+        .remove_file(Utf8Path::new("BP/scripts/foo.js"))
+        .await
+        .unwrap();
     source
         .write(Utf8Path::new("BP/scripts/bar.js"), b"export const bar = 3;")
         .await
         .unwrap();
-    session
-        .rebuild(&[Utf8PathBuf::from("BP/scripts/bar.js")], &pipeline)
-        .await
-        .unwrap();
+    let changed = ["BP/scripts/foo.js".into(), "BP/scripts/bar.js".into()];
+    session.rebuild(&changed, &pipeline).await.unwrap();
     assert!(output
         .exists(Utf8Path::new("out/BP/scripts/foo.js"))
         .await
@@ -594,10 +596,11 @@ async fn binary_overlays_build_without_saving_and_clear_back_to_disk() {
     session.build(&pipeline).await.unwrap();
     let disk_snapshot = session.source_snapshot();
     assert_eq!(disk_snapshot.content(path).unwrap().bytes(), [0xff, 1, 2]);
+    let overlay = salp_fs::SharedSource::from(vec![0xfe, 3, 4]);
     let delta = session
-        .apply_changes(&[ProjectChange::BinaryOverlay {
+        .apply_changes(&[ProjectChange::SharedOverlay {
             path: path.into(),
-            bytes: vec![0xfe, 3, 4],
+            source: overlay.clone(),
         }])
         .await
         .unwrap();
@@ -605,6 +608,7 @@ async fn binary_overlays_build_without_saving_and_clear_back_to_disk() {
     let edited_snapshot = session.source_snapshot();
     assert_eq!(delta.revision, edited_snapshot.revision);
     assert_eq!(session.revision(), edited_snapshot.revision);
+    assert!(edited_snapshot.content(path).unwrap().same(&overlay));
     assert_eq!(edited_snapshot.content(path).unwrap().bytes(), [0xfe, 3, 4]);
     assert_eq!(source.read(path).await.unwrap(), [0xff, 1, 2]);
     assert_eq!(
@@ -672,9 +676,9 @@ async fn cold_build_includes_overlay_only_assets_and_respects_discovery_exclusio
         "elsewhere/ignored.png",
     ];
     session
-        .apply_changes(&paths.map(|path| ProjectChange::BinaryOverlay {
+        .apply_changes(&paths.map(|path| ProjectChange::SharedOverlay {
             path: path.into(),
-            bytes: vec![0xff, 1, 2],
+            source: vec![0xff, 1, 2].into(),
         }))
         .await
         .unwrap();

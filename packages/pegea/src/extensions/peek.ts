@@ -37,7 +37,7 @@ export function peek(
   if (outer.dom.closest('[data-peek]')) throw new Error('Nested peek')
   const element = document.createElement('div')
   element.dataset.peek = ''
-  element.className = 'salp-code'
+  element.className = 'pegea'
   element.tabIndex = -1
   element.setAttribute('role', 'region')
   const label = acquire ? 'Code preview, Enter to edit' : 'Read-only code preview'
@@ -50,7 +50,7 @@ export function peek(
   )
   const start = text.lineStart(line)
   target = Math.max(start, Math.min(target, text.lineEnd(line)))
-  element.style.cssText = '--salp-code-width:100%;height:' + count + 'lh'
+  element.style.cssText = '--pegea-width:100%;height:' + count + 'lh'
   // It reads the text it was given and shares that tree, so nothing is copied or scanned.
   const view = new EditorView(element, new EditorModel(new EditorDocument(text, language)), {
     label,

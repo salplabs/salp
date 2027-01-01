@@ -346,7 +346,7 @@ impl JsonSourceIndex {
     ) -> Option<Range<usize>> {
         let token = self
             .tokens()
-            .get(self.string_value_token_at(source, offset)?)?;
+            .get(self.string_value_token_at(source.len(), offset)?)?;
         Some(token.string_contents(source).0)
     }
 
@@ -355,7 +355,7 @@ impl JsonSourceIndex {
     pub fn unclosed_string_end_at(&self, source: &str, offset: usize) -> Option<usize> {
         let token = self
             .tokens()
-            .get(self.string_value_token_at(source, offset)?)?;
+            .get(self.string_value_token_at(source.len(), offset)?)?;
         let (contents, closed) = token.string_contents(source);
         (!closed).then_some(contents.end)
     }
@@ -373,8 +373,8 @@ impl JsonSourceIndex {
     }
 
     /// The index of the string value token at `offset`.
-    fn string_value_token_at(&self, source: &str, offset: usize) -> Option<usize> {
-        let at = token_index_at_offset(self.tokens(), offset.min(source.len()))?;
+    fn string_value_token_at(&self, source_len: usize, offset: usize) -> Option<usize> {
+        let at = token_index_at_offset(self.tokens(), offset.min(source_len))?;
         self.is_string_value(at).then_some(at)
     }
 
@@ -382,8 +382,8 @@ impl JsonSourceIndex {
     /// that is not a key, including a lone or unterminated quote, unless it
     /// stands where an object's key goes (a key being typed has no colon
     /// yet). Malformed surroundings, such as a missing comma, still count.
-    pub fn in_value_string_at_offset(&self, source: &str, offset: usize) -> bool {
-        let Some(at) = self.string_value_token_at(source, offset) else {
+    pub fn in_value_string_at_offset(&self, source_len: usize, offset: usize) -> bool {
+        let Some(at) = self.string_value_token_at(source_len, offset) else {
             return false;
         };
         let tokens = self.tokens();
@@ -402,8 +402,8 @@ impl JsonSourceIndex {
 
     /// Innermost container only. Completion never needs the full path
     /// just to tell a property from an array element.
-    pub fn container_at_offset(&self, source: &str, offset: usize) -> Option<u8> {
-        let limit = offset.min(source.len());
+    pub fn container_at_offset(&self, source_len: usize, offset: usize) -> Option<u8> {
+        let limit = offset.min(source_len);
         self.container_before(self.tokens().partition_point(|t| t.range.start < limit))
     }
 
@@ -609,8 +609,8 @@ impl JsonSourceIndex {
         )
     }
 
-    pub fn in_comment_at_offset(&self, source: &str, offset: usize) -> bool {
-        let offset = offset.min(source.len());
+    pub fn in_comment_at_offset(&self, source_len: usize, offset: usize) -> bool {
+        let offset = offset.min(source_len);
         let Some(index) = token_index_at_offset(self.tokens(), offset) else {
             return false;
         };
@@ -619,8 +619,12 @@ impl JsonSourceIndex {
             .is_some_and(|token| token.kind == JsonSourceTokenKind::Comment)
     }
 
-    pub fn property_range_at_offset(&self, source: &str, offset: usize) -> Option<Range<usize>> {
-        let offset = offset.min(source.len());
+    pub fn property_range_at_offset(
+        &self,
+        source_len: usize,
+        offset: usize,
+    ) -> Option<Range<usize>> {
+        let offset = offset.min(source_len);
         let index = token_index_at_offset(self.tokens(), offset)?;
         if !self.is_object_key(index) {
             return None;
@@ -634,7 +638,7 @@ impl JsonSourceIndex {
         source: &str,
         offset: usize,
     ) -> Option<(String, Range<usize>)> {
-        self.property_range_at_offset(source, offset)?;
+        self.property_range_at_offset(source.len(), offset)?;
         let index = token_index_at_offset(self.tokens(), offset)?;
         let token = self.tokens().get(index)?;
         let name = crate::decode_string_literal(source.get(token.range.clone())?)

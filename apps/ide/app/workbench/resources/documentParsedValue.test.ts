@@ -9,7 +9,9 @@ afterEach(() => owners.splice(0).forEach(dispose => dispose()))
 type Health = { health: number }
 
 const readers = {
-  'its own parser': { parse: async (source: string) => JSON.parse(source) as Health },
+  'its own parser': {
+    readValue: (doc: Parameters<typeof valueOf>[0]) => JSON.parse(doc.text.toString()) as Health
+  },
   'the shared tape': {
     readValue: (doc: Parameters<typeof valueOf>[0]) => valueOf(doc, doc) as Health
   }
@@ -33,7 +35,7 @@ describe.each(Object.entries(readers))('a document read with %s', (_, reader) =>
 
   const writes: Record<string, (resource: Awaited<ReturnType<typeof openAsText>>) => unknown> = {
     'a restored draft': r => r.restoreDraft('{"health": 2}', '{"health": 1}', '{"health": 1}'),
-    'a new text': r => r.commitSource('{"health": 2}'),
+    'a new text': r => r.commit('{"health": 2}', { allowInvalid: true }),
     'an edit': r => r.edit(({ text }) => [{ from: 11, to: 12, insert: text.create('2') }])
   }
 
@@ -50,16 +52,19 @@ describe.each(Object.entries(readers))('a document read with %s', (_, reader) =>
     })
   })
 
-  it.each(Object.entries(writes))('transforms the value of %s', async (_, write) => {
-    const resource = await openAsText()
-    await write(resource)
-    const seen: unknown[] = []
-    await resource.transform((_, parsed) => {
-      seen.push(parsed)
-      return null
-    })
-    expect(seen).toEqual([{ health: 2 }])
-  })
+  it.each(Object.entries(writes))(
+    'reads the current value of %s inside an edit',
+    async (_, write) => {
+      const resource = await openAsText()
+      await write(resource)
+      const seen: unknown[] = []
+      await resource.edit((_, value) => {
+        seen.push(value())
+        return null
+      })
+      expect(seen).toEqual([{ health: 2 }])
+    }
+  )
 
   it('says that a restored draft is broken when a studio opens', async () => {
     const resource = await openAsText()

@@ -1,4 +1,5 @@
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
+import type { NotificationSink } from '~/utils/notifications'
 import type { useOpenedFileServices } from './useOpenedFileServices'
 import type { OpenedFileStore } from '~/utils/openedFiles'
 import { validateMcstructurePath } from '@salplabs/ide-runtime/browser/shell'
@@ -22,7 +23,7 @@ type ProjectDocumentDependencies = Omit<
     'publishBinaryOverlay' | 'publishOverlay' | 'saveBytes'
   >
   behaviorPackRoot(): string
-  report(message: { title: string; description: string; color: string }): void
+  toast: NotificationSink
 }
 
 /** Project persistence/recovery owns routing; views borrow commands, never queues. */
@@ -43,7 +44,7 @@ export function useProjectDocumentServices(options: ProjectDocumentDependencies)
     },
     publishBinary: (path, bytes, dirty) => persistence.onImageOverlay({ path, bytes, dirty }),
     report: (message, recovered) =>
-      options.report({
+      options.toast.add({
         title: recovered ? 'Workspace recovered' : 'Workspace recovery',
         description: message,
         color: recovered ? 'success' : 'warning'
@@ -68,7 +69,7 @@ export function useProjectDocumentServices(options: ProjectDocumentDependencies)
       await external.saveBytes(path, bytes)
       return documents.controller === controller
     } catch (cause) {
-      options.report({
+      options.toast.add({
         title: 'Save failed',
         description: cause instanceof Error ? cause.message : String(cause),
         color: 'error'

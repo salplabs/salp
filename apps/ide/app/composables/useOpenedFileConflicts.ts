@@ -70,8 +70,8 @@ function hasConflict(resource: ConflictedResource) {
 
 /** Conflicts for original files have their own lifetime, independent of project recovery. */
 export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDocuments) {
-  const busy = createSignal(false)
-  const error = createSignal<string | null>(null)
+  const [busy, setBusy] = createSignal(false)
+  const [error, setError] = createSignal<string | null>(null)
   let machine: ConflictResolveMachine = initialConflictResolve()
   const currentConflicts = () =>
     documents.resources.list().filter(isConflictResource).filter(hasConflict)
@@ -84,7 +84,7 @@ export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDoc
       )
   )
   const choiceRead = createMemo(() => {
-    void files.count[0]()
+    void files.count()
     const paths = new Set(
       conflicts()
         .flatMap(resource => resource.sourcePaths ?? [])
@@ -103,17 +103,17 @@ export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDoc
   const stopActivation = documents.subscribeActivation(() => {
     machine.gate.bump()
     machine = finishConflictWork({ ...machine, phase: 'idle' })
-    busy[1](() => false)
-    error[1](() => null)
+    setBusy(() => false)
+    setError(() => null)
   })
   onCleanup(stopActivation)
   createEffect(choiceRead, current => {
-    if (!current.length) error[1](() => null)
+    if (!current.length) setError(() => null)
   })
   onCleanup(() => {
     machine = deactivateConflicts(machine)
-    busy[1](() => false)
-    error[1](() => null)
+    setBusy(() => false)
+    setError(() => null)
   })
 
   async function resolve(path: string, useDisk: boolean): Promise<boolean> {
@@ -139,8 +139,8 @@ export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDoc
     )
     const areRegistered = () =>
       targets.every(({ resource }) => documents.resources.forPath(path).includes(resource))
-    busy[1](() => true)
-    error[1](() => null)
+    setBusy(() => true)
+    setError(() => null)
     try {
       // Re-read the original: another program may have changed it again since Save failed.
       const bytes = await operation.run(() => files.readBytes(path))
@@ -181,13 +181,13 @@ export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDoc
         areRegistered() &&
         currentConflicts().some(resource => resource.sourcePaths?.includes(path))
       ) {
-        error[1](() => (cause instanceof Error ? cause.message : String(cause)))
+        setError(() => (cause instanceof Error ? cause.message : String(cause)))
       }
       return false
     } finally {
       if (machine.gate.isCurrent(token)) {
         machine = finishConflictWork(machine, token)
-        busy[1](false)
+        setBusy(false)
       }
     }
   }

@@ -17,12 +17,12 @@ function pendingBuild(first: Promise<BuildStats>) {
     .fn()
     .mockImplementationOnce(() => first)
     .mockResolvedValue(stats)
-  const opened = createSignal<OpenedProject | null>(project(build))
+  const [opened, setOpened] = createSignal<OpenedProject | null>(project(build))
   const scope = createLifetime()
   const state = scope.run(() =>
-    useBuildSession({ project: opened[0], buildMode: createSignal('debug' as const)[0] })
+    useBuildSession({ project: opened, buildMode: () => 'debug' as const })
   )
-  return { build, opened, scope, state }
+  return { build, setOpened, scope, state }
 }
 
 describe('build session lifecycle', () => {
@@ -50,14 +50,14 @@ describe('build session lifecycle', () => {
       const state = scope.run(() =>
         useBuildSession({
           project: createSignal(project(vi.fn().mockRejectedValue(error)))[0],
-          buildMode: createSignal('debug' as const)[0]
+          buildMode: () => 'debug' as const
         })
       )
       try {
         await state.runBuild()
-        expect(state.state[0]().phase).toBe(phase)
-        expect(state.state[0]().error).toBe(error.message)
-        expect(state.state[0]().diagnostics[0]?.message).toBe(error.message)
+        expect(state.state().phase).toBe(phase)
+        expect(state.state().error).toBe(error.message)
+        expect(state.state().diagnostics[0]?.message).toBe(error.message)
       } finally {
         scope.dispose()
       }
@@ -72,7 +72,7 @@ describe('build session lifecycle', () => {
     const state = scope.run(() =>
       useBuildSession({
         project: createSignal(project(own))[0],
-        buildMode: createSignal('debug' as const)[0],
+        buildMode: () => 'debug' as const,
         source: async opened =>
           testing ? ({ build: draft, cancel: vi.fn() } as never) : opened.session
       })
@@ -100,7 +100,7 @@ describe('build session lifecycle', () => {
     const state = scope.run(() =>
       useBuildSession({
         project: createSignal(project(vi.fn()))[0],
-        buildMode: createSignal('debug' as const)[0],
+        buildMode: () => 'debug' as const,
         source: () => opening.promise
       })
     )
@@ -121,7 +121,7 @@ describe('build session lifecycle', () => {
     const state = scope.run(() =>
       useBuildSession({
         project: createSignal(project(build))[0],
-        buildMode: createSignal('debug' as const)[0],
+        buildMode: () => 'debug' as const,
         beforeBuild: () => barrier.promise
       })
     )
@@ -141,7 +141,7 @@ describe('build session lifecycle', () => {
     const state = scope.run(() =>
       useBuildSession({
         project: createSignal(project(vi.fn(() => done.promise)))[0],
-        buildMode: createSignal('debug' as const)[0]
+        buildMode: () => 'debug' as const
       })
     )
     expect(state.elapsedMs()).toBe(0)
@@ -164,7 +164,7 @@ describe('build session lifecycle', () => {
     const state = scope.run(() =>
       useBuildSession({
         project: createSignal(project(build))[0],
-        buildMode: createSignal('debug' as const)[0]
+        buildMode: () => 'debug' as const
       })
     )
     state.setWatchEnabled(true)
@@ -201,7 +201,7 @@ describe('build session lifecycle', () => {
     await Promise.all([running, clicked])
     await state.runBuild('watch')
     expect(build).toHaveBeenCalledTimes(2)
-    expect(state.state[0]().trigger).toBe('watch')
+    expect(state.state().trigger).toBe('watch')
     scope.dispose()
   })
 
@@ -229,12 +229,12 @@ describe('build session lifecycle', () => {
 
   it.each(['cancelling', 'switching projects'])('%s forgets a waiting full build', async reason => {
     const active = Promise.withResolvers<BuildStats>()
-    const { build, scope, state, opened } = pendingBuild(active.promise)
+    const { build, scope, state, setOpened } = pendingBuild(active.promise)
     const running = state.runBuild()
     await vi.waitFor(() => expect(build).toHaveBeenCalledOnce())
     const waiting = state.runBuild('manual', true)
     if (reason === 'cancelling') state.cancel()
-    else opened[1](() => project(build, 'next'))
+    else setOpened(() => project(build, 'next'))
     await waiting
     active.resolve(stats)
     await running
@@ -247,7 +247,7 @@ describe('build session lifecycle', () => {
   it('ignores old progress and completion after replacing the session', async () => {
     const active = Promise.withResolvers<BuildStats>()
     let progress: ((phase: string) => void) | undefined
-    const opened = createSignal<OpenedProject | null>(
+    const [opened, setOpened] = createSignal<OpenedProject | null>(
       project(phase => {
         progress = phase
         return active.promise
@@ -255,20 +255,20 @@ describe('build session lifecycle', () => {
     )
     const scope = createLifetime()
     const state = scope.run(() =>
-      useBuildSession({ project: opened[0], buildMode: createSignal('debug' as const)[0] })
+      useBuildSession({ project: opened, buildMode: () => 'debug' as const })
     )
     const running = state.runBuild()
     await vi.waitFor(() => expect(progress).toBeTypeOf('function'))
-    opened[1](() => project(vi.fn().mockResolvedValue(stats), 'new-project'))
+    setOpened(() => project(vi.fn().mockResolvedValue(stats), 'new-project'))
     await whenSettled()
     progress!('old-progress')
     expect(state.snapshot().progress).not.toBe('old-progress')
     active.resolve(stats)
     await running
-    expect(state.state[0]().phase).toBe('idle')
-    expect(state.state[0]().stats).toBeNull()
+    expect(state.state().phase).toBe('idle')
+    expect(state.state().stats).toBeNull()
     await state.runBuild()
-    expect(state.state[0]().phase).toBe('success')
+    expect(state.state().phase).toBe('success')
     scope.dispose()
   })
 })
@@ -284,18 +284,18 @@ it('ignores progress and results after a newer edit in the same session', async 
   const build = scope.run(() =>
     useBuildSession({
       project: createSignal(project(host))[0],
-      buildMode: createSignal('debug' as const)[0]
+      buildMode: () => 'debug' as const
     })
   )
   const pending = build.runBuild()
   await vi.waitFor(() => expect(host).toHaveBeenCalledOnce())
   build.scheduleWatchBuild() // Invalidates even when watch mode is disabled.
   progress('stale-phase')
-  expect(build.state[0]().progress).not.toBe('stale-phase')
+  expect(build.state().progress).not.toBe('stale-phase')
   active.resolve(stats)
   await pending
-  expect(build.state[0]().phase).toBe('idle')
-  expect(build.state[0]().stats).toBeNull()
+  expect(build.state().phase).toBe('idle')
+  expect(build.state().stats).toBeNull()
   scope.dispose()
 })
 
@@ -304,11 +304,11 @@ it('clears completed diagnostics when their source changes without watch mode', 
   const build = scope.run(() =>
     useBuildSession({
       project: createSignal(project(vi.fn().mockResolvedValue(stats)))[0],
-      buildMode: createSignal('debug' as const)[0]
+      buildMode: () => 'debug' as const
     })
   )
   await build.runBuild()
-  expect(build.state[0]().phase).toBe('success')
+  expect(build.state().phase).toBe('success')
   build.scheduleWatchBuild()
   expect(build.snapshot().phase).toBe('idle')
   expect(build.snapshot().stats).toBeNull()
@@ -317,16 +317,16 @@ it('clears completed diagnostics when their source changes without watch mode', 
 
 it('switches the open session in place without building, forgetting the last result', async () => {
   vi.useFakeTimers()
-  const mode = createSignal<'debug' | 'production'>('debug')
+  const [mode, writeMode] = createSignal<'debug' | 'production'>('debug')
   const host = vi.fn().mockResolvedValue(stats)
   const setBuildMode = vi.fn(async (next: 'debug' | 'production') => {
-    mode[1](() => next)
+    writeMode(() => next)
   })
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
       project: createSignal(project(host))[0],
-      buildMode: mode[0],
+      buildMode: mode,
       setBuildMode
     })
   )
@@ -336,7 +336,7 @@ it('switches the open session in place without building, forgetting the last res
   expect(setBuildMode).toHaveBeenCalledWith('production')
   // The debug build no longer describes the session's outputs.
   expect(build.snapshot().stats).toBeNull()
-  expect(build.state[0]().phase).toBe('idle')
+  expect(build.state().phase).toBe('idle')
   await vi.advanceTimersByTimeAsync(500)
   expect(host).toHaveBeenCalledTimes(1)
   // Watch mode stays on: the next save builds with the new mode.
@@ -348,15 +348,15 @@ it('switches the open session in place without building, forgetting the last res
 
 it('drops the result of a build a switch overtook, but builds a save made around it', async () => {
   vi.useFakeTimers()
-  const mode = createSignal<'debug' | 'production'>('debug')
+  const [mode, writeMode] = createSignal<'debug' | 'production'>('debug')
   const running = Promise.withResolvers<BuildStats>()
   const host = vi.fn().mockReturnValueOnce(running.promise).mockResolvedValue(stats)
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
       project: createSignal(project(host))[0],
-      buildMode: mode[0],
-      setBuildMode: async next => void mode[1](() => next)
+      buildMode: mode,
+      setBuildMode: async next => void writeMode(() => next)
     })
   )
   build.setWatchEnabled(true)
@@ -375,12 +375,12 @@ it('drops the result of a build a switch overtook, but builds a save made around
 })
 
 it('reports a failed build mode switch', async () => {
-  const mode = createSignal<'debug' | 'production'>('debug')
+  const [mode] = createSignal<'debug' | 'production'>('debug')
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
       project: createSignal(project(vi.fn()))[0],
-      buildMode: mode[0],
+      buildMode: mode,
       setBuildMode: async () => {
         throw new Error('cannot switch')
       }
@@ -424,13 +424,13 @@ it('keeps watch builds on for the next project', async () => {
   vi.useFakeTimers()
   const first = vi.fn().mockResolvedValue(stats)
   const second = vi.fn().mockResolvedValue(stats)
-  const opened = createSignal<OpenedProject | null>(project(first))
+  const [opened, setOpened] = createSignal<OpenedProject | null>(project(first))
   let changed!: (previous: OpenedProject | null, next: OpenedProject | null) => void
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
-      project: opened[0],
-      buildMode: createSignal('debug' as const)[0],
+      project: opened,
+      buildMode: () => 'debug' as const,
       subscribeProjectChange: listener => {
         changed = listener
         return () => {}
@@ -440,13 +440,13 @@ it('keeps watch builds on for the next project', async () => {
   build.setWatchEnabled(true)
   build.scheduleWatchBuild()
   const next = project(second, 'other')
-  const previous = opened[0]()
-  opened[1](() => next)
+  const previous = opened()
+  setOpened(() => next)
   changed(previous, next)
   // The old project's pending build never runs; the next one is still watched.
   await vi.advanceTimersByTimeAsync(250)
   expect(first).not.toHaveBeenCalled()
-  expect(build.watchEnabled[0]()).toBe(true)
+  expect(build.watchEnabled()).toBe(true)
   build.scheduleWatchBuild()
   await vi.advanceTimersByTimeAsync(250)
   expect(second).toHaveBeenCalledTimes(1)
@@ -468,7 +468,7 @@ it('builds saved changes only after one full build while watching', async () => 
   const state = scope.run(() =>
     useBuildSession({
       project: createSignal(opened)[0],
-      buildMode: createSignal('debug' as const)[0]
+      buildMode: () => 'debug' as const
     })
   )
   const tracked = () => build.mock.calls.map(([, options]) => options.tracked)
@@ -507,13 +507,13 @@ it('builds a single save at once and many in a row together', async () => {
   state.scheduleWatchBuild()
   await vi.advanceTimersByTimeAsync(0)
   expect(build).toHaveBeenCalledTimes(1)
-  expect(state.state[0]().phase).toBe('success')
+  expect(state.state().phase).toBe('success')
 
   // The result of a build that other saves overtook is out of date.
   for (let file = 0; file < 20; file++) {
     state.scheduleWatchBuild()
     await vi.advanceTimersByTimeAsync(100)
-    expect(state.state[0]().phase).toBe('idle')
+    expect(state.state().phase).toBe('idle')
   }
   expect(build).toHaveBeenCalledTimes(1)
   await vi.advanceTimersByTimeAsync(150)

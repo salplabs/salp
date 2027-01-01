@@ -1,4 +1,4 @@
-import { Accessor, Signal, createMemo, createSignal } from '@solidjs/signals'
+import { Accessor, createMemo, createSignal } from '@solidjs/signals'
 
 import type { FsEntryKind } from '@salplabs/ide-runtime/protocol'
 import { entryName, joinProjectPath, parentProjectPath } from '@salplabs/ide-runtime/browser'
@@ -17,7 +17,7 @@ type ExplorerClipboardPayload = {
 }
 
 export type ExplorerClipboardStore = {
-  current: Signal<ExplorerClipboardPayload | null>
+  current: Accessor<ExplorerClipboardPayload | null>
   clear(): void
   forProject(projectKey: () => string): {
     current: Accessor<ExplorerClipboardPayload | null>
@@ -28,26 +28,26 @@ export type ExplorerClipboardStore = {
 
 /** Activation-owned clipboard store (no module singleton). */
 export function createExplorerClipboardStore(): ExplorerClipboardStore {
-  const clipboard = createSignal<ExplorerClipboardPayload | null>(null)
+  const [clipboard, setClipboard] = createSignal<ExplorerClipboardPayload | null>(null)
   return {
     current: clipboard,
     clear() {
-      clipboard[1](() => null)
+      setClipboard(() => null)
     },
     forProject(projectKey) {
       const current = createMemo(() => {
-        const value = clipboard[0]()
+        const value = clipboard()
         return value?.projectKey === projectKey() ? value : null
       })
       return {
         current,
         set(items, operation) {
-          clipboard[1](() =>
+          setClipboard(() =>
             items.length > 0 ? { projectKey: projectKey(), items: [...items], operation } : null
           )
         },
         clear() {
-          clipboard[1](() => null)
+          setClipboard(() => null)
         }
       }
     }

@@ -8,12 +8,13 @@ use lsp_types::{
     Command, CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind,
     Position, TextEdit,
 };
-use salp_syntax::{mentions_ignore, IgnoreSlot, Ignores, IGNORE_KEYWORDS};
+use salp_revision::Revision;
+use salp_syntax::{IgnoreSlot, Ignores, IGNORE_KEYWORDS};
 
 use crate::analysis::Analysis;
 use crate::completion::TRIGGER_SUGGEST;
 use crate::documents::{byte_range_with_index, Document, Language};
-use crate::json_document::{line_end_offset, line_start_offset};
+use crate::json_document::line_end_offset;
 use crate::rules::ignorable_rules;
 
 enum Slot<'a> {
@@ -23,21 +24,47 @@ enum Slot<'a> {
     Rule(IgnoreSlot<'a>, Ignores<'a>),
 }
 
+/// Whether `prefix`, the line up to the cursor, can end in the rules of an
+/// ignore comment. The rules can't contain a colon, so only the text after the
+/// last colon has to be searched. This keeps the check fast in single-line JSON
+/// files.
+fn may_name_rule(text: &Revision, prefix: Range<usize>) -> bool {
+    let start = text.with_chunks_in(prefix.clone(), |chunks| {
+        let mut start = prefix.end;
+        for chunk in chunks.rev() {
+            start -= chunk.len();
+            if let Some(colon) = memchr::memrchr(b':', chunk.as_bytes()) {
+                return start + colon + 1;
+            }
+        }
+        start
+    });
+    start.is_some_and(|start| text.contains_str_in(start..prefix.end, IGNORE_KEYWORDS[0]))
+}
+
 fn slot_at(document: &Document, position: Position) -> Option<Slot<'_>> {
     let snapshot = document.effective_snapshot();
-    let source = document.text.as_ref();
-    let offset = snapshot.position_to_offset(source, position);
-    // Rules stand behind the keyword on its line, so nearly every request
-    // skips reading the file's comments.
-    if mentions_ignore(&source[line_start_offset(source, offset)..offset]) {
-        let trivia = snapshot.trivia(document.language, source);
-        let slot = salp_language_analysis::ignores(&document.uri, source, trivia)
-            .and_then(|ignores| Some((ignores.slot_at(source, offset)?, ignores)));
-        if let Some((slot, ignores)) = slot {
-            return Some(Slot::Rule(slot, ignores));
+    let text = &document.text;
+    let offset = snapshot.line_index.offset(text.len(), position);
+    // In JSON, only a comment can contain an ignore. The token index already
+    // exists for JSON completion, so this check is cheap.
+    if snapshot
+        .json_index()
+        .is_some_and(|index| !index.in_comment_at_offset(text.len(), offset))
+    {
+        return None;
+    }
+    let mut cursor = snapshot.line_index.cursor();
+    cursor.line(offset);
+    if may_name_rule(text, cursor.bounds().start..offset) {
+        let trivia = snapshot.trivia(document.language, text);
+        if let Some(ignores) = salp_language_analysis::ignores(&document.uri, text, trivia) {
+            if let Some(slot) = ignores.slot_at(text, offset) {
+                return Some(Slot::Rule(slot, ignores));
+            }
         }
     }
-    salp_language_analysis::ignore_keyword_at(&document.uri, source, offset).map(Slot::Keyword)
+    salp_language_analysis::ignore_keyword_at(&document.uri, text, offset).map(Slot::Keyword)
 }
 
 /// Whether [`ignore_completion`] has the suggestions at `position`.
@@ -51,9 +78,10 @@ pub(crate) fn ignore_completion(
     document: &Document,
     position: Position,
 ) -> Option<Vec<CompletionItem>> {
+    let slot = slot_at(document, position)?;
     let source = document.text.as_ref();
     let lines = &document.effective_snapshot().line_index;
-    match slot_at(document, position)? {
+    match slot {
         Slot::Keyword(range) => {
             let line_end = line_end_offset(source, range.end);
             let rest = source[range.end..line_end].trim_start();
@@ -157,6 +185,7 @@ fn item(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ignore_hover::ignore_hover;
     use lsp_types::CompletionTextEdit;
 
     /// The suggestions at `|` in `marked`, in their order, each with the line
@@ -196,6 +225,66 @@ mod tests {
             (item.label, line.to_owned())
         });
         items.collect()
+    }
+
+    #[test]
+    fn a_split_marker_only_suggests_rules_before_the_reason() {
+        let before = format!("{}// salp-", " ".repeat(8192));
+        let at = before.len();
+        let text = Revision::from(format!("{before}nore std/mo: why"))
+            .replace(at..at, "ig")
+            .unwrap();
+        let end = at + "ignore std/mo".len();
+        assert!(may_name_rule(&text, 0..end));
+        assert!(!may_name_rule(&text, 0..at + 2));
+        assert!(!may_name_rule(&text, 0..text.len()));
+        assert!(text.contiguous().is_none());
+    }
+
+    #[test]
+    fn a_marker_before_a_json_key_does_not_join_the_line() {
+        let uri = "file:///workspace/BP/manifest.json";
+        let mut analysis = Analysis::try_new().unwrap();
+        let padding = " ".repeat(1024 * 1024);
+        let prefix = format!("{{{padding}/* salp-ignore std/schema/* */ \"he");
+        let at = (0, prefix.len() as u32);
+        let text = format!("{prefix}\":{{}}{padding}}}");
+        analysis.open_document(uri.into(), "jsonc".into(), 1, text, true);
+        let change = crate::DocumentContentChange {
+            range: Some((at, at)),
+            text: "a".into(),
+        };
+        let change = analysis
+            .prepare_document_change(uri, 2, vec![change])
+            .unwrap();
+        assert!(analysis.apply_document_change(change, true));
+        let document = analysis.document(uri).unwrap();
+        assert!(slot_at(document, Position::new(0, at.1 + 1)).is_none());
+        assert!(document.text.contiguous().is_none());
+    }
+
+    #[test]
+    fn ordinary_words_leave_the_edited_revision_in_pieces() {
+        let uri = "file:///workspace/BP/scripts/main.ts";
+        let mut analysis = Analysis::try_new().unwrap();
+        let text = "const name = '😀';\r\n".repeat(4096);
+        analysis.open_document(uri.into(), "typescript".into(), 1, text, true);
+        let at = (2048, 10);
+        let change = crate::DocumentContentChange {
+            range: Some((at, at)),
+            text: "s".into(),
+        };
+        let change = analysis
+            .prepare_document_change(uri, 2, vec![change])
+            .unwrap();
+        assert!(analysis.apply_document_change(change, true));
+        let document = analysis.document(uri).unwrap();
+        for line in [2048, 4095, 4096, 10_000] {
+            let position = Position::new(line, 11);
+            assert!(ignore_completion(&analysis, document, position).is_none());
+            assert!(ignore_hover(&analysis, document, position).is_none());
+        }
+        assert!(document.text.contiguous().is_none());
     }
 
     #[test]

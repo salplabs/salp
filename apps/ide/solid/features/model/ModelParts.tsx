@@ -93,8 +93,8 @@ export function ModelParts(props: {
   setup?: SetupCardState
 }) {
   const exposed = () => props.preview.exposed
-  const focus = () => props.api.studioFocus[0]()
-  const setFocus = (next: StudioFocus) => props.api.studioFocus[1](next)
+  const focus = () => props.api.studioFocus()
+  const setFocus = (next: StudioFocus) => props.api.setStudioFocus(next)
   const clips = () => props.api.animationClips
   const parts = createPartActions(props)
   const playback = () => props.api.animationPlayback
@@ -827,11 +827,11 @@ export function ModelPartsTitle(props: { api: ModelController; preview: ModelPre
       <button
         type="button"
         aria-label={`Entity settings of ${title()}`}
-        aria-pressed={props.api.studioFocus[0]() === 'entity' ? 'true' : 'false'}
+        aria-pressed={props.api.studioFocus() === 'entity' ? 'true' : 'false'}
         class="-my-1 -ms-1 flex min-w-0 flex-1 cursor-pointer rounded-md p-1 text-start outline-none hover:bg-[var(--salp-state-hover)] focus-visible:bg-[var(--salp-state-focus)] aria-[pressed=true]:bg-[var(--salp-state-selected)]"
         onClick={() => {
           revealInspector(props.api)
-          props.api.studioFocus[1]('entity')
+          props.api.setStudioFocus('entity')
         }}
       >
         {identity()}
@@ -851,7 +851,7 @@ export function createPartActions(props: {
   setup?: SetupCardState
 }) {
   const exposed = () => props.preview.exposed
-  const setFocus = (next: StudioFocus) => props.api.studioFocus[1](next)
+  const setFocus = (next: StudioFocus) => props.api.setStudioFocus(next)
   const clips = () => props.api.animationClips
   const description = () => entityDescription(props.preview)
   const notify = (message: string | null) => props.selection.tell(message)
@@ -1007,7 +1007,7 @@ export function ModelPartsAdd(props: {
   setup?: SetupCardState
 }) {
   const exposed = () => props.preview.exposed
-  const setFocus = (next: StudioFocus) => props.api.studioFocus[1](next)
+  const setFocus = (next: StudioFocus) => props.api.setStudioFocus(next)
   const description = () => entityDescription(props.preview)
   const parts = createPartActions(props)
   const [adding, setAdding] = createSignal(false)

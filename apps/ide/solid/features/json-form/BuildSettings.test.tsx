@@ -29,7 +29,10 @@ async function open(
   const source = createDocumentResource({
     identity: 'bee',
     initialSource: comment + json,
-    parse: async text => JSON.parse(text.slice(text.indexOf('{"')))
+    readValue: doc => {
+      const text = doc.text.toString()
+      return JSON.parse(text.slice(text.indexOf('{"')))
+    }
   })
   request.mockImplementation(async () => {
     const read = readComment(source.document.text.toString())
@@ -149,7 +152,9 @@ it.each([
   const { pane, source, choose, text } = await open(`/* ${before}@extend(./old.json) */\n`)
   await choose('old.json', 'Choose another file…', before ? 1 : 0)
   await screen.findByRole('option', { name: /insect\.json/ })
-  await source.commitSource(`/* @mine:step(x) ${before}@extend(./old.json) */\n${JSON_TEXT}`)
+  await source.commit(`/* @mine:step(x) ${before}@extend(./old.json) */\n${JSON_TEXT}`, {
+    allowInvalid: true
+  })
   await waitFor(() => expect(pane.transformers.statements[0]!.name).toBe('mine:step'))
   flush()
   fireEvent.click(await screen.findByRole('option', { name: /insect\.json/ }))
@@ -161,7 +166,7 @@ it('replaces nothing when the statement is gone', async () => {
   const { pane, source, choose, text } = await open('/* @extend(./old.json) */\n')
   await choose('old.json', 'Choose another file…')
   await screen.findByRole('option', { name: /insect\.json/ })
-  await source.commitSource(`/* @mine:step(x) */\n${JSON_TEXT}`)
+  await source.commit(`/* @mine:step(x) */\n${JSON_TEXT}`, { allowInvalid: true })
   await waitFor(() => expect(pane.transformers.statements[0]!.name).toBe('mine:step'))
   flush()
   fireEvent.click(await screen.findByRole('option', { name: /insect\.json/ }))
@@ -263,7 +268,7 @@ it('shows the id of each controller statement, even for an unknown controller', 
 it('updates the debug choices when the JSON changes beneath the same comment', async () => {
   const { source } = await open('/* @debug */\n')
   expect(screen.getByRole('button', { name: 'Only some…' })).toBeTruthy()
-  await source.commitSource('/* @debug */\n{"animations":{}}')
+  await source.commit('/* @debug */\n{"animations":{}}', { allowInvalid: true })
   await screen.findByRole('combobox', { name: 'Animation' })
   expect(screen.queryByRole('button', { name: 'Only some…' })).toBeNull()
 })
@@ -306,7 +311,7 @@ it('changes nothing in a file that is read-only', async () => {
 
 it('follows what somebody writes in the text', async () => {
   const { source } = await open('')
-  await source.commitSource(`/* @omit */\n${JSON_TEXT}`)
+  await source.commit(`/* @omit */\n${JSON_TEXT}`, { allowInvalid: true })
   const omit = screen.getByRole('switch', { name: /Leave this file out/ }) as HTMLInputElement
   await waitFor(() =>
     expect(omit.checked || omit.getAttribute('aria-checked') === 'true').toBe(true)

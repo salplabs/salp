@@ -21,7 +21,7 @@ export function PieceInspector(props: { scope: InspectorScope }) {
   const pool = () => selectedPool(e),
     element = () => selectedElement(e),
     template = () => selectedTemplate(e)
-  const path = () => e.selectionTemplate(e.selection[0]())
+  const path = () => e.selectionTemplate(e.selection())
   const percent = () =>
     pool() && element() ? Math.round((e.model()?.share(pool()!, element()!) ?? 0) * 100) : 0
   const update = (field: string[], value: unknown, label: string) => {
@@ -61,7 +61,7 @@ export function PieceInspector(props: { scope: InspectorScope }) {
             label="Weight"
             value={element()!.weight}
             min={0}
-            disabled={e.busy[0]()}
+            disabled={e.busy()}
             onCommit={value => {
               if (value !== null) update(['weight'], Math.max(0, value), 'piece weight')
             }}
@@ -71,7 +71,7 @@ export function PieceInspector(props: { scope: InspectorScope }) {
               label="Structure file"
               value={element()?.structurePath ?? null}
               options={templateItems(e)}
-              disabled={e.busy[0]()}
+              disabled={e.busy()}
               onValueChange={value => {
                 if (value)
                   update(
@@ -89,7 +89,7 @@ export function PieceInspector(props: { scope: InspectorScope }) {
                 { label: 'Rigid', value: 'rigid' },
                 { label: 'Terrain matching', value: 'terrain_matching' }
               ]}
-              disabled={e.busy[0]()}
+              disabled={e.busy()}
               onValueChange={value => {
                 if (value) update(['element', 'projection'], value, 'projection')
               }}
@@ -104,7 +104,7 @@ export function PieceInspector(props: { scope: InspectorScope }) {
                 label: list.identifier,
                 value: list.identifier
               }))}
-              disabled={e.busy[0]()}
+              disabled={e.busy()}
               onValueChange={value =>
                 update(['element', 'processors'], value || undefined, 'processors')
               }
@@ -115,7 +115,7 @@ export function PieceInspector(props: { scope: InspectorScope }) {
             variant="soft"
             tone="danger"
             icon="trash-2"
-            disabled={e.busy[0]()}
+            disabled={e.busy()}
             onClick={() => scope.write(() => e.removeElement(pool()!.identifier, element()!.index))}
           >
             Remove from pool

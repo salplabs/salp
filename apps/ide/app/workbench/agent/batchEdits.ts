@@ -1,4 +1,4 @@
-import { AuthoredPlanConflict } from '@salplabs/ide-core/workspace'
+import { FileChangedError } from '@salplabs/ide-core/workspace'
 import type { AgentWorkspace, ToolOutput } from './tools'
 import { isBinaryFile, projectPath } from './projectPaths'
 import { captureTextRevision, resolveTextRevision } from './toolSnapshots'
@@ -329,7 +329,7 @@ export async function applyAgentEdits(
     await workspace.batch.apply(parsed.edits, undefined, parsed.guards)
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause)
-    return failure(message, cause instanceof AuthoredPlanConflict ? 'CONFLICT' : 'BATCH_FAILED')
+    return failure(message, cause instanceof FileChangedError ? 'CONFLICT' : 'BATCH_FAILED')
   }
   const verified = await verifyAgentChanges(workspace, paths, false)
   verified.data.changedPaths = paths

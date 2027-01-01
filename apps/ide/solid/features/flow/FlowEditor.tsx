@@ -11,7 +11,6 @@ import {
   ViewportStatus
 } from '@salplabs/ui'
 import type { FlowOverlay, FlowPane } from '../../../app/features/flow/flowPane'
-import type { NativeFeatureModel } from '../../editor/nativePane'
 import { FlowCardButtons } from './FlowCardButtons'
 import { FlowCardEditor } from './FlowCardEditor'
 import { FlowPalette } from './FlowPalette'
@@ -19,8 +18,8 @@ import { FlowValueEditor } from './FlowValueEditor'
 import type { FlowServices } from './contracts'
 
 /** The canvas draws itself. Solid only owns what floats over it, so moving things runs none of it. */
-export function FlowEditor(props: { model: NativeFeatureModel<FlowPane, FlowServices> }) {
-  const pane = untrack(() => props.model.getSnapshot())
+export function FlowEditor(props: { model: { pane: FlowPane; services: FlowServices } }) {
+  const { pane, services } = untrack(() => props.model)
   let canvas!: HTMLDivElement
   let map!: HTMLDivElement
   onSettled(() => {
@@ -124,9 +123,7 @@ export function FlowEditor(props: { model: NativeFeatureModel<FlowPane, FlowServ
             {overlay => <FlowValueEditor pane={pane} overlay={overlay} />}
           </Show>
           <Show when={overlayOf('form')} keyed>
-            {overlay => (
-              <FlowCardEditor pane={pane} overlay={overlay} services={props.model.commands} />
-            )}
+            {overlay => <FlowCardEditor pane={pane} overlay={overlay} services={services} />}
           </Show>
         </div>
       </ContextMenu>

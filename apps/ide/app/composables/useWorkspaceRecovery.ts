@@ -209,10 +209,10 @@ const repeatRetired = (work: () => Promise<void>) =>
 /** Durable working copies; project files are only written by normal Save. */
 export function useWorkspaceRecovery(options: RecoveryOptions) {
   const store = options.store ?? createWorkspaceRecoveryStore()
-  const ready = createSignal(false)
-  const error = createSignal<string | null>(null)
-  const retainedPaths = createSignal<string[]>([])
-  const busy = createSignal(false)
+  const [ready, setReady] = createSignal(false)
+  const [error, setError] = createSignal<string | null>(null)
+  const [retainedPaths, setRetainedPaths] = createSignal<string[]>([])
+  const [busy, setBusy] = createSignal(false)
   const currentProject = options.currentProject ?? options.project
   let active: OpenedProject | null = null
   let owner: {
@@ -270,8 +270,8 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
 
   function fail(cause: unknown) {
     const message = cause instanceof Error ? cause.message : String(cause)
-    if (error[0]() !== message) options.report(message)
-    error[1](() => message)
+    if (error() !== message) options.report(message)
+    setError(() => message)
   }
 
   function schedule() {
@@ -290,7 +290,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
       return
     }
     recovery.clearOwner()
-    ready[1](false)
+    setReady(false)
     active = null
     owner = null
     if (timer) clearTimeout(timer)
@@ -312,7 +312,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   )
 
   const stopChanges = createRoot(dispose => {
-    let _nativeInitialized = false
+    let _initialized = false
     let areResourcesKnown = false
     // Every edit changes this one, so it must not walk the layout below.
     createEffect(
@@ -342,9 +342,9 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
             }
           })()
         ),
-      (_nativeNext, _nativePrevious) => {
-        if (!_nativeInitialized) {
-          _nativeInitialized = true
+      (_next, _previous) => {
+        if (!_initialized) {
+          _initialized = true
           return
         }
         untrack(schedule)
@@ -616,7 +616,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
         await store.save(snapshot)
         if (current(project, token)) {
           previous = snapshot
-          error[1](() => null)
+          setError(() => null)
         }
       } catch (cause) {
         if (current(project, token)) throw cause
@@ -695,12 +695,12 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
       sources: options.documents.controller.sources,
       ready: false
     }
-    ready[1](() => false)
+    setReady(() => false)
     discardedResources.clear()
     discardedOverlays.clear()
     previous = null
     retained = new Map()
-    retainedPaths[1](() => [])
+    setRetainedPaths(() => [])
     await recovery.run(
       token => current(project, token),
       async ctx => {
@@ -716,7 +716,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
             // Failed copies and newer working copies may share a source path.
             // Keep each copy independently; the newest draft is replayed first.
             retained = new Map(snapshot.drafts.map((draft, index) => [index, draft]))
-            retainedPaths[1](() => retainedPathList())
+            setRetainedPaths(() => retainedPathList())
             const draftsToRestore = [...snapshot.drafts].reverse()
             const documentIds = new Map<string, string>()
             const missing = new Set<string>()
@@ -879,7 +879,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
                 fail(cause)
               }
             }
-            retainedPaths[1](() => retainedPathList())
+            setRetainedPaths(() => retainedPathList())
             if (snapshot.drafts.length)
               options.report(
                 retained.size
@@ -891,7 +891,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
           if (!ctx.isCurrent()) return
           if (owner) owner.ready = true
           ctx.becomeReady()
-          ready[1](true)
+          setReady(true)
           schedule()
         } catch (cause) {
           // Never replace a journal that failed to load or restore.
@@ -938,8 +938,8 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
 
   async function retry() {
     const project = active ?? currentProject()
-    if (!project || busy[0]()) return
-    busy[1](() => true)
+    if (!project || busy()) return
+    setBusy(() => true)
     const token = recovery.generation
     try {
       if (!recovery.ownerReady) await open(project)
@@ -979,13 +979,13 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
           }
         }
         if (!current(project, token)) return
-        retainedPaths[1](() => retainedPathList())
+        setRetainedPaths(() => retainedPathList())
         await checkpoint()
       }
     } catch (cause) {
       if (current(project, token)) fail(cause)
     } finally {
-      busy[1](() => false)
+      setBusy(() => false)
     }
   }
 
@@ -1006,7 +1006,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
           await store.save(next)
           if (isCurrent()) previous = next
         }
-        if (isCurrent()) retainedPaths[1](() => [])
+        if (isCurrent()) setRetainedPaths(() => [])
       } catch (cause) {
         if (!isCurrent()) return
         retained = pending
@@ -1018,8 +1018,8 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   async function resolveConflict(path: string, useDisk: boolean) {
     if (!validRecoveryPath(path)) return
     const project = active
-    if (!project || busy[0]()) return
-    busy[1](() => true)
+    if (!project || busy()) return
+    setBusy(() => true)
     const token = recovery.generation
     try {
       for (const resource of options.documents.resources.forPath(path)) {
@@ -1055,7 +1055,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     } catch (cause) {
       if (current(project, token)) fail(cause)
     } finally {
-      busy[1](() => false)
+      setBusy(() => false)
     }
   }
 

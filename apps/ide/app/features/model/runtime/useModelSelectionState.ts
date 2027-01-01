@@ -1,6 +1,6 @@
-import type { Accessor, Signal } from '@solidjs/signals'
+import type { Accessor } from '@solidjs/signals'
 import { whenSettled } from '~/runtime/settled'
-import { createMemo as computed, createSignal as ref } from '@solidjs/signals'
+import { createMemo, createSignal } from '@solidjs/signals'
 import {
   type EditableBone,
   type EditableCube,
@@ -112,7 +112,7 @@ type ModelSelectionPersistSnapshot = {
 
 type ModelSelectionStateOptions = {
   storedModelView: Record<string, unknown>
-  document: Signal<GeometryDocument | null>
+  document: Accessor<GeometryDocument | null>
   sidePanel: Accessor<ModelSidePanel>
   isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
   emitState: () => void
@@ -136,15 +136,15 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     ? (String(storedModelView.sidePanel) as ModelSidePanel)
     : 'none'
 
-  const selectedGeometryIndex = ref(0)
-  const selectedBoneName = ref<string | null>(null)
+  const [selectedGeometryIndex, setSelectedGeometryIndex] = createSignal(0)
+  const [selectedBoneName, setSelectedBoneName] = createSignal<string | null>(null)
   /** Additional bone roots selected with Cmd/Ctrl-click or Shift-click. */
-  const selectedBoneGroup = ref<string[]>([])
-  const selectedCubeIndex = ref<number | null>(null)
+  const [selectedBoneGroup, setSelectedBoneGroup] = createSignal<string[]>([])
+  const [selectedCubeIndex, setSelectedCubeIndex] = createSignal<number | null>(null)
   /** Cubes selected together with the primary cube ({@link cubeSelectionKey}). */
-  const selectedCubeGroup = ref<string[]>([])
-  const selectedLocatorName = ref<string | null>(null)
-  const restoringSelection = ref(false)
+  const [selectedCubeGroup, setSelectedCubeGroup] = createSignal<string[]>([])
+  const [selectedLocatorName, setSelectedLocatorName] = createSignal<string | null>(null)
+  const [restoringSelection, setRestoringSelection] = createSignal(false)
   let restoreSelectionGeneration = 0
   const restoredTool = ['select', 'move', 'rotate', 'scale', 'pivot'].includes(
     String(storedModelView.tool)
@@ -156,52 +156,58 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
   )
     ? (String(storedModelView.cameraView) as ModelCameraView)
     : 'perspective'
-  const tool = ref<ModelEditTool>(restoredTool)
-  const cameraView = ref<ModelCameraView>(restoredCameraView)
-  const snap = ref(typeof storedModelView.snap === 'boolean' ? Boolean(storedModelView.snap) : true)
+  const [tool, writeTool] = createSignal<ModelEditTool>(restoredTool)
+  const [cameraView, writeCameraView] = createSignal<ModelCameraView>(restoredCameraView)
+  const [snap, writeSnap] = createSignal(
+    typeof storedModelView.snap === 'boolean' ? Boolean(storedModelView.snap) : true
+  )
   const restoredFace = ['north', 'south', 'east', 'west', 'up', 'down'].includes(
     String(storedModelView.selectedFace)
   )
     ? (String(storedModelView.selectedFace) as FaceName)
     : 'north'
-  const selectedFace = ref<FaceName>(restoredFace)
-  const viewport = ref<ModelViewportSettings>(restoreViewportSettings(storedModelView.viewport))
+  const [selectedFace, setSelectedFace] = createSignal<FaceName>(restoredFace)
+  const [viewport, writeViewport] = createSignal<ModelViewportSettings>(
+    restoreViewportSettings(storedModelView.viewport)
+  )
   /** Outliner: bones start collapsed; keys present = expanded. */
-  const expandedBones = ref<Record<string, boolean>>(
+  const [expandedBones, setExpandedBones] = createSignal<Record<string, boolean>>(
     storedBooleanRecord(storedModelView.expandedBones)
   )
   /** Session-only outliner visibility; keys present = hidden in the viewport. */
-  const hiddenBones = ref<Record<string, boolean>>(storedBooleanRecord(storedModelView.hiddenBones))
+  const [hiddenBones, setHiddenBones] = createSignal<Record<string, boolean>>(
+    storedBooleanRecord(storedModelView.hiddenBones)
+  )
 
-  const activeGeometry = computed(
-    () => options.document[0]()?.geometries[selectedGeometryIndex[0]()] ?? null,
+  const activeGeometry = createMemo(
+    () => options.document()?.geometries[selectedGeometryIndex()] ?? null,
     { equals: false }
   )
-  const bones = computed(() => activeGeometry()?.bones ?? [], { equals: false })
-  const boneByName = computed(() => new Map(bones().map(bone => [bone.name, bone])), {
+  const bones = createMemo(() => activeGeometry()?.bones ?? [], { equals: false })
+  const boneByName = createMemo(() => new Map(bones().map(bone => [bone.name, bone])), {
     equals: false
   })
-  const currentBone = computed(
+  const currentBone = createMemo(
     () => {
-      const name = selectedBoneName[0]()
+      const name = selectedBoneName()
       return name ? (boneByName().get(name) ?? null) : null
     },
     { equals: false }
   )
-  const currentCube = computed(
+  const currentCube = createMemo(
     () => {
       const bone = currentBone()
-      const selectedCubeIndexValue1 = selectedCubeIndex[0]()
+      const selectedCubeIndexValue1 = selectedCubeIndex()
       return bone && selectedCubeIndexValue1 !== null
         ? (bone.cubes[selectedCubeIndexValue1] ?? null)
         : null
     },
     { equals: false }
   )
-  const currentLocator = computed(
+  const currentLocator = createMemo(
     () => {
       const bone = currentBone()
-      const selectedLocatorNameValue2 = selectedLocatorName[0]()
+      const selectedLocatorNameValue2 = selectedLocatorName()
       return bone && selectedLocatorNameValue2 !== null
         ? (bone.locators?.[selectedLocatorNameValue2] ?? null)
         : null
@@ -209,15 +215,15 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     { equals: false }
   )
   /** Every selected cube, primary first. Empty unless the primary selection is a cube. */
-  const selectedCubes = computed<SelectedCube[]>(
+  const selectedCubes = createMemo<SelectedCube[]>(
     () => {
       const bone = currentBone()
-      const index = selectedCubeIndex[0]()
+      const index = selectedCubeIndex()
       const primary = bone && index !== null ? bone.cubes[index] : undefined
       if (!bone || index === null || !primary) return []
       const result: SelectedCube[] = [{ bone, index, cube: primary }]
       const primaryKey = cubeSelectionKey(bone.name, index)
-      for (const key of selectedCubeGroup[0]()) {
+      for (const key of selectedCubeGroup()) {
         if (key === primaryKey) continue
         const separator = key.lastIndexOf('\u0000')
         const owner = boneByName().get(key.slice(0, separator))
@@ -229,24 +235,24 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     },
     { equals: false }
   )
-  const selectionCount = computed(() => {
-    if (selectedLocatorName[0]() !== null) return 1
-    if (selectedCubeIndex[0]() !== null) return Math.max(1, selectedCubes().length)
-    return selectedBoneGroup[0]().length
+  const selectionCount = createMemo(() => {
+    if (selectedLocatorName() !== null) return 1
+    if (selectedCubeIndex() !== null) return Math.max(1, selectedCubes().length)
+    return selectedBoneGroup().length
   })
-  const selectionKind = computed<'cube' | 'bone' | 'locator' | null>(() => {
+  const selectionKind = createMemo<'cube' | 'bone' | 'locator' | null>(() => {
     if (currentCube()) return 'cube'
     if (currentLocator()) return 'locator'
     if (currentBone()) return 'bone'
     return null
   })
-  const currentElementLocked = computed(() => {
+  const currentElementLocked = createMemo(() => {
     const bone = currentBone()
     if (!bone) return false
-    return options.isElementLocked(bone.name, selectedCubeIndex[0](), selectedLocatorName[0]())
+    return options.isElementLocked(bone.name, selectedCubeIndex(), selectedLocatorName())
   })
 
-  const editSelection = computed(() => {
+  const editSelection = createMemo(() => {
     const currentBoneValue3 = currentBone()
     if (!currentBoneValue3) return null
     // Animation channels are bone-level — attach gizmos to the bone pivot while animating.
@@ -255,14 +261,14 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     }
     return {
       bone: currentBoneValue3.name,
-      cube: selectedCubeIndex[0](),
-      locator: selectedLocatorName[0](),
-      face: currentCube() ? selectedFace[0]() : null
+      cube: selectedCubeIndex(),
+      locator: selectedLocatorName(),
+      face: currentCube() ? selectedFace() : null
     }
   })
 
-  const viewportEditTool = computed(() => {
-    const toolValue4 = tool[0]()
+  const viewportEditTool = createMemo(() => {
+    const toolValue4 = tool()
     if (
       toolValue4 === 'select' ||
       toolValue4 === 'move' ||
@@ -274,8 +280,8 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     return null
   })
 
-  const hiddenBoneNames = computed(() =>
-    Object.keys(hiddenBones[0]()).filter(name => hiddenBones[0]()[name])
+  const hiddenBoneNames = createMemo(() =>
+    Object.keys(hiddenBones()).filter(name => hiddenBones()[name])
   )
 
   function boneDepth(bone: EditableBone): number {
@@ -290,7 +296,7 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     return Math.min(depth, 8)
   }
 
-  const boneChildren = computed(() => {
+  const boneChildren = createMemo(() => {
     const children = new Map<string, EditableBone[]>()
     for (const bone of bones()) {
       if (!bone.parent) continue
@@ -319,7 +325,7 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
   function selectedBoneRoots(): EditableBone[] {
     const geometry = activeGeometry()
     if (!geometry) return []
-    const selected = new Set(selectedBoneGroup[0]())
+    const selected = new Set(selectedBoneGroup())
     return geometry.bones.filter(bone => {
       if (!selected.has(bone.name)) return false
       let parent = bone.parent
@@ -335,11 +341,11 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
 
   function captureSelection(): ModelSelectionSnapshot {
     return {
-      geometry: selectedGeometryIndex[0](),
-      bone: selectedBoneName[0](),
-      cube: selectedCubeIndex[0](),
-      locator: selectedLocatorName[0](),
-      face: selectedFace[0]()
+      geometry: selectedGeometryIndex(),
+      bone: selectedBoneName(),
+      cube: selectedCubeIndex(),
+      locator: selectedLocatorName(),
+      face: selectedFace()
     }
   }
 
@@ -349,34 +355,34 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
    */
   function restoreSelection(selection: ModelSelectionSnapshot, geometryCount?: number) {
     const generation = ++restoreSelectionGeneration
-    restoringSelection[1](true)
-    selectedGeometryIndex[1](
+    setRestoringSelection(true)
+    setSelectedGeometryIndex(
       Math.min(
         Math.max(0, selection.geometry),
-        Math.max(0, (geometryCount ?? options.document[0]()?.geometries.length ?? 1) - 1)
+        Math.max(0, (geometryCount ?? options.document()?.geometries.length ?? 1) - 1)
       )
     )
-    selectedBoneName[1](selection.bone)
-    selectedCubeIndex[1](selection.cube)
-    selectedLocatorName[1](selection.locator)
-    selectedBoneGroup[1](selection.bone ? [selection.bone] : [])
-    selectedCubeGroup[1]([])
-    selectedFace[1](selection.face)
+    setSelectedBoneName(selection.bone)
+    setSelectedCubeIndex(selection.cube)
+    setSelectedLocatorName(selection.locator)
+    setSelectedBoneGroup(selection.bone ? [selection.bone] : [])
+    setSelectedCubeGroup([])
+    setSelectedFace(selection.face)
     // The selectedGeometryIndex subscription runs in the next scheduler flush. Keep
     // this guard alive through that flush so it cannot replace the restored
     // bone/cube/locator with the first element of the geometry.
     void whenSettled(() => {
-      if (generation === restoreSelectionGeneration) restoringSelection[1](false)
+      if (generation === restoreSelectionGeneration) setRestoringSelection(false)
     })
   }
 
   function isBoneExpanded(name: string): boolean {
-    return expandedBones[0]()[name] === true
+    return expandedBones()[name] === true
   }
 
   function setBoneExpanded(name: string, expanded: boolean) {
     if (isBoneExpanded(name) === expanded) return
-    expandedBones[1]({ ...expandedBones[0](), [name]: expanded })
+    setExpandedBones({ ...expandedBones(), [name]: expanded })
   }
 
   function toggleBoneExpanded(name: string) {
@@ -384,17 +390,17 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
   }
 
   function isBoneVisible(name: string): boolean {
-    return hiddenBones[0]()[name] !== true
+    return hiddenBones()[name] !== true
   }
 
   function toggleBoneVisibility(name: string) {
-    hiddenBones[1]({ ...hiddenBones[0](), [name]: isBoneVisible(name) })
+    setHiddenBones({ ...hiddenBones(), [name]: isBoneVisible(name) })
   }
 
   function renameOutlinerKeys(from: string, to: string) {
     if (from === to) return
-    selectedBoneGroup[1](names => names.map(name => (name === from ? to : name)))
-    selectedCubeGroup[1](keys =>
+    setSelectedBoneGroup(names => names.map(name => (name === from ? to : name)))
+    setSelectedCubeGroup(keys =>
       keys.map(key => {
         const separator = key.lastIndexOf('\u0000')
         return key.slice(0, separator) === from
@@ -402,34 +408,34 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
           : key
       })
     )
-    const expandedBonesValue5 = expandedBones[0]()
+    const expandedBonesValue5 = expandedBones()
     if (expandedBonesValue5[from]) {
       const next = { ...expandedBonesValue5 }
       Reflect.deleteProperty(next, from)
       next[to] = true
-      expandedBones[1](next)
+      setExpandedBones(next)
     }
-    const hiddenBonesValue6 = hiddenBones[0]()
+    const hiddenBonesValue6 = hiddenBones()
     if (hiddenBonesValue6[from]) {
       const next = { ...hiddenBonesValue6 }
       Reflect.deleteProperty(next, from)
       next[to] = true
-      hiddenBones[1](next)
+      setHiddenBones(next)
     }
   }
 
   function selectBone(bone: EditableBone) {
-    selectedBoneName[1](bone.name)
-    selectedCubeIndex[1](null)
-    selectedCubeGroup[1]([])
-    selectedLocatorName[1](null)
-    selectedBoneGroup[1]([bone.name])
+    setSelectedBoneName(bone.name)
+    setSelectedCubeIndex(null)
+    setSelectedCubeGroup([])
+    setSelectedLocatorName(null)
+    setSelectedBoneGroup([bone.name])
     enterEditTool()
     options.emitState()
   }
 
   function enterEditTool() {
-    if (tool[0]() === 'select') tool[1]('move')
+    if (tool() === 'select') writeTool('move')
   }
 
   /**
@@ -449,32 +455,32 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
   }
 
   function applyOutlinerSelection(lead: ModelElementRef, refs: readonly ModelElementRef[] = []) {
-    selectedBoneName[1](lead.bone)
+    setSelectedBoneName(lead.bone)
     if (lead.kind === 'locator') {
-      selectedCubeIndex[1](null)
-      selectedCubeGroup[1]([])
-      selectedLocatorName[1](lead.name)
-      selectedBoneGroup[1]([lead.bone])
+      setSelectedCubeIndex(null)
+      setSelectedCubeGroup([])
+      setSelectedLocatorName(lead.name)
+      setSelectedBoneGroup([lead.bone])
     } else if (lead.kind === 'cube') {
-      selectedCubeIndex[1](lead.index)
-      selectedLocatorName[1](null)
-      selectedBoneGroup[1]([lead.bone])
-      selectedCubeGroup[1](
+      setSelectedCubeIndex(lead.index)
+      setSelectedLocatorName(null)
+      setSelectedBoneGroup([lead.bone])
+      setSelectedCubeGroup(
         refs.flatMap(ref => (ref.kind === 'cube' ? [cubeSelectionKey(ref.bone, ref.index)] : []))
       )
     } else {
-      selectedCubeIndex[1](null)
-      selectedCubeGroup[1]([])
-      selectedLocatorName[1](null)
+      setSelectedCubeIndex(null)
+      setSelectedCubeGroup([])
+      setSelectedLocatorName(null)
       const names = refs.flatMap(ref => (ref.kind === 'bone' ? [ref.bone] : []))
-      selectedBoneGroup[1](names.includes(lead.bone) ? names : [...names, lead.bone])
+      setSelectedBoneGroup(names.includes(lead.bone) ? names : [...names, lead.bone])
     }
   }
 
   /** Shift/Ctrl-click in the viewport: toggle a cube or bone in the current selection. */
   function toggleSelection(ref: ModelElementRef) {
-    const selectedBoneNameValue8 = selectedBoneName[0]()
-    const selectedCubeIndexValue7 = selectedCubeIndex[0]()
+    const selectedBoneNameValue8 = selectedBoneName()
+    const selectedCubeIndexValue7 = selectedCubeIndex()
     if (ref.kind === 'cube' && selectedCubeIndexValue7 !== null && selectedBoneNameValue8) {
       const key = cubeSelectionKey(ref.bone, ref.index)
       const current = selectedCubes().map(entry => cubeSelectionKey(entry.bone.name, entry.index))
@@ -484,26 +490,26 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
       if (next.length === 0) return clearSelection()
       const lead = next.at(-1)!
       const separator = lead.lastIndexOf('\u0000')
-      selectedBoneName[1](lead.slice(0, separator))
-      selectedCubeIndex[1](Number(lead.slice(separator + 1)))
-      selectedCubeGroup[1](next)
-      selectedBoneGroup[1]([selectedBoneNameValue8])
+      setSelectedBoneName(lead.slice(0, separator))
+      setSelectedCubeIndex(Number(lead.slice(separator + 1)))
+      setSelectedCubeGroup(next)
+      setSelectedBoneGroup([selectedBoneNameValue8])
       options.emitState()
       return
     }
-    const selectedBoneGroupValue9 = selectedBoneGroup[0]()
+    const selectedBoneGroupValue9 = selectedBoneGroup()
     if (
       ref.kind === 'bone' &&
       selectedCubeIndexValue7 === null &&
-      selectedLocatorName[0]() === null &&
+      selectedLocatorName() === null &&
       selectedBoneNameValue8
     ) {
       const next = selectedBoneGroupValue9.includes(ref.bone)
         ? selectedBoneGroupValue9.filter(name => name !== ref.bone)
         : [...selectedBoneGroupValue9, ref.bone]
       if (next.length === 0) return clearSelection()
-      selectedBoneGroup[1](next)
-      selectedBoneName[1](next.at(-1)!)
+      setSelectedBoneGroup(next)
+      setSelectedBoneName(next.at(-1)!)
       options.emitState()
       return
     }
@@ -511,31 +517,31 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
   }
 
   function clearSelection() {
-    selectedBoneName[1](null)
-    selectedCubeIndex[1](null)
-    selectedCubeGroup[1]([])
-    selectedLocatorName[1](null)
-    selectedBoneGroup[1]([])
+    setSelectedBoneName(null)
+    setSelectedCubeIndex(null)
+    setSelectedCubeGroup([])
+    setSelectedLocatorName(null)
+    setSelectedBoneGroup([])
     options.emitState()
   }
 
   function selectCube(bone: EditableBone, index: number) {
-    selectedBoneName[1](bone.name)
-    selectedBoneGroup[1]([bone.name])
-    selectedCubeIndex[1](index)
-    selectedCubeGroup[1]([])
-    selectedLocatorName[1](null)
+    setSelectedBoneName(bone.name)
+    setSelectedBoneGroup([bone.name])
+    setSelectedCubeIndex(index)
+    setSelectedCubeGroup([])
+    setSelectedLocatorName(null)
     revealBone(bone.name)
     enterEditTool()
     options.emitState()
   }
 
   function selectLocator(bone: EditableBone, name: string) {
-    selectedBoneName[1](bone.name)
-    selectedBoneGroup[1]([bone.name])
-    selectedCubeIndex[1](null)
-    selectedCubeGroup[1]([])
-    selectedLocatorName[1](name)
+    setSelectedBoneName(bone.name)
+    setSelectedBoneGroup([bone.name])
+    setSelectedCubeIndex(null)
+    setSelectedCubeGroup([])
+    setSelectedLocatorName(name)
     revealBone(bone.name)
     enterEditTool()
     options.emitState()
@@ -543,7 +549,7 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
 
   /** Expand `name` and all of its ancestors so its rows are visible. */
   function revealBone(name: string) {
-    const next = { ...expandedBones[0]() }
+    const next = { ...expandedBones() }
     let changed = false
     let current: string | undefined = name
     const seen = new Set<string>()
@@ -555,55 +561,55 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
       }
       current = boneByName().get(current)?.parent
     }
-    if (changed) expandedBones[1](next)
+    if (changed) setExpandedBones(next)
   }
 
   function setAllBonesExpanded(expanded: boolean) {
-    expandedBones[1](expanded ? Object.fromEntries(bones().map(bone => [bone.name, true])) : {})
+    setExpandedBones(expanded ? Object.fromEntries(bones().map(bone => [bone.name, true])) : {})
   }
 
   function persistModelViewState() {
     const extras = options.getViewPersistExtras()
     options.writeSessionModelView({
-      tool: tool[0](),
-      cameraView: cameraView[0](),
-      viewport: { ...viewport[0]() },
+      tool: tool(),
+      cameraView: cameraView(),
+      viewport: { ...viewport() },
       sidePanel: options.sidePanel(),
-      snap: snap[0](),
-      selectedFace: selectedFace[0](),
+      snap: snap(),
+      selectedFace: selectedFace(),
       texturePath: extras.texturePath,
       uvPxPerTexel: extras.uvPxPerTexel,
-      expandedBones: { ...expandedBones[0]() },
-      hiddenBones: { ...hiddenBones[0]() },
+      expandedBones: { ...expandedBones() },
+      hiddenBones: { ...hiddenBones() },
       selectedAnimation: extras.selectedAnimation,
       animateTime: extras.animateTime
     })
   }
 
   function setSnap(next: boolean) {
-    snap[1](next)
+    writeSnap(next)
     options.emitState()
   }
 
   function snapModelValue(value: number): number {
-    return snap[0]() ? snapToStep(value, viewport[0]().snapStep) : value
+    return snap() ? snapToStep(value, viewport().snapStep) : value
   }
 
   function updateViewport(patch: Partial<ModelViewportSettings>) {
-    viewport[1]({ ...viewport[0](), ...patch })
+    writeViewport({ ...viewport(), ...patch })
     persistModelViewState()
     options.emitState()
   }
 
   function setAllBonesVisible() {
-    hiddenBones[1]({})
+    setHiddenBones({})
   }
 
   function setCameraView(view: ModelCameraView) {
-    cameraView[1](view)
+    writeCameraView(view)
     // Axis views are orthographic in the viewer; keep the HUD toggle in sync.
-    viewport[1]({
-      ...viewport[0](),
+    writeViewport({
+      ...viewport(),
       projection: view === 'perspective' ? 'perspective' : 'orthographic'
     })
     options.getPreview()?.setCameraView?.(view)
@@ -620,35 +626,46 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
         bone: null,
         cube: null,
         locator: null,
-        face: selectedFace[0]()
+        face: selectedFace()
       },
       geometryCount
     )
   }
 
   function clearOutlinerVisibility() {
-    expandedBones[1]({})
-    hiddenBones[1]({})
+    setExpandedBones({})
+    setHiddenBones({})
   }
 
   return {
     restoredSidePanel,
     selectedGeometryIndex,
+    setSelectedGeometryIndex,
     selectedBoneName,
+    setSelectedBoneName,
     selectedBoneGroup,
+    setSelectedBoneGroup,
     selectedCubeIndex,
+    setSelectedCubeIndex,
     selectedCubeGroup,
+    setSelectedCubeGroup,
     selectedCubes,
     selectionCount,
     selectedLocatorName,
+    setSelectedLocatorName,
     tool,
+    writeTool,
     cameraView,
     viewport,
+    writeViewport,
     updateViewport,
     snap,
     selectedFace,
+    setSelectedFace,
     expandedBones,
+    setExpandedBones,
     hiddenBones,
+    setHiddenBones,
     activeGeometry,
     bones,
     boneByName,

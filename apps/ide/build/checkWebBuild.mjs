@@ -9,31 +9,31 @@ import { checkNoVanillaAssets } from './vanillaAssets.mjs'
 
 export const STUDIO_CONTRIBUTIONS = {
   'json-form': {
-    source: 'app/features/json-form/jsonFormFeatureContribution.ts'
+    source: 'solid/features/json-form/jsonFormFeatureContribution.ts'
   },
   flow: {
-    source: 'app/features/flow/flowFeatureContribution.ts'
+    source: 'solid/features/flow/flowFeatureContribution.ts'
   },
   spatial: {
-    source: 'app/features/spatial/spatialFeatureContribution.ts'
+    source: 'solid/features/spatial/spatialFeatureContribution.ts'
   },
   world: {
-    source: 'app/features/world/worldFeatureContribution.ts'
+    source: 'solid/features/world/worldFeatureContribution.ts'
   },
   texture: {
-    source: 'app/features/texture/textureFeatureContribution.ts'
+    source: 'solid/features/texture/textureFeatureContribution.ts'
   },
   model: {
-    source: 'app/features/model/modelFeatureContribution.ts'
+    source: 'solid/features/model/modelFeatureContribution.ts'
   },
   particle: {
-    source: 'app/features/particle/particleFeatureContribution.ts'
+    source: 'solid/features/particle/particleFeatureContribution.ts'
   },
   dialogue: {
-    source: 'app/features/dialogue/dialogueFeatureContribution.ts'
+    source: 'solid/features/dialogue/dialogueFeatureContribution.ts'
   },
   'server-preview': {
-    source: 'app/features/serverPreview/serverPreviewFeatureContribution.ts'
+    source: 'solid/features/serverPreview/serverPreviewFeatureContribution.ts'
   }
 }
 
@@ -90,7 +90,7 @@ function startupManifestGraph(manifest, html) {
   // galleries and examples have their own entry and cannot hide behind this graph.
   for (const key of main.dynamicImports ?? []) visit(key)
   for (const [source, name] of [
-    ['app/features/composeIdeContributions.ts', 'composeIdeContributions'],
+    ['solid/features/ideFeatures.ts', 'ideFeatures'],
     ['app/workbench/editor/ideComposition.ts', 'ideComposition'],
     ['solid/runtime/host.ts', 'host'],
     ['solid/runtime/mount.ts', 'mount'],

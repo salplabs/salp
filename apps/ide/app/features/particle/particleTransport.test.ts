@@ -22,7 +22,7 @@ it('scrubs a linked effect past the loop of the open file', async () => {
       saveSession: () => {}
     } as never)
   )
-  transport.preview[1]({
+  transport.setPreview({
     seekParticle,
     getParticlePlaybackState: () => ({
       ready: true,
@@ -60,13 +60,13 @@ it('publishes the viewer state after toggling playback and finishing a scrub', a
       picked: () => false,
       part: () => null,
       emitState: (patch?: { playing?: boolean }) => {
-        reported.push(patch?.playing ?? transport.playing[0]())
+        reported.push(patch?.playing ?? transport.playing())
       },
       saveSession: () => {}
     } as never)
   )
   try {
-    transport.preview[1]({
+    transport.setPreview({
       toggleParticlePlayback: () => {
         setPlaying(value => !value)
       },
@@ -109,7 +109,7 @@ it('shows the texture that the preview decoded, whatever the index knows of it',
       emitState: () => {}
     } as never)
   )
-  transport.preview[1]({
+  transport.setPreview({
     getParticlePlaybackState: () => ({
       ready: true,
       get texturePath() {
@@ -117,13 +117,13 @@ it('shows the texture that the preview decoded, whatever the index knows of it',
       }
     })
   } as never)
-  transport.texturePath[1]('RP/textures/indexed.png')
+  transport.setTexturePath('RP/textures/indexed.png')
   flush()
-  expect(transport.texturePath[0]()).toBe('RP/textures/indexed.png')
+  expect(transport.texturePath()).toBe('RP/textures/indexed.png')
   setDecoded('RP/textures/decoded.png')
   flush()
-  transport.texturePath[1](null)
+  transport.setTexturePath(null)
   flush()
-  expect(transport.texturePath[0]()).toBe('RP/textures/decoded.png')
+  expect(transport.texturePath()).toBe('RP/textures/decoded.png')
   lifetime.dispose()
 })

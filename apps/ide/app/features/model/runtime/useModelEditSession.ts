@@ -1,9 +1,8 @@
 import { valueOf } from '@salplabs/json-source/tape'
 import { geometryDraft, plainGeometry, type FieldChange } from './geometryDraft'
-import type { Accessor, Signal } from '@solidjs/signals'
-import { untrack } from '@solidjs/signals'
-import { whenSettled as nextTick } from '~/runtime/settled'
-import { onCleanup as onScopeDispose, createSignal as ref, createEffect } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
+import { whenSettled } from '~/runtime/settled'
+import { createEffect, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import {
   parseGeometryDocument,
   type AnimationDocument,
@@ -58,25 +57,35 @@ export type ModelEditSessionProps = {
 
 export type ModelEditSessionOptions = {
   props: ModelEditSessionProps
-  document: Signal<GeometryDocument | null>
-  loading: Signal<boolean>
-  connectedAnimationPaths: Signal<string[]>
+  document: Accessor<GeometryDocument | null>
+  setDocument: Setter<GeometryDocument | null>
+  loading: Accessor<boolean>
+  setLoading: Setter<boolean>
+  connectedAnimationPaths: Accessor<string[]>
+  setConnectedAnimationPaths: Setter<string[]>
   modelResource: Accessor<ModelResource | null | undefined>
   /** Shared with useModelResourceCapture so captures see the resolved path. */
-  activeGeometryPath: Signal<string | null>
-  selectedAnimation: Signal<string | null>
-  animationDocument: Signal<AnimationDocument | null>
-  activeAnimationPath: Signal<string | null>
-  animationIds: Signal<string[]>
-  animateStatus: Signal<string | null>
-  texturePath: Signal<string | null>
-  texturePaths: Signal<string[]>
+  activeGeometryPath: Accessor<string | null>
+  setActiveGeometryPath: Setter<string | null>
+  selectedAnimation: Accessor<string | null>
+  setSelectedAnimation: Setter<string | null>
+  animationDocument: Accessor<AnimationDocument | null>
+  setAnimationDocument: Setter<AnimationDocument | null>
+  activeAnimationPath: Accessor<string | null>
+  setActiveAnimationPath: Setter<string | null>
+  setAnimationIds: Setter<string[]>
+  setAnimateStatus: Setter<string | null>
+  texturePath: Accessor<string | null>
+  setTexturePath: Setter<string | null>
+  texturePaths: Accessor<string[]>
+  setTexturePaths: Setter<string[]>
   sidePanel: Accessor<ModelSidePanel>
   captureSelection: () => ModelSelectionSnapshot
   restoreSelection: (selection: ModelSelectionSnapshot) => void
   seedSelectionFromGeometry: (geometryIndex?: number, geometryCount?: number) => void
   clearOutlinerVisibility: () => void
-  lockedElements: Signal<Record<string, boolean>>
+  lockedElements: Accessor<Record<string, boolean>>
+  setLockedElements: Setter<Record<string, boolean>>
   stopAnimateTransport: () => void
   syncPreviewGeometry: () => void
   reloadPreview: () => void
@@ -125,23 +134,29 @@ async function settle<T>(promise: Promise<T>, fallback: T, timeoutMs = 2500): Pr
 /** Owns editable projections and their lifecycle over the canonical ModelResource/history. */
 export function useModelEditSession(options: ModelEditSessionOptions) {
   const document = options.document
+  const setDocument = options.setDocument
   const loading = options.loading
-  const error = ref<string | null>(null)
-  const status = ref<string | null>(null)
-  const assetError = ref<string | null>(null)
-  const waitingForIndex = ref(false)
+  const setLoading = options.setLoading
+  const [error, setError] = createSignal<string | null>(null)
+  const [status, setStatus] = createSignal<string | null>(null)
+  const [assetError, setAssetError] = createSignal<string | null>(null)
+  const [waitingForIndex, setWaitingForIndex] = createSignal(false)
   /** Resolved `.geo.json` path — overlay saves target this, not the seed tab path. */
   const activeGeometryPath = options.activeGeometryPath
-  const seedGroupedGeometries = ref<GroupedGeometryEntry[]>([])
+  const setActiveGeometryPath = options.setActiveGeometryPath
+  const [seedGroupedGeometries, setSeedGroupedGeometries] = createSignal<GroupedGeometryEntry[]>([])
   /** The entity or attachable draws no geometry yet: the studio offers to set one up. */
-  const missingGeometry = ref(false)
+  const [missingGeometry, setMissingGeometry] = createSignal(false)
   /** Why it draws none although it names one. */
-  const missingAssets = ref<readonly MissingAsset[]>([])
+  const [missingAssets, setMissingAssets] = createSignal<readonly MissingAsset[]>([])
   /** A geometry the studio just made or linked for the file at `path`, before the index knows it. */
   let geometryHint: { path: string; entry: GroupedGeometryEntry } | null = null
-  const attachableContext = ref<AttachablePreviewContext | null>(null)
-  const selectedSeedGeometryId = ref<string | null>(null)
+  const [attachableContext, setAttachableContext] = createSignal<AttachablePreviewContext | null>(
+    null
+  )
+  const [selectedSeedGeometryId, setSelectedSeedGeometryId] = createSignal<string | null>(null)
   const connectedAnimationPaths = options.connectedAnimationPaths
+  const setConnectedAnimationPaths = options.setConnectedAnimationPaths
 
   let documentLoadRequest = 0
   let geometryAssetRequest = 0
@@ -150,7 +165,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   let draft: ReturnType<typeof geometryDraft> | null = null
   function install(geometry: GeometryDocument | null) {
     draft = geometry ? geometryDraft(geometry) : null
-    document[1](draft?.view ?? null)
+    setDocument(draft?.view ?? null)
   }
   let gesture: {
     before: ModelResourceState
@@ -310,7 +325,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     if (!draft.changes().length) return
     gesture.published = true
     trackPreviewPublication(gesture.before, true, plainGeometry(draft.view))
-    status[1]('Unsaved model changes')
+    setStatus('Unsaved model changes')
   }
 
   function trackPreviewPublication(
@@ -346,7 +361,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     if (phase !== 'active') return
     cancelDeferredPublish()
     finishGesture(label)
-    status[1](options.modelResource()?.dirty.value ? 'Unsaved model changes' : null)
+    setStatus(options.modelResource()?.dirty.value ? 'Unsaved model changes' : null)
   }
 
   function mutate(action: () => void, label = 'Edit model', change?: () => GeometryChange | null) {
@@ -355,10 +370,10 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     if (standalone) beginGesture(label)
     action()
     if (standalone && !finishGesture()) return
-    document[1](draft.view)
+    setDocument(draft.view)
     options.applyPreviewChange(change?.() ?? null)
     if (!standalone) return
-    status[1]('Unsaved model changes')
+    setStatus('Unsaved model changes')
   }
 
   function mutateMetadata(action: () => void, label: string) {
@@ -383,8 +398,8 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       request !== documentLoadRequest
     )
       return
-    options.animationDocument[1](next)
-    options.activeAnimationPath[1](path)
+    options.setAnimationDocument(next)
+    options.setActiveAnimationPath(path)
     const state = captureResourceState({
       animationSourceSnapshot: source,
       animationDirty: false,
@@ -408,10 +423,10 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     endGesture()
     await flush()
     if (!ownsSource()) return null
-    options.activeAnimationPath[1](path)
+    options.setActiveAnimationPath(path)
     // Rebind canonical child ownership before reading, so an already-open text
     // editor's unsaved animation source wins over a storage/cache snapshot.
-    await nextTick()
+    await whenSettled()
     if (!ownsSource()) return null
     return canonicalResourceSource(resource, path)
   }
@@ -420,7 +435,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     if (phase !== 'active') return
     endGesture()
     const before = captureResourceState()
-    options.animationDocument[1](next)
+    options.setAnimationDocument(next)
     const after = captureResourceState({ animationDirty: true, animationDocument: next })
     if (before && after) void commitTransition(before, after, 'Edit animation')
   }
@@ -477,7 +492,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     invalidateRequests()
   }
 
-  onScopeDispose(dispose)
+  onCleanup(dispose)
   createEffect(
     () => [options.modelResource(), options.props.path, options.props.context] as const,
     () =>
@@ -496,8 +511,8 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     const resource = options.modelResource()
     if (!resource) return
     resource.bindSources({
-      geometryPath: activeGeometryPath[0](),
-      animationPath: options.activeAnimationPath[0]()
+      geometryPath: activeGeometryPath(),
+      animationPath: options.activeAnimationPath()
     })
   }
 
@@ -510,8 +525,8 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       [
         options.modelResource()?.identity,
         options.props.context,
-        activeGeometryPath[0](),
-        options.activeAnimationPath[0]()
+        activeGeometryPath(),
+        options.activeAnimationPath()
       ] as const,
     () => untrack(bindModelDocumentSources),
     { defer: false }
@@ -519,16 +534,16 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
 
   function restoreResourceState(state: ModelResourceState) {
     install(state.geometry)
-    activeGeometryPath[1](state.geometryPath)
-    options.lockedElements[1]({ ...state.locks })
+    setActiveGeometryPath(state.geometryPath)
+    options.setLockedElements({ ...state.locks })
     options.restoreSelection(state.selection)
     const animation = state.animation
-    options.animationDocument[1](animation)
-    options.activeAnimationPath[1](state.animationPath)
+    options.setAnimationDocument(animation)
+    options.setActiveAnimationPath(state.animationPath)
     const animationIds = animation ? Object.keys(animation.animations) : []
-    options.animationIds[1](animationIds)
-    const selected = options.selectedAnimation[0]()
-    options.selectedAnimation[1](
+    options.setAnimationIds(animationIds)
+    const selected = options.selectedAnimation()
+    options.setSelectedAnimation(
       selected && animationIds.includes(selected) ? selected : (animationIds[0] ?? null)
     )
     options.syncPreviewGeometry()
@@ -551,22 +566,22 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
         // settles. An older native publication can arrive first; restoring it would
         // overwrite the queued local edit before the matching acknowledgement.
         if (pendingStates.size) return
-        const documentValue12 = document[0]()
+        const documentValue12 = document()
         const geometrySourceMatches = draft?.base === state.geometry
-        const animationSourceMatches = options.animationDocument[0]() === state.animation
+        const animationSourceMatches = options.animationDocument() === state.animation
         const lockKeys = new Set([
-          ...Object.keys(options.lockedElements[0]()),
+          ...Object.keys(options.lockedElements()),
           ...Object.keys(state.locks)
         ])
         const locksMatch = [...lockKeys].every(
-          key => options.lockedElements[0]()[key] === state.locks[key]
+          key => options.lockedElements()[key] === state.locks[key]
         )
         if (
           documentValue12 &&
           geometrySourceMatches &&
-          activeGeometryPath[0]() === state.geometryPath &&
+          activeGeometryPath() === state.geometryPath &&
           animationSourceMatches &&
-          options.activeAnimationPath[0]() === state.animationPath &&
+          options.activeAnimationPath() === state.animationPath &&
           locksMatch
         )
           return
@@ -591,26 +606,26 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     geometryAssetRequest++
     await resolveBedrockFileType(options.props.path)
     if (request !== documentLoadRequest) return
-    loading[1](true)
-    waitingForIndex[1](false)
+    setLoading(true)
+    setWaitingForIndex(false)
     let awaitingIndex = false
-    assetError[1](null)
-    error[1](null)
-    status[1](null)
+    setAssetError(null)
+    setError(null)
+    setStatus(null)
     options.clearOutlinerVisibility()
-    attachableContext[1](null)
-    options.texturePaths[1]([])
-    options.texturePath[1](null)
-    activeGeometryPath[1](null)
-    options.animationDocument[1](null)
-    options.activeAnimationPath[1](null)
-    connectedAnimationPaths[1]([])
-    options.animationIds[1]([])
-    options.selectedAnimation[1](null)
-    options.animateStatus[1](null)
+    setAttachableContext(null)
+    options.setTexturePaths([])
+    options.setTexturePath(null)
+    setActiveGeometryPath(null)
+    options.setAnimationDocument(null)
+    options.setActiveAnimationPath(null)
+    setConnectedAnimationPaths([])
+    options.setAnimationIds([])
+    options.setSelectedAnimation(null)
+    options.setAnimateStatus(null)
     options.stopAnimateTransport()
-    missingGeometry[1](false)
-    missingAssets[1]([])
+    setMissingGeometry(false)
+    setMissingAssets([])
     let loadError: string | null = null
     let acceptedAnimationPaths: string[] = []
     let discoveredTexturePaths: string[] = []
@@ -625,9 +640,9 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
         if (context.indexReady?.() === false) {
           loadError = context.indexError?.() ?? null
           awaitingIndex = !loadError
-          waitingForIndex[1](awaitingIndex)
-          status[1](awaitingIndex ? 'Waiting for project indexing…' : null)
-          error[1](loadError)
+          setWaitingForIndex(awaitingIndex)
+          setStatus(awaitingIndex ? 'Waiting for project indexing…' : null)
+          setError(loadError)
           return
         }
         const [grouped, featureGroup] = await Promise.all([
@@ -656,14 +671,14 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
             seedKind === 'attachable' ||
             (seedKind === 'block' && !options.props.path.startsWith('__vanilla__/'))
           if (!settable) throw new Error('No editable geometry found for this file.')
-          missingGeometry[1](true)
-          missingAssets[1](grouped?.missing ?? [])
+          setMissingGeometry(true)
+          setMissingAssets(grouped?.missing ?? [])
           return
         }
-        missingGeometry[1](false)
+        setMissingGeometry(false)
         if (grouped?.geometries.length || !hint) geometryHint = null
-        seedGroupedGeometries[1](geometries)
-        attachableContext[1](
+        setSeedGroupedGeometries(geometries)
+        setAttachableContext(
           grouped?.attachableContext ??
             geometries.find(entry => entry.attachableContext)?.attachableContext ??
             null
@@ -673,13 +688,13 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
           preferredIdentifier && geometries.some(entry => entry.geometryId === preferredIdentifier)
             ? preferredIdentifier
             : geometries[0]!.geometryId
-        selectedSeedGeometryId[1](preferred)
+        setSelectedSeedGeometryId(preferred)
         const entry = geometries.find(geo => geo.geometryId === preferred)!
         geometryFilePath = entry.geometryPath
-        activeGeometryPath[1](entry.geometryPath)
+        setActiveGeometryPath(entry.geometryPath)
         discoveredTexturePaths = [...entry.texturePaths]
-        options.texturePaths[1](discoveredTexturePaths)
-        options.texturePath[1](discoveredTexturePaths[0] ?? null)
+        options.setTexturePaths(discoveredTexturePaths)
+        options.setTexturePath(discoveredTexturePaths[0] ?? null)
         // A geometry file may also be open in the code editor. Only use its resource
         // when it belongs to the resolved geometry, never the client-entity or
         // block seed that opened this editor.
@@ -692,10 +707,10 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
         )
         if (request !== documentLoadRequest) return
       } else {
-        seedGroupedGeometries[1]([])
-        attachableContext[1](null)
-        selectedSeedGeometryId[1](null)
-        activeGeometryPath[1](options.props.path)
+        setSeedGroupedGeometries([])
+        setAttachableContext(null)
+        setSelectedSeedGeometryId(null)
+        setActiveGeometryPath(options.props.path)
         geometryText = await canonicalModelSource(options.props.path)
         geometryText ??= options.props.context
           ? await settle(
@@ -753,7 +768,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       } else {
         install(next)
         options.seedSelectionFromGeometry(
-          geometryIndexOf(next, untrack(selectedSeedGeometryId[0])),
+          geometryIndexOf(next, untrack(selectedSeedGeometryId)),
           next.geometries.length
         )
         const initialState = captureResourceState({
@@ -766,10 +781,10 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       options.syncPreviewGeometry()
       // Geometry ownership is enough to edit and render. Connected textures
       // and animations are optional enrichment, even when the index is warm.
-      loading[1](false)
+      setLoading(false)
       options.emitState()
       if (options.props.context) {
-        const textureAtDiscovery = untrack(options.texturePath[0])
+        const textureAtDiscovery = untrack(options.texturePath)
         const assets = await resolvePreviewAssetsFromCache(
           options.props.context,
           options.props.path,
@@ -777,7 +792,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
           options.getActiveGeometryIdentifier() ?? options.props.seedIdentifier
         ).catch(cause => {
           if (request === documentLoadRequest) {
-            assetError[1](
+            setAssetError(
               `Could not load linked assets: ${cause instanceof Error ? cause.message : String(cause)}`
             )
           }
@@ -787,27 +802,27 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
         if (seedKind === 'geometry' || discoveredTexturePaths.length === 0) {
           const nextTexturePaths =
             assets?.texturePaths ?? (assets?.texturePath ? [assets.texturePath] : [])
-          options.texturePaths[1](nextTexturePaths)
-          if (untrack(options.texturePath[0]) === textureAtDiscovery) {
-            options.texturePath[1](
+          options.setTexturePaths(nextTexturePaths)
+          if (untrack(options.texturePath) === textureAtDiscovery) {
+            options.setTexturePath(
               textureAtDiscovery && nextTexturePaths.includes(textureAtDiscovery)
                 ? textureAtDiscovery
                 : (nextTexturePaths[0] ?? null)
             )
           }
         }
-        if (assets?.attachableContext) attachableContext[1](assets.attachableContext)
+        if (assets?.attachableContext) setAttachableContext(assets.attachableContext)
         acceptedAnimationPaths = [...(assets?.animationPaths ?? [])]
-        connectedAnimationPaths[1](acceptedAnimationPaths)
+        setConnectedAnimationPaths(acceptedAnimationPaths)
         if (options.props.animationPath) {
-          options.activeAnimationPath[1](options.props.animationPath)
+          options.setActiveAnimationPath(options.props.animationPath)
           if (
             !acceptedAnimationPaths.some(path =>
               sameDocumentPath(path, options.props.animationPath)
             )
           ) {
             acceptedAnimationPaths = [options.props.animationPath, ...acceptedAnimationPaths]
-            connectedAnimationPaths[1](acceptedAnimationPaths)
+            setConnectedAnimationPaths(acceptedAnimationPaths)
           }
         }
         // Animation JSON is preloaded by initDocument after geometry ownership
@@ -817,11 +832,11 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       if (request !== documentLoadRequest) return
       const message = err instanceof Error ? err.message : String(err)
       loadError = message
-      error[1](message)
+      setError(message)
       options.emitError(message)
     } finally {
       if (request === documentLoadRequest) {
-        loading[1](awaitingIndex && !loadError)
+        setLoading(awaitingIndex && !loadError)
         options.emitState()
         options.maybeApplyInitialAnimateMode()
       }
@@ -837,7 +852,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   async function useGeometry(geometryPath: string, geometryId: string) {
     geometryHint = {
       path: options.props.path,
-      entry: { geometryId, geometryPath, texturePaths: [...options.texturePaths[0]()] }
+      entry: { geometryId, geometryPath, texturePaths: [...options.texturePaths()] }
     }
     await loadDocumentRequest()
   }
@@ -861,7 +876,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     if (existing?.geometry) {
       restoreResourceState(existing)
       if (!existing.selection.bone) options.seedSelectionFromGeometry(existing.selection.geometry)
-      loading[1](false)
+      setLoading(false)
       options.emitState()
       void options.preloadAnimationData()
       options.maybeApplyInitialAnimateMode()
@@ -878,7 +893,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   }
 
   async function switchSeedGeometry(geometryId: string) {
-    const entry = seedGroupedGeometries[0]().find(geo => geo.geometryId === geometryId)
+    const entry = seedGroupedGeometries().find(geo => geo.geometryId === geometryId)
     const context = options.props.context
     const resource = options.modelResource()
     if (phase !== 'active' || !entry || !context) return
@@ -912,11 +927,11 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       if (!isCurrent()) return
       const next = parseGeometryDocument(parsed) ?? parseGeometryDocument(JSON.parse(text))
       if (!next) throw new Error('Could not parse geometry.')
-      selectedSeedGeometryId[1](geometryId)
-      attachableContext[1](entry.attachableContext ?? attachableContext[0]())
-      activeGeometryPath[1](entry.geometryPath)
-      options.texturePaths[1]([...entry.texturePaths])
-      options.texturePath[1](entry.texturePaths[0] ?? null)
+      setSelectedSeedGeometryId(geometryId)
+      setAttachableContext(entry.attachableContext ?? attachableContext())
+      setActiveGeometryPath(entry.geometryPath)
+      options.setTexturePaths([...entry.texturePaths])
+      options.setTexturePath(entry.texturePaths[0] ?? null)
       install(next)
       options.seedSelectionFromGeometry(geometryIndexOf(next, geometryId), next.geometries.length)
       const nextState = captureResourceState({
@@ -928,13 +943,13 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       if (!isCurrent()) return
       options.syncPreviewGeometry()
       options.reloadPreview()
-      if (options.sidePanel() === 'animate' && options.animationDocument[0]()) {
+      if (options.sidePanel() === 'animate' && options.animationDocument()) {
         // Model remount clears clips; re-bind after preview rebuilds.
         void options.reloadViewerAnimations({ play: options.getAnimatePlaying() })
       }
     } catch (err) {
       if (!isCurrent()) return
-      error[1](err instanceof Error ? err.message : String(err))
+      setError(err instanceof Error ? err.message : String(err))
     }
     options.emitState()
   }
@@ -944,7 +959,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     const request = ++geometryAssetRequest
     const path = options.props.path
     const geometryId = options.getActiveGeometryIdentifier()!
-    const textureAtRequest = untrack(options.texturePath[0])
+    const textureAtRequest = untrack(options.texturePath)
     const seedKind = modelPreviewSeedKindForPath(path)
     const assets = await resolvePreviewAssetsFromCache(
       options.props.context,
@@ -953,7 +968,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       geometryId
     ).catch(cause => {
       if (request === geometryAssetRequest && path === options.props.path) {
-        assetError[1](
+        setAssetError(
           `Could not load linked assets: ${cause instanceof Error ? cause.message : String(cause)}`
         )
       }
@@ -966,19 +981,19 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     )
       return
     if (assets === undefined) return
-    assetError[1](null)
+    setAssetError(null)
     if (!assets) return
     const nextTexturePaths = assets.texturePaths ?? (assets.texturePath ? [assets.texturePath] : [])
-    options.texturePaths[1](nextTexturePaths)
-    if (untrack(options.texturePath[0]) === textureAtRequest) {
-      options.texturePath[1](
+    options.setTexturePaths(nextTexturePaths)
+    if (untrack(options.texturePath) === textureAtRequest) {
+      options.setTexturePath(
         textureAtRequest && nextTexturePaths.includes(textureAtRequest)
           ? textureAtRequest
           : (nextTexturePaths[0] ?? null)
       )
     }
     if (assets?.animationPaths?.length) {
-      connectedAnimationPaths[1](assets.animationPaths)
+      setConnectedAnimationPaths(assets.animationPaths)
     }
   }
 
@@ -986,13 +1001,13 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     () => [options.props.context?.indexReady?.(), options.props.context?.indexError?.()] as const,
     ([ready, failure]) =>
       untrack(() => {
-        if (!waitingForIndex[0]()) return
+        if (!waitingForIndex()) return
         if (ready) {
           void loadDocument()
         } else if (failure) {
-          error[1](failure)
-          loading[1](false)
-          status[1](null)
+          setError(failure)
+          setLoading(false)
+          setStatus(null)
           options.emitState()
         }
       }),

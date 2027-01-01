@@ -36,7 +36,7 @@ function open() {
   const source = createDocumentResource({
     identity: 'bee',
     initialSource: '{"name":"Bee"}',
-    parse: async text => JSON.parse(text)
+    readValue: doc => JSON.parse(doc.text.toString())
   })
   const pane = new JsonPane({ identity: 'bee', filePath: 'BP/entities/bee.json', source })
   cleanups.push(() => {
@@ -46,7 +46,7 @@ function open() {
   const [isShown, setShown] = createSignal(true)
   const view = render(() => (
     <ViewShown value={isShown}>
-      <JsonVisualEditor model={{ getSnapshot: () => pane } as never} />
+      <JsonVisualEditor model={pane} />
     </ViewShown>
   ))
   cleanups.push(view.unmount)

@@ -23,10 +23,10 @@ function toastTone(
 
 /** Borrow the existing queue, including updates/actions; only its presentation moves to Solid. */
 export function createNotifications(toast: CanonicalToasts, reportError: (cause: unknown) => void) {
-  const tick = createSignal(0)
+  const [tick, setTick] = createSignal(0)
   let active = true
   let nextId = 0
-  const nativeIds = new Map<ToastId, string>()
+  const toastIds = new Map<ToastId, string>()
   const current = (id: string | number) =>
     active ? toast.snapshot().find(item => item.id === id && item.open !== false) : undefined
   const close = (id: string | number) => {
@@ -34,7 +34,7 @@ export function createNotifications(toast: CanonicalToasts, reportError: (cause:
     toast.remove(id)
   }
   const timers = createToastTimers(close, () => {
-    tick[1](previous => previous + 1)
+    setTick(previous => previous + 1)
   })
   const versions = new Map<string | number, string>()
   /** Moves the progress of the notifications that time out; an idle app wakes for nothing. */
@@ -55,7 +55,7 @@ export function createNotifications(toast: CanonicalToasts, reportError: (cause:
         if (!items.some(item => item.id === id && item.open !== false)) {
           versions.delete(id)
           timers.delete(id)
-          for (const [native, key] of nativeIds) if (key === id) nativeIds.delete(native)
+          for (const [native, key] of toastIds) if (key === id) toastIds.delete(native)
         }
       for (const item of items) {
         if (item.open === false) continue
@@ -76,8 +76,8 @@ export function createNotifications(toast: CanonicalToasts, reportError: (cause:
       if (!moves) {
         clearInterval(interval)
         interval = undefined
-      } else interval ??= setInterval(() => tick[1](previous => previous + 1), 200)
-      tick[1](previous => previous + 1)
+      } else interval ??= setInterval(() => setTick(previous => previous + 1), 200)
+      setTick(previous => previous + 1)
     }
   )
   onCleanup(() => {
@@ -85,7 +85,7 @@ export function createNotifications(toast: CanonicalToasts, reportError: (cause:
     clearInterval(interval)
     timers.dispose()
     versions.clear()
-    nativeIds.clear()
+    toastIds.clear()
   })
   const liveToast = (item: () => Toast): ToastView => {
     const id = untrack(item).id
@@ -122,7 +122,7 @@ export function createNotifications(toast: CanonicalToasts, reportError: (cause:
       },
       get progress() {
         if (item().progress === false) return undefined
-        tick[0]()
+        tick()
         return timers.progress(id)
       },
       get actions() {
@@ -139,7 +139,7 @@ export function createNotifications(toast: CanonicalToasts, reportError: (cause:
       const id = ++nextId
       if (!active) return id
       const key = `solid:${id}`
-      nativeIds.set(id, key)
+      toastIds.set(id, key)
       toast.add({
         ...input,
         id: key,
@@ -148,7 +148,7 @@ export function createNotifications(toast: CanonicalToasts, reportError: (cause:
       return id
     },
     dismiss(id: ToastId) {
-      const key = nativeIds.get(id)
+      const key = toastIds.get(id)
       if (key) close(key)
     },
     close,

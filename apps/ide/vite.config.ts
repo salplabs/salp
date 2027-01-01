@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { agentServer } from './build/agentServer.ts'
 import { checkPegeaRegistrations, startupPreloads } from './build/pegeaChunks.ts'
 import { webAssetName, webWasm, webWasmPreview } from './build/webWasm.ts'
+import { webVersion } from './build/webVersion.ts'
 import { withStaticImports } from './build/startupModules.ts'
 import { solidIcons } from './build/solidIcons.mjs'
 import { inlineStartupScripts } from './build/inlineStartupAssets.mjs'
@@ -105,6 +106,7 @@ export default defineConfig(({ mode, command }) => ({
     deviceLiterals,
     !desktopBuild && webWasm(),
     !desktopBuild && webWasmPreview(),
+    !desktopBuild && webVersion({ root }),
     // Icon literals must be owned before the Solid compiler lowers their JSX props.
     solidIcons({ root }),
     bundledNotices({ root: join(root, '../..') }),

@@ -66,10 +66,10 @@ export type ModelEditPanelState = {
   } | null
 }
 
-export type ModelEditPanelEmits = {
-  error: [message: string]
-  'open-with': [openerId: string, path: string, options?: ContributedFileOpenOptions]
+export type ModelEditPanelCallbacks = {
+  onError?(message: string): void
+  onOpenWith?(openerId: string, path: string, options?: ContributedFileOpenOptions): void
   /** Open a file in the editor the user picked for its kind. */
-  'open-path': [path: string]
-  'state-change': [state: ModelEditPanelState]
+  onOpenPath?(path: string): void
+  onStateChange?(state: ModelEditPanelState): void
 }

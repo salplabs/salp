@@ -56,9 +56,10 @@ function fixture(
         ...actions
       }
     }) as unknown as ModelOutlinerTreeModel
+  const [, setOutlinerTreeRef] = createSignal(null)
   const api = {
     outlinerModel: model,
-    outlinerTreeRef: createSignal(null)
+    setOutlinerTreeRef
   } as unknown as ModelController
   const view = render(() => <ModelOutliner api={api} />)
   flush()

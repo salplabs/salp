@@ -24,8 +24,7 @@ export function createLatePart<T extends object>(load: () => Promise<() => T>): 
   let loading: Promise<T> | undefined
   async function start() {
     const create = await load()
-    // Whoever waits for a part of a closed workbench has nothing left to do.
-    if (!lifetime.active) return new Promise<never>(() => {})
+    if (!lifetime.active) throw new Error('The workbench was closed.')
     const created = lifetime.run(create)
     setPart(() => created)
     setError(null)
@@ -35,7 +34,7 @@ export function createLatePart<T extends object>(load: () => Promise<() => T>): 
     (loading ??= start().catch(cause => {
       // The next one who needs it tries again.
       loading = undefined
-      setError(cause instanceof Error ? cause.message : String(cause))
+      if (lifetime.active) setError(cause instanceof Error ? cause.message : String(cause))
       throw cause
     }))
   return Object.assign(part, {

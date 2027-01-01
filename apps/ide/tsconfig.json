@@ -19,6 +19,10 @@
     "noUncheckedIndexedAccess": true,
     "allowImportingTsExtensions": true
   },
+  "files": [
+    "solid/features/featureActivation.test.ts",
+    "solid/features/model/modelCommandFeatureContribution.test.ts"
+  ],
   "include": [
     "app/**/*.ts",
     "solid/**/*.ts",

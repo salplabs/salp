@@ -25,7 +25,7 @@ import {
   acquireModelResource,
   snapshotModelResourceState
 } from '../../../app/features/model/modelEditorResource'
-import type { ModelPaneModel, ModelPaneSnapshot } from './contracts'
+import type { ModelPaneModel } from './contracts'
 import { createPartActions, type PartsSelection } from './ModelParts'
 import { loadModelViewer } from '../../../app/features/model/loadModelViewer'
 import { opens } from '../studio/opens.fixture'
@@ -220,9 +220,9 @@ async function openTimeline(api: NonNullable<ReturnType<typeof useModelRuntime>[
 
 /** Draw every face of the only cube with the material instance `name`. */
 function nameFaces(api: NonNullable<ReturnType<typeof useModelRuntime>['api']>, name: string) {
-  const current = api.document[0]()!
+  const current = api.document()!
   const face = { uv: [0, 0], uv_size: [8, 8], material_instance: name }
-  api.document[1]({
+  api.setDocument({
     ...current,
     geometries: current.geometries.map(geometry => ({
       ...geometry,
@@ -279,13 +279,13 @@ async function fixture(
   }
   const acquire = (path: string) =>
     registry.acquire(`document:${path}`, () => {
-      const parse = async (source: string) =>
+      const parse = (source: string) =>
         path.startsWith('salp/animation-curves/') && !source ? null : JSON.parse(source)
       const doc = options.projectReads
         ? createProjectDocumentResource<unknown>({
             identity: `document:${path}`,
             path: () => path,
-            parse,
+            readValue: doc => parse(doc.text.toString()),
             load: async () => {
               await new Promise(resolve => setTimeout(resolve, 0))
               return disk.get(path) ?? ''
@@ -302,7 +302,7 @@ async function fixture(
             identity: `document:${path}`,
             sourcePath: path,
             initialSource: disk.get(path) ?? '',
-            parse,
+            readValue: doc => parse(doc.text.toString()),
             onOverlay: async () => {},
             save: async () => {
               disk.set(path, doc.source.value)
@@ -329,8 +329,6 @@ async function fixture(
   )
   const preview = createPreviewResource<ViewerHandle>('preview:model', value => value.dispose())
   cleanups.push(() => preview.dispose())
-  const listeners = new Set<() => void>(),
-    scope = createOwnerScope()
   let handle: Parameters<ModelPaneModel['commands']['connect']>[0] | undefined
   const viewState: Record<string, unknown> = {}
   const notFound = (path: string) =>
@@ -416,35 +414,12 @@ async function fixture(
     initialTool: null,
     animateLaunchId: 0,
     footerHints: null
-  } satisfies ModelPaneSnapshot['props']
-  scope.run(() =>
-    observeEffect(
-      () => {
-        void resource.value.value
-        void resource.revision.value
-        void resource.history.undoSize
-        void resource.history.redoSize
-        void preview.current.value
-        for (const member of Object.values(resource.snapshotSources())) {
-          void member?.source.value
-          void member?.sourceError.value
-        }
-        return {}
-      },
-      () => {
-        for (const listener of listeners) listener()
-      }
-    )
-  )
-  cleanups.push(() => scope.dispose())
+  } satisfies ReturnType<ModelPaneModel['props']>
+  const [readonly, setReadonly] = createSignal(false)
   const model: ModelPaneModel = {
-    getSnapshot: () => ({ kind: 'model-edit', props }),
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
+    kind: 'model-edit',
+    props: () => ({ ...props, readonly: readonly() }),
+    callbacks: () => ({}),
     commands: {
       isCurrent: () => true,
       resource: () => resource,
@@ -455,7 +430,6 @@ async function fixture(
         updateViewState: edit => edit(viewState),
         tab: { kind: 'model-edit', path: geometryPath }
       }),
-      emit() {},
       connect(value) {
         handle = value
         return () => {
@@ -497,7 +471,7 @@ async function fixture(
   await vi.waitFor(async () => {
     flush()
     await settledTick()
-    expect(runtime.api?.loading[0]()).toBe(false)
+    expect(runtime.api?.loading()).toBe(false)
     if (!options.isViewerBroken) expect(preview.current.value).toBeTruthy()
   })
   return {
@@ -510,10 +484,33 @@ async function fixture(
     result,
     mount,
     extraAnimationPath,
+    setReadonly,
     setups: () => setups,
     handle: () => handle
   }
 }
+it('keeps the viewer and controller when editing becomes read-only', async () => {
+  const f = await fixture(true)
+  const runtime = f.runtime()
+  const handle = f.handle()
+  const viewer = f.preview.current.value
+  const canvas = () => f.result.getByLabelText('Model viewport').querySelector('canvas')
+  const original = canvas()
+  expect(original).toBeTruthy()
+  expect(handle).toBeDefined()
+  f.setReadonly(true)
+  await settledTick()
+  expect(runtime.props.readonly).toBe(true)
+  expect(f.runtime()).toBe(runtime)
+  expect(f.handle()).toBe(handle)
+  expect(f.preview.current.value).toBe(viewer)
+  expect(canvas()).toBe(original)
+  f.setReadonly(false)
+  await settledTick()
+  expect(canvas()).toBe(original)
+  expect(f.preview.current.value).toBe(viewer)
+  expect(f.setups()).toBe(1)
+})
 it('names a missing geometry and opens the model once a vanilla release brings it', async () => {
   const [revision, setRevision] = createSignal(0)
   const missing = [{ kind: 'geometry', name: 'geometry.test' }]
@@ -523,7 +520,7 @@ it('names a missing geometry and opens the model once a vanilla release brings i
   const api = f.runtime().api!
   await api.exposed.reload()
   // The fixture's own geometry; a file that names a missing one has none.
-  api.document[1](null)
+  api.setDocument(null)
   flush()
   expect(await f.result.findByText('Missing geometry: geometry.test')).toBeTruthy()
 
@@ -533,8 +530,8 @@ it('names a missing geometry and opens the model once a vanilla release brings i
   setRevision(1)
   await vi.waitFor(() => {
     flush()
-    expect(api.missingAssets[0]()).toEqual([])
-    expect(api.missingGeometry[0]()).toBe(false)
+    expect(api.missingAssets()).toEqual([])
+    expect(api.missingGeometry()).toBe(false)
   })
 })
 it('owns one native viewer/controller and preserves canonical geometry gesture undo, redo, and save', async () => {
@@ -656,7 +653,7 @@ it('edits animation keys through shared history and preserves the resource acros
   f.mount()
   await vi.waitFor(() => {
     flush()
-    expect(f.runtime().api?.loading[0]()).toBe(false)
+    expect(f.runtime().api?.loading()).toBe(false)
     expect(f.preview.current.value).toBeTruthy()
   })
   expect(f.setups()).toBe(2)
@@ -746,12 +743,12 @@ it('offers Model snap increments and shows preserved geometry warnings in the vi
   fireEvent.keyUp(halfPixel, { key: ' ' })
   await settledTick()
   flush()
-  expect(api.viewport[0]().snapStep).toBe(0.5)
+  expect(api.viewport().snapStep).toBe(0.5)
   fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
   flush()
   await settledTick()
-  const current = api.document[0]()!
-  api.document[1]({
+  const current = api.document()!
+  api.setDocument({
     ...current,
     diagnostics: ['Preserved unsupported fixture value'],
     geometries: current.geometries.map(geometry => ({
@@ -773,13 +770,13 @@ it('keeps the texture file of a block face when its cube is edited after a look'
     expect(exposed.terrainTextures()).toEqual({ lamp: 'textures/blocks/lamp' })
   })
   nameFaces(api, 'glow')
-  api.studioFocus[1]('look')
+  api.setStudioFocus('look')
   flush()
   await settledTick()
   flush()
   // The material names the reference `textures/blocks/lamp`, which no file has.
-  expect(api.texturePath[0]()).toBe('RP/textures/blocks/lamp.png')
-  expect(api.texturePaths[0]()).toContain('RP/textures/blocks/lamp.png')
+  expect(api.texturePath()).toBe('RP/textures/blocks/lamp.png')
+  expect(api.texturePaths()).toContain('RP/textures/blocks/lamp.png')
 })
 
 it('warns about block materials only when the open block lacks them', async () => {
@@ -1128,10 +1125,10 @@ it.each(['collapse', 'unmount'] as const)(
 it('closes and brings back the dock with the inspector while on a clip or controller', async () => {
   const f = await fixture(true),
     layout = f.runtime().api!.modelPanelLayout,
-    focus = f.runtime().api!.studioFocus
+    writeFocus = f.runtime().api!.setStudioFocus
   // Inspector starts closed; open it so collapsing can hide the dock with it.
   layout.setOpen('inspector', true)
-  focus[1]('motion')
+  writeFocus('motion')
   flush()
   expect(layout.state.open.dock).toBe(true)
   layout.setCollapsed('inspector', true)
@@ -1141,7 +1138,7 @@ it('closes and brings back the dock with the inspector while on a clip or contro
   flush()
   expect(layout.state.open.dock).toBe(true)
   // Off a clip, the dock has nothing to show and stays as it is.
-  focus[1]('model')
+  writeFocus('model')
   flush()
   layout.setOpen('inspector', false)
   layout.setOpen('inspector', true)
@@ -1151,9 +1148,9 @@ it('closes and brings back the dock with the inspector while on a clip or contro
 
 it.each([false, true])('shows the keys of a clip again unless closed: %s', async isClosed => {
   const f = await fixture(true)
-  const { modelPanelLayout, studioFocus } = f.runtime().api!
+  const { modelPanelLayout, setStudioFocus } = f.runtime().api!
   modelPanelLayout.setOpen('inspector', true)
-  studioFocus[1]('motion')
+  setStudioFocus('motion')
   flush()
   if (isClosed) modelPanelLayout.setCollapsed('inspector', true)
   flush()
@@ -1162,9 +1159,9 @@ it.each([false, true])('shows the keys of a clip again unless closed: %s', async
   await vi.waitFor(async () => {
     flush()
     await settledTick()
-    expect(f.runtime().api?.loading[0]()).toBe(false)
+    expect(f.runtime().api?.loading()).toBe(false)
   })
-  expect(f.runtime().api!.studioFocus[0]()).toBe('motion')
+  expect(f.runtime().api!.studioFocus()).toBe('motion')
   expect(f.runtime().api!.modelPanelLayout.state.open.dock).toBe(!isClosed)
 })
 
@@ -1174,7 +1171,7 @@ it('discovers project tints when the model biome picker opens', async () => {
     'RP/biomes_client.json',
     JSON.stringify({ biomes: { demo: { water_surface_color: '#123456' } } })
   )
-  f.runtime().api!.texturePath[1]('RP/textures/blocks/water_still.png')
+  f.runtime().api!.setTexturePath('RP/textures/blocks/water_still.png')
   flush()
   const picker = await screen.findByRole('combobox', { name: 'Biome' })
   expect(

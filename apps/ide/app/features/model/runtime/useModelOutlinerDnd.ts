@@ -1,5 +1,5 @@
 import type { Accessor } from '@solidjs/signals'
-import { createSignal as ref } from '@solidjs/signals'
+import { createSignal } from '@solidjs/signals'
 import {
   promoteBoneField,
   promoteGeometryBones,
@@ -42,17 +42,17 @@ export function useModelOutlinerDnd(options: UseModelOutlinerDndOptions) {
   let outlinerDrag: OutlinerDrag | null = null
   /** A drop records its move here; ending the drag applies it. */
   let outlinerPending: OutlinerPending | null = null
-  const outlinerDropHint = ref<OutlinerDropHint | null>(null)
+  const [outlinerDropHint, writeOutlinerDropHint] = createSignal<OutlinerDropHint | null>(null)
 
   function clearOutlinerDropHint() {
-    outlinerDropHint[1](null)
+    writeOutlinerDropHint(null)
   }
 
   function setOutlinerDropHint(next: OutlinerDropHint | null) {
-    const prev = outlinerDropHint[0]()
+    const prev = outlinerDropHint()
     if (prev === next) return
     if (prev && next && prev.kind === next.kind && jsonEquals(prev, next)) return
-    outlinerDropHint[1](next)
+    writeOutlinerDropHint(next)
   }
 
   /** Starts dragging an element; a locked one can't move, so it returns `false`. */
@@ -287,7 +287,7 @@ export function useModelOutlinerDnd(options: UseModelOutlinerDndOptions) {
 
   function onBoneDrop(point: OutlinerPoint, boneIndex: number, boneName: string) {
     const drag = outlinerDrag
-    const hint = outlinerDropHint[0]()
+    const hint = outlinerDropHint()
     clearOutlinerDropHint()
     if (!drag) return
     const bonesValue1 = options.bones()
@@ -344,7 +344,7 @@ export function useModelOutlinerDnd(options: UseModelOutlinerDndOptions) {
 
   function onCubeDrop(point: OutlinerPoint, boneName: string, cubeIndex: number) {
     const drag = outlinerDrag
-    const hint = outlinerDropHint[0]()
+    const hint = outlinerDropHint()
     clearOutlinerDropHint()
     if (!drag || drag.kind !== 'cube') return
     const edge = hint?.kind === 'cube' && hint.bone === boneName ? hint.edge : edgeFromPoint(point)
@@ -360,7 +360,7 @@ export function useModelOutlinerDnd(options: UseModelOutlinerDndOptions) {
 
   function onLocatorDrop(point: OutlinerPoint, boneName: string, locatorIndex: number) {
     const drag = outlinerDrag
-    const hint = outlinerDropHint[0]()
+    const hint = outlinerDropHint()
     clearOutlinerDropHint()
     if (!drag || drag.kind !== 'locator') return
     const edge =
@@ -387,7 +387,6 @@ export function useModelOutlinerDnd(options: UseModelOutlinerDndOptions) {
     onLocatorDragOver,
     onLocatorDrop,
     moveBone,
-    moveCube,
     moveLocator
   }
 }

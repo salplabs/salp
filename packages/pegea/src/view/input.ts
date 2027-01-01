@@ -271,7 +271,7 @@ export function attachInput(view: EditorView): InputHandler {
 
   const setFocused = (value: boolean) => {
     focused = value
-    view.dom.classList.toggle('salp-code-focused', value)
+    view.dom.classList.toggle('pegea-focused', value)
     view.requestRender()
   }
   on('focusin', event => {

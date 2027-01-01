@@ -9,7 +9,7 @@ export function createAgentSemanticHost(options: {
   capture(ownsRequest?: () => boolean): ProjectOperation
   synchronize?(): void
   readText(path: string): Promise<string | null>
-  /** Must use the canonical authored-plan batch boundary; no per-file fallback. */
+  /** Must use one plan for the whole batch; no per-file fallback. */
   canApply?(): boolean
   applyTextEdits?(edits: readonly SemanticTextEdit[], isCurrent?: () => boolean): Promise<void>
 }): AgentSemanticHost {
@@ -129,9 +129,7 @@ export function createAgentSemanticHost(options: {
           'This semantic plan includes resource operations. The text-only authored batch boundary cannot apply it; no text edits were written.'
         )
       if (!options.applyTextEdits || options.canApply?.() === false)
-        throw new Error(
-          'Canonical authored-plan batch application is not connected. The plan remains read-only.'
-        )
+        throw new Error('Edits can only be previewed here.')
       if (!entry.plan.changes.length) throw new Error('Semantic plan contains no text changes.')
       const current = () =>
         isCurrent() && entry.operation.isCurrent() && options.connection() === entry.connection

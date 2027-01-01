@@ -1,4 +1,4 @@
-import { Signal, createSignal } from '@solidjs/signals'
+import { createSignal, type Accessor } from '@solidjs/signals'
 import { createVersionedJsonFile, type ProjectMetadataIo } from '~/utils/projectMetadata'
 
 export const TEXTURE_PALETTE_FILE = 'salp/texture-palettes.json'
@@ -11,7 +11,7 @@ export type TexturePalette = {
 }
 
 export type TexturePaletteStore = {
-  palettes: Signal<TexturePalette[]>
+  palettes: Accessor<TexturePalette[]>
   load: () => Promise<void>
   create: (name: string, colors: string[]) => Promise<TexturePalette>
   rename: (id: string, name: string) => Promise<TexturePalette>
@@ -126,7 +126,7 @@ export function createTexturePaletteStore(
   io: ProjectMetadataIo,
   idFactory = makePaletteId
 ): TexturePaletteStore {
-  const palettes = createSignal<TexturePalette[]>([])
+  const [palettes, setPalettes] = createSignal<TexturePalette[]>([])
   const file = createVersionedJsonFile<TexturePalette>(io, {
     label: 'Texture palette file',
     key: 'palettes',
@@ -136,7 +136,7 @@ export function createTexturePaletteStore(
 
   async function load(): Promise<void> {
     loading ??= file.read().then(entries => {
-      palettes[1](() => entries)
+      setPalettes(() => entries)
     })
     try {
       await loading
@@ -159,7 +159,7 @@ export function createTexturePaletteStore(
       next = changed.next
       return { entries: next, result: changed.result, write: changed.write }
     })
-    palettes[1](() => next)
+    setPalettes(() => next)
     return result
   }
 

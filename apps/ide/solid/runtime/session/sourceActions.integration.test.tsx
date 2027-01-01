@@ -11,12 +11,13 @@ import { useIdePrefs } from '~/composables/useIdePrefs'
 import { useEditorPrefs } from '~/composables/useEditorPrefs'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { installIdeComposition } from '~/workbench/editor/ideComposition'
-import { createIdeComposition } from '~/features/composeIdeContributions'
+import { createIdeComposition } from '../../features/ideFeatures'
 import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { createWorkbenchWorkspace } from './workspace'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
+import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 import { SolidEditorWorkspace } from '../../editor/SolidEditorWorkspace'
 
 // Keep the worker transport deterministic; all document/session/action owners are real.
@@ -50,7 +51,7 @@ it.each([false, true])(
       const idePrefs = useIdePrefs()
       const prefs = { ...useEditorPrefs(), indentSpaces: () => null }
       const path = 'BP/entities/cow.json'
-      const editorRef = createSignal<ReturnType<EditorWorkspaceDependencies['editorRef'][0]>>(null)
+      const [editor, setEditor] = createSignal<EditorCommands | null>(null)
       const project = createTestProjectWorkspace({
         id: 'source-toolbar',
         fs: { readText: vi.fn(async () => '{}'), readBytes: vi.fn(async () => new Uint8Array()) }
@@ -60,14 +61,14 @@ it.each([false, true])(
         workspace: project as never,
         documents,
         panels: { showPanel: vi.fn() } as never,
-        languageService: { connection: createSignal(null) } as never,
+        languageService: { connection: () => null } as never,
         modelPreviewContext: createMemo(() => null),
         textureContext: createMemo(() => null),
         requestFeatureGroup: async () => ({}),
-        editor: editorRef[0]
+        editor
       })
-      const page = {
-        editorRef,
+      const session = {
+        setEditor,
         editor: {
           documents,
           colorMode: 'dark',
@@ -75,9 +76,9 @@ it.each([false, true])(
           prefs,
           idePrefs,
           language: {
-            client: createSignal(null),
-            connection: createSignal(null),
-            workspace: createSignal(null)
+            client: () => null,
+            connection: () => null,
+            workspace: () => null
           },
           toFileUri: null,
           contexts: {},
@@ -103,7 +104,7 @@ it.each([false, true])(
         status: { cursor: null, setHints: vi.fn() },
         runtime: {}
       } as unknown as EditorWorkspaceDependencies
-      const workspace = createWorkbenchWorkspace(page)
+      const workspace = createWorkbenchWorkspace(session)
       const source = documents.open({
         path,
         content: '{"minecraft:entity":{"components":{}}}',
@@ -113,16 +114,16 @@ it.each([false, true])(
       const groupId = documents.snapshot().focusedGroupId
       if (split) documents.splitTabBeside(other.id, groupId, 'after')
       documents.setActiveTab(groupId, source.id)
-      return { documents, source, path, groupId, workspace, project, editor: editorRef }
+      return { documents, source, path, groupId, workspace, project, editor }
     })!
     disposers.push(
       () => scope.dispose(),
       () => f.documents.dispose()
     )
     const resource = f.documents.getResource(f.path)!
-    await resource.commitSource(
-      '{"minecraft:entity":{"components":{"minecraft:health":{"value":10}}}}'
-    )
+    await resource.commit('{"minecraft:entity":{"components":{"minecraft:health":{"value":10}}}}', {
+      allowInvalid: true
+    })
     const history = resource.history.undoSize
     const view = render(() => <SolidEditorWorkspace workspace={f.workspace} />)
     disposers.push(view.unmount)
@@ -166,7 +167,7 @@ it.each([false, true])(
         fireEvent.keyDown(tree, { key: 'ArrowRight' })
         await vi.waitFor(() => expect(names()).toContain('Components'))
         expect(resource.history.undoSize).toBe(history)
-        const historyActions = f.editor[0]()!.getHistoryController!()
+        const historyActions = f.editor()!.getHistoryController()!
         expect(historyActions.canUndo).toBe(true)
         expect(historyActions.canRedo).toBe(false)
         await historyActions.undo()

@@ -212,7 +212,7 @@ export function ParticleEvents() {
     )
     void document
       .write(childPointer(EVENTS, name), { expression: '' })
-      .then(added => added && studio.openEvent[1](name))
+      .then(added => added && studio.setOpenEvent(name))
   }
   return (
     <>
@@ -247,7 +247,7 @@ function EventRow(props: { event: ParticleEventState }) {
   const context = useParticle()
   const studio = context.studio
   const document = studio.document
-  const open = () => studio.openEvent[0]() === props.event.name
+  const open = () => studio.openEvent() === props.event.name
   const pointer = () => childPointer(EVENTS, props.event.name)
   const leaf = useValueProps(pointer, () => props.event.name)
   const [nameError, setNameError] = createSignal<string | null>(null)
@@ -266,7 +266,7 @@ function EventRow(props: { event: ParticleEventState }) {
     }
     void document
       .edit({ kind: 'renameEvent', from, to })
-      .then(done => done && studio.openEvent[1](to))
+      .then(done => done && studio.setOpenEvent(to))
   }
   return (
     <section
@@ -277,7 +277,7 @@ function EventRow(props: { event: ParticleEventState }) {
         type="button"
         class="flex w-full min-w-0 items-center gap-1.5 px-1.5 py-1 text-start text-2xs hover:bg-[var(--salp-state-hover)]"
         aria-expanded={open() ? 'true' : 'false'}
-        onClick={() => studio.openEvent[1](open() ? null : props.event.name)}
+        onClick={() => studio.setOpenEvent(open() ? null : props.event.name)}
       >
         <Icon
           name={props.event.defined ? 'zap' : 'triangle-alert'}

@@ -919,6 +919,47 @@ async fn generators_follow_a_new_file_that_wins_an_import() {
     }
 }
 
+/// A filesystem that saves `shared/value.js` again right after each read.
+struct SavedAfterRead(MemFs);
+
+impl ProjectFs for SavedAfterRead {
+    salp_fs::delegate_project_fs!(0; write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir, metadata);
+
+    fn read<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            let read = self.0.read(path).await?;
+            if path == "shared/value.js" {
+                self.0.write(path, b"export const value = 2;").await?;
+            }
+            Ok(read)
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_build_records_what_its_generators_ran_with() {
+    let files = [
+        ("BP/a.gen.js", generator_importing("../shared/value")),
+        ("shared/value.js", "export const value = 1;".to_owned()),
+    ];
+    let source = Arc::new(SavedAfterRead(MemFs::with_files(files)));
+    let output = Arc::new(MemFs::new());
+    let pipeline = BuiltinPipeline::new();
+    let (_, session) = ProjectSession::start(
+        source,
+        output.clone(),
+        &generator_config(),
+        folder_options(BuildMode::Debug),
+        &pipeline,
+    )
+    .await
+    .unwrap();
+    let built = json_of(&output, "out/BP/generated/item.json").await;
+    assert_eq!(built["value"], 1);
+    let recorded = session.saved_source(Utf8Path::new("shared/value.js"));
+    assert_eq!(recorded, Some("export const value = 1;".into()));
+}
+
 #[tokio::test]
 async fn a_directory_event_can_remove_a_generator_import() {
     let generator = "import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;";

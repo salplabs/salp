@@ -15,7 +15,7 @@ export function ParticleParts() {
   const current = () =>
     studio.parts.list().find(part => part.path !== null && part.path === studio.partPath())?.id ??
     null
-  const soloed = (part: ParticlePart) => studio.solo[0]() === part.path
+  const soloed = (part: ParticlePart) => studio.solo() === part.path
   return (
     <div class="flex min-h-0 flex-1 flex-col">
       <VirtualTree
@@ -47,7 +47,7 @@ export function ParticleParts() {
                       icon="focus"
                       size="xs"
                       pressed={soloed(context.item)}
-                      onPressedChange={on => studio.solo[1](on ? path() : null)}
+                      onPressedChange={on => studio.setSolo(on ? path() : null)}
                     />
                     <ToolbarButton
                       tooltip={studio.muted(path()) ? 'Show' : 'Mute'}

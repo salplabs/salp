@@ -14,8 +14,8 @@ const TOWER = 'BP/worldgen/structures/tower.json',
 function outline(path: string, source: string, initial: Partial<JigsawGraph> = {}) {
   const project = linkedFilesFixture({ [path]: source })
   const onInspect = vi.fn()
-  const { editor, graph, dispose } = createRoot(dispose => {
-    const graph = createSignal<JigsawGraph>({
+  const { editor, setGraph, dispose } = createRoot(dispose => {
+    const [graph, setGraph] = createSignal<JigsawGraph>({
       behaviorPackRoot: 'BP',
       structures: [],
       structureSets: [],
@@ -27,7 +27,7 @@ function outline(path: string, source: string, initial: Partial<JigsawGraph> = {
     const resource = {
       value: {
         get value() {
-          return { jigsaw: { graph: graph[0](), pieces: [], connectors: [] } }
+          return { jigsaw: { graph: graph(), pieces: [], connectors: [] } }
         }
       },
       jigsawFiles: { readText: project.live, parseJsonc: JSON.parse }
@@ -41,7 +41,7 @@ function outline(path: string, source: string, initial: Partial<JigsawGraph> = {
         namespace: () => 'demo'
       })
     )
-    return { editor, graph, dispose }
+    return { editor, setGraph, dispose }
   })
   // As the studio does: an empty file is set up in the inspector, and has no parts yet.
   const view = render(() => (
@@ -64,7 +64,7 @@ function outline(path: string, source: string, initial: Partial<JigsawGraph> = {
     editor,
     onInspect,
     update: (next: Partial<JigsawGraph>) => {
-      graph[1](current => ({ ...current, ...next }))
+      setGraph(current => ({ ...current, ...next }))
       flush()
     },
     dispose: () => {
@@ -150,7 +150,7 @@ it('lists a new pool although nothing uses it yet, and opens it', async () => {
     const path = 'BP/worldgen/template_pools/street_ends.json'
     expect(f.disk.has(path)).toBe(true)
     f.update({ pools: [{ identifier: 'demo:street_ends', path, elements: [] }] })
-    expect(f.editor.selection[0]()).toEqual({ kind: 'pool', identifier: 'demo:street_ends' })
+    expect(f.editor.selection()).toEqual({ kind: 'pool', identifier: 'demo:street_ends' })
     expect(await f.view.findByRole('treeitem', { name: /street_ends/ })).toBeTruthy()
     expect(f.view.queryByRole('button', { name: /other pool/ })).toBeNull()
   } finally {

@@ -7,43 +7,23 @@ import {
   mapArray,
   onCleanup
 } from '@solidjs/signals'
-import type { MenuItem } from '@salplabs/ui'
 import { createKeySet } from '@salplabs/ui/key-set'
 import type {
   SalpEditorGroupInput,
   useSalpEditorGroup
 } from '../../../app/workbench/editor/useSalpEditorGroup'
 import type { TabGroupSection } from '../../../app/workbench/editor/tabGroups'
-import type { CodeEditorSnapshot } from '../../../app/workbench/codeEditor/types'
+import type { EditorCode, EditorGroupElements } from '~/workbench/editor/paneInput'
 import { shallowEqual } from '~/utils/shallowEqual'
 import { ideContributions } from '~/workbench/editor/ideCompositionStore'
 import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
 import { AgentControllerKey } from '~/workbench/agent/agentKey'
-import type { NativePane } from '../../editor/nativePane'
+import type { EditorPane } from '~/workbench/editor/editorPane'
 import { THREAD_TONES } from '../../agent/threadTone'
 import type { GroupBinding, GroupStudio } from './groupPanes'
 import { createFeatureMenu, type FeatureMenu } from './featureMenu'
 
 type Tab = SalpEditorGroupInput['tabs'][number]
-
-export type EditorGroupElements = {
-  tabs: HTMLElement
-  insertLine: HTMLElement
-  content: HTMLElement
-  pane: HTMLDivElement
-}
-/** The text editor that shows, as its surroundings need it. */
-export type EditorCode = CodeEditorSnapshot & {
-  menu(): MenuItem[][]
-  /** Where the caret is, or how much is selected. */
-  detail(): string | undefined
-}
-/** What the pane of a group borrows from it. */
-export type EditorPaneBinding = {
-  elements(): EditorGroupElements | null
-  showPane(pane: NativePane | null): void
-  showCode(code: EditorCode | null): void
-}
 
 /** An editor group as it shows: its tabs, its action bar and its pane. */
 export function createEditorGroup(
@@ -146,8 +126,8 @@ export function createEditorGroup(
   const registrations = createMemo(() => {
     props.tabHost.definitionRevision()
     return (
-      (props.tabHost.definitionRegistry as Partial<IdeFeatureCatalog> | null)?.nativeEditors ??
-      ideContributions().nativeEditors
+      (props.tabHost.definitionRegistry as Partial<IdeFeatureCatalog> | null)?.paneRegistrations ??
+      ideContributions().paneRegistrations
     )
   })
   const [registered, setRegistered] = createSignal(0)
@@ -156,18 +136,9 @@ export function createEditorGroup(
   const [elements, setElements] = createSignal<EditorGroupElements | null>(null)
   createEffect(elements, elements => {
     if (!elements) return
-    api.tablistEl[1](() => elements.tabs)
-    api.tabInsertLineEl[1](() => elements.insertLine)
-    const unbind = api.bindTabStrip(
-      elements.tabs.closest<HTMLElement>('[data-salp-tab-strip]') ?? elements.tabs
-    )
-    return () => {
-      unbind()
-      api.tablistEl[1](() => null)
-      api.tabInsertLineEl[1](() => null)
-    }
+    return api.bindTabStrip(elements.tabs, elements.insertLine)
   })
-  const [pane, showPane] = createSignal<NativePane | null>(null, { ownedWrite: true })
+  const [pane, showPane] = createSignal<EditorPane | null>(null, { ownedWrite: true })
   const [studios, showStudios] = createSignal<readonly GroupStudio[]>([], { ownedWrite: true })
   const [code, showCode] = createSignal<EditorCode | null>(null, { ownedWrite: true })
   onCleanup(() => {
@@ -226,11 +197,9 @@ export function createEditorGroup(
     onTabClick: onTab((tab, event: MouseEvent) => api.onTabClick(event, tab)),
     onTabKeyDown: onTab((tab, event: KeyboardEvent) => api.onTabKeydown(event, tab)),
     onTabPointerDown: onTab((tab, event: PointerEvent) => api.startTabDrag(event, tab)),
-    renaming: api.renameGroup[0],
+    renaming: api.renameGroup,
     rename: api.submitGroupName,
-    cancelRename() {
-      api.renameGroup[1](() => null)
-    },
+    cancelRename: api.cancelRename,
     /** Null while saved tabs are restored. */
     menu: createFeatureMenu(props, api, tab, actions.selectTab) as FeatureMenu | null,
 

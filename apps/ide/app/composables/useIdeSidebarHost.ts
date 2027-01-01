@@ -71,7 +71,6 @@ export function useIdeSidebarHost(deps: {
   importFiles?: SidebarHost['importFiles']
   pickImportFiles?: SidebarHost['pickImportFiles']
   applyMutation: SidebarHost['applyMutation']
-  notifyMutation: SidebarHost['notifyMutation']
   revealInFileManager: (path: string) => Promise<void>
   revealNativePath: (path: string) => Promise<void>
   createTexture: (draft: TextureCreateDraft) => void
@@ -97,15 +96,20 @@ export function useIdeSidebarHost(deps: {
   ) => Promise<void>
 }) {
   const currentProject = deps.currentProject ?? deps.project
-  const revealRequest = createSignal<{ path: string; serial: number } | null>(null)
-  const focusRequest = createSignal<{
+  const [revealRequest, setRevealRequest] = createSignal<{ path: string; serial: number } | null>(
+    null
+  )
+  const [focusRequest, setFocusRequest] = createSignal<{
     pane: SidebarPaneId
     serial: number
     section?: string
   } | null>(null)
-  const createRequest = createSignal<{ kind: 'file' | 'directory'; serial: number } | null>(null)
-  const searchSeed = createSignal<string | null>(null)
-  const includeSeed = createSignal<string | null>(null)
+  const [createRequest, setCreateRequest] = createSignal<{
+    kind: 'file' | 'directory'
+    serial: number
+  } | null>(null)
+  const [searchSeed, setSearchSeed] = createSignal<string | null>(null)
+  const [includeSeed, setIncludeSeed] = createSignal<string | null>(null)
   let serial = 0
 
   const openEditors = createMemo<SidebarOpenEditor[]>(
@@ -137,7 +141,7 @@ export function useIdeSidebarHost(deps: {
   )
 
   function requestFocus(pane: SidebarPaneId, section?: string) {
-    focusRequest[1](() => ({ pane, serial: ++serial, section }))
+    setFocusRequest(() => ({ pane, serial: ++serial, section }))
   }
 
   function beside(options?: SidebarOpenOptions) {
@@ -148,8 +152,8 @@ export function useIdeSidebarHost(deps: {
 
   /** Show the Search pane, optionally seeding the query and include pattern. */
   function focusSearch(options: { seed?: string | null; include?: string | null } = {}) {
-    searchSeed[1](() => options.seed ?? null)
-    includeSeed[1](() => options.include ?? null)
+    setSearchSeed(() => options.seed ?? null)
+    setIncludeSeed(() => options.include ?? null)
     deps.showPane('search')
     void whenSettled(() => requestFocus('search'))
   }
@@ -157,7 +161,7 @@ export function useIdeSidebarHost(deps: {
   /** Show the Explorer and start its inline create row. */
   function requestCreate(kind: 'file' | 'directory') {
     deps.showPane('explorer')
-    void whenSettled(() => createRequest[1](() => ({ kind, serial: ++serial })))
+    void whenSettled(() => setCreateRequest(() => ({ kind, serial: ++serial })))
   }
 
   // A plain object with getters over refs: reads are tracked by whichever
@@ -199,11 +203,11 @@ export function useIdeSidebarHost(deps: {
       return deps.refreshRevision()
     },
     async listProjectFiles() {
-      const operation = captureProjectOperation(() => deps.project(), deps.documents)
+      const operation = captureProjectOperation(currentProject, deps.documents)
       return operation ? operation.run(() => deps.listProjectFiles()) : []
     },
     async readText(path: string) {
-      const operation = captureProjectOperation(() => deps.project(), deps.documents)
+      const operation = captureProjectOperation(currentProject, deps.documents)
       if (!operation) return null
       try {
         return await operation.readText(path)
@@ -228,13 +232,13 @@ export function useIdeSidebarHost(deps: {
       return openEditors()
     },
     get revealRequest() {
-      return revealRequest[0]()
+      return revealRequest()
     },
     get focusRequest() {
-      return focusRequest[0]()
+      return focusRequest()
     },
     get createRequest() {
-      return createRequest[0]()
+      return createRequest()
     },
     openFile: (path: string, options?: SidebarOpenOptions) =>
       void deps.openFile(path, {
@@ -257,7 +261,7 @@ export function useIdeSidebarHost(deps: {
     },
     revealInExplorer(path: string) {
       deps.showPane('explorer')
-      revealRequest[1](() => ({ path, serial: ++serial }))
+      setRevealRequest(() => ({ path, serial: ++serial }))
     },
     showPane(id: SidebarPaneId) {
       deps.showPane(id)
@@ -273,9 +277,8 @@ export function useIdeSidebarHost(deps: {
 
     importFiles: deps.importFiles,
     pickImportFiles: deps.pickImportFiles,
-    captureProjectOperation: () => captureProjectOperation(() => deps.project(), deps.documents),
+    captureProjectOperation: () => captureProjectOperation(currentProject, deps.documents),
     applyMutation: deps.applyMutation,
-    notifyMutation: deps.notifyMutation,
     get revealInFileManager() {
       const project = deps.project()
       return deps.runtimeKind() === 'tauri' && project?.origin === 'native'
@@ -321,17 +324,17 @@ export function useIdeSidebarHost(deps: {
         return deps.searchMatches()
       },
       get seed() {
-        return searchSeed[0]()
+        return searchSeed()
       },
       get includeSeed() {
-        return includeSeed[0]()
+        return includeSeed()
       }
     },
     find: deps.find,
     replace: deps.replace,
     clearSearch: deps.clearSearch,
     async openMatch(match: ProjectSearchMatch, options?: SidebarOpenOptions) {
-      const operation = captureProjectOperation(() => deps.project(), deps.documents)
+      const operation = captureProjectOperation(currentProject, deps.documents)
       if (!operation) return
       try {
         await operation.run(() =>

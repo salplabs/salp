@@ -6,7 +6,7 @@ import { objectValue } from './inspectorModel'
 Solid retires superseded resolutions. */
 export function useJigsawJson(scope: InspectorScope) {
   const path = createMemo(() => {
-    const selection = scope.editor.selection[0]()
+    const selection = scope.editor.selection()
     return selection?.kind === 'structure' || selection?.kind === 'set' ? selection.path : null
   })
   return createMemo(async () => {

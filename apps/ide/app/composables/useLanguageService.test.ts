@@ -126,25 +126,25 @@ describe('useLanguageService connection phase', () => {
       complete = resolve
     })
     const service = nativeService('phase')
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
-    expect(service.indexReady[0]()).toBe(false)
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
+    expect(service.indexReady()).toBe(false)
     complete()
-    await vi.waitFor(() => expect(service.indexReady[0]()).toBe(true))
+    await vi.waitFor(() => expect(service.indexReady()).toBe(true))
     await service.disconnect()
-    expect(service.status[0]()).toBe('idle')
-    expect(service.indexReady[0]()).toBe(false)
+    expect(service.status()).toBe('idle')
+    expect(service.indexReady()).toBe(false)
   })
 
   it('reports finished builds of the current connection only', async () => {
     const service = nativeService('built')
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
     const { onBuilt } = mocks.clientOptions[0]!
     onBuilt()
-    await vi.waitFor(() => expect(service.builtRevision[0]()).toBe(1))
+    await vi.waitFor(() => expect(service.builtRevision()).toBe(1))
     await service.disconnect()
     onBuilt()
     await whenSettled(() => {})
-    expect(service.builtRevision[0]()).toBe(1)
+    expect(service.builtRevision()).toBe(1)
   })
 })
 
@@ -152,7 +152,7 @@ describe('useLanguageService recovery', () => {
   it('settles the initial diagnostics batch after indexing', async () => {
     const service = nativeService('diagnostics')
     await service.waitForIndex()
-    await vi.waitFor(() => expect(service.diagnosticsSettled[0]()).toBe(true))
+    await vi.waitFor(() => expect(service.diagnosticsSettled()).toBe(true))
     expect(mocks.connections[0]!.waitForDiagnostics).toHaveBeenCalledOnce()
     await service.disconnect()
   })
@@ -164,12 +164,12 @@ describe('useLanguageService recovery', () => {
     })
     const service = nativeService('failed-seed')
     expect(service.indexError()).toBeNull()
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
     failSeed(new Error('scan failed'))
     await vi.waitFor(() =>
       expect(service.indexError()).toBe('Project indexing failed: scan failed')
     )
-    expect(service.indexReady[0]()).toBe(false)
+    expect(service.indexReady()).toBe(false)
     mocks.connections[0]!.onConnectionError?.(new Error('transport failed'))
     await vi.waitFor(() => expect(service.indexError()).toContain('transport failed'))
     await service.disconnect()
@@ -182,9 +182,9 @@ describe('useLanguageService recovery', () => {
       complete = resolve
     })
     const service = nativeService('cold')
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
-    expect(service.indexReady[0]()).toBe(false)
-    expect(service.indexRevision[0]()).toBe(0)
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
+    expect(service.indexReady()).toBe(false)
+    expect(service.indexRevision()).toBe(0)
     expect(service.captureIndex()).toBeNull()
     let navigable = false
     const waiting = service.waitForIndex().then(() => {
@@ -194,15 +194,15 @@ describe('useLanguageService recovery', () => {
     expect(navigable).toBe(false)
     complete()
     await waiting
-    expect(service.indexReady[0]()).toBe(true)
-    expect(service.indexRevision[0]()).toBe(1)
+    expect(service.indexReady()).toBe(true)
+    expect(service.indexRevision()).toBe(1)
     const index = service.captureIndex()!
     expect(index.isCurrent()).toBe(true)
     const closing = service.disconnect()
     expect(index.isCurrent()).toBe(false)
     expect(service.captureIndex()).toBeNull()
     await closing
-    expect(service.indexReady[0]()).toBe(false)
+    expect(service.indexReady()).toBe(false)
   })
 
   it('waits for the initial handshake for linked animation navigation', async () => {
@@ -215,7 +215,7 @@ describe('useLanguageService recovery', () => {
     const waiting = service.waitForIndex()
     initialize(null)
     await waiting
-    expect(service.indexReady[0]()).toBe(true)
+    expect(service.indexReady()).toBe(true)
     await service.disconnect()
   })
 
@@ -225,17 +225,17 @@ describe('useLanguageService recovery', () => {
       complete = resolve
     })
     const service = nativeService('retired')
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
     await service.disconnect()
     complete()
     await Promise.resolve()
-    expect(service.indexReady[0]()).toBe(false)
-    expect(service.indexRevision[0]()).toBe(0)
+    expect(service.indexReady()).toBe(false)
+    expect(service.indexRevision()).toBe(0)
   })
 
   it('awaits host disposal before acknowledging disconnection', async () => {
     const service = nativeService('closing')
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
     let finish!: () => void
     const gate = new Promise<void>(resolve => {
       finish = resolve
@@ -251,19 +251,19 @@ describe('useLanguageService recovery', () => {
     expect(settled).toBe(false)
     finish()
     await close
-    expect(service.connection[0]()).toBeNull()
+    expect(service.connection()).toBeNull()
   })
   it('releases the host even if client disconnection fails and reports the failure', async () => {
     const service = nativeService('failed-close')
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
     mocks.clients[0]!.disconnect.mockImplementation(() => {
       throw new Error('client disconnection failed')
     })
     await expect(service.disconnect()).rejects.toThrow('client disconnection failed')
     expect(mocks.connections[0]!.dispose).toHaveBeenCalledOnce()
     await whenSettled()
-    expect(service.status[0]()).toBe('error')
-    expect(service.connection[0]()).toBeNull()
+    expect(service.status()).toBe('error')
+    expect(service.connection()).toBeNull()
   })
 
   it('waits for an already detached host before opening a replacement', async () => {
@@ -276,7 +276,7 @@ describe('useLanguageService recovery', () => {
       openDocument: vi.fn(async () => null),
       openLocation: vi.fn()
     })
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
     let finish!: () => void
     const gate = new Promise<void>(resolve => {
       finish = resolve
@@ -295,7 +295,7 @@ describe('useLanguageService recovery', () => {
 
   it('awaits release of a host still opening when disconnection starts', async () => {
     const service = useLanguageService({
-      project: createSignal(null)[0],
+      project: () => null,
       loadFile: async () => null,
       documentOf: () => undefined,
       workspaceDocuments: () => [],
@@ -322,7 +322,7 @@ describe('useLanguageService recovery', () => {
     await Promise.all([connecting, closing])
     expect(mocks.connections[0]!.dispose).toHaveBeenCalledOnce()
     expect(mocks.clients).toHaveLength(0)
-    expect(service.status[0]()).toBe('idle')
+    expect(service.status()).toBe('idle')
   })
 
   describe('while a server opens', () => {
@@ -343,11 +343,11 @@ describe('useLanguageService recovery', () => {
       silentServer()
       const service = nativeService('silent')
       await vi.waitFor(() => expect(opened()).toHaveLength(1))
-      expect(service.status[0]()).toBe('connecting')
+      expect(service.status()).toBe('connecting')
       await service.restart()
       expect(opened()[0]!.signal!.aborted).toBe(true)
       expect(opened()[1]!.signal!.aborted).toBe(false)
-      expect(service.status[0]()).toBe('ready')
+      expect(service.status()).toBe('ready')
       await service.disconnect()
     })
 
@@ -358,7 +358,7 @@ describe('useLanguageService recovery', () => {
       await service.bindProject(project('next'))
       expect(opened().map(({ projectId }) => projectId)).toEqual(['silent', 'next'])
       expect(opened()[0]!.signal!.aborted).toBe(true)
-      expect(service.status[0]()).toBe('ready')
+      expect(service.status()).toBe('ready')
       await service.disconnect()
     })
 
@@ -367,8 +367,8 @@ describe('useLanguageService recovery', () => {
       const service = nativeService('broken')
       await vi.waitFor(() => expect(opened()).toHaveLength(1))
       await service.bindProject(project('next'))
-      expect(service.status[0]()).toBe('ready')
-      expect(service.error[0]()).toBeNull()
+      expect(service.status()).toBe('ready')
+      expect(service.error()).toBeNull()
       await service.disconnect()
     })
 
@@ -380,8 +380,8 @@ describe('useLanguageService recovery', () => {
       await vi.waitFor(() => expect(opened()).toHaveLength(1))
       await service.bindProject(project('next'))
       expect(opened()).toHaveLength(1)
-      expect(service.status[0]()).toBe('error')
-      expect(service.error[0]()).toContain('worker termination failed')
+      expect(service.status()).toBe('error')
+      expect(service.error()).toContain('worker termination failed')
       await service.disconnect()
     })
   })
@@ -404,39 +404,39 @@ describe('useLanguageService recovery', () => {
       openLocation: vi.fn()
     })
 
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
     expect(mocks.connections).toHaveLength(1)
 
     mocks.connections[0]?.onConnectionError?.(new Error('transport stalled'))
     await whenSettled()
-    expect(service.status[0]()).toBe('recovering')
-    expect(service.error[0]()).toContain('Reconnecting')
+    expect(service.status()).toBe('recovering')
+    expect(service.error()).toContain('Reconnecting')
 
     await vi.advanceTimersByTimeAsync(250)
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
 
     expect(mocks.connections).toHaveLength(2)
     expect(mocks.connections[0]?.dispose).toHaveBeenCalledOnce()
     expect(mocks.clients[0]?.disconnect).toHaveBeenCalledOnce()
-    expect(service.connection[0]()).toBe(mocks.connections[1])
+    expect(service.connection()).toBe(mocks.connections[1])
     await service.disconnect()
   })
 
   it('shows a busy server until it answers or the user restarts it', async () => {
     const service = nativeService('busy')
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
     const [first] = mocks.connections
     first!.onBusy!(true)
     await whenSettled()
     expect(service.busy()).toBe(true)
-    expect(service.status[0]()).toBe('ready')
+    expect(service.status()).toBe('ready')
     first!.onBusy!(false)
     await whenSettled()
     expect(service.busy()).toBe(false)
 
     first!.onBusy!(true)
     await service.restart()
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
     expect(first!.dispose).toHaveBeenCalledOnce()
     expect(service.busy()).toBe(false)
     // The old server has nothing to say about the new one.
@@ -454,11 +454,11 @@ describe('useLanguageService recovery', () => {
     const service = nativeService('demo')
     await vi.waitFor(() => expect(mocks.clients).toHaveLength(1))
     rejectInitialization(new Error('initialize timed out'))
-    await vi.waitFor(() => expect(service.status[0]()).toBe('error'))
+    await vi.waitFor(() => expect(service.status()).toBe('error'))
 
     expect(mocks.connections[0]?.dispose).toHaveBeenCalledOnce()
     expect(mocks.clients[0]?.disconnect).toHaveBeenCalledOnce()
-    expect(service.connection[0]()).toBeNull()
+    expect(service.connection()).toBeNull()
     await service.disconnect()
   })
 
@@ -475,8 +475,8 @@ describe('useLanguageService recovery', () => {
     expect(mocks.clients[0]?.disconnect).toHaveBeenCalledOnce()
     initialize(null)
     await Promise.resolve()
-    expect(service.status[0]()).toBe('idle')
-    expect(service.connection[0]()).toBeNull()
+    expect(service.status()).toBe('idle')
+    expect(service.connection()).toBeNull()
     expect(mocks.connections[0]?.dispose).toHaveBeenCalledOnce()
   })
 
@@ -495,7 +495,7 @@ describe('useLanguageService recovery', () => {
     mocks.connections[0]!.dispose.mockRejectedValueOnce(new Error('host disposal failed'))
     mocks.connections[0]!.onConnectionError?.(new Error('worker stopped during initialize'))
     try {
-      await vi.waitFor(() => expect(service.status[0]()).toBe('error'))
+      await vi.waitFor(() => expect(service.status()).toBe('error'))
       await vi.waitFor(() => expect(finished).toHaveBeenCalledOnce())
       expect(finished).not.toHaveBeenCalledWith('ready')
       await waiting
@@ -518,12 +518,12 @@ describe('useLanguageService recovery', () => {
     await Promise.resolve()
 
     await whenSettled()
-    expect(service.status[0]()).toBe('recovering')
-    expect(service.connection[0]()).toBeNull()
+    expect(service.status()).toBe('recovering')
+    expect(service.connection()).toBeNull()
     expect(mocks.connections[0]?.dispose).toHaveBeenCalledOnce()
     await vi.advanceTimersByTimeAsync(250)
-    await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
-    expect(service.connection[0]()).toBe(mocks.connections[1])
+    await vi.waitFor(() => expect(service.status()).toBe('ready'))
+    expect(service.connection()).toBe(mocks.connections[1])
     await service.disconnect()
   })
 })
@@ -534,30 +534,30 @@ describe('useLanguageService recovery budget and diagnostics', () => {
     mocks.connections.at(-1)?.onConnectionError?.(new Error('worker crashed'))
     await vi.advanceTimersByTimeAsync(4_000)
     await vi.waitFor(() => expect(mocks.connections.length).toBe(before + 1))
-    await vi.waitFor(() => expect(lsp.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(lsp.status()).toBe('ready'))
   }
 
   it('stops reconnecting after repeated failures that never become healthy', async () => {
     vi.useFakeTimers()
     const lsp = nativeService('budget')
-    await vi.waitFor(() => expect(lsp.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(lsp.status()).toBe('ready'))
     for (let attempt = 0; attempt < LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS; attempt++) {
       await failAndReconnect(lsp)
     }
     const opened = mocks.connections.length
     mocks.connections.at(-1)?.onConnectionError?.(new Error('worker crashed'))
     await whenSettled()
-    expect(lsp.status[0]()).toBe('error')
-    expect(lsp.error[0]()).toContain(
+    expect(lsp.status()).toBe('error')
+    expect(lsp.error()).toContain(
       `after ${LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS} reconnect attempts`
     )
     await vi.advanceTimersByTimeAsync(10_000)
     expect(mocks.connections).toHaveLength(opened)
     expect(mocks.connections.at(-1)?.dispose).toHaveBeenCalledOnce()
-    expect(lsp.log[0]().at(-1)).toMatchObject({ level: 'error' })
+    expect(lsp.log().at(-1)).toMatchObject({ level: 'error' })
 
     await lsp.restart()
-    expect(lsp.status[0]()).toBe('ready')
+    expect(lsp.status()).toBe('ready')
     expect(mocks.connections).toHaveLength(opened + 1)
     // A manual restart grants a fresh budget.
     await failAndReconnect(lsp)
@@ -567,22 +567,22 @@ describe('useLanguageService recovery budget and diagnostics', () => {
   it('grants a fresh budget to connections that stayed healthy', async () => {
     vi.useFakeTimers()
     const lsp = nativeService('healthy')
-    await vi.waitFor(() => expect(lsp.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(lsp.status()).toBe('ready'))
     for (let attempt = 0; attempt < LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS * 2; attempt++) {
       await vi.advanceTimersByTimeAsync(31_000)
       await failAndReconnect(lsp)
     }
-    expect(lsp.status[0]()).toBe('ready')
+    expect(lsp.status()).toBe('ready')
     await lsp.disconnect()
   })
 
   it('logs lifecycle events and includes them in the diagnostics report', async () => {
     const lsp = nativeService('report')
-    await vi.waitFor(() => expect(lsp.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(lsp.status()).toBe('ready'))
     await vi.waitFor(() =>
-      expect(lsp.log[0]().some(entry => entry.message.startsWith('Project indexed'))).toBe(true)
+      expect(lsp.log().some(entry => entry.message.startsWith('Project indexed'))).toBe(true)
     )
-    const messages = lsp.log[0]().map(entry => entry.message)
+    const messages = lsp.log().map(entry => entry.message)
     expect(messages[0]).toBe('Connecting to the language server…')
     expect(messages.some(message => message.startsWith('Connected in'))).toBe(true)
     const report = lsp.diagnosticsReport()
@@ -591,7 +591,7 @@ describe('useLanguageService recovery budget and diagnostics', () => {
     expect(report).toContain('Connecting to the language server…')
     lsp.clearLog()
     await whenSettled()
-    expect(lsp.log[0]()).toEqual([])
+    expect(lsp.log()).toEqual([])
     await lsp.disconnect()
   })
 })
@@ -600,13 +600,13 @@ describe('files other programs change', () => {
   it('raises the index revision once per update and passes the paths on', async () => {
     const onOutsideChanges = vi.fn()
     const lsp = nativeService('outside', { onOutsideChanges })
-    await vi.waitFor(() => expect(lsp.indexReady[0]()).toBe(true))
-    const before = lsp.indexRevision[0]()
+    await vi.waitFor(() => expect(lsp.indexReady()).toBe(true))
+    const before = lsp.indexRevision()
     const changes = { paths: ['BP/a.json', 'RP/b.png'], everything: false }
     const connection = mocks.connections.at(-1)!
     connection.onOutsideChanges!(changes)
     flush()
-    expect(lsp.indexRevision[0]()).toBe(before + 1)
+    expect(lsp.indexRevision()).toBe(before + 1)
     expect(onOutsideChanges).toHaveBeenCalledExactlyOnceWith(changes)
     expect(mocks.clients.at(-1)!.storedOutside).toHaveBeenCalledExactlyOnceWith(changes)
 
@@ -627,7 +627,7 @@ describe('useLanguageService problems and indexing', () => {
   it('collects diagnostics per project path', async () => {
     vi.useFakeTimers()
     const lsp = nativeService('problems')
-    await vi.waitFor(() => expect(lsp.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(lsp.status()).toBe('ready'))
     const options = mocks.clientOptions[0]!
 
     options.onDiagnostics('file:///workspace/BP/a.json', [diagnostic(1), diagnostic(2)])
@@ -655,21 +655,21 @@ describe('useLanguageService problems and indexing', () => {
 
   it('tracks the indexing progress the server reports', async () => {
     const lsp = nativeService('indexing')
-    await vi.waitFor(() => expect(lsp.status[0]()).toBe('ready'))
+    await vi.waitFor(() => expect(lsp.status()).toBe('ready'))
     const { onProgress } = mocks.clientOptions[0]!
     onProgress('other-token', { kind: 'begin', title: 'Other' })
     await whenSettled()
-    expect(lsp.indexing[0]()).toBeNull()
+    expect(lsp.indexing()).toBeNull()
     onProgress('salp/indexing', { kind: 'begin', title: 'Indexing project', percentage: 0 })
     await whenSettled()
-    expect(lsp.indexing[0]()).toEqual({ percentage: 0, message: null })
+    expect(lsp.indexing()).toEqual({ percentage: 0, message: null })
     onProgress('salp/indexing', { kind: 'report', message: '50/100 files', percentage: 50.4 })
     await whenSettled()
-    expect(lsp.indexing[0]()).toEqual({ percentage: 50, message: '50/100 files' })
+    expect(lsp.indexing()).toEqual({ percentage: 50, message: '50/100 files' })
     onProgress('salp/indexing', { kind: 'end', message: 'Indexed 100 files' })
     await whenSettled()
-    expect(lsp.indexing[0]()).toBeNull()
-    expect(lsp.log[0]().map(entry => entry.message)).toContain('Indexed 100 files')
+    expect(lsp.indexing()).toBeNull()
+    expect(lsp.log().map(entry => entry.message)).toContain('Indexed 100 files')
     await lsp.disconnect()
   })
 })
@@ -695,7 +695,7 @@ it('revokes inbound callbacks when a project is reopened with the same id', asyn
     openDocument: vi.fn(async () => null),
     openLocation
   })
-  await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+  await vi.waitFor(() => expect(service.status()).toBe('ready'))
   const old = mocks.clientOptions[0]!
   const pending = old.loadFile('a.json')
   project.select(() => ({ ...project.currentProject() }))
@@ -709,10 +709,10 @@ it('revokes inbound callbacks when a project is reopened with the same id', asyn
 
 it('captures notifications before IO and never redirects them to a reconnected language session', async () => {
   const service = nativeService('lease')
-  await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+  await vi.waitFor(() => expect(service.status()).toBe('ready'))
   const notify = service.captureWorkspaceFileChanges()
   await service.restart()
-  const current = service.connection[0]()!
+  const current = service.connection()!
   await notify('a.json', '{"old":true}', 17)
   expect(current.applyWorkspaceFileChange).not.toHaveBeenCalled()
   await service.captureWorkspaceFileChanges()('a.json', '{"new":true}', 18)
@@ -744,9 +744,9 @@ it('keeps notifications admitted during the same connection handshake', async ()
   const notify = service.captureWorkspaceFileChanges()
   await vi.waitFor(() => expect(mocks.clients).toHaveLength(1))
   initialize(null)
-  await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+  await vi.waitFor(() => expect(service.status()).toBe('ready'))
   await notify('a.json', '{"created":true}', 19)
-  expect(service.connection[0]()!.applyWorkspaceFileChange).toHaveBeenCalledWith({
+  expect(service.connection()!.applyWorkspaceFileChange).toHaveBeenCalledWith({
     path: 'a.json',
     source: '{"created":true}',
     revision: 19
@@ -767,9 +767,9 @@ it('ignores a notification failure belonging to a retired connection generation'
     openDocument: vi.fn(async () => null),
     openLocation: vi.fn()
   })
-  await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+  await vi.waitFor(() => expect(service.status()).toBe('ready'))
   let fail!: (cause: Error) => void
-  vi.mocked(service.connection[0]()!.applyWorkspaceFileChange).mockImplementation(
+  vi.mocked(service.connection()!.applyWorkspaceFileChange).mockImplementation(
     () =>
       new Promise((_resolve, reject) => {
         fail = reject
@@ -784,8 +784,8 @@ it('ignores a notification failure belonging to a retired connection generation'
 
 it('batches notifications without redirecting them after a language-session replacement', async () => {
   const service = nativeService('bulk')
-  await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
-  const connection = service.connection[0]()!
+  await vi.waitFor(() => expect(service.status()).toBe('ready'))
+  const connection = service.connection()!
   const batch = vi.fn(async (_changes: readonly { path: string }[]) => {})
   connection.applyWorkspaceFileChanges = batch
   const notify = service.captureWorkspaceFileChanges()
@@ -805,8 +805,8 @@ it('batches notifications without redirecting them after a language-session repl
 
 it('leaves out the text of files whose edits the server gets anyway', async () => {
   const service = nativeService('followed')
-  await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
-  const connection = service.connection[0]()!
+  await vi.waitFor(() => expect(service.status()).toBe('ready'))
+  const connection = service.connection()!
   const [client] = mocks.clients
   client!.follows.mockReturnValue(true)
   const notify = service.captureWorkspaceFileChanges()

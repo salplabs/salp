@@ -8,7 +8,7 @@ const FEATURE_LOAD_TIMEOUT_MS = 60_000
 
 // Load concrete features after each test file has installed its transport mocks.
 beforeAll(async () => {
-  const { createIdeComposition } = await import('~/features/composeIdeContributions')
+  const { createIdeComposition } = await import('../solid/features/ideFeatures')
   const { installIdeComposition, ideContributions } =
     await import('~/workbench/editor/ideComposition')
   // Most editor tests assert synchronous contracts; opt into loading in tests only.

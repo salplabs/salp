@@ -7,8 +7,6 @@ import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { useModelOutlinerDnd } from './runtime/useModelOutlinerDnd'
 import { parseGeometryDocument, serializeGeometryDocument } from '@salplabs/editor-model'
 import type {
-  AnimationDocument,
-  AnimationTransformChannel,
   ModelClipboardPayload,
   EditableBone,
   EditableGeometry,
@@ -28,7 +26,7 @@ function createHarness(boneList: EditableBone[] = [makeBone('body')]) {
       legacy: false,
       extras: {},
       geometries: [geometry]
-    }),
+    })[0],
     storedModelView: {},
     sidePanel: () => 'none',
     isElementLocked: () => false,
@@ -43,7 +41,14 @@ function createHarness(boneList: EditableBone[] = [makeBone('body')]) {
     }),
     writeSessionModelView: vi.fn()
   })
-  const { selectedBoneName, selectedCubeIndex, selectedLocatorName } = selection
+  const {
+    selectedBoneName,
+    setSelectedBoneName,
+    selectedCubeIndex,
+    setSelectedCubeIndex,
+    selectedLocatorName,
+    setSelectedLocatorName
+  } = selection
   const mutateLabels: string[] = []
   const setBoneExpanded = vi.fn()
 
@@ -64,31 +69,33 @@ function createHarness(boneList: EditableBone[] = [makeBone('body')]) {
     geometry,
     bones: boneList,
     selectedBoneName,
+    setSelectedBoneName,
     selectedCubeIndex,
+    setSelectedCubeIndex,
     selectedLocatorName,
+    setSelectedLocatorName,
     setBoneExpanded,
     mutateLabels
   }
 }
 
 function geometryCommands(h: ReturnType<typeof createHarness>) {
+  const [modelClipboard, setModelClipboard] = createCell<ModelClipboardPayload | null>(null)
+  const [, setAnimateStatus] = createCell<string | null>(null)
   return createGeometryCommands({
     ...h.selection,
     isElementLocked: () => false,
     mutate: action => action(),
-    modelClipboard: createCell<ModelClipboardPayload | null>(null),
-    animateStatus: createCell<string | null>(null),
+    modelClipboard,
+    setModelClipboard,
+    setAnimateStatus,
     emitState: vi.fn(),
-    sidePanel: createCell<'none' | 'texture' | 'animate'>('none'),
-    selectedAnimationMarker: createCell<{
-      channel: AnimationTransformChannel
-      time: number
-      bones: string[]
-    } | null>(null),
+    sidePanel: () => 'none',
+    selectedAnimationMarker: () => null,
     onAnimateRemoveMarker: vi.fn(),
-    animationDocument: createCell<AnimationDocument | null>(null),
-    selectedAnimation: createCell<string | null>(null),
-    selectedKeyframeTime: createCell<number | null>(null),
+    animationDocument: () => null,
+    selectedAnimation: () => null,
+    selectedKeyframeTime: () => null,
     applyAnimationDocument: vi.fn(),
     clearSelectedKeyframe: vi.fn()
   })
@@ -252,7 +259,7 @@ describe('useModelOutlinerDnd', () => {
     })
     expect(lockedDnd.startOutlinerDrag({ kind: 'bone', name: 'locked' })).toBe(false)
     lockedDnd.onBoneDragOver(point({ clientX: 200 }), 1, 'free')
-    expect(lockedDnd.outlinerDropHint[0]()).toBeNull()
+    expect(lockedDnd.outlinerDropHint()).toBeNull()
     expect(lockedDnd.startOutlinerDrag({ kind: 'bone', name: 'free' })).toBe(true)
   })
 
@@ -265,7 +272,7 @@ describe('useModelOutlinerDnd', () => {
     startBoneDrag(h, 'child')
     h.dnd.onBoneDragOver(point({ clientX: 200 }), 0, 'parent')
     await whenSettled()
-    expect(h.dnd.outlinerDropHint[0]()).toEqual({
+    expect(h.dnd.outlinerDropHint()).toEqual({
       kind: 'bone',
       index: 0,
       edge: 'after',
@@ -275,12 +282,12 @@ describe('useModelOutlinerDnd', () => {
 
     h.dnd.onBoneDrop(point({ clientX: 200 }), 0, 'parent')
     await whenSettled()
-    expect(h.dnd.outlinerDropHint[0]()).toBeNull()
+    expect(h.dnd.outlinerDropHint()).toBeNull()
 
     await h.dnd.onOutlinerDragEnd()
 
     expect(bones[1]!.parent).toBe('parent')
-    expect(h.selectedBoneName[0]()).toBe('child')
+    expect(h.selectedBoneName()).toBe('child')
     expect(h.selection.selectedBoneRoots()).toEqual([bones[1]])
     expect(h.setBoneExpanded).toHaveBeenCalledWith('parent', true)
   })
@@ -298,7 +305,7 @@ describe('useModelOutlinerDnd', () => {
     startBoneDrag(h, 'root')
     h.dnd.onBoneDragOver(point({ clientX: 200 }), 0, 'a')
     await whenSettled()
-    expect(h.dnd.outlinerDropHint[0]()).toMatchObject({ kind: 'bone', parent: 'a' })
+    expect(h.dnd.outlinerDropHint()).toMatchObject({ kind: 'bone', parent: 'a' })
   })
 
   it('rejects reparenting that would form a cycle', async () => {
@@ -339,9 +346,9 @@ describe('useModelOutlinerDnd', () => {
 
     expect(source.cubes).toHaveLength(1)
     expect(target.cubes).toHaveLength(1)
-    expect(h.selectedBoneName[0]()).toBe('target')
-    expect(h.selectedCubeIndex[0]()).toBe(0)
-    expect(h.selectedLocatorName[0]()).toBeNull()
+    expect(h.selectedBoneName()).toBe('target')
+    expect(h.selectedCubeIndex()).toBe(0)
+    expect(h.selectedLocatorName()).toBeNull()
     expect(h.selection.selectedCubes().map(entry => entry.bone.name)).toEqual(['target'])
   })
 
@@ -358,8 +365,8 @@ describe('useModelOutlinerDnd', () => {
 
     expect(source.locators).toBeUndefined()
     expect(target.locators?.marker).toBeDefined()
-    expect(h.selectedLocatorName[0]()).toBe('marker')
-    expect(h.selection.selectedBoneGroup[0]()).toEqual(['target'])
+    expect(h.selectedLocatorName()).toBe('marker')
+    expect(h.selection.selectedBoneGroup()).toEqual(['target'])
   })
   it('shows an append hint when hovering a bone row with a cube payload', async () => {
     const h = createHarness([
@@ -370,10 +377,10 @@ describe('useModelOutlinerDnd', () => {
     h.dnd.onBoneDragOver(point(), 0, 'body')
 
     await whenSettled()
-    expect(h.dnd.outlinerDropHint[0]()).toEqual({ kind: 'bone-append', bone: 'body' })
+    expect(h.dnd.outlinerDropHint()).toEqual({ kind: 'bone-append', bone: 'body' })
     h.dnd.clearOutlinerDropHint()
     await whenSettled()
-    expect(h.dnd.outlinerDropHint[0]()).toBeNull()
+    expect(h.dnd.outlinerDropHint()).toBeNull()
   })
 
   it('clears a stale hint when a cube drag moves over a locator row', async () => {
@@ -387,6 +394,6 @@ describe('useModelOutlinerDnd', () => {
     h.dnd.onBoneDragOver(point(), 0, 'body')
     h.dnd.onLocatorDragOver(point(), 'body', 0)
     await whenSettled()
-    expect(h.dnd.outlinerDropHint[0]()).toBeNull()
+    expect(h.dnd.outlinerDropHint()).toBeNull()
   })
 })

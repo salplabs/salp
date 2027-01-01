@@ -54,7 +54,7 @@ describe('group-local editor views', () => {
       const foreign = test.documents.tabGroups.groupForTab(source.id)!
       const originalIds = [...foreign.tabIds]
       const resource = test.documents.getResource(source.path)!
-      await resource.commitSource('unsaved shared source')
+      await resource.commit('unsaved shared source', { allowInvalid: true })
       test.readText.mockClear()
       expect(
         await test.documents.tabGroups.switchMember(
@@ -97,13 +97,13 @@ describe('group-local editor views', () => {
       let initialized = false
       createEffect(
         () => (() => test.documents.groupStore.getGroup(test.left)?.activeTabId ?? null)(),
-        (_nativeNext, _nativePrevious) => {
+        (_next, _previous) => {
           if (!initialized) {
             initialized = true
             return
           }
           ;(() => {
-            const id = _nativeNext
+            const id = _next
             rendered.push(id)
           })()
         }
@@ -165,19 +165,19 @@ describe('group-local editor views', () => {
     const standalone = test.open('shared.ts')
     test.documents.setActiveTab(test.left, test.anchor.id)
     const resource = test.documents.getResource(standalone.path)!
-    await resource.commitSource('shared draft')
+    await resource.commit('shared draft', { allowInvalid: true })
     const rendered: Array<string | null> = []
     const stop = createRoot(dispose => {
       let initialized = false
       createEffect(
         () => (() => test.documents.groupStore.getGroup(test.left)?.activeTabId ?? null)(),
-        (_nativeNext, _nativePrevious) => {
+        (_next, _previous) => {
           if (!initialized) {
             initialized = true
             return
           }
           ;(() => {
-            const id = _nativeNext
+            const id = _next
             rendered.push(id)
           })()
         }

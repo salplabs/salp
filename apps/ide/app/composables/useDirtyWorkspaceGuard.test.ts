@@ -5,13 +5,13 @@ import { useDirtyWorkspaceGuard, type DirtyGuardRequest } from './useDirtyWorksp
 
 describe('useDirtyWorkspaceGuard', () => {
   it('retains the original confirmation and blocks competing leave during its save', async () => {
-    const request = createSignal<DirtyGuardRequest | null>(null)
-    const dirtyCount = createSignal(1)
-    const guard = useDirtyWorkspaceGuard({ request, dirtyCount: dirtyCount[0] })
+    const [, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
+    const [dirtyCount, setDirtyCount] = createSignal(1)
+    const guard = useDirtyWorkspaceGuard({ writeRequest, dirtyCount })
     const saved = Promise.withResolvers<undefined>()
     const save = vi.fn(async () => {
       await saved.promise
-      dirtyCount[1](() => 0)
+      setDirtyCount(() => 0)
     })
     const first = guard.confirmLeave('Switch project', 'Save first?', save)
     const original = guard.currentRequest()
@@ -28,8 +28,8 @@ describe('useDirtyWorkspaceGuard', () => {
   })
 
   it('allows another confirmation after saving throws', async () => {
-    const request = createSignal<DirtyGuardRequest | null>(null)
-    const guard = useDirtyWorkspaceGuard({ request, dirtyCount: createSignal(1)[0] })
+    const [, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
+    const guard = useDirtyWorkspaceGuard({ writeRequest, dirtyCount: createSignal(1)[0] })
     const first = guard.confirmLeave('Quit', 'Save?', async () => {
       throw new Error('write failed')
     })
@@ -41,21 +41,21 @@ describe('useDirtyWorkspaceGuard', () => {
   })
 
   it('allows leave immediately when nothing is dirty', async () => {
-    const request = createSignal<DirtyGuardRequest | null>(null)
+    const [, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
       dirtyCount: createSignal(0)[0],
-      request
+      writeRequest
     })
     await expect(guard.confirmLeave()).resolves.toBe(true)
     expect(guard.currentRequest()).toBeNull()
   })
 
   it('treats accepted pane edits as dirty before their resource revision publishes', async () => {
-    const request = createSignal<DirtyGuardRequest | null>(null)
+    const [, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     let pendingEdits = true
     const guard = useDirtyWorkspaceGuard({
       dirtyCount: createSignal(0)[0],
-      request,
+      writeRequest,
       hasPendingEdits: () => pendingEdits
     })
     expect(guard.hasDirty()).toBe(true)
@@ -68,12 +68,10 @@ describe('useDirtyWorkspaceGuard', () => {
   })
 
   it('blocks leave on cancel and continues after discard', async () => {
-    const request = createSignal<null | {
-      resolve: (action: 'save' | 'discard' | 'cancel') => void
-    }>(null)
+    const [, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
       dirtyCount: createSignal(2)[0],
-      request: request as never
+      writeRequest
     })
 
     const pending = guard.confirmLeave()
@@ -87,13 +85,11 @@ describe('useDirtyWorkspaceGuard', () => {
   })
 
   it('saves before leaving and blocks if dirty remains', async () => {
-    const dirtyCount = createSignal(1)
-    const request = createSignal<null | {
-      resolve: (action: 'save' | 'discard' | 'cancel') => void
-    }>(null)
+    const [dirtyCount, setDirtyCount] = createSignal(1)
+    const [, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
-      dirtyCount: dirtyCount[0],
-      request: request as never
+      dirtyCount,
+      writeRequest
     })
     const onSaveAll = vi.fn(async () => {
       // simulate failed save — still dirty
@@ -105,7 +101,7 @@ describe('useDirtyWorkspaceGuard', () => {
     expect(onSaveAll).toHaveBeenCalled()
 
     const onSaveOk = vi.fn(async () => {
-      dirtyCount[1](() => 0)
+      setDirtyCount(() => 0)
     })
     const pendingOk = guard.confirmLeave('t', 'd', onSaveOk)
     guard.currentRequest()!.resolve('save')
@@ -113,13 +109,11 @@ describe('useDirtyWorkspaceGuard', () => {
   })
 
   it('waits for a delayed Save All before allowing leave', async () => {
-    const dirtyCount = createSignal(2)
-    const request = createSignal<null | {
-      resolve: (action: 'save' | 'discard' | 'cancel') => void
-    }>(null)
+    const [dirtyCount, setDirtyCount] = createSignal(2)
+    const [, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
-      dirtyCount: dirtyCount[0],
-      request: request as never
+      dirtyCount,
+      writeRequest
     })
 
     let finishSave: (() => void) | undefined
@@ -129,7 +123,7 @@ describe('useDirtyWorkspaceGuard', () => {
       await new Promise<void>(resolve => {
         finishSave = resolve
       })
-      dirtyCount[1](() => 0)
+      setDirtyCount(() => 0)
     })
 
     const pending = guard.confirmLeave('Unsaved changes', 'Save before leaving?', onSaveAll)
@@ -147,17 +141,15 @@ describe('useDirtyWorkspaceGuard', () => {
     finishSave?.()
     await expect(pending).resolves.toBe(true)
     expect(settled).toBe(true)
-    expect(dirtyCount[0]()).toBe(0)
+    expect(dirtyCount()).toBe(0)
   })
 
   it('blocks leave when delayed Save All finishes but new edits remain dirty', async () => {
-    const dirtyCount = createSignal(1)
-    const request = createSignal<null | {
-      resolve: (action: 'save' | 'discard' | 'cancel') => void
-    }>(null)
+    const [dirtyCount, setDirtyCount] = createSignal(1)
+    const [, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
-      dirtyCount: dirtyCount[0],
-      request: request as never
+      dirtyCount,
+      writeRequest
     })
 
     let finishSave: (() => void) | undefined
@@ -167,7 +159,7 @@ describe('useDirtyWorkspaceGuard', () => {
       })
       // Persistence completed for the previous revision, but a later edit kept
       // the workspace dirty — leave must stay blocked.
-      dirtyCount[1](() => 1)
+      setDirtyCount(() => 1)
     })
 
     const pending = guard.confirmLeave('t', 'd', onSaveAll)
@@ -179,13 +171,10 @@ describe('useDirtyWorkspaceGuard', () => {
   })
 
   it('can require an explicit discard without offering save', async () => {
-    const request = createSignal<null | {
-      allowSave?: boolean
-      resolve: (action: 'save' | 'discard' | 'cancel') => void
-    }>(null)
+    const [, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
       dirtyCount: createSignal(1)[0],
-      request: request as never
+      writeRequest
     })
 
     const pending = guard.confirmLeave('Revert changes', 'Discard changes?', undefined, false)

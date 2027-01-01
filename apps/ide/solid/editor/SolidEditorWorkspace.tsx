@@ -22,8 +22,8 @@ import {
 } from '@salplabs/ui'
 import type { EditorGroup as Group, EditorWorkspace } from '../runtime/editor/group'
 import { CodeChrome } from './CodeChrome'
-import { NativeFeatureEditor } from './NativeFeatureEditor'
-import { NativeTextEditor } from './NativeTextEditor'
+import { FeatureEditorPane } from './FeatureEditorPane'
+import { TextEditorPane } from './TextEditorPane'
 import { EditorTabs } from './EditorTabs'
 import { EditorToolbar } from './EditorToolbar'
 import { CodeContextMenu } from './CodeContextMenu'
@@ -112,7 +112,7 @@ function EditorGroup(props: { released: boolean; group: Group; runAction?: (id: 
       <EditorToolbar group={props.group} />
       <CodeContextMenu
         group={props.group}
-        returnFocus={() => pane?.querySelector<HTMLElement>('.salp-code-content') ?? pane}
+        returnFocus={() => pane?.querySelector<HTMLElement>('.pegea-content') ?? pane}
       >
         <div
           class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
@@ -137,8 +137,8 @@ function EditorGroup(props: { released: boolean; group: Group; runAction?: (id: 
               style={{ '--salp-editor-font-size': `${props.group.fontSize()}px` }}
             />
             <Show when={admitted()}>
-              <NativeTextEditor pane={props.group.pane()} target={mounted() ? pane : undefined} />
-              <NativeFeatureEditor group={props.group} target={mounted() ? pane : undefined} />
+              <TextEditorPane pane={props.group.pane()} target={mounted() ? pane : undefined} />
+              <FeatureEditorPane group={props.group} target={mounted() ? pane : undefined} />
               <Show when={props.group.kind() === 'file'}>
                 <CodeChrome code={props.group.code()} />
               </Show>

@@ -1,4 +1,4 @@
-import type { Accessor, Signal } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
 import {
   cloneAnimationDocument,
   inferredAnimationLength,
@@ -14,11 +14,12 @@ import type { AnimationTransportViewer } from './useAnimationTransport'
 import { isMolangExpressionObject } from '@salplabs/molang/json'
 
 type Context = {
-  animationDocument: Signal<AnimationDocument | null>
-  selectedAnimation: Signal<string | null>
+  animationDocument: Accessor<AnimationDocument | null>
+  selectedAnimation: Accessor<string | null>
+  setSelectedAnimation: Setter<string | null>
   onAnimateClipChange: (id: string) => void
-  clipOptionsTarget: Signal<string | null>
-  clipOptionsOpen: Signal<boolean>
+  setClipOptionsTarget: Setter<string | null>
+  writeClipOptionsOpen: Setter<boolean>
   copyRawAnimationValue: (
     document: AnimationDocument,
     from: string,
@@ -31,38 +32,41 @@ type Context = {
   } | null>
 
   applyAnimationDocument: (next: AnimationDocument) => void
-  animationIds: Signal<string[]>
-  animateLength: Signal<number>
+  setAnimationIds: Setter<string[]>
+  setAnimateLength: Setter<number>
   emitState: () => void
   uniqueAnimationId: (base: string, document: AnimationDocument) => string
-  selectedKeyframeTime: Signal<number | null>
-  playingAnimationIds: Signal<string[]>
+  setSelectedKeyframeTime: Setter<number | null>
+  playingAnimationIds: Accessor<string[]>
+  setPlayingAnimationIds: Setter<string[]>
   stopViewerAnimation: (viewer: AnimationTransportViewer | null, id?: string) => void
-  pausedAnimationIds: Signal<string[]>
-  animatePlaybackSpeed: Signal<number>
+  pausedAnimationIds: Accessor<string[]>
+  setPausedAnimationIds: Setter<string[]>
+  writeAnimatePlaybackSpeed: Setter<number>
   isClipPaused: (id: string) => boolean
   resumeSelectedAnimation: () => void
   isClipMarkedPlaying: (id: string) => boolean
   pauseSelectedAnimation: () => void
-  posedBoneNames: Signal<string[]>
+  setPosedBoneNames: Setter<string[]>
   waitForPreviewViewer: (timeoutMs?: number) => Promise<ModelAnimationPreviewViewer | null>
   reloadViewerAnimations: (options?: { play?: boolean }) => Promise<void>
   resolvedAnimateDuration: Accessor<number>
-  animateTime: Signal<number>
-  animateStatus: Signal<string | null>
+  animateTime: Accessor<number>
+  setAnimateTime: Setter<number>
+  setAnimateStatus: Setter<string | null>
   startAnimateTransport: () => void
   refreshAnimateOverlays: () => void
 }
 export function createAnimationClipCommands(bindings: Context) {
   function openClipOptions(id: string) {
-    if (!bindings.animationDocument[0]()?.animations[id]) return
-    if (bindings.selectedAnimation[0]() !== id) bindings.onAnimateClipChange(id)
-    bindings.clipOptionsTarget[1](id)
-    bindings.clipOptionsOpen[1](true)
+    if (!bindings.animationDocument()?.animations[id]) return
+    if (bindings.selectedAnimation() !== id) bindings.onAnimateClipChange(id)
+    bindings.setClipOptionsTarget(id)
+    bindings.writeClipOptionsOpen(true)
   }
 
   function applyClipOptions(draft: AnimationClipOptionsDraft) {
-    const doc = bindings.animationDocument[0]()
+    const doc = bindings.animationDocument()
     const identifier = draft.identifier.trim()
     const current = doc?.animations[draft.id]
     if (!doc || !current || !identifier) return
@@ -133,10 +137,10 @@ export function createAnimationClipCommands(bindings: Context) {
       viewer?.renameAnimation?.(draft.id, identifier)
     }
     bindings.applyAnimationDocument(next)
-    bindings.animationIds[1](Object.keys(next.animations))
-    bindings.selectedAnimation[1](identifier)
-    bindings.clipOptionsTarget[1](identifier)
-    bindings.animateLength[1](inferredAnimationLength(next.animations[identifier]!))
+    bindings.setAnimationIds(Object.keys(next.animations))
+    bindings.setSelectedAnimation(identifier)
+    bindings.setClipOptionsTarget(identifier)
+    bindings.setAnimateLength(inferredAnimationLength(next.animations[identifier]!))
     bindings.emitState()
   }
 
@@ -145,7 +149,7 @@ export function createAnimationClipCommands(bindings: Context) {
     base = 'animation.model.new',
     options: { loop?: boolean } = {}
   ): string | null {
-    const doc = bindings.animationDocument[0]()
+    const doc = bindings.animationDocument()
     if (!doc) return null
     const id = bindings.uniqueAnimationId(base, doc)
     const next = {
@@ -156,18 +160,18 @@ export function createAnimationClipCommands(bindings: Context) {
       }
     }
     bindings.applyAnimationDocument(next)
-    bindings.animationIds[1](Object.keys(next.animations))
-    bindings.selectedAnimation[1](id)
-    bindings.animateLength[1](1)
-    bindings.selectedKeyframeTime[1](null)
+    bindings.setAnimationIds(Object.keys(next.animations))
+    bindings.setSelectedAnimation(id)
+    bindings.setAnimateLength(1)
+    bindings.setSelectedKeyframeTime(null)
     bindings.emitState()
     return id
   }
 
   /** Copy the selected clip; returns the copy's id. */
   function duplicateAnimationClip(): string | null {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
     if (!doc || !id || !doc.animations[id]) return null
     const nextId = bindings.uniqueAnimationId(`${id}_copy`, doc)
     const next = bindings.copyRawAnimationValue(doc, id, nextId, {
@@ -179,18 +183,18 @@ export function createAnimationClipCommands(bindings: Context) {
       }).animations.copy!
     })
     bindings.applyAnimationDocument(next)
-    bindings.animationIds[1](Object.keys(next.animations))
-    bindings.selectedAnimation[1](nextId)
+    bindings.setAnimationIds(Object.keys(next.animations))
+    bindings.setSelectedAnimation(nextId)
     bindings.emitState()
     return nextId
   }
 
   function deleteAnimationClip() {
-    const doc = bindings.animationDocument[0]()
-    const current = bindings.selectedAnimation[0]()
+    const doc = bindings.animationDocument()
+    const current = bindings.selectedAnimation()
     if (!doc || !current || !doc.animations[current]) return
     const viewer = bindings.previewRef()?.getViewer?.() as ModelAnimationPreviewViewer | null
-    const playingAnimationIdsValue2 = bindings.playingAnimationIds[0]()
+    const playingAnimationIdsValue2 = bindings.playingAnimationIds()
     if (playingAnimationIdsValue2.includes(current)) bindings.stopViewerAnimation(viewer, current)
     const animations = { ...doc.animations }
     Reflect.deleteProperty(animations, current)
@@ -206,12 +210,12 @@ export function createAnimationClipCommands(bindings: Context) {
     const nextIds = Object.keys(next.animations)
     const nextSelected = nextIds[0] ?? null
     bindings.applyAnimationDocument(next)
-    bindings.animationIds[1](nextIds)
-    bindings.playingAnimationIds[1](playingAnimationIdsValue2.filter(id => id !== current))
-    bindings.pausedAnimationIds[1](bindings.pausedAnimationIds[0]().filter(id => id !== current))
-    bindings.selectedAnimation[1](nextSelected)
-    bindings.selectedKeyframeTime[1](null)
-    bindings.animateLength[1](
+    bindings.setAnimationIds(nextIds)
+    bindings.setPlayingAnimationIds(playingAnimationIdsValue2.filter(id => id !== current))
+    bindings.setPausedAnimationIds(bindings.pausedAnimationIds().filter(id => id !== current))
+    bindings.setSelectedAnimation(nextSelected)
+    bindings.setSelectedKeyframeTime(null)
+    bindings.setAnimateLength(
       nextSelected ? inferredAnimationLength(next.animations[nextSelected]!) : 0
     )
     bindings.emitState()
@@ -220,7 +224,7 @@ export function createAnimationClipCommands(bindings: Context) {
   function setAnimatePlaybackSpeed(raw: string | number) {
     const speed = Number(raw)
     if (!Number.isFinite(speed) || speed <= 0) return
-    bindings.animatePlaybackSpeed[1](speed)
+    bindings.writeAnimatePlaybackSpeed(speed)
     const viewer = bindings.previewRef()?.getViewer?.() as ModelAnimationPreviewViewer | null
     viewer?.setAnimationPlaybackSpeed?.(speed)
     bindings.emitState()
@@ -232,30 +236,30 @@ export function createAnimationClipCommands(bindings: Context) {
 
   async function toggleClipPlayingAsync(id: string) {
     if (bindings.isClipPaused(id)) {
-      bindings.selectedAnimation[1](id)
+      bindings.setSelectedAnimation(id)
       bindings.resumeSelectedAnimation()
       return
     }
     if (bindings.isClipMarkedPlaying(id)) {
-      bindings.selectedAnimation[1](id)
+      bindings.setSelectedAnimation(id)
       bindings.pauseSelectedAnimation()
       return
     }
-    const clip = bindings.animationDocument[0]()?.animations[id]
+    const clip = bindings.animationDocument()?.animations[id]
 
     // Clip play/pause always focuses that clip so the timeline follows it.
-    bindings.selectedAnimation[1](id)
-    bindings.selectedKeyframeTime[1](null)
-    bindings.posedBoneNames[1]([])
+    bindings.setSelectedAnimation(id)
+    bindings.setSelectedKeyframeTime(null)
+    bindings.setPosedBoneNames([])
     if (clip) {
       const length = clip.animation_length ?? inferredAnimationLength(clip)
-      if (length > 0) bindings.animateLength[1](length)
+      if (length > 0) bindings.setAnimateLength(length)
     }
 
-    const playingAnimationIdsValue3 = bindings.playingAnimationIds[0]()
-    bindings.playingAnimationIds[1]([...playingAnimationIdsValue3.filter(pid => pid !== id), id])
-    const pausedAnimationIdsValue4 = bindings.pausedAnimationIds[0]()
-    bindings.pausedAnimationIds[1](pausedAnimationIdsValue4.filter(pid => pid !== id))
+    const playingAnimationIdsValue3 = bindings.playingAnimationIds()
+    bindings.setPlayingAnimationIds([...playingAnimationIdsValue3.filter(pid => pid !== id), id])
+    const pausedAnimationIdsValue4 = bindings.pausedAnimationIds()
+    bindings.setPausedAnimationIds(pausedAnimationIdsValue4.filter(pid => pid !== id))
 
     let viewer = await bindings.waitForPreviewViewer(1500)
     if (!viewer?.playAnimation || !viewer.listAnimationIds?.()?.includes(id)) {
@@ -268,17 +272,17 @@ export function createAnimationClipCommands(bindings: Context) {
     const length = bindings.resolvedAnimateDuration()
     // Restart from 0 when the playhead is at/past the end (once/hold finished, or
     // loop scrubber stuck at the boundary).
-    let seekTime = bindings.animateTime[0]()
+    let seekTime = bindings.animateTime()
     if (length > 0 && seekTime >= length - 1e-4) {
       seekTime = 0
-      bindings.animateTime[1](seekTime)
+      bindings.setAnimateTime(seekTime)
     }
     viewer?.seekAnimation?.(id, seekTime)
     const played = viewer?.playAnimation?.(id, { exclusive: false })
     if (played === false) {
-      bindings.animateStatus[1](`Animation "${id}" is not available on the current model.`)
-      bindings.playingAnimationIds[1](playingAnimationIdsValue3.filter(pid => pid !== id))
-      bindings.pausedAnimationIds[1](pausedAnimationIdsValue4.filter(pid => pid !== id))
+      bindings.setAnimateStatus(`Animation "${id}" is not available on the current model.`)
+      bindings.setPlayingAnimationIds(playingAnimationIdsValue3.filter(pid => pid !== id))
+      bindings.setPausedAnimationIds(pausedAnimationIdsValue4.filter(pid => pid !== id))
       bindings.emitState()
       return
     }

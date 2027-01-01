@@ -9,4 +9,4 @@ export type PanelMenuItem = {
   children?: PanelMenuItem[][]
 }
 export type PanelMenu = PanelMenuItem[][]
-export type NativePanelId = keyof Panels
+export type PanelId = keyof Panels

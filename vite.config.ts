@@ -104,6 +104,16 @@ export default defineConfig({
         }
       },
       {
+        files: ['apps/ide/app/session/**/*.{ts,tsx}'],
+        rules: {
+          'max-lines': ['error', { max: 500, skipBlankLines: false, skipComments: false }]
+        }
+      },
+      {
+        files: ['apps/ide/app/workbench/editor/**/*.{ts,tsx}'],
+        rules: { 'salp/direct-editor-commands': 'error' }
+      },
+      {
         // Tests inspect mocked desktop spies outside the production browser graph and copy state on purpose.
         files: ['apps/ide/app/**/*.test.{ts,tsx}', 'apps/ide/solid/**/*.test.{ts,tsx}'],
         rules: { 'salp/no-eager-desktop-import': 'off', 'salp/no-state-copy': 'off' }

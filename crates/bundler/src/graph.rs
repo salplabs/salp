@@ -19,7 +19,7 @@ use crate::{
     CompiledBatch, CompiledModule, ModuleInput, ModuleOptions, SourceMapMode,
 };
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::ProjectFs;
+use salp_fs::{ProjectFs, SharedSource};
 use salp_revision::Revision;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
@@ -146,7 +146,7 @@ pub(crate) struct GraphUpdate {
 }
 
 /// Read source text, without a copy when the host already holds it.
-async fn read_source_shared(
+pub(crate) async fn read_source_shared(
     fs: &dyn ProjectFs,
     path: &Utf8Path,
     entry_bytes: Option<&[u8]>,
@@ -156,19 +156,21 @@ async fn read_source_shared(
     if let Some(text) = ctx.source_text(path) {
         return Ok((text, true));
     }
-    if let Some(bytes) = entry_bytes {
-        let s =
-            std::str::from_utf8(bytes).map_err(|e| BundleError::other(format!("{path}: {e}")))?;
-        return Ok((Revision::from(s), false));
+    let decode = |bytes: &[u8]| {
+        std::str::from_utf8(bytes)
+            .map(Revision::from)
+            .map_err(|e| BundleError::other(format!("{path}: {e}")))
+    };
+    if let Some(bytes) = entry_bytes.or_else(|| ctx.sources?.bytes(path)) {
+        return Ok((decode(bytes)?, false));
     }
-    if let Some(bytes) = ctx.sources.and_then(|sources| sources.bytes(path)) {
-        let s =
-            std::str::from_utf8(bytes).map_err(|e| BundleError::other(format!("{path}: {e}")))?;
-        return Ok((Revision::from(s), false));
+    // The workspace may already have loaded an import from outside the packs
+    // that is new to this build. Use its revision without copying the text.
+    match fs.read_shared_source(path).await? {
+        Some((SharedSource::Text(text), _)) => Ok((text, true)),
+        Some((SharedSource::Binary(bytes), _)) => Ok((decode(&bytes)?, false)),
+        None => Ok((decode(&fs.read(path).await?)?, false)),
     }
-    let raw = fs.read(path).await?;
-    let text = String::from_utf8(raw).map_err(|e| BundleError::other(format!("{path}: {e}")))?;
-    Ok((Revision::from(text), false))
 }
 
 fn compile_modules<'a>(
@@ -618,10 +620,30 @@ impl EntryGraph {
         obs
     }
 
+    /// The revision used to compile an imported module or the entry itself.
+    pub fn source_text(&self, path: &Utf8Path) -> Option<&Revision> {
+        let id = self.find_node(path.as_str())?;
+        Some(&self.payloads[id].source_text)
+    }
+
+    /// The contents that bundling read at `path`, either of a module or of a
+    /// file that only affected resolution.
+    pub fn input(&self, path: &Utf8Path) -> Option<SharedSource> {
+        self.source_text(path)
+            .cloned()
+            .map(SharedSource::Text)
+            .or_else(|| {
+                self.topology
+                    .consulted
+                    .get(path)
+                    .cloned()
+                    .map(SharedSource::from)
+            })
+    }
+
     /// What bundling found at `path`, or `None` if it didn't look there.
     pub fn found(&self, path: &Utf8Path) -> Option<Found<'_>> {
-        let module = self.find_node(path.as_str());
-        let text = module.map(|id| self.payloads[id].source_text.as_bytes());
+        let text = self.source_text(path).map(|text| text.as_bytes());
         let read = text.or_else(|| self.topology.consulted.get(path).map(AsRef::as_ref));
         let (kind, link) = match self.topology.probed_meta.get(path) {
             Some(ProbeKind::Missing) => (FoundKind::Missing, None),

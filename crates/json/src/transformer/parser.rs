@@ -683,6 +683,11 @@ impl TransformerComment {
         Self::discover_prefix(source, true).flatten()
     }
 
+    /// Like [`Self::discover`], without joining the text of an edited document.
+    pub fn discover_revision(source: &salp_revision::Revision) -> Option<Self> {
+        source.read_from(0, Self::discover_prefix).flatten()
+    }
+
     // Outer None requests a longer prefix, inner None means no header.
     fn discover_prefix(source: &str, eof: bool) -> Option<Option<Self>> {
         let start = transformer_comment_start(source, eof)?;

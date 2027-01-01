@@ -1,4 +1,4 @@
-/** Native color contract shared by applications and temporary palette previews. */
+/** The shades of a palette. */
 export const THEME_SHADES = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const
 export type ThemeMode = 'light' | 'dark'
 export type ThemePalette = Record<string, string>
@@ -48,36 +48,6 @@ export function themeRoleReferences(): Record<string, string> {
   )
 }
 
-/** Translate persisted theme expressions at admission; native CSS defines no old aliases. */
-export function nativeThemeValue(value: string): string {
-  const aliases: Record<string, string> = {
-    bg: colorRoles.background,
-    'bg-muted': colorRoles.backgroundMuted,
-    'bg-elevated': colorRoles.backgroundElevated,
-    'bg-accented': colorRoles.backgroundAccented,
-    'bg-inverted': colorRoles.backgroundInverted,
-    border: colorRoles.border,
-    'border-muted': colorRoles.borderMuted,
-    'border-accented': colorRoles.borderAccented,
-    'border-inverted': colorRoles.borderInverted,
-    text: colorRoles.text,
-    'text-muted': colorRoles.textMuted,
-    'text-dimmed': '--salp-text-dimmed',
-    'text-toned': colorRoles.textToned,
-    'text-highlighted': colorRoles.textHighlighted,
-    'text-inverted': colorRoles.textInverted,
-    primary: colorRoles.primary,
-    secondary: colorRoles.secondary,
-    success: colorRoles.success,
-    info: colorRoles.info,
-    warning: colorRoles.warning,
-    error: colorRoles.error
-  }
-  return value.replace(/--ui-(color-[\w-]+|[\w-]+)/g, (property, name: string) =>
-    name.startsWith('color-') ? `--salp-${name}` : (aliases[name] ?? property)
-  )
-}
-
 export type ThemeAppearance = {
   mode: ThemeMode
   colors?: Record<string, ThemeColor>
@@ -91,7 +61,7 @@ export function themeVariables(appearance: ThemeAppearance): Record<string, stri
   const palette = (role: string, values: ThemePalette) => {
     for (const shade of THEME_SHADES) {
       const value = values[shade]
-      if (value) variables[`--salp-color-${role}-${shade}`] = nativeThemeValue(value)
+      if (value) variables[`--salp-color-${role}-${shade}`] = value
     }
   }
   for (const [role, values] of Object.entries(appearance.palettes ?? {})) palette(role, values)
@@ -99,26 +69,22 @@ export function themeVariables(appearance: ThemeAppearance): Record<string, stri
     const property = colorRoles[role as keyof typeof colorRoles]
     if (!property) continue
     if (typeof value === 'string') {
-      const color = nativeThemeValue(value)
-      // A built-in document references the CSS default; setting it on itself
-      // would form a variable cycle and hide the default from the cascade.
-      // The persisted theme contract has one muted-text role for both levels.
-      if (role === 'textMuted') variables['--salp-text-dimmed'] = color
-      if (color === `var(${property})`) continue
-      variables[property] = color
+      // Themes have one role for muted and dimmed text.
+      if (role === 'textMuted') variables['--salp-text-dimmed'] = value
+      // Built-in themes refer to the CSS default. Setting a variable to itself would hide it.
+      if (value === `var(${property})`) continue
+      variables[property] = value
       if ((paletteRoles as readonly string[]).includes(role)) {
         const shade = `--salp-color-${role}-500`
         // A mix based on this shade must keep the original palette value.
-        if (!new RegExp(`var\\(\\s*${shade}\\s*[,)]`, 'i').test(color)) variables[shade] = color
+        if (!new RegExp(`var\\(\\s*${shade}\\s*[,)]`, 'i').test(value)) variables[shade] = value
       }
     } else {
       palette(role, value)
-      if (value[500]) variables[property] = nativeThemeValue(value[500])
+      if (value[500]) variables[property] = value[500]
     }
   }
-  for (const [name, value] of Object.entries(appearance.variables ?? {}))
-    variables[name] = nativeThemeValue(value)
-  return variables
+  return Object.assign(variables, appearance.variables)
 }
 
 type ThemeOwner = { appearance?: ThemeAppearance }
@@ -168,16 +134,11 @@ export function createThemeScope(document: Document) {
       return
     }
     // Editor/host tokens inherit while a preview replaces only UI colors.
-    const inherited = Object.assign(
+    const variables: Record<string, string> = Object.assign(
       {},
-      ...appearances.map(appearance => appearance.variables ?? {})
-    ) as Record<string, string>
-    const variables = {
-      ...Object.fromEntries(
-        Object.entries(inherited).map(([name, value]) => [name, nativeThemeValue(value)])
-      ),
-      ...themeVariables(active)
-    }
+      ...appearances.map(appearance => appearance.variables),
+      themeVariables(active)
+    )
     for (const name of Object.keys(variables)) remember(name)
     for (const name of state.originals.keys()) {
       const value = variables[name]

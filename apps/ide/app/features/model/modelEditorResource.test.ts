@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it, vi } from 'vitest'
 import {
   acquireModelResource,
@@ -48,7 +49,7 @@ function documentFactory(
       createDocumentResource({
         identity: `document:text:${path}`,
         initialSource: initial[path] ?? '',
-        parse: async source => source,
+        readValue: readTextDocument,
         sourcePath: path,
         onOverlay: ({ source, dirty }) => overlay?.(path, source.toString(), dirty),
         revert: async () => initial[path] ?? ''

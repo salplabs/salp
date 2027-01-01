@@ -73,5 +73,13 @@ pub async fn check_directories(root: FileSystemDirectoryHandle) -> Result<(), Js
         })?;
         assert_eq!(other.read(file).await.unwrap(), b"restored");
     }
+    let folder = Utf8Path::new("full");
+    let file = folder.join("file");
+    fs.write(&file, b"kept").await.unwrap();
+    assert!(fs.remove_empty_dir(folder).await.is_err());
+    assert_eq!(other.read(&file).await.unwrap(), b"kept");
+    fs.remove_file(&file).await.unwrap();
+    fs.remove_empty_dir(folder).await.unwrap();
+    assert!(!other.exists(folder).await.unwrap());
     Ok(())
 }

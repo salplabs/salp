@@ -1,14 +1,14 @@
 import { createSignal } from '@solidjs/signals'
 
 /** Open state of the footer's "Keyboard and mouse" dialog, shared with its toggle action. */
-const open = createSignal(false)
+const [open, setOpen] = createSignal(false)
 
 export const controlsDialog = {
-  isOpen: () => open[0](),
+  isOpen: () => open(),
   set: (value: boolean): void => {
-    open[1](value)
+    setOpen(value)
   },
   toggle: (): void => {
-    open[1](!open[0]())
+    setOpen(!open())
   }
 }

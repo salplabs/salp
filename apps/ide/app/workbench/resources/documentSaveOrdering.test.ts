@@ -1,5 +1,50 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { expect, it } from 'vitest'
 import { createProjectDocumentResource } from './documentResource'
+import { readJsonDocument } from './parsedValue'
+
+it('keeps the draft and disk baseline through conflicts, undo and recovery', async () => {
+  let saved = 'original'
+  const file = createProjectDocumentResource({
+    identity: 'document:text:notes.txt',
+    path: () => 'notes.txt',
+    readValue: readTextDocument,
+    services: {
+      saveText: (_, source) => {
+        saved = source
+        return true
+      }
+    }
+  })
+  const steps = [
+    ['open', () => file.load(saved, true), 'original', false, 'original', null],
+    ['edit', () => file.commit('mine'), 'mine', true, 'original', null],
+    ['save', file.save, 'mine', false, 'mine', null],
+    ['outside change', () => file.applyExternal('new'), 'new', false, 'new', null],
+    ['edit again', () => file.commit('draft'), 'draft', true, 'new', null],
+    ['conflict', () => file.applyExternal('theirs'), 'draft', true, 'new', 'theirs'],
+    ['keep mine', () => file.resolveConflict(false), 'draft', true, 'theirs', null],
+    ['undo', file.undo, 'new', true, 'theirs', null],
+    ['recover', () => file.restoreDraft('lost', 'theirs', 'now'), 'lost', true, 'theirs', 'now'],
+    ['accept disk', () => file.resolveConflict(true), 'now', false, 'now', null]
+  ] as const
+  try {
+    for (const [step, run, source, dirty, baseline, externalSourceText] of steps) {
+      await run()
+      expect(file.snapshot(), step).toMatchObject({
+        source,
+        dirty,
+        sourceConflict: externalSourceText !== null,
+        externalSourceText,
+        recovered: step === 'recover'
+      })
+      expect(file.diskBaseline(), step).toBe(baseline)
+    }
+    expect(saved).toBe('mine')
+  } finally {
+    file.dispose()
+  }
+})
 
 async function pendingSave() {
   const disk = { text: 'initial' }
@@ -9,7 +54,7 @@ async function pendingSave() {
     identity: 'document:text:a',
     path: () => 'a',
     initialSource: disk.text,
-    parse: async source => source,
+    readValue: readTextDocument,
     services: {
       saveText: async (_path, source) => {
         started.resolve()
@@ -19,7 +64,7 @@ async function pendingSave() {
       readExternalText: async () => disk.text
     }
   })
-  await resource.commitSource('saved')
+  await resource.commit('saved', { allowInvalid: true })
   const save = resource.save()
   await started.promise
   return { disk, resource, save, finishSave: finish.resolve }
@@ -31,7 +76,7 @@ it('checks the requested revision after flushing queued edits, even if the text 
     identity: 'document:text:config.json',
     path: () => 'config.json',
     initialSource: '{}',
-    parse: async source => source,
+    readValue: readTextDocument,
     services: {
       saveText: async (_path, source) => {
         writes.push(source)
@@ -85,8 +130,8 @@ it.each(['revert', 'accept', 'revert-transform', 'accept-transform'] as const)(
     const reload = operation.startsWith('accept')
       ? resource.resolveConflict(true)
       : resource.revert()
-    if (operation.endsWith('transform')) await resource.transform(() => 'newest')
-    else await resource.commitSource('newest')
+    if (operation.endsWith('transform')) await resource.edit(() => 'newest')
+    else await resource.commit('newest', { allowInvalid: true })
     finishSave()
     await save
     expect(await reload).toBe(false)
@@ -107,7 +152,7 @@ it('settles accepted edits without waiting for an in-flight save', async () => {
     identity: 'document:text:a',
     path: () => 'a',
     initialSource: 'initial',
-    parse: async source => source,
+    readValue: readTextDocument,
     services: {
       saveText: async () => {
         started()
@@ -117,10 +162,10 @@ it('settles accepted edits without waiting for an in-flight save', async () => {
       }
     }
   })
-  await resource.commitSource('saved')
+  await resource.commit('saved', { allowInvalid: true })
   const save = resource.save()
   await saving
-  const edit = resource.commitSource('edited')
+  const edit = resource.commit('edited', { allowInvalid: true })
   await resource.flushEdits()
   expect(resource.snapshot().source).toBe('edited')
   finishSave()
@@ -146,7 +191,7 @@ it.each(['undo', 'accept', 'superseded', 'already cleared'] as const)(
       identity: 'document:text:a',
       path: () => 'a',
       initialSource: disk,
-      parse: async source => source,
+      readValue: readTextDocument,
       services: {
         saveText: async (_path, source) => {
           started.resolve()
@@ -156,7 +201,7 @@ it.each(['undo', 'accept', 'superseded', 'already cleared'] as const)(
         readExternalText: async () => disk
       }
     })
-    await resource.commitSource('saved')
+    await resource.commit('saved', { allowInvalid: true })
     if (action === 'undo') {
       disk = 'outside'
       await resource.applyExternal(disk)
@@ -165,7 +210,7 @@ it.each(['undo', 'accept', 'superseded', 'already cleared'] as const)(
     const save = resource.save()
     await started.promise
     const draft = action === 'undo' ? 'initial' : 'edited'
-    await resource.commitSource(draft)
+    await resource.commit(draft, { allowInvalid: true })
     disk = 'conflict'
     expect(await resource.applyExternal(disk)).toBe('conflict')
     const queued =
@@ -198,9 +243,9 @@ it('keeps Undo dirty after Keep Mine moves the disk baseline', async () => {
     identity: 'document:text:a',
     path: () => 'a',
     initialSource: 'original',
-    parse: async source => source
+    readValue: readTextDocument
   })
-  await resource.commitSource('edited')
+  await resource.commit('edited', { allowInvalid: true })
   expect(await resource.applyExternal('outside')).toBe('conflict')
   expect(await resource.resolveConflict(false)).toBe(true)
   expect(await resource.undo()).toBe(true)
@@ -210,15 +255,14 @@ it('keeps Undo dirty after Keep Mine moves the disk baseline', async () => {
   resource.dispose()
 })
 
-it.each([false, true])(
-  'starts a clean history on invalid external JSON (shared parser: %s)',
-  async shared => {
+it.each(['project', 'custom'])(
+  'starts a clean history on invalid external JSON (%s reader)',
+  async reader => {
     const resource = createProjectDocumentResource({
       identity: 'document:text:example.json',
       path: () => 'example.json',
       initialSource: '{}',
-      parse: async source => JSON.parse(source),
-      readValue: shared ? document => JSON.parse(document.text.toString()) : undefined,
+      readValue: reader === 'project' ? readJsonDocument : doc => JSON.parse(doc.text.toString()),
       services: { saveText: async () => true }
     })
     await resource.flush()
@@ -226,12 +270,15 @@ it.each([false, true])(
     expect(await resource.save()).toBe(true)
     expect(await resource.applyExternal('{')).toBe('applied')
     expect(resource.snapshot().sourceError).toBeTruthy()
+    expect(resource.snapshot().parsed).toBeNull()
+    expect(resource.read().parsed).toEqual({ saved: true })
     expect(await resource.undo()).toBe(false)
     expect(resource.diskBaseline()).toBe('{')
     expect(resource.source.value).toBe('{')
     expect(resource.dirty.value).toBe(false)
     expect(await resource.applyExternal('{"valid":true}')).toBe('applied')
     expect(resource.sourceConflict.value).toBe(false)
+    expect(resource.snapshot().sourceError).toBeNull()
     resource.dispose()
   }
 )
@@ -242,19 +289,11 @@ it.each([false, true])(
     let disk = 'initial'
     const started = Promise.withResolvers<void>()
     const finish = Promise.withResolvers<void>()
-    const parsing = Promise.withResolvers<void>()
-    const parsed = Promise.withResolvers<void>()
     const resource = createProjectDocumentResource({
       identity: 'document:text:a',
       path: () => 'a',
       initialSource: disk,
-      parse: async source => {
-        if (source === 'draft') {
-          parsing.resolve()
-          await parsed.promise
-        }
-        return source
-      },
+      readValue: readTextDocument,
       services: {
         saveText: async (_path, source) => {
           started.resolve()
@@ -264,16 +303,17 @@ it.each([false, true])(
         readExternalText: async () => disk
       }
     })
-    await resource.commitSource('saved')
+    await resource.commit('saved', { allowInvalid: true })
     const save = saving && resource.save()
     if (save) await started.promise
     expect(await resource.applyExternal('conflict')).toBe('conflict')
-    const edit = resource.commitSource('draft')
-    await parsing.promise
+    const reservation = resource.reserveTransaction()
+    await reservation.ready
+    const edit = resource.commit('draft', { allowInvalid: true })
     disk = 'draft'
     const matching = resource.applyExternal(disk)
     const revert = resource.revert()
-    parsed.resolve()
+    reservation.release()
     await edit
     expect(await matching).toBe('ignored')
     finish.resolve()

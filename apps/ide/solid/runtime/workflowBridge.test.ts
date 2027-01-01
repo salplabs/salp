@@ -7,33 +7,33 @@ import { useWorkbenchWorkflows, type WorkflowSource } from './workflowBridge'
 
 const newLifetime = trackLifetimes()
 function fixture() {
-  const dirty = createSignal<ReturnType<WorkflowSource['dirty']>>(null)
-  const close = createSignal<ReturnType<WorkflowSource['close']>>(null)
-  const setup = createSignal<ReturnType<WorkflowSource['setup']>>(null)
+  const [dirty, writeDirty] = createSignal<ReturnType<WorkflowSource['dirty']>>(null)
+  const [close, writeClose] = createSignal<ReturnType<WorkflowSource['close']>>(null)
+  const [setup, writeSetup] = createSignal<ReturnType<WorkflowSource['setup']>>(null)
   let currentSetup: ReturnType<WorkflowSource['setup']> = null
   let currentDirty: ReturnType<WorkflowSource['dirty']> = null
   let currentClose: ReturnType<WorkflowSource['close']> = null
   const setDirty = (value: typeof currentDirty) => {
     currentDirty = value
-    dirty[1](() => value)
+    writeDirty(() => value)
   }
   const setClose = (value: typeof currentClose) => {
     currentClose = value
-    close[1](() => value)
+    writeClose(() => value)
   }
   const setSetup = (value: typeof currentSetup) => {
     currentSetup = value
-    setup[1](() => value)
+    writeSetup(() => value)
   }
   const resolveDirty = vi.fn<WorkflowSource['resolveDirty']>()
   const resolveClose = vi.fn<WorkflowSource['resolveClose']>()
   const scope = newLifetime()
   const bridge = scope.run(() =>
     useWorkbenchWorkflows({
-      dirty: () => dirty[0](),
+      dirty: () => dirty(),
       // WorkbenchHost creates a fresh projection on every read; only the payload token is stable.
-      close: () => (close[0]() ? { ...close[0]() } : null),
-      setup: () => setup[0](),
+      close: () => (close() ? { ...close() } : null),
+      setup: () => setup(),
       current: () => ({ dirty: currentDirty, close: currentClose, setup: currentSetup }),
       resolveDirty,
       resolveClose
@@ -67,7 +67,7 @@ describe('workflow ticket bridge', () => {
       files: ['RP/two.json'],
       description: 'Do you want to save 1 unsaved file?'
     })
-    test.setClose({ ...test.close[0]()!, token: {}, busy: false })
+    test.setClose({ ...test.close()!, token: {}, busy: false })
     test.bridge.commands.resolveWorkflow(first.id, 'discard')
     expect(test.resolveClose).not.toHaveBeenCalled()
     await whenSettled()
@@ -75,7 +75,7 @@ describe('workflow ticket bridge', () => {
     test.setDirty({ title: 'Switch project', description: 'Save before switching?' })
     await whenSettled()
     const dirty = test.bridge.requests().find(request => request.kind === 'dirty')!
-    test.setDirty({ ...test.dirty[0]()! })
+    test.setDirty({ ...test.dirty()! })
     test.bridge.commands.resolveWorkflow(dirty.id, 'save')
     expect(test.resolveDirty).not.toHaveBeenCalled()
   })
@@ -120,7 +120,7 @@ describe('workflow ticket bridge', () => {
     test.bridge.commands.resolveWorkflow(id, 'cancel')
     test.bridge.commands.resolveWorkflow(id, 'save')
     expect(test.resolveClose).not.toHaveBeenCalled()
-    test.setClose({ ...test.close[0]()!, busy: false })
+    test.setClose({ ...test.close()!, busy: false })
     const write = Promise.withResolvers<void>()
     test.resolveClose.mockReturnValueOnce(write.promise)
     const saving = test.bridge.commands.resolveWorkflow(id, 'save')

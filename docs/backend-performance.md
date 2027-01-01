@@ -29,13 +29,13 @@ MB are decimal. The limits in the checks are less strict and only prevent regres
 | Owner | Contents and lifetime | Slow case |
 | --- | --- | --- |
 | Source database | One parse per current text, and a previous one for incremental parsing. Freed with the last snapshot | Structural edits can need a full parse |
-| Workspace sources | Saved texts in sorted pages per project, unsaved texts per editor, and file stamps, cleared by watcher events | Adding or removing a page moves the others |
+| Workspace sources | Saved files in sorted pages per project, edited pages per session, and file stamps, cleared by watcher events | A reader can keep an old page in memory |
 | Folder walks | One record per project and walk, on disk. Valid if folder times, config and ignore rules match | A hit still checks every folder |
 | Project index | Declarations per file and tables over all files, updated from changes | A full scan, or a table copied while a snapshot holds the old one. Test renames, deletions and other pack roots |
 | Open documents | Checks, embedded expressions and up to 64 editor models. Cleared when the text, definition or schema changes | A new position in the file walks its schema again |
 | Schema catalog | Property records shared by menus, with the project facts they used | First details of a menu |
-| Language server | Data to resolve the last completion lists. Cleared by an edit | |
-| Builds | The last result per file and script entry with its inputs | Finding the script graph. Test mode switches and changes to a shared import |
+| Language server | Data to resolve the last completion lists, cleared by an edit. Fingerprints of the published problems of closed files. The saved problems of the last session, until all files are checked. They are written at most twice: once without the open files, once complete | The first check, if the saved problems don't match the project |
+| Builds | One `BuildRecord` with inputs, file states, script graphs and results | Finding the script graph. Test mode switches and changes to a shared import |
 | TypeScript | The program of the last check | Starting the checker |
 | Lint results | On disk, by content, rules, plugins and project. `no_cache` disables it | All work of a run |
 | Vanilla releases | Texts and lookup tables of a few releases | First lookup |

@@ -1,6 +1,6 @@
 import { expandBillboardBounds } from '@salplabs/particle-renderer'
 import type { ParticleViewport } from './particleViewport'
-import type { StoreSetter } from '@solidjs/signals'
+import type { StoreSetter, Setter } from '@solidjs/signals'
 import type { Accessor } from '@solidjs/signals'
 import type { AssetChange } from '@salplabs/asset-source'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salplabs/particle-renderer/core'
@@ -8,7 +8,7 @@ import type { ParticleBounds, ParticleRuntime } from '@salplabs/particle-rendere
 import type { Box3, OrthographicCamera, PerspectiveCamera, Group } from '@salplabs/scene'
 import type { ViewportOrbit } from '@salplabs/model-viewer/orbit'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
-import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
+import type { StudioReadCell } from '../../studio/runtime/types'
 import {
   createParticleGuides,
   disposeParticleGuides,
@@ -25,13 +25,15 @@ type Context = {
   controls: ViewportOrbit | null
   cameraSnapshot: CameraSnapshot | null
   props: Readonly<ParticlePreviewPanelInput>
-  cameraView: StudioCell<PreviewCameraView>
+  cameraView: Accessor<PreviewCameraView>
+  writeCameraView: Setter<PreviewCameraView>
   texturePath: string | null
   assetChangeUnsubscribe: (() => void) | undefined
   onAssetChange: (change: AssetChange) => Promise<void>
   renderer: ParticleViewport | null
   canvasSize: () => { width: number; height: number }
-  projection: StudioCell<'perspective' | 'orthographic'>
+  projection: Accessor<'perspective' | 'orthographic'>
+  writeProjection: Setter<'perspective' | 'orthographic'>
   threeModule: typeof import('~/shared/preview/scenePrimitives') | null
   runtime: Accessor<ParticleRuntime | null>
   setLocalSettings: StoreSetter<ParticlePreviewSettings>
@@ -56,7 +58,7 @@ export function createParticlePreviewCamera(bindings: Context) {
         bindings.camera.position.z
       ],
       target: [bindings.controls.target.x, bindings.controls.target.y, bindings.controls.target.z],
-      view: bindings.cameraView[0](),
+      view: bindings.cameraView(),
       up: bindings.camera.up.toArray() as [number, number, number],
       projection: orthographic ? 'orthographic' : 'perspective',
       zoom: orthographic
@@ -103,7 +105,7 @@ export function createParticlePreviewCamera(bindings: Context) {
   }
 
   function setProjection(value: 'perspective' | 'orthographic') {
-    bindings.projection[1](value)
+    bindings.writeProjection(value)
     if (!bindings.camera || !bindings.controls || !bindings.threeModule) return
     if ((value === 'perspective') === 'aspect' in bindings.camera) return
     const { width, height } = bindings.canvasSize()
@@ -144,7 +146,7 @@ export function createParticlePreviewCamera(bindings: Context) {
 
   function setCameraView(view: PreviewCameraView) {
     const requested = view === 'side' ? 'right' : view
-    bindings.cameraView[1](requested)
+    bindings.writeCameraView(requested)
     setProjection(view === 'perspective' ? 'perspective' : 'orthographic')
     if (!bindings.camera || !bindings.controls || !bindings.threeModule) return
     const distance = Math.max(
@@ -212,7 +214,7 @@ export function createParticlePreviewCamera(bindings: Context) {
   }
 
   function toggleProjection() {
-    setProjection(bindings.projection[0]() === 'perspective' ? 'orthographic' : 'perspective')
+    setProjection(bindings.projection() === 'perspective' ? 'orthographic' : 'perspective')
   }
   function setDisplay(key: 'showGrid' | 'showAxes' | 'showEmitterShape', value: boolean) {
     bindings.setLocalSettings(draft => {

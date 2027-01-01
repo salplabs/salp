@@ -178,7 +178,8 @@ export function createSettings(
     return opened?.origin === 'native' ? opened.locationKey : undefined
   })
   createEffect(
-    () => shell.settingsOpen && shell.settingsSection?.split('#')[0] === 'vanilla',
+    () =>
+      shell.dialogs.settingsOpen() && shell.dialogs.settingsSection()?.split('#')[0] === 'vanilla',
     open => {
       if (open) {
         vanilla.loadReleases()
@@ -337,7 +338,7 @@ export function createSettings(
           !DESKTOP_BUILD_PREFERENCES.has(id as PreferenceId))
     ),
     ...(desktop() && minecraft?.available() ? machineFields : []),
-    ...(shell.hasProject ? [indentField] : [])
+    ...(shell.hasProject() ? [indentField] : [])
   ])
   const buildProfiles = createMemo(
     () => profileChoices(shell.buildProfiles(), library.workspace.buildProfile()),
@@ -372,12 +373,11 @@ export function createSettings(
     updatePreference(key, value as never)
   }
   return {
-    open: () => shell.settingsOpen,
+    open: shell.dialogs.settingsOpen,
     /** Page to show when the window opens. */
-    initialSection: () => shell.settingsSection,
+    initialSection: shell.dialogs.settingsSection,
     close: () => {
-      shell.settingsOpen = false
-      shell.settingsSection = null
+      shell.dialogs.closeSettings()
     },
     /** Pages in navigation order; `categories` group them in the sidebar. */
     sections,
@@ -390,10 +390,10 @@ export function createSettings(
       if (MACHINE_ROWS.some(row => row.id === id)) change(id, 'auto')
       else if (id in IDE_PREFERENCES) change(id, IDE_PREFERENCES[id as PreferenceId].default)
     },
-    hasProject: () => shell.hasProject,
+    hasProject: shell.hasProject,
     themes: shell.extensions.themeOptions,
-    globalThemes: shell.extensions.globalThemes[0],
-    workspaceThemes: shell.extensions.workspaceThemes[0],
+    globalThemes: shell.extensions.globalThemes,
+    workspaceThemes: shell.extensions.workspaceThemes,
     setTheme: shell.extensions.setTheme,
     colorMode: () => colorMode.preference,
     setColorMode(value: string) {
@@ -452,8 +452,7 @@ export function createSettings(
       updatePreference('editorWorkflow', workflow as EditorWorkflow)
       editorDefaults.markOnboarded()
       if (workflow === 'custom') {
-        shell.settingsSection = 'editors'
-        shell.settingsOpen = true
+        shell.dialogs.showSettings('editors')
       }
     },
     profileEdits: {

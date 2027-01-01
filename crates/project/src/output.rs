@@ -481,13 +481,15 @@ async fn read_optional_batch(
         match read {
             Ok((bytes, _)) => results[index] = Some(bytes),
             Err(error)
-                if error.absent_before_write(
-                    fs,
-                    &affected[index].0,
-                    affected
-                        .iter()
-                        .filter_map(|(path, bytes)| bytes.is_none().then_some(path.as_path())),
-                ) => {}
+                if error
+                    .absent_before_write(
+                        fs,
+                        &affected[index].0,
+                        affected
+                            .iter()
+                            .filter_map(|(path, bytes)| bytes.is_none().then_some(path.as_path())),
+                    )
+                    .await => {}
             Err(error) => return Err(error.into()),
         }
     }
@@ -546,7 +548,7 @@ mod tests {
 
     #[cfg(feature = "native")]
     #[tokio::test]
-    async fn pending_outputs_can_replace_a_file_with_a_directory() {
+    async fn pending_outputs_can_replace_a_file_with_a_directory_and_back() {
         let dir = tempfile::tempdir().unwrap();
         let fs = salp_fs::NativeFs::new(dir.path());
         fs.write(Utf8Path::new("pack/items"), b"old").await.unwrap();
@@ -557,6 +559,14 @@ mod tests {
             .unwrap();
         assert_eq!(result.files_pruned, 1);
         assert_eq!(fs.read(child).await.unwrap(), b"new");
+
+        let file = Utf8Path::new("pack/items");
+        let writes = vec![(file.into(), "file".into())];
+        let result = commit_pending(&fs, writes, &BTreeSet::from([PathKey::from(child)]))
+            .await
+            .unwrap();
+        assert_eq!(result.files_pruned, 1);
+        assert_eq!(fs.read(file).await.unwrap(), b"file");
     }
 
     #[tokio::test]

@@ -70,7 +70,7 @@ function finishScmBusy(state: SourceControlMachine, token: number): SourceContro
 
 /** Git state and operations behind the Source Control view. */
 export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
-  const branches = createSignal<GitBranch[]>([])
+  const [branches, setBranches] = createSignal<GitBranch[]>([])
   const historyState = createScmHistory(host)
   const {
     history,
@@ -82,15 +82,15 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
     loadMoreHistory,
     retryHistory
   } = historyState
-  const busy = createSignal(false)
-  const refreshing = createSignal(false)
-  const error = createSignal<string | null>(null)
+  const [busy, setBusy] = createSignal(false)
+  const [refreshing, setRefreshing] = createSignal(false)
+  const [error, setError] = createSignal<string | null>(null)
   let commandMessage = ''
   let operationPending = false
-  const message = createSignal('')
+  const [message, writeMessage] = createSignal('')
   function setMessage(value: string) {
     commandMessage = value
-    message[1](value)
+    writeMessage(value)
   }
   let scm: SourceControlMachine = initialSourceControl()
 
@@ -115,10 +115,10 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
 
   const canCommit = createMemo(
     () =>
-      !busy[0]() &&
+      !busy() &&
       groups().merge.length === 0 &&
       !status()?.rebaseInProgress &&
-      message[0]().trim().length > 0 &&
+      message().trim().length > 0 &&
       (groups().staged.length > 0 || groups().changes.length > 0)
   )
 
@@ -131,7 +131,7 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
     }
   )
   createEffect(
-    () => [message[0](), host.projectKey] as const,
+    () => [message(), host.projectKey] as const,
     ([value, projectKey]) => {
       const key = projectKey ? `salp.scm.${projectKey}.message` : null
       if (!key) return
@@ -142,7 +142,7 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
   )
 
   function reportError(err: unknown) {
-    error[1](() => (err instanceof Error ? err.message : String(err)))
+    setError(() => (err instanceof Error ? err.message : String(err)))
   }
 
   async function refresh(options: { metadata?: boolean } = {}) {
@@ -152,33 +152,33 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
     const git = host.git
     const owner = host.captureProjectOperation()
     if (!git || !owner) {
-      branches[1](() => [])
+      setBranches(() => [])
       historyState.clear()
       scm = finishScmRefresh(scm, token)
-      refreshing[1](() => false)
+      setRefreshing(() => false)
       return
     }
-    refreshing[1](() => true)
+    setRefreshing(() => true)
     try {
       const next = await owner.run(() => host.refreshGitStatus())
       if (!scm.refreshGate.isCurrent(token) || !owner.isCurrent()) return
       if (!next?.supported) {
-        branches[1](() => [])
+        setBranches(() => [])
         historyState.clear()
       } else if (options.metadata !== false) {
         const [nextBranches] = await owner.run(() =>
           Promise.all([git.branches().catch(() => []), loadHistory()])
         )
         if (!scm.refreshGate.isCurrent(token) || !owner.isCurrent()) return
-        branches[1](() => nextBranches)
+        setBranches(() => nextBranches)
       }
-      error[1](() => null)
+      setError(() => null)
     } catch (err) {
       if (scm.refreshGate.isCurrent(token) && owner.isCurrent()) reportError(err)
     } finally {
       if (scm.refreshGate.isCurrent(token)) {
         scm = finishScmRefresh(scm, token)
-        refreshing[1](() => false)
+        setRefreshing(() => false)
       }
     }
   }
@@ -202,8 +202,8 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
     scm = started.state
     const token = started.token
     operationPending = true
-    busy[1](true)
-    error[1](() => null)
+    setBusy(true)
+    setError(() => null)
     try {
       let output: string | undefined
       let admitted: Promise<void> | undefined
@@ -272,7 +272,7 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
       if (scm.operationGate.isCurrent(token)) {
         scm = finishScmBusy(scm, token)
         operationPending = false
-        busy[1](false)
+        setBusy(false)
       }
     }
   }
@@ -307,7 +307,7 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
       async (git, owner) => {
         if (tracked.length > 0) await owner.runWrite(() => git.discard(tracked))
         for (const path of untracked) {
-          await owner.runWrite(() => host.applyMutation({ kind: 'delete', path }))
+          await owner.runWrite(() => host.applyMutation({ kind: 'delete', path, discard: true }))
         }
         return undefined
       },
@@ -430,9 +430,9 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
     scm.operationGate.bump()
     operationPending = false
     historyState.clear()
-    busy[1](false)
-    error[1](null)
-    branches[1]([])
+    setBusy(false)
+    setError(null)
+    setBranches([])
     void untrack(() => refresh())
   }
   const stopProject = host.subscribeProjectChange?.(() => retireProject(true))
@@ -451,14 +451,13 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
       untrack(async () => {
         const git = host.git
         const owner = host.captureProjectOperation()
-        if (head === previous || !supported() || busy[0]() || refreshing[0]() || !git || !owner)
-          return
+        if (head === previous || !supported() || busy() || refreshing() || !git || !owner) return
         const token = scm.refreshGate.generation
         try {
           const [nextBranches] = await owner.run(() =>
             Promise.all([git.branches().catch(() => []), loadHistory()])
           )
-          if (scm.refreshGate.isCurrent(token) && owner.isCurrent()) branches[1](() => nextBranches)
+          if (scm.refreshGate.isCurrent(token) && owner.isCurrent()) setBranches(() => nextBranches)
         } catch (err) {
           if (owner.isCurrent()) reportError(err)
         }
@@ -471,16 +470,16 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
     status,
     supported,
     groups,
-    branches: branches[0],
+    branches,
     history,
     historyLimit,
     historyLoading,
     historyError,
     historyHasMore,
-    busy: busy[0],
-    refreshing: refreshing[0],
-    error: error[0],
-    message: message[0],
+    busy,
+    refreshing,
+    error,
+    message,
     setMessage,
     snapshot: () => ({
       busy: operationPending,

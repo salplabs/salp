@@ -149,7 +149,7 @@ describe('studio file history', () => {
   it('steps over an edit together with the formatting its save applied', async () => {
     const { disk, files, history, live } = fixture({ 'a.json': '1' })
     await history.write('a.json', '2')
-    await files.open('a.json').transform(source => `${source}\n`, { amend: true })
+    await files.open('a.json').edit(({ text }) => text.toString() + '\n', { amend: true })
     await files.save()
     expect(disk.get('a.json')).toBe('2\n')
     expect(await history.undo()).toBe('done')
@@ -163,7 +163,7 @@ describe('studio file history', () => {
     await history.write('a.json', '2')
     await history.write('a.json', '3')
     await history.undo()
-    await files.open('a.json').transform(source => `${source}\n`, { amend: true })
+    await files.open('a.json').edit(({ text }) => text.toString() + '\n', { amend: true })
     await files.save()
     expect(await live('a.json')).toBe('2\n')
     expect(await history.redo()).toBe('done')

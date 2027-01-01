@@ -38,6 +38,9 @@ export type TextureCreateInput = {
   }>
 }
 
+/** A texture to create a texture set for. */
+export type TextureSetupRequest = { path: string; width: number; height: number }
+
 export type ExistingTextureSetMapSelection = {
   normal: boolean
   heightmap: boolean
@@ -126,7 +129,7 @@ function textureAtlasPath(target: TextureCreateTarget): string {
   )
 }
 
-export function flipbookTexturePath(target: TextureCreateTarget): string {
+function flipbookTexturePath(target: Pick<TextureCreateTarget, 'resourceRoot'>): string {
   return joinProjectPath(target.resourceRoot, 'textures', 'flipbook_textures.json')
 }
 

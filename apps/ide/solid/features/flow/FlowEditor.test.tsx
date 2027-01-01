@@ -27,11 +27,7 @@ async function show(source?: string, layout?: string) {
     commandForKey: jsonRowCommandForKey,
     codeOptions: () => ({})
   } as unknown as FlowServices
-  const view = render(() => (
-    <FlowEditor
-      model={{ getSnapshot: () => pane, subscribe: () => () => {}, commands: services }}
-    />
-  ))
+  const view = render(() => <FlowEditor model={{ pane, services }} />)
   flush()
   return { ...opened, ...view }
 }

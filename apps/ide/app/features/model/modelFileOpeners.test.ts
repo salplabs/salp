@@ -1,6 +1,5 @@
 import {
   createMemo as createDerived,
-  createSignal as createCell,
   createSignal as createShallowCell,
   createEffect as observe
 } from '@solidjs/signals'
@@ -405,16 +404,16 @@ it.each([undefined, 'animation'])(
     documents.focusGroup(target)
     const gate = Promise.withResolvers<ResolvedAnimationAssets>()
     vi.mocked(resolveAnimationAssets).mockReturnValueOnce(gate.promise)
-    const project = createShallowCell(f.host.project(animationPath))
+    const [project] = createShallowCell(f.host.project(animationPath))
     const openers = useIdeFileOpeners({
-      workspace: { project: project[0], currentProject: project[0] } as never,
+      workspace: { project, currentProject: project } as never,
       documents,
       panels: { showPanel: vi.fn() } as never,
-      languageService: { connection: createCell(null), waitForIndex: async () => {} } as never,
+      languageService: { connection: () => null, waitForIndex: async () => {} } as never,
       modelPreviewContext: createDerived(() => ({})) as never,
       textureContext: createDerived(() => null),
       requestFeatureGroup: async () => ({}),
-      editor: createCell(null)[0]
+      editor: () => null
     })
     // Native panes can acquire the studio as soon as its tab is published, while
     // linked animation/geometry resources arrive in the following async graph.

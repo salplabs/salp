@@ -1,4 +1,4 @@
-import type { Accessor, Signal } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
 import {
   type AnimationTransformChannel,
   cloneModelElement,
@@ -37,20 +37,23 @@ type Context = {
   selectCube: (bone: EditableBone, index: number) => void
   bones: Accessor<EditableBone[]>
   selectLocator: (bone: EditableBone, name: string) => void
-  selectedLocatorName: Signal<string | null>
-  selectedCubeIndex: Signal<number | null>
+  selectedLocatorName: Accessor<string | null>
+  selectedCubeIndex: Accessor<number | null>
   selectedCubes: Accessor<SelectedCube[]>
   selectedBoneRoots: () => EditableBone[]
   revealBone: (name: string) => void
   setOutlinerSelection: (refs: readonly ModelElementRef[], primary: ModelElementRef | null) => void
-  modelClipboard: Signal<ModelClipboardPayload | null>
-  animateStatus: Signal<string | null>
+  modelClipboard: Accessor<ModelClipboardPayload | null>
+  setModelClipboard: Setter<ModelClipboardPayload | null>
+  setAnimateStatus: Setter<string | null>
   emitState: () => void
-  hiddenBones: Signal<Record<string, boolean>>
-  expandedBones: Signal<Record<string, boolean>>
+  hiddenBones: Accessor<Record<string, boolean>>
+  setHiddenBones: Setter<Record<string, boolean>>
+  expandedBones: Accessor<Record<string, boolean>>
+  setExpandedBones: Setter<Record<string, boolean>>
   clearSelection: () => void
-  sidePanel: Signal<'none' | 'texture' | 'animate'>
-  selectedAnimationMarker: Signal<{
+  sidePanel: Accessor<'none' | 'texture' | 'animate'>
+  selectedAnimationMarker: Accessor<{
     channel: AnimationTransformChannel
     time: number
     bones: string[]
@@ -60,10 +63,10 @@ type Context = {
     time: number
     bones: string[]
   }) => void
-  animationDocument: Signal<AnimationDocument | null>
-  selectedAnimation: Signal<string | null>
-  selectedBoneName: Signal<string | null>
-  selectedKeyframeTime: Signal<number | null>
+  animationDocument: Accessor<AnimationDocument | null>
+  selectedAnimation: Accessor<string | null>
+  selectedBoneName: Accessor<string | null>
+  selectedKeyframeTime: Accessor<number | null>
   applyAnimationDocument: (next: AnimationDocument) => void
   clearSelectedKeyframe: () => void
 }
@@ -150,10 +153,10 @@ export function createGeometryCommands(bindings: Context) {
   function selectionRefs(): ModelElementRef[] {
     const bone = bindings.currentBone()
     if (!bone) return []
-    const selectedLocatorNameValue1 = bindings.selectedLocatorName[0]()
+    const selectedLocatorNameValue1 = bindings.selectedLocatorName()
     if (selectedLocatorNameValue1 !== null)
       return [{ kind: 'locator', bone: bone.name, name: selectedLocatorNameValue1 }]
-    if (bindings.selectedCubeIndex[0]() !== null)
+    if (bindings.selectedCubeIndex() !== null)
       return bindings
         .selectedCubes()
         .map(entry => ({ kind: 'cube', bone: entry.bone.name, index: entry.index }))
@@ -212,14 +215,14 @@ export function createGeometryCommands(bindings: Context) {
     if (!geometry) return false
     const payload = copyModelElements(geometry, selectionRefs())
     if (!payload) return false
-    bindings.modelClipboard[1](payload)
-    bindings.animateStatus[1](null)
+    bindings.setModelClipboard(payload)
+    bindings.setAnimateStatus(null)
     bindings.emitState()
     return true
   }
 
   function pasteClipboard(): boolean {
-    const payload = bindings.modelClipboard[0]()
+    const payload = bindings.modelClipboard()
     const geometry = bindings.activeGeometry()
     if (!payload || !geometry) return false
     const target = bindings.currentBone()
@@ -338,14 +341,14 @@ export function createGeometryCommands(bindings: Context) {
           if (parent) bone.parent = parent
           else delete bone.parent
         }
-        const nextHidden = { ...bindings.hiddenBones[0]() }
-        const nextExpanded = { ...bindings.expandedBones[0]() }
+        const nextHidden = { ...bindings.hiddenBones() }
+        const nextExpanded = { ...bindings.expandedBones() }
         for (const name of deleted) {
           Reflect.deleteProperty(nextHidden, name)
           Reflect.deleteProperty(nextExpanded, name)
         }
-        bindings.hiddenBones[1](nextHidden)
-        bindings.expandedBones[1](nextExpanded)
+        bindings.setHiddenBones(nextHidden)
+        bindings.setExpandedBones(nextExpanded)
       },
       deleted.size > 1 ? `Delete ${deleted.size} bones` : 'Delete bone',
       () => ({ kind: 'topology' })
@@ -397,18 +400,18 @@ export function createGeometryCommands(bindings: Context) {
   }
 
   function deleteSelection() {
-    const selectedAnimationMarkerValue2 = bindings.selectedAnimationMarker[0]()
-    if (bindings.sidePanel[0]() === 'animate') {
+    const selectedAnimationMarkerValue2 = bindings.selectedAnimationMarker()
+    if (bindings.sidePanel() === 'animate') {
       // In Animate the selection being deleted is a keyframe, never geometry.
       if (selectedAnimationMarkerValue2) {
         bindings.onAnimateRemoveMarker(selectedAnimationMarkerValue2)
         return
       }
-      const doc = bindings.animationDocument[0]()
-      const id = bindings.selectedAnimation[0]()
+      const doc = bindings.animationDocument()
+      const id = bindings.selectedAnimation()
       const clip = id ? doc?.animations[id] : undefined
-      const bone = bindings.selectedBoneName[0]()
-      const time = bindings.selectedKeyframeTime[0]()
+      const bone = bindings.selectedBoneName()
+      const time = bindings.selectedKeyframeTime()
       if (!doc || !id || !clip || !bone || time == null || bindings.isElementLocked(bone)) return
       bindings.applyAnimationDocument({
         ...doc,

@@ -1,5 +1,5 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { workspaceDefaults } from '../../test/editorWorkspace'
+import { mountedGroup, workspaceActions, workspaceDefaults } from '../../test/editorWorkspace'
 import { storedSnapshot } from '../../test/recoverySnapshot'
 import { flushPromises, mountOwner } from '../../test/owner'
 
@@ -71,7 +71,7 @@ async function openTurtle() {
         publishOverlay,
         saveText
       },
-      vi.fn()
+      workspaceActions()
     )
     recovery = useWorkspaceRecovery({
       documents,
@@ -79,7 +79,7 @@ async function openTurtle() {
       currentProject: workspace.currentProject,
       subscribeProjectChange: workspace.subscribeProjectChange,
       flushEditors: async () => {
-        await Promise.all(documents.tabs().map(tab => editor.__exposed.flushTab(tab.id)))
+        await Promise.all(documents.tabs().map(tab => editor.commands.flushTab(tab.id)))
       },
       publishBinary: vi.fn(),
       report,
@@ -125,12 +125,14 @@ async function openTurtle() {
     writesPlacesOnFlush() {
       documents.setActiveTab(documents.groupStore.getFocusedGroupId(), flow.id)
       let places = 0
-      editor.setGroupRef(0, {
-        getEditor: () => null,
-        flush: async () => {
-          if (!places++) await layout.commit('{"places":1}', { addHistory: false })
-        }
-      })
+      editor.bindGroup(
+        documents.groupStore.getFocusedGroupId(),
+        mountedGroup({
+          flush: async () => {
+            if (!places++) await layout.commit('{"places":1}', { addHistory: false })
+          }
+        })
+      )
     },
     resource: documents.getResource(PATH)!,
     draft: () => snapshot?.drafts.find(draft => draft.path === PATH)

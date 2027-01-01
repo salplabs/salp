@@ -72,14 +72,14 @@ export function useBuildSession(options: {
     overwrite: null,
     trigger: 'manual'
   }
-  const state = createSignal<BuildState>(accepted)
+  const [state, setState] = createSignal<BuildState>(accepted)
   const publishState = (update: (current: BuildState) => BuildState) => {
     accepted = update(accepted)
-    state[1](accepted)
+    setState(accepted)
   }
   const currentProject = options.currentProject ?? options.project
   let acceptedWatch = false
-  const watchEnabled = createSignal(false)
+  const [watchEnabled, writeWatchEnabled] = createSignal(false)
   let watchTimer: ReturnType<typeof setTimeout> | null = null
   let lastSavedAt = -Infinity
   const control = createBuildSessionControl()
@@ -122,18 +122,18 @@ export function useBuildSession(options: {
     }
   }
 
-  const isBuilding = createMemo(() => isBusy(state[0]().phase))
+  const isBuilding = createMemo(() => isBusy(state().phase))
 
-  const now = createSignal(0)
+  const [now, setNow] = createSignal(0)
   createEffect(isBuilding, busy => {
     if (!busy) return
-    now[1](Date.now())
-    const timer = setInterval(() => now[1](Date.now()), 100)
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 100)
     return () => clearInterval(timer)
   })
   const elapsedMs = () => {
-    const { startedAt, finishedAt } = state[0]()
-    return startedAt ? Math.max(0, (finishedAt ?? now[0]()) - startedAt) : 0
+    const { startedAt, finishedAt } = state()
+    return startedAt ? Math.max(0, (finishedAt ?? now()) - startedAt) : 0
   }
 
   async function executeBuild(opened: OpenedProject, generation: number) {
@@ -302,7 +302,7 @@ export function useBuildSession(options: {
 
   function setWatchEnabled(enabled: boolean) {
     acceptedWatch = enabled
-    watchEnabled[1](() => enabled)
+    writeWatchEnabled(() => enabled)
     if (!enabled) unfollow()
     if (!enabled && watchTimer) {
       clearTimeout(watchTimer)

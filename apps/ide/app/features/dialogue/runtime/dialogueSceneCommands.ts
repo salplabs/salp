@@ -1,3 +1,4 @@
+import type { Setter } from '@solidjs/signals'
 import { ARRAY, Copy, Edits, NONE, OBJECT } from '@salplabs/json-source/tape'
 import {
   buttonRows,
@@ -9,7 +10,6 @@ import {
   type CommandChange,
   type RowChange
 } from './dialogueRows'
-import type { StudioCell } from '../../studio/runtime/types'
 import {
   isDialogueRawText,
   renderDialogueText,
@@ -30,7 +30,7 @@ type Context = {
   select: (index: number, owner: object) => void
   transformSource: (change: Change) => Promise<void>
   captureView: () => () => boolean
-  referenceStatus: StudioCell<string | null>
+  setReferenceStatus: Setter<string | null>
 }
 
 function buttonAt(file: DialogueSource, item: SceneItem, index: number) {
@@ -68,7 +68,7 @@ export function createDialogueSceneCommands(bindings: Context) {
   /** Whether what somebody moves or removes parts of is still what they saw. Says so if not. */
   function isStill(seen: unknown, now: unknown) {
     if (JSON.stringify(seen) === JSON.stringify(now)) return true
-    bindings.referenceStatus[1]('This text changed before your edit.')
+    bindings.setReferenceStatus('This text changed before your edit.')
     return false
   }
   function updateScene(
@@ -237,7 +237,7 @@ export function createDialogueSceneCommands(bindings: Context) {
       edits.remove(item.entry)
       patches.push({ at: item.index, remove: 1, rows: [] })
       if (current())
-        bindings.referenceStatus[1](
+        bindings.setReferenceStatus(
           removed
             ? `Removed ${removed} command reference${removed === 1 ? '' : 's'} to “${item.scene.scene_tag}”.`
             : null
@@ -329,7 +329,7 @@ export function createDialogueSceneCommands(bindings: Context) {
     const owner = bindings.selectedRows()?.lists[kind]
     return selected(({ scene, entry }, { tape }, edits, row) => {
       if (row.lists[kind] !== owner)
-        return void bindings.referenceStatus[1]('This command list changed before your edit.')
+        return void bindings.setReferenceStatus('This command list changed before your edit.')
       const field = `on_${kind}_commands` as const
       const { values, keys } = commandRows(scene[field] ?? [], row[kind], value, change, row.tag)
       const gesture = change.origins

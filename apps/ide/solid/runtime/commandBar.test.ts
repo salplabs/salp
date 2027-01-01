@@ -32,16 +32,16 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
     run() {}
   })
   registry.register({ id: 'unavailable', title: 'Unavailable', disabled: true, run() {} })
-  const replacementOpen = createSignal(false)
+  const [replacementOpen, setReplacementOpen] = createSignal(false)
   const runAction = vi.fn(() => {
-    replacementOpen[1](() => true)
+    setReplacementOpen(() => true)
   })
   const openFile = vi.fn()
   const openSymbol = vi.fn()
   const searchSymbols = vi.fn()
-  const color = createSignal('#00aa00')
-  const resolveIcon = vi.fn(() => ({ icon: 'i-mdi-code-json', color: color[0]() }))
-  const featureGroups = createSignal(
+  const [color, setColor] = createSignal('#00aa00')
+  const resolveIcon = vi.fn(() => ({ icon: 'i-mdi-code-json', color: color() }))
+  const [featureGroups, setFeatureGroups] = createSignal(
     buildFeatureGroups([
       {
         seedPath: 'BP/cow.json',
@@ -50,51 +50,40 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
       }
     ])
   )
-  const featureReady = createSignal(true)
-  const mode = createSignal<'quickOpen' | 'commands'>(options.mode ?? 'commands')
-  const open = createSignal(options.open ?? true)
+  const [featureReady, setFeatureReady] = createSignal(true)
+  const [mode, writeMode] = createSignal<'quickOpen' | 'commands'>(options.mode ?? 'commands')
+  const [open, writeOpen] = createSignal(options.open ?? true)
+  const commandFiles = Array.from({ length: 1000 }, (_, index) => `BP/entities/${index}.json`)
   const page = {
     shell: {
-      hasProject: true,
-      dirtyCount: 0,
+      hasProject: () => true,
+      dirtyCount: () => 0,
       ideActions: { registry, run: runAction },
       actionContext: () => ({})
     },
     command: {
-      get open() {
-        return open[0]()
-      },
-      set open(value: boolean) {
-        open[1](value)
-      },
-      get mode() {
-        return mode[0]()
-      },
-      set mode(value: 'quickOpen' | 'commands') {
-        mode[1](value)
-      },
-      get featureGroups() {
-        return featureGroups[0]()
-      },
-      get featureGroupsReady() {
-        return featureReady[0]()
-      },
-      featureGroupsRevision: '1',
-      featureGroupsLoading: false,
-      featureGroupsError: null,
+      open,
+      setOpen: writeOpen,
+      mode,
+      setMode: writeMode,
+      featureGroups: () => featureGroups(),
+      featureGroupsReady: featureReady,
+      featureGroupsRevision: () => '1',
+      featureGroupsLoading: () => false,
+      featureGroupsError: () => null,
       refreshFeatureGroups: vi.fn(),
       openFeatureGroup: vi.fn(),
-      commandFiles: Array.from({ length: 1000 }, (_, index) => `BP/entities/${index}.json`),
-      commandFilesLoading: false,
-      commandSymbols: [
+      commandFiles: () => commandFiles,
+      commandFilesLoading: () => false,
+      commandSymbols: () => [
         { name: 'Fox', path: 'BP/entities/fox.json', line: 7, column: 3, detail: 'entity' }
       ],
-      commandSymbolsLoading: false,
-      workspaceSymbols: [
+      commandSymbolsLoading: () => false,
+      workspaceSymbols: () => [
         { name: 'Server ranked first', path: 'first.json', line: 2, column: 1 },
         { name: 'Other result', path: 'other.json', line: 1, column: 1 }
       ],
-      workspaceSymbolsLoading: false,
+      workspaceSymbolsLoading: () => false,
       resolveProjectFileIcon: resolveIcon,
       searchWorkspaceSymbols: searchSymbols,
       openFile,
@@ -114,9 +103,9 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
     openSymbol,
     searchSymbols,
     resolveIcon,
-    color,
-    featureReady,
-    featureGroups
+    setColor,
+    setFeatureReady,
+    setFeatureGroups
   }
 }
 
@@ -125,8 +114,8 @@ describe('command bar', () => {
     const test = await fixture({ open: false })
     const title = vi.fn(() => 'Counted')
     test.page.shell.ideActions.registry.register({ id: 'counted', title, run() {} })
-    test.featureReady[1](false)
-    test.color[1]('#ffffff')
+    test.setFeatureReady(false)
+    test.setColor('#ffffff')
     await whenSettled()
     void test.bar.items()
     expect(title).not.toHaveBeenCalled()
@@ -138,7 +127,7 @@ describe('command bar', () => {
 
   it('reads the features only for the feature search', async () => {
     const test = await fixture({ mode: 'commands' })
-    const features = vi.spyOn(test.page.command, 'featureGroups', 'get')
+    const features = vi.spyOn(test.page.command, 'featureGroups')
     void test.bar.items()
     test.bar.setQuery('save')
     await whenSettled()
@@ -164,7 +153,7 @@ describe('command bar', () => {
     expect(test.resolveIcon).not.toHaveBeenCalled()
     const { fileIcon } = test.bar
     expect(fileIcon('BP/entities/0.json').color).toBe('#00aa00')
-    test.color[1](() => '#00bb00')
+    test.setColor(() => '#00bb00')
     await whenSettled()
     expect(fileIcon('BP/entities/0.json').color).toBe('#00bb00')
     expect(test.bar.items()).toBe(items)
@@ -179,7 +168,7 @@ describe('command bar', () => {
     test.bar.setQuery('save')
     await whenSettled()
     expect(rows(test).map(item => item.id)).toEqual(['action:save'])
-    test.page.command.mode = 'quickOpen'
+    test.page.command.setMode('quickOpen')
     test.bar.setQuery('@ fox')
     await whenSettled()
     expect(test.bar.scope()).toBe('symbols')
@@ -191,7 +180,7 @@ describe('command bar', () => {
     expect(test.openSymbol).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Fox', line: 7, column: 3 })
     )
-    expect(test.page.command.open).toBe(false)
+    expect(test.page.command.open()).toBe(false)
     test.bar.show('quickOpen')
     await whenSettled()
     test.bar.setQuery('# query')
@@ -207,7 +196,7 @@ describe('command bar', () => {
     expect(test.page.command.refreshFeatureGroups).toHaveBeenCalledOnce()
     expect(test.bar.scope()).toBe('features')
     expect(rows(test).map(item => item.label)).toEqual(['demo:cow'])
-    const { key } = test.page.command.featureGroups[0]!
+    const { key } = test.page.command.featureGroups()[0]!
     test.bar.select(key)
     test.bar.afterClose()
     await whenSettled()
@@ -220,7 +209,7 @@ describe('command bar', () => {
     await whenSettled()
     test.bar.select(rows(test)[0]!.id)
     await whenSettled()
-    expect(test.page.command.open).toBe(false)
+    expect(test.page.command.open()).toBe(false)
     // An opening asks where the focus is. Before this, it would still find the palette.
     expect(test.page.command.openFile).not.toHaveBeenCalled()
     test.bar.afterClose()
@@ -230,12 +219,12 @@ describe('command bar', () => {
 
   it('waits for project analysis before discovering features', async () => {
     const test = await fixture({ mode: 'quickOpen' })
-    test.featureReady[1](false)
+    test.setFeatureReady(false)
     test.bar.setQuery('.')
     await whenSettled()
     expect(test.bar.loading()).toBe(true)
     expect(test.page.command.refreshFeatureGroups).not.toHaveBeenCalled()
-    test.featureReady[1](true)
+    test.setFeatureReady(true)
     await whenSettled()
     expect(test.page.command.refreshFeatureGroups).toHaveBeenCalledOnce()
     await vi.waitFor(async () => {
@@ -248,15 +237,15 @@ describe('command bar', () => {
     const test = await fixture()
     test.bar.select('action:settings')
     await whenSettled()
-    expect(test.page.command.open).toBe(false)
+    expect(test.page.command.open()).toBe(false)
     expect(test.runAction).not.toHaveBeenCalled()
-    expect(test.replacementOpen[0]()).toBe(false)
+    expect(test.replacementOpen()).toBe(false)
     test.bar.afterClose()
     expect(test.runAction).not.toHaveBeenCalled()
     await whenSettled()
     expect(test.runAction).toHaveBeenCalledExactlyOnceWith('settings')
     await whenSettled()
-    expect(test.replacementOpen[0]()).toBe(true)
+    expect(test.replacementOpen()).toBe(true)
   })
 
   it('runs an action although the palette also reports that it closed', async () => {
@@ -284,16 +273,16 @@ describe('command bar', () => {
     expect(disposed.runAction).not.toHaveBeenCalled()
     disposed.bar.show('commands')
     await whenSettled()
-    expect(disposed.page.command.open).toBe(false)
+    expect(disposed.page.command.open()).toBe(false)
   })
 })
 
 it('derives type filters and icons from discovered features and combines toggles with search', async () => {
   const test = await fixture({ mode: 'quickOpen' })
-  const cow = test.page.command.featureGroups[0]!
+  const cow = test.page.command.featureGroups()[0]!
   const like = (changes: Partial<FeatureGroupView>): FeatureGroupView =>
     Object.assign(Object.create(Object.getPrototypeOf(cow)), cow, changes)
-  test.featureGroups[1]([
+  test.setFeatureGroups([
     cow,
     like({
       key: 'feature:item',
@@ -349,8 +338,8 @@ it('ignores unavailable type selections when the discovered feature catalog chan
   await whenSettled()
   test.bar.setFeatureType('entity', true)
   await whenSettled()
-  const cow = test.page.command.featureGroups[0]!
-  test.featureGroups[1]([
+  const cow = test.page.command.featureGroups()[0]!
+  test.setFeatureGroups([
     {
       ...cow,
       key: 'feature:custom',

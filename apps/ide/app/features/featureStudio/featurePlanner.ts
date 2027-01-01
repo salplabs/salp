@@ -9,7 +9,7 @@
  *   settings its owned members contain.
  * - `plan` validates a request (identifier, name, file choices, settings)
  *   and returns issues by field, or a plan that owns its project operation
- *   and captured inputs; `commit` writes it through the authored-plan path.
+ *   and captured inputs; `commit` writes it as one plan.
  * - Reads layer unsaved buffers over project files over vanilla: project
  *   files are read through the plan's capture, which prefers open documents.
  *   A vanilla base's own definition and the shared files it has records in
@@ -63,7 +63,6 @@ import {
   type FeatureInspection,
   type FeatureIssue,
   type FeaturePlan,
-  type FeaturePlanner,
   type FeaturePlanResult,
   type FeatureSettingValue,
   type FeatureSource,
@@ -77,18 +76,10 @@ import {
   vanillaProjectPath,
   vanillaProjectPathUnavailableReason
 } from '~/shared/vanillaPackPaths'
-import {
-  applyAuthoredFeaturePlan,
-  authoredPublishOptions,
-  type AuthoredPlanPublisher
-} from '~/utils/authoredFeaturePlan'
-import {
-  authoredCreateConflicts,
-  createAuthoredPlanCapture,
-  unsavedDocumentPaths
-} from '~/utils/authoredPlanCapture'
-import { captureProjectOperation, type ProjectOperation } from '~/utils/projectOperation'
-import { featureRoots, inPack } from './featureOrigins'
+import { createFilePlan } from '~/utils/filePlan'
+import { unsavedDocumentPaths, type ProjectFilePublisher } from '~/utils/projectFiles'
+import type { ProjectOperation } from '~/utils/projectOperation'
+import { type featureRoots, inPack } from './featureOrigins'
 import {
   applyFeatureSettings,
   featureKindSettings,
@@ -115,7 +106,7 @@ export type FeaturePlannerOptions = {
   /** Files connected to a project path, from the same index. */
   projectFeatureGroup(path: string): Promise<FeatureGroup>
   vanilla: FeatureVanillaSource
-  publish: AuthoredPlanPublisher
+  publish: ProjectFilePublisher
   generators?: readonly FeatureGenerator[]
 }
 
@@ -150,24 +141,25 @@ const fileName = (path: string) =>
       .replace(/_v\d+$/, '')
   )
 
+type Target = {
+  operation: ProjectOperation
+  packs: ReturnType<typeof featureRoots>
+  namespace: string
+}
+
 /** Create Feature's planner over one workspace. */
-export function createFeaturePlanner(
-  options: FeaturePlannerOptions
-): Pick<FeaturePlanner, 'list' | 'inspect' | 'plan'> {
+export function createFeaturePlanner(options: FeaturePlannerOptions) {
   const generators = options.generators ?? []
   const generatorFor = (kind: string) => generators.find(generator => generator.kind.id === kind)
-  const roots = () => featureRoots(options.packRoots())
   /** The project's language file, or null when it has no resource pack. */
-  const langPath = () => {
-    const pack = roots().resourcePack
-    return pack === undefined ? null : joinProjectPath(pack, 'texts/en_US.lang')
-  }
+  const langPath = ({ resourcePack }: Target['packs']) =>
+    resourcePack === undefined ? null : joinProjectPath(resourcePack, 'texts/en_US.lang')
   /** `[key, text]` translations merged into the project's language file, or none. */
   const translations = async (
     capture: Capture,
+    lang: string | null,
     names: Array<[string, string]>
   ): Promise<FeatureCopyOperation[]> => {
-    const lang = langPath()
     if (!names.length || lang === null) return []
     return [
       {
@@ -239,12 +231,7 @@ export function createFeaturePlanner(
     }))
   }
 
-  function begin() {
-    const operation = captureProjectOperation(options.project, options.documents)
-    if (!operation) throw new Error('Open a project before creating a feature.')
-    return { operation, capture: createAuthoredPlanCapture(operation, options.documents) }
-  }
-  type Capture = ReturnType<typeof createAuthoredPlanCapture>
+  type Capture = ReturnType<typeof createFilePlan>
 
   /**
    * Where a base's files are read: project (unsaved edits first) or a
@@ -254,12 +241,12 @@ export function createFeaturePlanner(
    * first (buffer, then disk), then the release's.
    */
   function sourceFor(
+    packs: Target['packs'],
     source: FeatureSource,
     capture: Capture,
     version: VanillaVersion | null,
     release: ReadonlySet<string>
   ): FeatureCopySource {
-    const packs = roots()
     const readProject = async (path: string) => {
       const text = isTextFilePath(path) ? await capture.readText(path) : null
       return text === null ? await capture.readBytes(path) : encode(text)
@@ -313,6 +300,7 @@ export function createFeaturePlanner(
    * project's files at its members' pack paths).
    */
   const suggest = (
+    namespace: string,
     base: FeatureBase,
     taken: ReadonlyMap<string, string>,
     classified?: {
@@ -322,7 +310,7 @@ export function createFeaturePlanner(
       occupied: readonly string[]
     }
   ) =>
-    suggestFeatureIdentity(base, options.namespace(), {
+    suggestFeatureIdentity(base, namespace, {
       has: identifier =>
         taken.has(identifier) ||
         (!!classified &&
@@ -350,7 +338,7 @@ export function createFeaturePlanner(
   ) => {
     if (source === 'project') return Promise.resolve(members.map(member => member.path))
     const paths = members.flatMap(member => files.target(member.path) ?? [])
-    return authoredCreateConflicts(capture, options.documents, paths)
+    return capture.conflicts(paths)
   }
 
   /** Paths of `targets` that are one of `originals`. */
@@ -361,6 +349,7 @@ export function createFeaturePlanner(
 
   /** Read, group and classify a base; settings come from its owned members. */
   async function resolve(
+    { operation, packs, namespace }: Target,
     ref: FeatureBaseRef,
     choices: Pick<FeatureCreateRequest, 'files' | 'copyLinkedFiles'>,
     signal?: AbortSignal
@@ -369,7 +358,7 @@ export function createFeaturePlanner(
     if (!kind) throw new BaseIssue(`Unknown feature kind ${ref.kind}.`)
     if (ref.source === 'template')
       throw new BaseIssue(`${capitalized(featureKindPlural(kind))} have no templates yet.`)
-    const { operation, capture } = begin()
+    const capture = createFilePlan(operation, options.documents, options.publish)
     const version =
       ref.source === 'vanilla'
         ? await step(signal, () => operation.run(options.vanilla.version))
@@ -381,7 +370,7 @@ export function createFeaturePlanner(
     if (
       ref.source === 'vanilla' &&
       isVanillaSourcePath(ref.path) &&
-      !vanillaProjectPath(ref.path, roots())
+      !vanillaProjectPath(ref.path, packs)
     )
       throw new BaseIssue(vanillaProjectPathUnavailableReason(ref.path))
     let group: FeatureGroup
@@ -399,6 +388,7 @@ export function createFeaturePlanner(
       throw new BaseIssue(message(cause))
     }
     const files = sourceFor(
+      packs,
       ref.source,
       capture,
       version,
@@ -465,7 +455,7 @@ export function createFeaturePlanner(
         choosable: member.choosable
       })),
       settings: mergeFeatureSettings(scans.map(scan => scan.settings)),
-      suggested: suggest(base, taken, { files, ...classified, occupied })
+      suggested: suggest(namespace, base, taken, { files, ...classified, occupied })
     }
     return {
       operation,
@@ -482,7 +472,12 @@ export function createFeaturePlanner(
     }
   }
 
-  async function inspect(ref: FeatureBaseRef, signal?: AbortSignal): Promise<FeatureInspection> {
+  async function inspect(
+    target: Target,
+    ref: FeatureBaseRef,
+    signal?: AbortSignal
+  ): Promise<FeatureInspection> {
+    target.operation.assertCurrent()
     const generator = generatorFor(ref.kind)
     if (generator) {
       const base = (await list(ref.kind, 'template', signal)).find(entry => entry.path === ref.path)
@@ -492,10 +487,10 @@ export function createFeaturePlanner(
         named: true,
         files: [],
         settings: [],
-        suggested: suggest(base, new Map())
+        suggested: suggest(target.namespace, base, new Map())
       }
     }
-    return (await resolve(ref, {}, signal)).inspection
+    return (await resolve(target, ref, {}, signal)).inspection
   }
 
   function validateIdentifier(request: FeatureCreateRequest, issues: FeatureIssue[]) {
@@ -508,16 +503,18 @@ export function createFeaturePlanner(
   }
 
   async function plan(
+    target: Target,
     request: FeatureCreateRequest,
     signal?: AbortSignal
   ): Promise<FeaturePlanResult> {
+    target.operation.assertCurrent()
     const issues: FeatureIssue[] = []
     const identifier = validateIdentifier(request, issues)
     const generator = generatorFor(request.kind)
-    if (generator) return planGenerated(generator, request, identifier, issues, signal)
+    if (generator) return planGenerated(target, generator, request, identifier, issues, signal)
     let resolved: Awaited<ReturnType<typeof resolve>>
     try {
-      resolved = await resolve(request, request, signal)
+      resolved = await resolve(target, request, request, signal)
     } catch (cause) {
       if (!(cause instanceof BaseIssue)) throw cause
       return { ok: false, issues: [...issues, { field: 'base', message: cause.message }] }
@@ -548,6 +545,7 @@ export function createFeaturePlanner(
       })
     // A kind without a name key takes no name; the suggested one (what a
     // form shows by default) is ignored rather than refused.
+    const lang = langPath(target.packs)
     const given = request.name?.trim() ?? ''
     const name = !rule.nameKey && given === inspection.suggested.name ? '' : given
     if (name && !rule.nameKey)
@@ -555,7 +553,7 @@ export function createFeaturePlanner(
         field: 'name',
         message: `${capitalized(featureKindPlural(kind))} have no display name.`
       })
-    else if (name && langPath() === null) issues.push({ field: 'name', message: NO_RESOURCE_PACK })
+    else if (name && lang === null) issues.push({ field: 'name', message: NO_RESOURCE_PACK })
     for (const [path, choice] of Object.entries(request.files ?? {})) {
       const file = inspection.files.find(entry => entry.path === path)
       if (choice !== 'copy' && choice !== 'share')
@@ -598,7 +596,6 @@ export function createFeaturePlanner(
     }
     const short = identifier.slice(identifier.indexOf(':') + 1)
     const displayName = name || readableName(short)
-    const lang = langPath()
     const copy = await step(signal, () =>
       operation.run(async () =>
         copyFeature(group, files, {
@@ -646,7 +643,7 @@ export function createFeaturePlanner(
     // Kinds without a name key, such as particles, have no translation.
     const operations: FeatureCopyOperation[] = [
       ...copy.operations,
-      ...(await translations(capture, copy.names))
+      ...(await translations(capture, lang, copy.names))
     ]
     const opened = copy.operations
       .filter(output => output.label === 'Feature definition' && isTextFilePath(output.path))
@@ -669,6 +666,7 @@ export function createFeaturePlanner(
   }
 
   async function planGenerated(
+    target: Target,
     generator: FeatureGenerator,
     request: FeatureCreateRequest,
     identifier: string,
@@ -677,31 +675,33 @@ export function createFeaturePlanner(
   ): Promise<FeaturePlanResult> {
     let inspection: FeatureInspection
     try {
-      inspection = await inspect(request, signal)
+      inspection = await inspect(target, request, signal)
     } catch (cause) {
       if (signal?.aborted) throw cause
       return { ok: false, issues: [...issues, { field: 'base', message: message(cause) }] }
     }
-    const taken = await step(signal, () => projectIdentifiers(request.kind))
+    const { operation, packs, namespace } = target
+    const taken = await step(signal, () => operation.run(() => projectIdentifiers(request.kind)))
     if (identifier && taken.has(identifier))
       issues.push({
         field: 'identifier',
         message: `${identifier} is already used in this project by ${taken.get(identifier)}.`
       })
     const name = request.name?.trim() ?? ''
-    if (name && langPath() === null) issues.push({ field: 'name', message: NO_RESOURCE_PACK })
+    const lang = langPath(packs)
+    if (name && lang === null) issues.push({ field: 'name', message: NO_RESOURCE_PACK })
     // Templates take no settings or file choices; never accept and drop them.
     for (const key of Object.keys(request.settings ?? {}))
       issues.push({ field: `setting:${key}`, message: `${key} is not a setting of this template.` })
     for (const path of Object.keys(request.files ?? {}))
       issues.push({ field: `file:${path}`, message: `${path} is not a file of this template.` })
     if (issues.length) return { ok: false, issues }
-    const { operation, capture } = begin()
+    const capture = createFilePlan(operation, options.documents, options.publish)
     const generated = await step(signal, () =>
       operation.run(() =>
         generator.generate(
           { ...request, identifier },
-          { namespace: options.namespace(), packRoots: roots(), readProjectText: capture.readText },
+          { namespace, packRoots: packs, readProjectText: capture.readText },
           signal
         )
       )
@@ -724,7 +724,7 @@ export function createFeaturePlanner(
         outside.push(path)
         return path
       }
-      if (!normalized || !inPack(roots(), normalized)) outside.push(path)
+      if (!normalized || !inPack(packs, normalized)) outside.push(path)
       return normalized
     }
     const generatedOperations = generated.operations.map(output => ({
@@ -742,7 +742,7 @@ export function createFeaturePlanner(
           }
         ]
       }
-    const operations = [...generatedOperations, ...(await translations(capture, names))]
+    const operations = [...generatedOperations, ...(await translations(capture, lang, names))]
     return {
       ok: true,
       plan: await finish({
@@ -786,12 +786,9 @@ export function createFeaturePlanner(
           : output
       })
     )
-    await capture.validate()
     async function conflicts() {
       await capture.validate()
-      const existing = await authoredCreateConflicts(
-        capture,
-        options.documents,
+      const existing = await capture.conflicts(
         operations.filter(output => output.policy === 'create').map(output => output.path)
       )
       operation.assertCurrent()
@@ -845,10 +842,9 @@ export function createFeaturePlanner(
             created = result
             return result
           }
-          await applyAuthoredFeaturePlan({
-            operation,
-            capture,
-            writes: operations.map(output => ({
+          await capture.apply(
+            operations.map(output => ({
+              merge: output.policy === 'merge',
               path: output.path,
               bytes:
                 output.kind === 'binary'
@@ -856,10 +852,8 @@ export function createFeaturePlanner(
                   : encode(output.content ?? ''),
               ...(output.kind === 'text' ? { text: output.content ?? '' } : {})
             })),
-            documents: options.documents,
-            ...authoredPublishOptions(options.publish),
-            isCurrent: commitOptions.isCurrent
-          })
+            { isCurrent: commitOptions.isCurrent }
+          )
           created = result
           return result
         })().finally(() => {

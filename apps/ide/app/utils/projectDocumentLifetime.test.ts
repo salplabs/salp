@@ -120,7 +120,7 @@ it('preserves canonical source and undo history across metadata rename and build
   documents.openInBackground({ path: 'shared.json', content: '{}' })
   const controller = documents.controller
   const resource = documents.getResource('shared.json')!
-  await resource.commitSource('{"dirty":true}')
+  await resource.commit('{"dirty":true}', { allowInvalid: true })
   rename('Renamed project')
   const mode = {
     ...current()!,
@@ -176,7 +176,7 @@ it('admits the first project while the mounted editor still observes standalone 
     let initialized = false
     createEffect(
       () => documents.activationRevision(),
-      (_nativeNext, _nativePrevious) => {
+      (_next, _previous) => {
         if (!initialized) {
           initialized = true
           return

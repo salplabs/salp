@@ -9,7 +9,7 @@ import type { ServerCoordinatePreviewData } from '../../../app/features/serverPr
 import { resolveGroupedPreviewAssets } from '../../../app/features/model/previewAssets'
 import { vanillaPacks } from '../../../app/shared/vanillaPacks'
 import { createPreviewResource } from '../../../app/workbench/resources/editorResources'
-import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'
+import { documentStudioFixture } from '../../runtime/editor/remainders/documentStudioFixture'
 import { ServerCoordinateEditor } from './ServerCoordinateEditor'
 
 const views: Array<{ dispose(): void; setCoordinateOverlays: ReturnType<typeof vi.fn> }> = []
@@ -89,7 +89,7 @@ it.each([
       requestLightningFind: async () => [],
       requestLightningFindMultiple: async () => []
     }
-    const f = await canonicalFeatureFixture(kind, source, () => ({
+    const f = await documentStudioFixture(kind, source, () => ({
       path: 'BP/definition.json',
       context,
       previewResource: data,
@@ -103,9 +103,8 @@ it.each([
       data.dispose()
       viewer.dispose()
     })
-    const published = vi.fn(),
-      stop = f.model().subscribe(published)
-    cleanups.push(stop)
+    const published = vi.fn()
+    f.watchProps(published)
     const view = render(() => <ServerCoordinateEditor model={f.model()} />)
     cleanups.push(view.unmount)
     await vi.waitFor(() => {
@@ -116,6 +115,14 @@ it.each([
     expect(f.resource.history.undoSize).toBe(0)
     expect(f.resource.source.value).toBe(source)
     const canvas = view.container.querySelector('canvas')
+    const handle = f.adapter.handle()
+    expect(handle).toBeTruthy()
+    f.setReadonly(true)
+    await settledTick()
+    expect(f.model().props()).toMatchObject({ readonly: true })
+    expect(f.adapter.handle()).toBe(handle)
+    expect(view.container.querySelector('canvas')).toBe(canvas)
+    expect(views).toHaveLength(1)
     await f.resource.load(JSON.stringify({ [root]: { components: { [component]: false } } }), true)
     flush()
     await settledTick()
@@ -157,7 +164,7 @@ it.each([
     const source = '{}'
     const data = createPreviewResource<ServerCoordinatePreviewData>('server:data', () => {})
     const viewer = createPreviewResource<ViewerHandle>('server:viewer', view => view.dispose())
-    const f = await canonicalFeatureFixture('server-entity-preview', source, () => ({
+    const f = await documentStudioFixture('server-entity-preview', source, () => ({
       path: 'BP/entities/jungle_skeleton.json',
       context: {
         readText: async () => source,

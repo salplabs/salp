@@ -302,18 +302,15 @@ impl SearchState {
                         }
                     }
                     // Its events have another name, as for links in a walk.
-                    if cancellation
-                        .run(fs.canonicalize(&path))
-                        .await?
-                        .ok()
-                        .as_ref()
-                        != Some(&path)
-                    {
+                    let Ok(physical) = cancellation.run(fs.canonicalize(&path)).await? else {
+                        return Ok(self.distrust());
+                    };
+                    if physical != path {
                         return Ok(self.distrust());
                     }
                     if salp_workspace::is_binary_path(&path)
                         || cancellation
-                            .run(exclusions.contains_overlay(fs, &path))
+                            .run(exclusions.contains_watched(fs, &physical))
                             .await?
                     {
                         found.push((path, reason, Found::Other));

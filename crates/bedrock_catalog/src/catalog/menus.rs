@@ -14,7 +14,7 @@ use crate::schema_ir::{menus as table, Chunk};
 use salp_json::FuzzyQuery;
 
 #[cfg(any(test, feature = "compile"))]
-pub(crate) mod compile;
+mod compile;
 #[cfg(test)]
 mod tests;
 
@@ -170,7 +170,8 @@ impl PropertyMatches {
     }
 
     /// Whether a schema that applies requires the name.
-    pub fn is_required(&self, index: usize) -> bool {
+    #[cfg(test)]
+    fn is_required(&self, index: usize) -> bool {
         self.found[index].at & table::REQUIRED != 0
     }
 
