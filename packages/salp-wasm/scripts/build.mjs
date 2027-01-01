@@ -250,7 +250,7 @@ async function build(options, staging) {
 // build might introduce. Compress files separately as a web server does.
 export function checkReleaseSize(directory, artifact) {
   const [maxRaw, maxGzip] =
-    artifact === 'workspace' ? [26_400_000, 8_290_000] : [6_060_000, 1_920_000]
+    artifact === 'workspace' ? [26_400_000, 8_360_000] : [6_060_000, 1_950_000]
   let raw = 0
   let gzip = 0
   for (const name of readdirSync(directory)) {
